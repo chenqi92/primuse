@@ -202,4 +202,76 @@ struct LibraryFolderCatalogSongOrderTests {
         )
         #expect(compared > 0)
     }
+
+    @Test("Large opaque server bucket preserves every song across mid-finish cancellation and matches every order past limit")
+    func largeOpaqueServerBucketResumesMidFinishAndOrdersWithoutDroppingSongs() throws {
+        let serverID = "navidrome-large"
+        let count = 3_200
+        let sampleTitles = [
+            "Alpha Song", "alpha song", "第 12 期 现场", "云端夜航", "10 Miles", "2 Miles", "Prelude", "终曲"
+        ]
+        let songs: [Song] = (0..<count).map { index in
+            var song = Song(
+                id: String(format: "nd-%05d", index),
+                title: "\(sampleTitles[index % sampleTitles.count]) \((index * 37) % 199)",
+                albumTitle: "Album \(index % 40)",
+                artistName: "Artist \(index % 25)",
+                trackNumber: (index % 14 == 0) ? nil : ((index % 12) + 1),
+                discNumber: (index % 30 == 0) ? 2 : 1,
+                duration: 210,
+                fileFormat: index.isMultiple(of: 2) ? .flac : .mp3,
+                filePath: "subsonic://track/\(index)",
+                sourceID: serverID,
+                genre: index.isMultiple(of: 3) ? "Pop" : "Rock"
+            )
+            song.dateAdded = Date(timeIntervalSince1970: Double(1_700_000_000 + (index % 50)))
+            return song
+        }
+        let descriptors = [
+            LibraryFolderSourceDescriptor(
+                sourceID: serverID, displayName: "Navidrome", scanRoots: [], pathSemantics: .opaque
+            )
+        ]
+        let temporary = try TemporaryCatalog()
+        try temporary.catalog.apply(upserts: songs)
+
+        let memory = LibraryFolderIndexBuilder.build(sources: descriptors, songs: songs)
+        let input = LibraryFolderCatalogInput(catalog: temporary.catalog, kinds: nil, ordersSpokenWordLikeShelf: false)
+        let walk = LibraryFolderIndexBuild(sources: descriptors, catalog: input)
+
+        // Read all rows first, then trigger a stop right as `CatalogSourceBuild.finish` starts sorting.
+        var stepCount = 0
+        let firstAttempt = try walk.advance(in: temporary.catalog) {
+            stepCount += 1
+            return stepCount == 3
+        }
+        #expect(firstAttempt == nil)
+        #expect(!walk.isFinished)
+
+        let resumed = try #require(try walk.advance(in: temporary.catalog, shouldStop: { false }))
+        #expect(resumed.songCount == count)
+        let rootID = try #require(resumed.sourceNode(for: serverID)?.id)
+        #expect(resumed.songIDs(in: rootID, scope: .descendants) == memory.songIDs(in: rootID, scope: .descendants))
+
+        let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for order: HomeFolderSongOrder in [
+            .trackOrder,
+            .sorted(.title),
+            .sorted(.titleDescending),
+            .titleLanguageFirst(.chineseFirst, ascending: true),
+            .originalName(ascending: true),
+            .originalName(ascending: false),
+            .sorted(.artist),
+        ] {
+            let expected = Self.memoryOrder(
+                rootID, scope: .displayed, index: memory, order: order, spoken: [], songForID: { byID[$0] }
+            )
+            let answered = try #require(try LibraryFolderCatalogSongOrder.ordered(
+                in: rootID, scope: .displayed, index: resumed, order: order,
+                spokenWordSongIDs: [], catalog: temporary.catalog, songLimit: 64
+            ))
+            #expect(answered.ids == expected, "large opaque bucket order \(order)")
+            #expect(answered.rowids.count == count)
+        }
+    }
 }

@@ -30,15 +30,8 @@ public enum LibrarySongListFolderOrder {
     ) throws -> LibraryFolderCatalogSongOrder.Ordered? {
         let rowids = try self.rowids(in: nodeID, scope: scope, index: index, catalog: catalog, isCancelled: isCancelled)
         guard let listOrder else {
-            var ids: [String] = []
-            var kept = ContiguousArray<Int32>()
-            ids.reserveCapacity(rowids.count)
-            kept.reserveCapacity(rowids.count)
-            for (rowid, song) in try folderColumnSongs(rowids, sourceID: nodeID.sourceID, catalog: catalog, isCancelled: isCancelled) {
-                ids.append(song.id)
-                kept.append(rowid)
-            }
-            return LibraryFolderCatalogSongOrder.Ordered(ids: ids, rowids: kept)
+            let mapped = try catalog.existingSongIDsAndRowids(rowids: rowids, isCancelled: isCancelled)
+            return LibraryFolderCatalogSongOrder.Ordered(ids: mapped.ids, rowids: mapped.rowids)
         }
         if listOrder.criterion == .playCount, let readPlayCounts {
             let ordered = try catalog.songRowList(
@@ -47,15 +40,20 @@ public enum LibrarySongListFolderOrder {
             ).rowids
             return try withIDs(ordered, catalog: catalog, isCancelled: isCancelled)
         }
+        if rowids.count > songLimit {
+            return try orderedPastLimit(
+                rowids,
+                sourceID: nodeID.sourceID,
+                order: listOrder,
+                sortValues: sortValues,
+                catalog: catalog,
+                isCancelled: isCancelled
+            )
+        }
         let entries: [(rowid: Int32, song: Song)]
         if readsFolderColumnsOnly(listOrder) {
             entries = try folderColumnSongs(rowids, sourceID: nodeID.sourceID, catalog: catalog, isCancelled: isCancelled)
         } else {
-            guard rowids.count <= songLimit else {
-                return try orderedByCatalog(
-                    rowids, sourceID: nodeID.sourceID, order: listOrder, catalog: catalog, isCancelled: isCancelled
-                )
-            }
             entries = try wholeSongs(rowids, catalog: catalog, isCancelled: isCancelled)
         }
         if isCancelled() { throw CancellationError() }
@@ -71,6 +69,124 @@ public enum LibrarySongListFolderOrder {
             orderedRowids.append(rowid)
         }
         return LibraryFolderCatalogSongOrder.Ordered(ids: ids, rowids: orderedRowids)
+    }
+
+    private static func orderedPastLimit(
+        _ rowids: [Int32],
+        sourceID: String,
+        order: LibrarySongSortOrder,
+        sortValues: SongListSortValues,
+        catalog: LibraryCatalog,
+        isCancelled: () -> Bool
+    ) throws -> LibraryFolderCatalogSongOrder.Ordered {
+        switch order.criterion {
+        case .downloaded where !sortValues.downloadedSongIDs.isEmpty:
+            let mapped = try catalog.existingSongIDsAndRowids(rowids: rowids, isCancelled: isCancelled)
+            let downloaded = sortValues.downloadedSongIDs
+            let ascending = order.isAscending
+            let frozenIDs = mapped.ids
+            let sortedIndices = try LibraryFolderCatalogTrackOrder.mergeSortedIndices(
+                Array(frozenIDs.indices),
+                isCancelled: isCancelled
+            ) { lhs, rhs in
+                let leftID = frozenIDs[lhs]
+                let rightID = frozenIDs[rhs]
+                let leftHas = downloaded.contains(leftID)
+                let rightHas = downloaded.contains(rightID)
+                if leftHas != rightHas {
+                    return ascending ? !leftHas : leftHas
+                }
+                return ascending ? leftID < rightID : rightID < leftID
+            }
+            return reindexed(mapped, by: sortedIndices)
+        case .playCount where !sortValues.playCountsBySongID.isEmpty:
+            let mapped = try catalog.existingSongIDsAndRowids(rowids: rowids, isCancelled: isCancelled)
+            let counts = sortValues.playCountsBySongID
+            let ascending = order.isAscending
+            let frozenIDs = mapped.ids
+            let sortedIndices = try LibraryFolderCatalogTrackOrder.mergeSortedIndices(
+                Array(frozenIDs.indices),
+                isCancelled: isCancelled
+            ) { lhs, rhs in
+                let leftID = frozenIDs[lhs]
+                let rightID = frozenIDs[rhs]
+                let leftCount = counts[leftID, default: 0]
+                let rightCount = counts[rightID, default: 0]
+                if leftCount != rightCount {
+                    return ascending ? leftCount < rightCount : leftCount > rightCount
+                }
+                return ascending ? leftID < rightID : rightID < leftID
+            }
+            return reindexed(mapped, by: sortedIndices)
+        case .fileName where sortValues.fileNameIndexesBySourceID[sourceID] != nil:
+            let recordsByRowid = try catalog.folderOrderRecords(rowids: rowids, isCancelled: isCancelled)
+            let syncIndex = sortValues.fileNameIndexesBySourceID[sourceID] ?? [:]
+            var displayByIDPath: [String: [String: String]] = [:]
+            if !syncIndex.isEmpty {
+                for entry in syncIndex.values where !entry.isDirectory {
+                    guard let name = entry.displayName, !name.isEmpty else { continue }
+                    for id in entry.songIDs {
+                        displayByIDPath[id, default: [:]][entry.path] = name
+                    }
+                }
+            }
+            struct FileEntry: Sendable {
+                let rowid: Int32
+                let id: String
+                let name: String
+            }
+            var entries: [FileEntry] = []
+            entries.reserveCapacity(recordsByRowid.count)
+            for rowid in rowids {
+                guard let record = recordsByRowid[rowid] else { continue }
+                let resolved = displayByIDPath[record.id]?[record.filePath] ?? record.title
+                entries.append(FileEntry(rowid: rowid, id: record.id, name: resolved))
+            }
+            let frozenEntries = entries
+            let ascending = order.isAscending
+            let sortedIndices = try LibraryFolderCatalogTrackOrder.mergeSortedIndices(
+                Array(frozenEntries.indices),
+                isCancelled: isCancelled
+            ) { lhs, rhs in
+                let left = frozenEntries[lhs]
+                let right = frozenEntries[rhs]
+                if left.name != right.name {
+                    let cmp = left.name.localizedStandardCompare(right.name)
+                    if cmp != .orderedSame {
+                        return cmp == (ascending ? .orderedAscending : .orderedDescending)
+                    }
+                }
+                return ascending ? left.id < right.id : right.id < left.id
+            }
+            var ids: [String] = []
+            var orderedRowids = ContiguousArray<Int32>()
+            ids.reserveCapacity(sortedIndices.count)
+            orderedRowids.reserveCapacity(sortedIndices.count)
+            for idx in sortedIndices {
+                ids.append(frozenEntries[idx].id)
+                orderedRowids.append(frozenEntries[idx].rowid)
+            }
+            return .init(ids: ids, rowids: orderedRowids)
+        default:
+            return try orderedByCatalog(
+                rowids, sourceID: sourceID, order: order, catalog: catalog, isCancelled: isCancelled
+            )
+        }
+    }
+
+    private static func reindexed(
+        _ mapped: (ids: [String], rowids: ContiguousArray<Int32>),
+        by sortedIndices: [Int]
+    ) -> LibraryFolderCatalogSongOrder.Ordered {
+        var ids: [String] = []
+        var orderedRowids = ContiguousArray<Int32>()
+        ids.reserveCapacity(sortedIndices.count)
+        orderedRowids.reserveCapacity(sortedIndices.count)
+        for idx in sortedIndices {
+            ids.append(mapped.ids[idx])
+            orderedRowids.append(mapped.rowids[idx])
+        }
+        return .init(ids: ids, rowids: orderedRowids)
     }
 
     /// 文件夹里的歌多到不能整首物化时:让目录按同一套比较器把这个源排成行号(每行 4 字节),挑出属于这个文件夹的。
@@ -93,22 +209,8 @@ public enum LibrarySongListFolderOrder {
     private static func withIDs(
         _ ordered: ContiguousArray<Int32>, catalog: LibraryCatalog, isCancelled: () -> Bool
     ) throws -> LibraryFolderCatalogSongOrder.Ordered {
-        var ids: [String] = []
-        var kept = ContiguousArray<Int32>()
-        ids.reserveCapacity(ordered.count)
-        kept.reserveCapacity(ordered.count)
-        for start in stride(from: 0, to: ordered.count, by: chunkSize) {
-            if isCancelled() { throw CancellationError() }
-            let chunk = ordered[start..<min(ordered.count, start + chunkSize)]
-            let page = try catalog.songIDs(atRowids: Array(chunk))
-            for (rowid, id) in zip(chunk, page) {
-                if let id {
-                    ids.append(id)
-                    kept.append(rowid)
-                }
-            }
-        }
-        return .init(ids: ids, rowids: kept)
+        let mapped = try catalog.existingSongIDsAndRowids(rowids: ordered, isCancelled: isCancelled)
+        return .init(ids: mapped.ids, rowids: mapped.rowids)
     }
 
     /// 比较器只读到 id、标题、路径、所在源的排序(见 `SongListSnapshotBuilder.isOrderedBefore` 与 `fileNameKeys`;

@@ -39,22 +39,33 @@ public enum LibraryFolderCatalogSongOrder {
         songLimit: Int = LibraryScale.maxMaterializedRows,
         isCancelled: () -> Bool = { false }
     ) throws -> Ordered? {
+        if isCancelled() { throw CancellationError() }
         let rowids = try self.rowids(in: nodeID, scope: scope, index: index, catalog: catalog, isCancelled: isCancelled)
-        var entries: [(rowid: Int32, song: Song)]
-        var spokenWordSongIDs = spokenWordSongIDs
-        if readsFolderColumnsOnly(order) {
-            entries = try folderColumnSongs(rowids, sourceID: nodeID.sourceID, catalog: catalog, isCancelled: isCancelled)
-            // 整夹都是有声:内存里按书架的章节顺序排(`LibraryFolderTrackOrder.shelfOrderedIDs`),那要整首歌。
-            if case .trackOrder = order, entries.count > 1, !spokenWordSongIDs.isEmpty,
-               entries.allSatisfy({ spokenWordSongIDs.contains($0.song.id) }) {
-                if rowids.count <= songLimit {
-                    entries = try wholeSongs(rowids, catalog: catalog, isCancelled: isCancelled)
-                } else {
-                    spokenWordSongIDs = []
+        guard !rowids.isEmpty else { return Ordered(ids: [], rowids: []) }
+
+        // 大文件夹或单桶已按曲目排好的源(如数十万首的 Navidrome 未分类源):绝不整夹物化 `Song`。
+        if case .trackOrder = order, spokenWordSongIDs.isEmpty || rowids.count > songLimit {
+            if index.isCatalogBacked(sourceID: nodeID.sourceID),
+               hasSinglePreorderedTrackBucket(in: index, of: nodeID, scope: scope) {
+                let mapped = try catalog.existingSongIDsAndRowids(rowids: rowids, isCancelled: isCancelled)
+                if mapped.rowids.count == rowids.count {
+                    return Ordered(ids: mapped.ids, rowids: mapped.rowids)
                 }
             }
-        } else {
-            if rowids.count > songLimit, case .sorted(let listOrder) = order {
+            if rowids.count > songLimit {
+                return try LibraryFolderCatalogTrackOrder.orderedIDsAndRowids(
+                    rowids, sourceID: nodeID.sourceID, catalog: catalog, isCancelled: isCancelled
+                )
+            }
+        }
+
+        if rowids.count > songLimit {
+            switch order {
+            case .trackOrder:
+                return try LibraryFolderCatalogTrackOrder.orderedIDsAndRowids(
+                    rowids, sourceID: nodeID.sourceID, catalog: catalog, isCancelled: isCancelled
+                )
+            case .sorted(let listOrder):
                 if listOrder.criterion == .genre {
                     return try catalog.folderGenreOrdered(
                         in: nodeID, scope: scope, index: index, ascending: listOrder.isAscending, isCancelled: isCancelled
@@ -63,7 +74,27 @@ public enum LibraryFolderCatalogSongOrder {
                 return try LibrarySongListFolderOrder.orderedByCatalog(
                     rowids, sourceID: nodeID.sourceID, order: listOrder, catalog: catalog, isCancelled: isCancelled
                 )
+            case .titleLanguageFirst(let priority, let ascending):
+                return try titleLanguageOrderedByCatalog(
+                    rowids, sourceID: nodeID.sourceID, priority: priority, ascending: ascending,
+                    catalog: catalog, isCancelled: isCancelled
+                )
+            case .originalName(let ascending):
+                return try originalNameOrderedWithoutMaterializingSongs(
+                    rowids, ascending: ascending, catalog: catalog, isCancelled: isCancelled
+                )
             }
+        }
+
+        var entries: [(rowid: Int32, song: Song)]
+        if readsFolderColumnsOnly(order) {
+            entries = try folderColumnSongs(rowids, sourceID: nodeID.sourceID, catalog: catalog, isCancelled: isCancelled)
+            // 整夹都是有声:内存里按书架的章节顺序排(`LibraryFolderTrackOrder.shelfOrderedIDs`),那要整首歌。
+            if case .trackOrder = order, entries.count > 1, !spokenWordSongIDs.isEmpty,
+               entries.allSatisfy({ spokenWordSongIDs.contains($0.song.id) }) {
+                entries = try wholeSongs(rowids, catalog: catalog, isCancelled: isCancelled)
+            }
+        } else {
             entries = try wholeSongs(rowids, catalog: catalog, isCancelled: isCancelled)
         }
         if isCancelled() { throw CancellationError() }
@@ -82,6 +113,123 @@ public enum LibraryFolderCatalogSongOrder {
             guard let rowid = rowidByID[song.id] else { continue }
             ids.append(song.id)
             orderedRowids.append(rowid)
+        }
+        return Ordered(ids: ids, rowids: orderedRowids)
+    }
+
+    /// 这一组 `rowids` 是否只来自索引里唯一一个已经按曲目顺序排好的节点桶(无需二次重排)。
+    private static func hasSinglePreorderedTrackBucket(
+        in index: LibraryFolderIndex,
+        of nodeID: LibraryFolderNodeID,
+        scope: Scope
+    ) -> Bool {
+        switch scope {
+        case .displayed:
+            var nonEmptyBuckets = 0
+            if !(index.rowids(in: nodeID, scope: .direct)?.isEmpty ?? true) {
+                nonEmptyBuckets += 1
+            }
+            if nodeID.kind == .source {
+                let root = LibraryFolderBrowsePolicy.collapsedScanRoot(in: index, for: nodeID)
+                for child in index.children(of: nodeID)
+                where child.id == root?.id || child.kind == .other || child.kind == .uncategorized {
+                    if !(index.rowids(in: child.id, scope: .direct)?.isEmpty ?? true) {
+                        nonEmptyBuckets += 1
+                        if nonEmptyBuckets > 1 { return false }
+                    }
+                }
+            }
+            return nonEmptyBuckets <= 1
+        case .descendants:
+            var nonEmptyBuckets = 0
+            for descendant in index.subtreeIDs(of: nodeID) {
+                if !(index.rowids(in: descendant, scope: .direct)?.isEmpty ?? true) {
+                    nonEmptyBuckets += 1
+                    if nonEmptyBuckets > 1 { return false }
+                }
+            }
+            return nonEmptyBuckets <= 1
+        }
+    }
+
+    private static func titleLanguageOrderedByCatalog(
+        _ rowids: [Int32],
+        sourceID: String,
+        priority: FolderTitleLanguagePriority,
+        ascending: Bool,
+        catalog: LibraryCatalog,
+        isCancelled: () -> Bool
+    ) throws -> Ordered {
+        let base = try LibrarySongListFolderOrder.orderedByCatalog(
+            rowids,
+            sourceID: sourceID,
+            order: ascending ? .title : .titleDescending,
+            catalog: catalog,
+            isCancelled: isCancelled
+        )
+        let titlesByRowid = try catalog.folderTitleRecords(rowids: base.rowids, isCancelled: isCancelled)
+        var groupIDs = [[String](), [String](), [String]()]
+        var groupRowids = [ContiguousArray<Int32>(), ContiguousArray<Int32>(), ContiguousArray<Int32>()]
+        for rowid in base.rowids {
+            guard let record = titlesByRowid[rowid] else { continue }
+            let bucket = priority.group(for: record.title)
+            groupIDs[bucket].append(record.id)
+            groupRowids[bucket].append(rowid)
+        }
+        var ids: [String] = []
+        var orderedRowids = ContiguousArray<Int32>()
+        let total = groupIDs.reduce(0) { $0 + $1.count }
+        ids.reserveCapacity(total)
+        orderedRowids.reserveCapacity(total)
+        for bucket in 0..<3 {
+            ids.append(contentsOf: groupIDs[bucket])
+            orderedRowids.append(contentsOf: groupRowids[bucket])
+        }
+        return Ordered(ids: ids, rowids: orderedRowids)
+    }
+
+    private static func originalNameOrderedWithoutMaterializingSongs(
+        _ rowids: [Int32],
+        ascending: Bool,
+        catalog: LibraryCatalog,
+        isCancelled: () -> Bool
+    ) throws -> Ordered {
+        struct Entry: Sendable {
+            let rowid: Int32
+            let id: String
+            let name: String
+        }
+        let recordsByRowid = try catalog.folderOrderRecords(rowids: rowids, isCancelled: isCancelled)
+        var entries: [Entry] = []
+        entries.reserveCapacity(recordsByRowid.count)
+        for rowid in rowids {
+            guard let record = recordsByRowid[rowid] else { continue }
+            let path = record.filePath
+            let hasFileName = !path.contains("://") && AudioFormat.from(fileExtension: (path as NSString).pathExtension) != nil
+            entries.append(Entry(rowid: rowid, id: record.id, name: hasFileName ? path : record.title))
+        }
+        let frozenEntries = entries
+        let sortedIndices = try LibraryFolderCatalogTrackOrder.mergeSortedIndices(
+            Array(frozenEntries.indices),
+            isCancelled: isCancelled
+        ) { lhs, rhs in
+            let left = frozenEntries[lhs]
+            let right = frozenEntries[rhs]
+            if left.name != right.name {
+                let comparison = left.name.localizedStandardCompare(right.name)
+                if comparison != .orderedSame {
+                    return comparison == (ascending ? .orderedAscending : .orderedDescending)
+                }
+            }
+            return left.id < right.id
+        }
+        var ids: [String] = []
+        var orderedRowids = ContiguousArray<Int32>()
+        ids.reserveCapacity(sortedIndices.count)
+        orderedRowids.reserveCapacity(sortedIndices.count)
+        for index in sortedIndices {
+            ids.append(frozenEntries[index].id)
+            orderedRowids.append(frozenEntries[index].rowid)
         }
         return Ordered(ids: ids, rowids: orderedRowids)
     }

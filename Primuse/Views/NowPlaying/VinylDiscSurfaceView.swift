@@ -416,7 +416,12 @@ struct VinylOutgoingDiscGhostView: View {
             }
 
             Circle()
-                .strokeBorder(.black.opacity(0.35), lineWidth: max(1, diameter * 0.006))
+                .strokeBorder(
+                    concrete == .classicBlack
+                        ? Color.black.opacity(0.32)
+                        : colors.primary.opacity(isPicture ? 0.14 : 0.24),
+                    lineWidth: max(0.75, diameter * 0.004)
+                )
 
             Circle()
                 .fill(Color.black.opacity(0.82))
@@ -594,9 +599,15 @@ extension VinylMetalSharedAssets {
             return float4(0.0);
         }
 
-        float2 shadowOffset = q - float2(0.0, 0.015);
+        int mode = int(u.params1.x + 0.5);
+        float3 colA = u.colorA.rgb;
+        float3 colB = u.colorB.rgb;
+
+        float2 shadowOffset = q - float2(0.0, mode == 0 ? 0.015 : 0.020);
         float sr = length(shadowOffset);
-        float softDropShadow = (1.0 - smoothstep(0.934, 0.974, sr)) * 0.17;
+        float softDropShadow = (1.0 - smoothstep(0.934, mode == 0 ? 0.974 : 0.968, sr))
+                             * (mode == 0 ? 0.16 : 0.075);
+        float3 shadowTint = (mode == 0) ? float3(0.0) : saturate((colA + colB) * 0.26);
 
         float2 p = q / 0.955;
         float r = length(p);
@@ -607,14 +618,13 @@ extension VinylMetalSharedAssets {
 
         if (discMask <= 0.0005) {
             float rimHalo = (r > 0.5) ? softDropShadow : 0.0;
-            return float4(0.0, 0.0, 0.0, rimHalo);
+            return float4(shadowTint * rimHalo, rimHalo);
         }
 
         float rot = u.params0.x;
         float time = u.params0.y;
         float vel = u.params0.z;
         float specShift = u.params0.w;
-        int mode = int(u.params1.x + 0.5);
         float seedPhase = u.params1.y;
         float bass = u.params1.z;
         bool hasCover = u.params1.w > 0.5;
@@ -624,8 +634,6 @@ extension VinylMetalSharedAssets {
         float2 pRot = float2(p.x * ca + p.y * sa, -p.x * sa + p.y * ca);
         float2 dirP = p / max(r, 0.0001);
 
-        float3 colA = u.colorA.rgb;
-        float3 colB = u.colorB.rgb;
         bool isPicture = (mode == 6) && hasCover;
         float labelR = isPicture ? 1.0 : 0.368;
 
@@ -782,8 +790,18 @@ extension VinylMetalSharedAssets {
             float sealInner = 1.0 / (1.0 + si * si);
             float sealOuter = 1.0 / (1.0 + so * so);
 
-            float3 clearAcrylic = mix(smoke * 0.38, (colA + colB) * 0.22, 0.45);
-            float3 outerWeldedRim = mix((colA + colB) * 0.22 + smoke * 0.25, float3(0.025, 0.025, 0.032), smoothstep(0.926, 0.985, r));
+            float3 clearAcrylic = mix(smoke * 0.38, (colA + colB) * 0.28, 0.55);
+            float3 jewelAcrylicRim = mix(
+                colA * 0.58 + colB * 0.34 + 0.10,
+                colB * 0.56 + colA * 0.36 + 0.12,
+                0.5 + 0.5 * dirP.x
+            );
+            float3 outerWeldedRim = mix(
+                clearAcrylic * 1.15 + (colA + colB) * 0.20,
+                jewelAcrylicRim,
+                smoothstep(0.924, 0.986, r)
+            );
+            float outerRimAlpha = mix(0.64, 0.80, smoothstep(0.936, 0.990, r));
 
             if (chamberMask > 0.002) {
                 LiquidFieldSample sample = evaluateLiquidCavity(p, r, u);
@@ -843,10 +861,10 @@ extension VinylMetalSharedAssets {
                 float chamberAlpha = mix(emptyAlpha, mix(0.82, 0.96, thickness), liqMask);
 
                 bodyColor = mix(outerWeldedRim, chamberColor, outerChamber);
-                bodyAlpha = mix(0.95, chamberAlpha, outerChamber);
+                bodyAlpha = mix(outerRimAlpha, chamberAlpha, outerChamber);
             } else {
                 bodyColor = (r < 0.5) ? clearAcrylic * 0.82 : outerWeldedRim;
-                bodyAlpha = (r < 0.5) ? 0.72 : 0.95;
+                bodyAlpha = (r < 0.5) ? 0.72 : outerRimAlpha;
             }
             bodyColor += (colA * 0.45 + colB * 0.25) * (sealInner * 0.22 + sealOuter * 0.15);
         } else if (mode == 0) {
@@ -880,11 +898,20 @@ extension VinylMetalSharedAssets {
             bodyColor += rainbow * iridStrength * outerSpecFade;
         }
 
-        // 外缘深邃光学全反射暗角收边 + 掠射厚度增密（深浅背景通吃，零白圈、零灰框残留）
-        float edgeBevel = smoothstep(0.938, 0.992, r);
-        float3 deepBevelTint = mix(float3(0.012, 0.012, 0.016), (colA + colB) * 0.10, mode == 0 ? 0.0 : 0.36);
-        bodyColor = mix(bodyColor, deepBevelTint, edgeBevel * 0.86);
-        bodyAlpha = mix(bodyAlpha, 0.975, edgeBevel * 0.82);
+        // 经典黑胶保留深黑斜切收边；彩胶与画胶走同色系宝石折射斜切 + 各向异性边缘流光，彻底消除外圈黑线且不在深浅背景留白圈
+        if (mode == 0) {
+            float edgeBevel = smoothstep(0.944, 0.992, r);
+            bodyColor = mix(bodyColor, float3(0.012, 0.012, 0.016), edgeBevel * 0.84);
+            bodyAlpha = mix(bodyAlpha, 0.985, edgeBevel * 0.82);
+        } else {
+            float edgeChamfer = smoothstep(0.964, 0.992, r);
+            float3 jewelEdge = saturate(bodyColor * 0.90 + (colA * 0.52 + colB * 0.48) * 0.16);
+            bodyColor = mix(bodyColor, jewelEdge, edgeChamfer * (isPicture ? 0.22 : 0.38));
+            float rd = (r - 0.982) * 150.0;
+            float rimRefraction = exp(-rd * rd) * (0.07 + 0.15 * aniso1Pow4);
+            bodyColor += mix((colA + colB) * 0.52, float3(1.0), 0.42) * rimRefraction;
+            bodyAlpha = mix(bodyAlpha, max(bodyAlpha, isPicture ? 0.96 : 0.84), edgeChamfer * 0.32);
+        }
 
         float spd = (r - 0.036) * 220.0;
         float spindleRim = 1.0 / (1.0 + spd * spd);
@@ -893,7 +920,7 @@ extension VinylMetalSharedAssets {
         float fgAlpha = saturate(bodyAlpha) * discMask;
         float bgShadow = (r > 0.5) ? softDropShadow * (1.0 - fgAlpha) : 0.0;
         float outAlpha = saturate(fgAlpha + bgShadow);
-        float3 premulRGB = saturate(bodyColor) * fgAlpha;
+        float3 premulRGB = saturate(bodyColor) * fgAlpha + shadowTint * bgShadow;
         return float4(premulRGB, outAlpha);
     }
     """#

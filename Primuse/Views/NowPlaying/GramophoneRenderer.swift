@@ -757,7 +757,13 @@ extension GramophoneRenderer {
             c = c * (1.0 - rings * 0.5) + (shine + rings) * float3(0.95, 0.96, 1.0) + irid;
         }
         if (!picture && abs(radius - 0.426) < 0.008) c = mix(float3(0.94, 0.78, 0.44), float3(0.90, 0.92, 0.96), s.era.z + s.era.w);
-        if (radius > 0.972) c *= 0.48;
+        if (mode == 0) {
+            if (radius > 0.972) c *= 0.48;
+        } else {
+            float rimChamfer = smoothstep(0.966, 0.998, radius);
+            c = mix(c, saturate(c * 0.90 + (colA + colB) * 0.12), rimChamfer * 0.36);
+            c += mix((colA + colB) * 0.5, float3(1.0), 0.40) * exp(-sq((radius - 0.984) * 140.0)) * (0.06 + 0.12 * pow(spoke, 4.0));
+        }
         return c;
     }
 
@@ -827,7 +833,14 @@ extension GramophoneRenderer {
             float weave = 0.88 + 0.12 * sin((p.x + p.z) * 240.0) * cos((p.z - p.x) * 240.0);
             c = float3(0.08, 0.085, 0.10) * weave * (0.5 + 0.6 * diffuse) + gloss * 0.42 + rim * 0.18;
         } else if (m == 2) {
-            c = float3(0.036, 0.028, 0.026) + diffuse * 0.05 + gloss * 0.25 + rim * 0.11;
+            int discMode = int(s.eye.w + 0.5);
+            float platterRadial = length(p.xz - float2(-0.14, 0.065));
+            if (discMode != 0 && abs(platterRadial - 0.796) < 0.022 && p.y > 0.48 - s.morph.y) {
+                float3 jewelWall = s.colorA.rgb * 0.54 + s.colorB.rgb * 0.46;
+                c = jewelWall * (0.50 + 0.44 * diffuse) + gloss * 0.38 + rim * 0.22;
+            } else {
+                c = float3(0.036, 0.028, 0.026) + diffuse * 0.05 + gloss * 0.25 + rim * 0.11;
+            }
         } else if (m == 4) {
             c = vinylSurface((p.xz - float2(-0.14, 0.065)) / 0.791, eye, s, art);
             c *= 1.0 - 0.48 * exp(-52.0 * dot(p.xz - float2(0.47, 0.51), p.xz - float2(0.47, 0.51)));

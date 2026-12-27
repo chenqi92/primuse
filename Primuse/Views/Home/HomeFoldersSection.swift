@@ -2080,18 +2080,16 @@ enum HomeDiscoveryPlayback {
     /// hundred thousand songs, so the queue is prepared off the main actor
     /// and only its first window becomes `Song` values.
     static func play(
-        ids: [String], startingAt selectedID: String? = nil, shuffle: Bool = false,
+        ids: [String], startingAt selectedID: String? = nil, startingOffset: Int? = nil, shuffle: Bool = false,
         library: MusicLibrary, player: AudioPlayerService
     ) {
         guard !ids.isEmpty else { return }
-        if shuffle {
-            Task { await player.play(queueIDs: ids, order: .shuffled) }
-            return
-        }
+        if shuffle { Task { await player.play(queueIDs: ids, order: .shuffled) }; return }
         var position = 0
         if let selectedID {
-            guard let index = ids.firstIndex(of: selectedID) else { return }
-            position = index
+            if let startingOffset, ids.indices.contains(startingOffset), ids[startingOffset] == selectedID {
+                position = startingOffset
+            } else if let found = ids.firstIndex(of: selectedID) { position = found } else { return }
         }
         Task { await player.play(queueIDs: ids, startingAt: position, startsAtChosenSong: selectedID != nil) }
     }

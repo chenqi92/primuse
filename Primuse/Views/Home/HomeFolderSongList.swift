@@ -26,6 +26,7 @@ final class HomeFolderSongList {
     /// 正在排的那一次(攒着等的不算);排的时候页面的键停在这一份上,见 `pageKey`。
     private var sorting: Key?
     @ObservationIgnored private var publishedKey: Key?
+    @ObservationIgnored private var publishedRowids: ContiguousArray<Int32>?
     /// 目录内容再变时隔多久重排一次。
     @ObservationIgnored private var pace: CatalogResortPace?
 
@@ -117,7 +118,17 @@ extension HomeFolderSongList {
             )
         }) else { return }
         pace = CatalogResortPace(cost: CatalogRetry.cpuTime() - started)
-        if self.nodeID == nodeID, ids == answer.ids, (rows != nil) == (answer.rowids != nil) {
+        let unchangedOrder: Bool
+        if self.nodeID == nodeID, ids.count == answer.ids.count {
+            if let previousRowids = publishedRowids, let nextRowids = answer.rowids {
+                unchangedOrder = previousRowids == nextRowids
+            } else {
+                unchangedOrder = (rows != nil) == (answer.rowids != nil) && ids == answer.ids
+            }
+        } else {
+            unchangedOrder = false
+        }
+        if unchangedOrder {
             publishedKey = key
             pendingNodeID = nil
             return
@@ -133,15 +144,20 @@ extension HomeFolderSongList {
             list.activate(initialReload: false)
             pages = list
         }
-        publish(key, nodeID: nodeID, ids: answer.ids, rows: pages)
+        publish(key, nodeID: nodeID, ids: answer.ids, rowids: answer.rowids, rows: pages)
     }
 
     private func publish(
-        _ key: Key, nodeID: LibraryFolderNodeID?, ids: [String], rows: LibraryListModel<LibrarySongListQuery>?
+        _ key: Key,
+        nodeID: LibraryFolderNodeID?,
+        ids: [String],
+        rowids: ContiguousArray<Int32>? = nil,
+        rows: LibraryListModel<LibrarySongListQuery>?
     ) {
         if self.rows !== rows { self.rows?.deactivate() }
         self.nodeID = nodeID
         self.ids = ids
+        self.publishedRowids = rowids
         self.rows = rows
         pendingNodeID = nil
         publishedKey = key

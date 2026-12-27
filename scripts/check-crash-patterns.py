@@ -1208,6 +1208,47 @@ def unannounced_catalog_wait(lines):
             previous = line
 
 
+FOLDER_SONG_CALL_RE = re.compile(r"\btry\s+(?:folderColumnSongs|wholeSongs)\s*\(")
+FOLDER_SONG_LIMIT_CHECK_RE = re.compile(
+    r"(?:<=|>)\s*(?:songLimit|(?:LibraryScale\.)?maxMaterializedRows)\b"
+    r"|\b(?:songLimit|(?:LibraryScale\.)?maxMaterializedRows)\s*(?:<|>=)"
+)
+
+
+@rule("unbounded-folder-song-materialization",
+      "单个目录在 `.opaque` 源(Navidrome、Subsonic 等)下可含数十万首歌:调用 `folderColumnSongs` 或 `wholeSongs` "
+      "物化 `[Song]` 前必须在函数外层先用 `songLimit` / `maxMaterializedRows` 拦住超限目录,超限改走目录行号或轻量列排序",
+      "2026-12-27 首页「目录」458,040 首 Navidrome 单源加载卡死与整库物化:曲目序与文件夹列分支绕过 `songLimit` 一次性构造 45.8 万个 `Song`",
+      paths=product_code,
+      hints=("folderColumnSongs", "wholeSongs"))
+def unbounded_folder_song_materialization(lines):
+    depth = 0
+    pending_func = False
+    func_depth = None
+    guarded_at_depth = None
+    for number, line in enumerate(code_only(lines), 1):
+        if re.search(r"\bfunc\s+\w+", line) and (func_depth is None or depth < func_depth):
+            pending_func = True
+            func_depth = None
+            guarded_at_depth = None
+        if FOLDER_SONG_CALL_RE.search(line):
+            if guarded_at_depth is None or guarded_at_depth > depth:
+                yield number
+        if func_depth is not None and FOLDER_SONG_LIMIT_CHECK_RE.search(line):
+            if guarded_at_depth is None or depth < guarded_at_depth:
+                guarded_at_depth = depth
+        next_depth = depth + line.count("{") - line.count("}")
+        if pending_func and next_depth > depth:
+            func_depth = next_depth
+            pending_func = False
+        if guarded_at_depth is not None and next_depth < guarded_at_depth:
+            guarded_at_depth = None
+        if func_depth is not None and next_depth < func_depth:
+            func_depth = None
+            guarded_at_depth = None
+        depth = next_depth
+
+
 BACKGROUND_NOTICE_RE = re.compile(r"\bUI(?:Application|Scene)\.didEnterBackgroundNotification\b")
 BACKGROUND_STATE_RE = re.compile(r"\b\w*(?:[iI]nBackground|[iI]sBackground(?:ed)?|[bB]ackgrounded)\s*=\s*true\b")
 
@@ -3641,6 +3682,24 @@ SELF_TEST = [
      "    do { try await Task.sleep(for: .milliseconds(250)) } catch { break }\n    continue\n}", True),
     ("quick-permission-poll", "while !self.automaticWorkIsAllowed() {\n    try await Task.sleep(for: AppBackgroundFlag.pollInterval)\n}", False),
     ("quick-permission-poll", "guard !isRunning, automaticWorkIsAllowed() else { return }\ntry? await Task.sleep(for: .milliseconds(150))", False),
+    # 单目录物化整夹歌曲
+    ("unbounded-folder-song-materialization",
+     "func ordered(_ rowids: [Int32], songLimit: Int) throws -> [Song] {\n"
+     "    if fast { return try folderColumnSongs(rowids, sourceID: id, catalog: catalog, isCancelled: stop).map(\\.song) }\n"
+     "    guard rowids.count <= songLimit else { return [] }\n"
+     "    return try wholeSongs(rowids, catalog: catalog, isCancelled: stop).map(\\.song)\n}", True),
+    ("unbounded-folder-song-materialization",
+     "func ordered(_ rowids: [Int32]) throws -> [Song] {\n"
+     "    try folderColumnSongs(rowids, sourceID: id, catalog: catalog, isCancelled: stop).map(\\.song)\n}", True),
+    ("unbounded-folder-song-materialization",
+     "func ordered(\n    _ rowids: [Int32],\n    songLimit: Int = LibraryScale.maxMaterializedRows\n) throws -> [Song] {\n"
+     "    if rowids.count > songLimit { return [] }\n"
+     "    if fast { return try folderColumnSongs(rowids, sourceID: id, catalog: catalog, isCancelled: stop).map(\\.song) }\n"
+     "    return try wholeSongs(rowids, catalog: catalog, isCancelled: stop).map(\\.song)\n}", False),
+    ("unbounded-folder-song-materialization",
+     "func shelfOrdered(_ rowids: [Int32]) throws -> [Song] {\n"
+     "    guard rowids.count <= LibraryScale.maxMaterializedRows else { return [] }\n"
+     "    return try wholeSongs(rowids, catalog: catalog, isCancelled: stop).map(\\.song)\n}", False),
     # 时钟走一格就告诉藏着的页面
     ("clock-tick-tells-hidden-pages", "func startTimeUpdater() {\n    let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in\n"
      "        Task { @MainActor [weak self] in\n            guard let self else { return }\n"

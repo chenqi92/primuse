@@ -116,6 +116,7 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
                                 HomeDiscoveryPlayback.play(
                                     ids: ids,
                                     startingAt: songID,
+                                    startingOffset: index,
                                     library: library,
                                     player: player
                                 )

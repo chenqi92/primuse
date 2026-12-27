@@ -1873,25 +1873,87 @@ extension LibraryFolderIndexBuilder {
             folderPlacements.removeAll(keepingCapacity: false)
             // A directory is usually one album: keep its songs in track order
             // so browsing and playing it reads 1, 2, 3 rather than scan order.
+            // Batch small folders into shared catalog reads and never clear `directRowids`
+            // until a folder's sorted order is stored, so a parked mid-finish walk loses zero songs.
+            let smallFolderRowLimit = 2_048
+            let combinedBatchLimit = 4_096
+            var pendingSmall: [LibraryFolderNodeAccumulator] = []
+            var pendingSmallRowids: [Int32] = []
+            pendingSmallRowids.reserveCapacity(combinedBatchLimit)
+
+            func flushPendingSmall() throws -> Bool {
+                guard !pendingSmall.isEmpty else { return true }
+                if shouldStop() { return false }
+                let byRowid: [Int32: LibraryCatalogFolderOrderRecord]
+                do {
+                    byRowid = try autoreleasepool {
+                        try input.catalog.folderOrderRecords(
+                            rowids: pendingSmallRowids,
+                            isCancelled: { Task.isCancelled }
+                        )
+                    }
+                } catch is CancellationError where Task.isCancelled || shouldStop() {
+                    return false
+                }
+                for folder in pendingSmall {
+                    if Task.isCancelled { return false }
+                    do {
+                        let ordered = try autoreleasepool {
+                            try LibraryFolderCatalogTrackOrder.orderedRowids(
+                                folder.directRowids,
+                                byRowid: byRowid,
+                                sourceID: source.sourceID,
+                                catalogSourceIDs: catalogSourceIDs,
+                                isCancelled: { Task.isCancelled }
+                            )
+                        }
+                        direct[folder.id] = ordered
+                        folder.directRowids = []
+                    } catch is CancellationError where Task.isCancelled || shouldStop() {
+                        return false
+                    }
+                }
+                pendingSmall.removeAll(keepingCapacity: true)
+                pendingSmallRowids.removeAll(keepingCapacity: true)
+                return true
+            }
+
             for accumulator in accumulators.values where !accumulator.directRowids.isEmpty {
-                if shouldStop() { return nil }
                 let rowids = accumulator.directRowids
-                accumulator.directRowids = []
                 guard rowids.count > 1 else {
                     direct[accumulator.id] = rowids
+                    accumulator.directRowids = []
                     continue
                 }
-                let ordered = try autoreleasepool {
-                    try LibraryFolderCatalogTrackOrder.orderedRowids(
-                        rowids,
-                        sourceID: source.sourceID,
-                        allSpokenWord: input.ordersSpokenWordLikeShelf && accumulator.spokenWordCount == rowids.count,
-                        catalog: input.catalog,
-                        catalogSourceIDs: catalogSourceIDs
-                    )
+                let allSpokenWord = input.ordersSpokenWordLikeShelf && accumulator.spokenWordCount == rowids.count
+                if !allSpokenWord && rowids.count <= smallFolderRowLimit {
+                    if !pendingSmall.isEmpty && pendingSmallRowids.count + rowids.count > combinedBatchLimit {
+                        guard try flushPendingSmall() else { return nil }
+                    }
+                    pendingSmall.append(accumulator)
+                    pendingSmallRowids.append(contentsOf: rowids)
+                    continue
                 }
-                direct[accumulator.id] = ordered
+                guard try flushPendingSmall() else { return nil }
+                if shouldStop() { return nil }
+                do {
+                    let ordered = try autoreleasepool {
+                        try LibraryFolderCatalogTrackOrder.orderedRowids(
+                            rowids,
+                            sourceID: source.sourceID,
+                            allSpokenWord: allSpokenWord,
+                            catalog: input.catalog,
+                            catalogSourceIDs: catalogSourceIDs,
+                            isCancelled: { Task.isCancelled }
+                        )
+                    }
+                    direct[accumulator.id] = ordered
+                    accumulator.directRowids = []
+                } catch is CancellationError where Task.isCancelled || shouldStop() {
+                    return nil
+                }
             }
+            guard try flushPendingSmall() else { return nil }
             guard let (nodes, childIDs) = LibraryFolderIndexBuilder.finishNodes(
                 source: source,
                 accumulators: accumulators,
@@ -2086,143 +2148,6 @@ struct LibraryFolderPlainFileNameRule: Sendable {
         guard needsIdentity else { return true }
         let identity = isASCII ? String(name).lowercased() : NormalizedLibraryFolderPath.identityComponent(String(name))
         return !Self.sensitiveNames.contains(identity) && !rootComponents.contains(identity)
-    }
-}
-
-/// `LibraryFolderTrackOrder.sortedIDs` 在只有几列(行号、id、标题、曲号、碟号、路径)时的同一套顺序:
-/// 先看名字是否给出顺序(改名的章节、按名字编号的文件),否则碟号、曲号(含文件名里的号)、标题、id。
-/// 全是有声的文件夹(书架顺序)要整首歌,按节点分批取出后直接交给 `LibraryFolderTrackOrder`。
-enum LibraryFolderCatalogTrackOrder {
-    static func orderedRowids(
-        _ rowids: ContiguousArray<Int32>,
-        sourceID: String,
-        allSpokenWord: Bool,
-        catalog: LibraryCatalog,
-        catalogSourceIDs: Set<String>
-    ) throws -> ContiguousArray<Int32> {
-        if allSpokenWord {
-            return try shelfOrderedRowids(rowids, catalog: catalog, catalogSourceIDs: catalogSourceIDs)
-        }
-        let byRowid = try catalog.folderOrderRecords(rowids: rowids)
-        let records = rowids.compactMap { byRowid[$0] }
-        var ordered = ContiguousArray(sorted(records, sourceID: sourceID, catalogSourceIDs: catalogSourceIDs).map(\.rowid))
-        // 两步之间被删掉的行排在最后(取 id 时会被跳过),计数与建索引时一致。
-        if ordered.count < rowids.count {
-            ordered.append(contentsOf: rowids.filter { byRowid[$0] == nil })
-        }
-        return ordered
-    }
-
-    private static func shelfOrderedRowids(
-        _ rowids: ContiguousArray<Int32>,
-        catalog: LibraryCatalog,
-        catalogSourceIDs: Set<String>
-    ) throws -> ContiguousArray<Int32> {
-        var songs: [Song] = []
-        var rowidByID: [String: Int32] = [:]
-        songs.reserveCapacity(rowids.count)
-        for chunk in LibraryCatalog.chunks(of: Array(rowids), size: LibraryScale.maxMaterializedRows) {
-            let byRowid = try catalog.songsByRowid(Array(chunk))
-            for rowid in chunk {
-                guard let song = byRowid[rowid] else { continue }
-                songs.append(song)
-                rowidByID[song.id] = rowid
-            }
-        }
-        let ordered = LibraryFolderTrackOrder.sorted(
-            songs,
-            catalogSourceIDs: catalogSourceIDs,
-            spokenWordSongIDs: Set(songs.map(\.id))
-        )
-        var result = ContiguousArray(ordered.compactMap { rowidByID[$0.id] })
-        if result.count < rowids.count {
-            let placed = Set(result)
-            result.append(contentsOf: rowids.filter { !placed.contains($0) })
-        }
-        return result
-    }
-
-    static func sorted(
-        _ records: [LibraryCatalogFolderOrderRecord],
-        sourceID: String,
-        catalogSourceIDs: Set<String>
-    ) -> [LibraryCatalogFolderOrderRecord] {
-        guard records.count > 1 else { return records }
-        if let paths = pathsIfNamed(records, sourceID: sourceID, catalogSourceIDs: catalogSourceIDs) {
-            return records.indices.sorted { lhs, rhs in
-                isOrderedByPath(records[lhs], paths[lhs], before: records[rhs], paths[rhs])
-            }.map { records[$0] }
-        }
-        let keys = records.map { (disc: max(1, $0.discNumber ?? 1), track: trackNumber(of: $0) ?? Int.max) }
-        return records.indices.sorted { lhs, rhs in
-            if keys[lhs].disc != keys[rhs].disc { return keys[lhs].disc < keys[rhs].disc }
-            if keys[lhs].track != keys[rhs].track { return keys[lhs].track < keys[rhs].track }
-            let titleOrder = records[lhs].title.localizedStandardCompare(records[rhs].title)
-            if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
-            return records[lhs].id < records[rhs].id
-        }.map { records[$0] }
-    }
-
-    /// 与 `AlbumTrackOrder.trackNumber(for:)` 相同。
-    private static func trackNumber(of record: LibraryCatalogFolderOrderRecord) -> Int? {
-        if let number = record.trackNumber, number > 0 { return number }
-        return AlbumTrackOrder.fileNameTrackNumber(record.filePath)
-    }
-
-    private struct TrackPlace: Hashable {
-        let disc: Int
-        let track: Int
-    }
-
-    /// 与 `LibraryFolderTrackOrder.pathsIfNamed` 相同。
-    private static func pathsIfNamed(
-        _ records: [LibraryCatalogFolderOrderRecord],
-        sourceID: String,
-        catalogSourceIDs: Set<String>
-    ) -> [String?]? {
-        guard records.count > 1 else { return nil }
-        if let paths = pathsIfRenamed(records, sourceID: sourceID) { return paths.map(Optional.some) }
-        let namesFolders = !catalogSourceIDs.contains(sourceID)
-        func path(of record: LibraryCatalogFolderOrderRecord) -> String? {
-            guard namesFolders else { return nil }
-            return SpokenWordBookSourcePaths.groupingPath(sourceID: sourceID, filePath: record.filePath)
-        }
-        let numbered = SpokenWordBookGrouping.chaptersGoByName(
-            records,
-            place: { record in record.trackNumber.map { TrackPlace(disc: record.discNumber ?? 1, track: $0) } },
-            name: { record in path(of: record).map(SpokenWordBookGrouping.fileStem) ?? record.title }
-        )
-        return numbered ? records.map(path(of:)) : nil
-    }
-
-    /// 与 `LibraryFolderTrackOrder.pathsIfRenamed` 相同。
-    private static func pathsIfRenamed(_ records: [LibraryCatalogFolderOrderRecord], sourceID: String) -> [String]? {
-        guard records.count > 1, records.contains(where: { $0.title.contains("\u{7B2C}") }) else { return nil }
-        var paths: [String] = []
-        paths.reserveCapacity(records.count)
-        var agrees = false
-        var renamed = false
-        for record in records {
-            let path = SpokenWordBookSourcePaths.groupingPath(sourceID: sourceID, filePath: record.filePath)
-            let reading = SpokenWordBookGroupingRules.chapterReading(title: record.title, path: path)
-            if reading.agrees { agrees = true }
-            if reading.renamed != nil { renamed = true }
-            paths.append(path)
-        }
-        return agrees && renamed ? paths : nil
-    }
-
-    private static func isOrderedByPath(
-        _ lhs: LibraryCatalogFolderOrderRecord, _ lhsPath: String?,
-        before rhs: LibraryCatalogFolderOrderRecord, _ rhsPath: String?
-    ) -> Bool {
-        if let lhsPath, let rhsPath {
-            let byPath = lhsPath.localizedStandardCompare(rhsPath)
-            if byPath != .orderedSame { return byPath == .orderedAscending }
-        }
-        let byTitle = lhs.title.localizedStandardCompare(rhs.title)
-        if byTitle != .orderedSame { return byTitle == .orderedAscending }
-        return lhs.id < rhs.id
     }
 }
 

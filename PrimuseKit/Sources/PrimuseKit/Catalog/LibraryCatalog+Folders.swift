@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SQLite3
 
 /// 文件夹索引按目录建时一首歌的投影:行号、所在源、目录文件夹键、路径与内容类别。
 struct LibraryCatalogFolderRow {
@@ -48,74 +49,291 @@ extension LibraryCatalog {
             let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
             var batchArguments = arguments
             batchArguments += [rowid, limit]
-            let rows = try Row.fetchCursor(
-                db,
+            let statement = try db.makeStatement(
                 sql: """
                     SELECT s.rowid, s.sourceKey, s.folderKey, s.filePath, s.kind FROM song s
                     WHERE \(sql) AND s.rowid > ? ORDER BY s.rowid LIMIT ?
-                    """,
-                arguments: batchArguments
+                    """
             )
-            while let row = try rows.next() {
+            try statement.setArguments(batchArguments)
+            try LibraryCatalogRawRows.forEach(statement, in: db) { handle in
                 fetched += 1
-                let rowid: Int64 = row[0]
-                lastRowid = rowid
-                let sourceKey: Int64 = row[1]
-                guard let sourceID = sourceIDs[sourceKey] else { continue }
+                let currentRowid = sqlite3_column_int64(handle, 0)
+                lastRowid = currentRowid
+                let sourceKey = sqlite3_column_int64(handle, 1)
+                guard let sourceID = sourceIDs[sourceKey] else { return }
+                let folderKey: Int64? = sqlite3_column_type(handle, 2) == SQLITE_NULL
+                    ? nil : sqlite3_column_int64(handle, 2)
+                let filePath = Self.rawColumnString(handle, 3)
+                let kind = Int(sqlite3_column_int64(handle, 4))
                 batch.append(LibraryCatalogFolderRow(
-                    rowid: try Self.rowid32(rowid), sourceID: sourceID, folderKey: row[2], filePath: row[3], kind: row[4]
+                    rowid: try Self.rowid32(currentRowid),
+                    sourceID: sourceID,
+                    folderKey: folderKey,
+                    filePath: filePath,
+                    kind: kind
                 ))
             }
         } }
         return (batch, lastRowid, fetched < limit)
     }
 
-    /// 一个文件夹里排曲目顺序要的字段,按行号取;已删掉的行不在结果里。调用方按文件夹分批。
-    func folderOrderRecords(rowids: some Collection<Int32>) throws -> [Int32: LibraryCatalogFolderOrderRecord] {
+    private static let folderSparseTransactionRows = 4_500
+    private static let folderDenseScanBatchRows = 16_384
+
+    private static func rawColumnString(_ handle: OpaquePointer?, _ index: Int32) -> String {
+        guard let pointer = sqlite3_column_text(handle, index) else { return "" }
+        let length = Int(sqlite3_column_bytes(handle, index))
+        return String(decoding: UnsafeBufferPointer(start: pointer, count: length), as: UTF8.self)
+    }
+
+    private static func denseRowidBounds(_ ordered: [Int32]) -> (bits: RowidBits, minRowid: Int32, maxRowid: Int32)? {
+        guard ordered.count >= folderSparseTransactionRows else { return nil }
+        var minRowid = Int32.max
+        var maxRowid = Int32.min
+        for rowid in ordered where rowid >= 0 {
+            if rowid < minRowid { minRowid = rowid }
+            if rowid > maxRowid { maxRowid = rowid }
+        }
+        guard minRowid <= maxRowid else { return nil }
+        let span = Int64(maxRowid) - Int64(minRowid) + 1
+        guard span <= Int64(ordered.count) * 3 else { return nil }
+        var bits = RowidBits(maximum: Int(maxRowid))
+        for rowid in ordered { bits.insert(rowid) }
+        return (bits, minRowid, maxRowid)
+    }
+
+    /// 一个文件夹里排曲目顺序要的字段,按行号取;已删掉的行不在结果里。大文件夹自动改为分段顺序扫描并支持中途取消,不长时间占住读连接。
+    func folderOrderRecords(
+        rowids: some Collection<Int32>,
+        isCancelled: () -> Bool = { false }
+    ) throws -> [Int32: LibraryCatalogFolderOrderRecord] {
         guard !rowids.isEmpty else { return [:] }
+        let ordered = Array(rowids)
         var result: [Int32: LibraryCatalogFolderOrderRecord] = [:]
-        result.reserveCapacity(rowids.count)
-        try reader.read { db in
-            for chunk in Self.chunks(of: Array(rowids)) {
-                let rows = try Row.fetchCursor(
-                    db,
-                    sql: """
-                        SELECT rowid, id, title, trackNumber, discNumber, filePath FROM song
-                        WHERE rowid IN (\(Self.placeholders(chunk.count)))
-                        """,
-                    arguments: StatementArguments(chunk.map(Int64.init))
-                )
-                while let row = try rows.next() {
-                    let rowid = try Self.rowid32(row[0])
-                    result[rowid] = LibraryCatalogFolderOrderRecord(
-                        rowid: rowid, id: row[1], title: row[2],
-                        trackNumber: row[3], discNumber: row[4], filePath: row[5]
-                    )
+        result.reserveCapacity(ordered.count)
+
+        if let dense = Self.denseRowidBounds(ordered) {
+            var cursor = Int64(dense.minRowid) - 1
+            let upper = Int64(dense.maxRowid)
+            while cursor < upper {
+                if isCancelled() { throw CancellationError() }
+                var fetched = 0
+                try autoreleasepool {
+                    try reader.read { db in
+                        let statement = try db.makeStatement(
+                            sql: """
+                                SELECT rowid, id, title, trackNumber, discNumber, filePath FROM song
+                                WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?
+                                """
+                        )
+                        try statement.setArguments([cursor, upper, Self.folderDenseScanBatchRows])
+                        try LibraryCatalogRawRows.forEach(statement, in: db) { handle in
+                            fetched += 1
+                            let rawRowid = sqlite3_column_int64(handle, 0)
+                            cursor = rawRowid
+                            let rowid = try Self.rowid32(rawRowid)
+                            guard dense.bits.contains(rowid) else { return }
+                            let track: Int? = sqlite3_column_type(handle, 3) == SQLITE_NULL
+                                ? nil : Int(sqlite3_column_int64(handle, 3))
+                            let disc: Int? = sqlite3_column_type(handle, 4) == SQLITE_NULL
+                                ? nil : Int(sqlite3_column_int64(handle, 4))
+                            result[rowid] = LibraryCatalogFolderOrderRecord(
+                                rowid: rowid,
+                                id: Self.rawColumnString(handle, 1),
+                                title: Self.rawColumnString(handle, 2),
+                                trackNumber: track,
+                                discNumber: disc,
+                                filePath: Self.rawColumnString(handle, 5)
+                            )
+                        }
+                    }
+                }
+                if fetched < Self.folderDenseScanBatchRows { break }
+            }
+            return result
+        }
+
+        var start = 0
+        while start < ordered.count {
+            if isCancelled() { throw CancellationError() }
+            let end = min(ordered.count, start + Self.folderSparseTransactionRows)
+            let window = Array(ordered[start..<end])
+            try autoreleasepool {
+                try reader.read { db in
+                    for chunk in Self.chunks(of: window) {
+                        if isCancelled() { throw CancellationError() }
+                        let statement = try db.makeStatement(
+                            sql: """
+                                SELECT rowid, id, title, trackNumber, discNumber, filePath FROM song
+                                WHERE rowid IN (\(Self.placeholders(chunk.count)))
+                                """
+                        )
+                        try statement.setArguments(StatementArguments(chunk.map(Int64.init)))
+                        try LibraryCatalogRawRows.forEach(statement, in: db) { handle in
+                            let rowid = try Self.rowid32(sqlite3_column_int64(handle, 0))
+                            let track: Int? = sqlite3_column_type(handle, 3) == SQLITE_NULL
+                                ? nil : Int(sqlite3_column_int64(handle, 3))
+                            let disc: Int? = sqlite3_column_type(handle, 4) == SQLITE_NULL
+                                ? nil : Int(sqlite3_column_int64(handle, 4))
+                            result[rowid] = LibraryCatalogFolderOrderRecord(
+                                rowid: rowid,
+                                id: Self.rawColumnString(handle, 1),
+                                title: Self.rawColumnString(handle, 2),
+                                trackNumber: track,
+                                discNumber: disc,
+                                filePath: Self.rawColumnString(handle, 5)
+                            )
+                        }
+                    }
                 }
             }
+            start = end
         }
         return result
     }
 
-    /// 行号 → 歌曲 id,保持输入顺序;已删掉的行跳过。结果与输入同阶,只给模块内的文件夹索引用。
-    func songIDs(rowids: some Collection<Int32>) throws -> [String] {
-        guard !rowids.isEmpty else { return [] }
+    /// 行号 → 歌曲 id（连同仍存在的行号）,保持输入顺序;已删掉的行跳过。不物化 `Song`。
+    func existingSongIDsAndRowids(
+        rowids: some Collection<Int32>,
+        isCancelled: () -> Bool = { false }
+    ) throws -> (ids: [String], rowids: ContiguousArray<Int32>) {
+        guard !rowids.isEmpty else { return ([], []) }
         let ordered = Array(rowids)
         var byRowid: [Int32: String] = [:]
         byRowid.reserveCapacity(ordered.count)
-        try reader.read { db in
-            for chunk in Self.chunks(of: ordered) {
-                let rows = try Row.fetchCursor(
-                    db,
-                    sql: "SELECT rowid, id FROM song WHERE rowid IN (\(Self.placeholders(chunk.count)))",
-                    arguments: StatementArguments(chunk.map(Int64.init))
-                )
-                while let row = try rows.next() {
-                    byRowid[try Self.rowid32(row[0])] = row[1]
+
+        if let dense = Self.denseRowidBounds(ordered) {
+            var cursor = Int64(dense.minRowid) - 1
+            let upper = Int64(dense.maxRowid)
+            while cursor < upper {
+                if isCancelled() { throw CancellationError() }
+                var fetched = 0
+                try autoreleasepool {
+                    try reader.read { db in
+                        let statement = try db.makeStatement(
+                            sql: "SELECT rowid, id FROM song WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?"
+                        )
+                        try statement.setArguments([cursor, upper, Self.folderDenseScanBatchRows])
+                        try LibraryCatalogRawRows.forEach(statement, in: db) { handle in
+                            fetched += 1
+                            let rawRowid = sqlite3_column_int64(handle, 0)
+                            cursor = rawRowid
+                            let rowid = try Self.rowid32(rawRowid)
+                            guard dense.bits.contains(rowid) else { return }
+                            byRowid[rowid] = Self.rawColumnString(handle, 1)
+                        }
+                    }
                 }
+                if fetched < Self.folderDenseScanBatchRows { break }
+            }
+        } else {
+            var start = 0
+            while start < ordered.count {
+                if isCancelled() { throw CancellationError() }
+                let end = min(ordered.count, start + Self.folderSparseTransactionRows)
+                let window = Array(ordered[start..<end])
+                try autoreleasepool {
+                    try reader.read { db in
+                        for chunk in Self.chunks(of: window) {
+                            if isCancelled() { throw CancellationError() }
+                            let statement = try db.makeStatement(
+                                sql: "SELECT rowid, id FROM song WHERE rowid IN (\(Self.placeholders(chunk.count)))"
+                            )
+                            try statement.setArguments(StatementArguments(chunk.map(Int64.init)))
+                            try LibraryCatalogRawRows.forEach(statement, in: db) { handle in
+                                let rowid = try Self.rowid32(sqlite3_column_int64(handle, 0))
+                                byRowid[rowid] = Self.rawColumnString(handle, 1)
+                            }
+                        }
+                    }
+                }
+                start = end
             }
         }
-        return ordered.compactMap { byRowid[$0] }
+
+        if isCancelled() { throw CancellationError() }
+        var ids: [String] = []
+        var kept = ContiguousArray<Int32>()
+        ids.reserveCapacity(byRowid.count)
+        kept.reserveCapacity(byRowid.count)
+        for rowid in ordered {
+            if let id = byRowid[rowid] {
+                ids.append(id)
+                kept.append(rowid)
+            }
+        }
+        return (ids, kept)
+    }
+
+    /// 行号 → 歌曲 id,保持输入顺序;已删掉的行跳过。结果与输入同阶,只给模块内的文件夹索引用。
+    func songIDs(
+        rowids: some Collection<Int32>,
+        isCancelled: () -> Bool = { false }
+    ) throws -> [String] {
+        try existingSongIDsAndRowids(rowids: rowids, isCancelled: isCancelled).ids
+    }
+
+    /// 大文件夹按标题语种分组排序时只读 `(rowid, id, title)` 三列,不物化 `Song`。
+    func folderTitleRecords(
+        rowids: some Collection<Int32>,
+        isCancelled: () -> Bool = { false }
+    ) throws -> [Int32: (id: String, title: String)] {
+        guard !rowids.isEmpty else { return [:] }
+        let ordered = Array(rowids)
+        var result: [Int32: (id: String, title: String)] = [:]
+        result.reserveCapacity(ordered.count)
+
+        if let dense = Self.denseRowidBounds(ordered) {
+            var cursor = Int64(dense.minRowid) - 1
+            let upper = Int64(dense.maxRowid)
+            while cursor < upper {
+                if isCancelled() { throw CancellationError() }
+                var fetched = 0
+                try autoreleasepool {
+                    try reader.read { db in
+                        let statement = try db.makeStatement(
+                            sql: "SELECT rowid, id, title FROM song WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?"
+                        )
+                        try statement.setArguments([cursor, upper, Self.folderDenseScanBatchRows])
+                        try LibraryCatalogRawRows.forEach(statement, in: db) { handle in
+                            fetched += 1
+                            let rawRowid = sqlite3_column_int64(handle, 0)
+                            cursor = rawRowid
+                            let rowid = try Self.rowid32(rawRowid)
+                            guard dense.bits.contains(rowid) else { return }
+                            result[rowid] = (Self.rawColumnString(handle, 1), Self.rawColumnString(handle, 2))
+                        }
+                    }
+                }
+                if fetched < Self.folderDenseScanBatchRows { break }
+            }
+            return result
+        }
+
+        var start = 0
+        while start < ordered.count {
+            if isCancelled() { throw CancellationError() }
+            let end = min(ordered.count, start + Self.folderSparseTransactionRows)
+            let window = Array(ordered[start..<end])
+            try autoreleasepool {
+                try reader.read { db in
+                    for chunk in Self.chunks(of: window) {
+                        if isCancelled() { throw CancellationError() }
+                        let statement = try db.makeStatement(
+                            sql: "SELECT rowid, id, title FROM song WHERE rowid IN (\(Self.placeholders(chunk.count)))"
+                        )
+                        try statement.setArguments(StatementArguments(chunk.map(Int64.init)))
+                        try LibraryCatalogRawRows.forEach(statement, in: db) { handle in
+                            let rowid = try Self.rowid32(sqlite3_column_int64(handle, 0))
+                            result[rowid] = (Self.rawColumnString(handle, 1), Self.rawColumnString(handle, 2))
+                        }
+                    }
+                }
+            }
+            start = end
+        }
+        return result
     }
 
     /// 这些行里有封面的歌的 id,保持输入顺序;已删掉的行不在结果里。「有封面」同内存里的 `coverArtFileName != nil`:
