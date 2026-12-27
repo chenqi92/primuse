@@ -1,0 +1,509 @@
+{
+  "version": "1.15.3",
+  "build": "157",
+  "previousBuild": "156",
+  "date": "2026-12-27",
+  "changes": [
+    {
+      "id": "turntable-share-home",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "唱盘彩胶样式、音乐平台链接分享与首页排版升级",
+          "播放页新增唱盘与彩胶唱片样式；单曲分享面板可直接打开或复制主流音乐平台的同名歌曲链接；自由首页支持歌单分组部件、常听艺人按播放次数排序，艺术家人像卡片顶栏展示代表专辑叠片，新建歌单后直接打开详情。"
+        ],
+        "en": [
+          "Turntable vinyl styles, streaming link sharing and Home layout upgrades",
+          "Now Playing adds turntable and colored-vinyl styles, song sharing opens or copies matching links on major music services, Freeform Home adds playlist groups and play-count artist sorting, artist portrait cards show top-album stacks, and newly created playlists open right away."
+        ],
+        "zh-Hant": [
+          "唱盤彩膠樣式、音樂平台連結分享與首頁排版升級",
+          "播放頁新增唱盤與彩膠唱片樣式；單曲分享面板可直接打開或複製主流音樂平台的同名歌曲連結；自由首頁支援歌單分組部件、常聽藝人依播放次數排序，藝人人像卡片頂欄展示代表專輯疊片，新建歌單後直接打開詳情。"
+        ],
+        "de": [
+          "Plattenspieler-Stile, Streaming-Links beim Teilen und Startseiten-Ausbau",
+          "Die Wiedergabe bietet Plattenspieler- und Farbvinyl-Stile, beim Teilen lassen sich passende Links großer Musikdienste öffnen oder kopieren, die freie Startseite ergänzt Playlist-Gruppen, Künstler-Porträtkarten zeigen kleine Albumstapel und neue Playlists öffnen sich sofort."
+        ],
+        "fr": [
+          "Styles platine vinyle, liens de plateformes au partage et accueil enrichi",
+          "Le lecteur propose des styles platine et vinyle coloré, le panneau de partage ouvre ou copie les liens des grands services musicaux, l’accueil libre ajoute les groupes de playlists, les cartes portrait d’artistes affichent leurs albums phares et toute nouvelle playlist s’ouvre aussitôt."
+        ],
+        "es-MX": [
+          "Estilos de tornamesa, enlaces de plataformas al compartir y mejoras en Inicio",
+          "El reproductor suma estilos de tornamesa y vinilo de color, el panel para compartir abre o copia enlaces en plataformas de música, Inicio libre incorpora grupos de listas, las tarjetas de retrato muestran miniálbumes representativos y las listas nuevas se abren al instante."
+        ],
+        "pt-BR": [
+          "Estilos de toca-discos, links de plataformas ao compartilhar e melhorias no Início",
+          "A reprodução ganha estilos de toca-discos e vinil colorido, o compartilhamento abre ou copia links nos principais serviços de música, o Início livre traz grupos de playlists, os cartões de retrato exibem minicapas de álbuns e novas playlists abrem na hora."
+        ],
+        "ja": [
+          "ターンテーブル表示、音楽サービスリンク共有とホーム編集の強化",
+          "再生画面にターンテーブルとカラーヴァイナルを追加し、曲の共有から主要音楽サービスのリンクを開いたりコピーしたりできます。自由ホームのプレイリストグループ、人物カード上部の代表アルバム重ね表示、新規プレイリスト作成後の即時表示にも対応しました。"
+        ],
+        "ko": [
+          "턴테이블 컬러 바이닐 스타일, 스트리밍 링크 공유 및 홈 레이아웃 개선",
+          "재생 화면에 턴테이블과 컬러 바이닐 스타일이 추가되고, 곡 공유 시 주요 음악 플랫폼 링크를 열거나 복사할 수 있습니다. 자유 홈 플레이리스트 그룹, 아티스트 인물 카드 상단 대표 앨범 미니 스택, 새 플레이리스트 생성 즉시 열기도 지원합니다."
+        ],
+        "ar": [
+          "أنماط أسطوانات ملونة ومشاركة روابط المنصات وتحسينات الصفحة الرئيسية",
+          "تضيف شاشة التشغيل أنماط مشغّل الأسطوانات والفينيل الملون، وتتيح مشاركة الأغنية فتح روابط المنصات الموسيقية أو نسخها، كما تدعم الرئيسية الحرة مجموعات القوائم وتكديس ألبومات الفنان أعلى بطاقات الصور وفتح القوائم الجديدة فور إنشائها."
+        ],
+        "hi": [
+          "टर्नटेबल कलर विनाइल स्टाइल, म्यूज़िक प्लेटफ़ॉर्म लिंक शेयरिंग और होम सुधार",
+          "प्लेयर में टर्नटेबल व रंगीन विनाइल स्टाइल जुड़े हैं, गाने शेयर करते समय प्रमुख म्यूज़िक प्लेटफ़ॉर्म के लिंक खोले या कॉपी किए जा सकते हैं, फ़्रीफ़ॉर्म होम में प्लेलिस्ट ग्रुप व कलाकार कार्ड पर प्रतिनिधि एल्बम स्टैक दिखते हैं और नई प्लेलिस्ट तुरंत खुलती है।"
+        ],
+        "pl": [
+          "Style gramofonu i kolorowego winylu, linki serwisów muzycznych oraz ulepszenia ekranu głównego",
+          "Ekran odtwarzania zyskał style gramofonu i kolorowego winylu, udostępnianie utworu otwiera lub kopiuje linki do serwisów muzycznych, swobodny ekran główny obsługuje grupy playlist, karty portretowe artystów pokazują stosy albumów, a nowe playlisty otwierają się od razu."
+        ],
+        "ru": [
+          "Виниловый проигрыватель, ссылки на музыкальные сервисы и обновления главной",
+          "На экране плеера появились стили проигрывателя и цветного винила, в меню отправки трека можно открыть или скопировать ссылки на музыкальные платформы, свободная главная поддерживает группы плейлистов, портретные карточки артистов показывают мини-стопку альбомов, а новый плейлист открывается сразу."
+        ],
+        "th": [
+          "สไตล์เครื่องเล่นแผ่นเสียงสี แชร์ลิงก์บริการเพลง และอัปเกรดหน้าแรก",
+          "หน้ากำลังเล่นเพิ่มสไตล์เครื่องเล่นแผ่นเสียงและไวนิลสี แผงแชร์เพลงเปิดหรือคัดลอกลิงก์แพลตฟอร์มเพลงหลักได้ หน้าแรกแบบอิสระรองรับกลุ่มเพลย์ลิสต์ การ์ดศิลปินแนวตั้งแสดงปกอัลบั้มเด่นซ้อนด้านบน และสร้างเพลย์ลิสต์ใหม่แล้วเปิดทันที"
+        ],
+        "tr": [
+          "Pikap ve renkli plak stilleri, platform bağlantısı paylaşımı ve Ana Ekran yenilikleri",
+          "Çalma ekranına pikap ve renkli plak stilleri eklendi; şarkı paylaşımından büyük müzik platformlarının bağlantıları açılıp kopyalanabilir; serbest Ana Ekran liste gruplarını destekler, dikey sanatçı kartları üstte albüm yığınını gösterir ve yeni listeler anında açılır."
+        ],
+        "uk": [
+          "Стилі програвача вінілу, посилання на музичні сервіси та оновлення головної",
+          "На екрані програвання з’явилися стилі програвача й кольорового вінілу, у панелі поширення треку можна відкрити або скопіювати посилання на музичні платформи, вільна головна підтримує групи плейлистів, портретні картки виконавців показують міністопку альбомів, а нові плейлисти відкриваються одразу."
+        ]
+      }
+    },
+    {
+      "id": "readonly-sources-cloud",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "音乐源只读模式、「其他」目录归类与网盘稳健同步",
+          "音乐源可开启只读模式，标签、封面和歌词修改仅留在本机而不改动远端文件；文件夹与源可标为「其他」，仅在目录浏览而不混入曲库与随机播放；云盘封面支持本机共用与过期直链自动续期，遇限流自动排队等待，WebDAV 支持摘要认证与特殊字符文件名，超大歌单也可同步至 iCloud。"
+        ],
+        "en": [
+          "Read-only sources, Other folder category and resilient cloud syncing",
+          "Sources can enable Read-Only Mode to keep tag, cover and lyric edits local without modifying remote files; folders or sources marked as Other stay browsable in Folders without entering library lists or shuffle; cloud covers cache locally with automatic link renewal and rate-limit queuing, WebDAV supports Digest auth, and large playlists sync to iCloud."
+        ],
+        "zh-Hant": [
+          "音樂來源唯讀模式、「其他」目錄歸類與網盤穩健同步",
+          "音樂來源可開啟唯讀模式，標籤、封面與歌詞修改僅留在本機而不改動遠端檔案；資料夾與來源可標為「其他」，僅在目錄瀏覽而不混入曲庫與隨機播放；雲盤封面支援本機共用與過期直連自動續期，遇限流自動排隊等待，WebDAV 支援摘要認證與特殊字元檔名，超大歌單也可同步至 iCloud。"
+        ],
+        "de": [
+          "Schreibgeschützter Modus, Kategorie „Andere“ und stabilere Cloud-Synchronisation",
+          "Musikquellen lassen sich schreibgeschützt nutzen, sodass Tag-, Cover- und Textänderungen lokal bleiben; als „Andere“ markierte Ordner erscheinen nur im Ordnerbrowser statt in Mediathek oder Zufallswiedergabe; Cloud-Cover werden lokal geteilt, Drosselungen sauber abgewartet, WebDAV unterstützt Digest-Anmeldung und große Playlists synchronisieren mit iCloud."
+        ],
+        "fr": [
+          "Sources en lecture seule, catégorie « Autre » et synchronisation cloud fiable",
+          "Activez le mode lecture seule sur une source pour garder les modifications locales sans toucher aux fichiers distants ; classez un dossier ou une source en « Autre » pour le parcourir hors bibliothèque et lecture aléatoire ; les pochettes cloud sont mises en cache avec gestion des limites de débit, WebDAV gère Digest et les grandes playlists se synchronisent sur iCloud."
+        ],
+        "es-MX": [
+          "Fuentes de solo lectura, categoría «Otros» y sincronización en la nube más sólida",
+          "Las fuentes pueden usar modo de solo lectura para guardar cambios solo en el dispositivo; las carpetas o fuentes marcadas como «Otros» solo aparecen en Carpetas sin entrar en listas ni reproducción aleatoria; las portadas en la nube se comparten localmente con espera ante límites de tasa, WebDAV admite Digest y las listas grandes sincronizan con iCloud."
+        ],
+        "pt-BR": [
+          "Fontes somente leitura, categoria “Outros” e sincronização na nuvem mais estável",
+          "Ative o modo somente leitura para manter edições apenas no aparelho sem alterar arquivos remotos; pastas ou fontes marcadas como “Outros” ficam só em Pastas fora da biblioteca e do aleatório; capas da nuvem usam cache local com fila em limites de taxa, WebDAV aceita Digest e playlists grandes sincronizam no iCloud."
+        ],
+        "ja": [
+          "音源の読み取り専用モード、「その他」分類とクラウド同期の安定化",
+          "音源を読み取り専用にするとタグ・表紙・歌詞の変更を端末内だけに保存しリモートを変更しません。フォルダや音源を「その他」にするとフォルダ閲覧のみに表示されシャッフルに混ざりません。クラウド表紙のローカル共有やレート制限時の待機、WebDAVダイジェスト認証、大規模プレイリストのiCloud同期にも対応しました。"
+        ],
+        "ko": [
+          "음악 소스 읽기 전용 모드, ‘기타’ 분류 및 클라우드 동기화 안정화",
+          "음악 소스에 읽기 전용 모드를 켜면 태그·표지·가사 수정이 기기에만 저장되어 원격 파일을 변경하지 않으며, 폴더나 소스를 ‘기타’로 지정하면 폴더 탐색에만 표시되고 라이브러리나 셔플에 섞이지 않습니다. 클라우드 표지 로컬 캐시, 속도 제한 대기, WebDAV Digest 인증 및 대용량 플레이리스트 iCloud 동기화도 지원합니다."
+        ],
+        "ar": [
+          "وضع القراءة فقط للمصادر وتصنيف «أخرى» ومزامنة سحابية أكثر ثباتًا",
+          "يمكن تفعيل وضع القراءة فقط للمصدر لحفظ تعديلات الوسوم والأغلفة والكلمات محليًا دون المساس بالملفات البعيدة، وتصنيف المجلدات أو المصادر كـ«أخرى» لإبقائها في تصفح المجلدات خارج المكتبة والخلط، مع تخزين أغلفة السحابة محليًا والانتظار عند التقييد ودعم مصادقة Digest في WebDAV ومزامنة القوائم الكبيرة عبر iCloud."
+        ],
+        "hi": [
+          "स्रोत रीड-ओनली मोड, ‘अन्य’ फ़ोल्डर श्रेणी और मज़बूत क्लाउड सिंक",
+          "संगीत स्रोत पर रीड-ओनली मोड चालू करने पर टैग, कवर व लिरिक्स बदलाव केवल डिवाइस पर रहते हैं; ‘अन्य’ चिह्नित फ़ोल्डर केवल फ़ोल्डर ब्राउज़र में दिखते हैं और शफ़ल में नहीं मिलते; क्लाउड कवर लोकल कैश, रेट-लिमिट प्रतीक्षा, WebDAV डाइजेस्ट लॉगिन और बड़ी प्लेलिस्ट का iCloud सिंक भी जोड़ा गया है।"
+        ],
+        "pl": [
+          "Tryb tylko do odczytu źródeł, kategoria „Inne” i stabilniejsza synchronizacja z chmurą",
+          "Źródła muzyki można przełączyć w tryb tylko do odczytu, zachowując edycje tagów, okładek i tekstów lokalnie; foldery oznaczone jako „Inne” są widoczne wyłącznie w przeglądarce folderów; dodano lokalną pamięć okładek z chmury, obsługę limitów zapytań, uwierzytelnianie Digest w WebDAV oraz synchronizację dużych playlist z iCloud."
+        ],
+        "ru": [
+          "Режим «Только чтение», категория «Другое» и надёжная облачная синхронизация",
+          "Для источников можно включить режим «Только чтение», сохраняя правки тегов, обложек и текстов только на устройстве; папки с пометкой «Другое» видны лишь в обзоре папок и не попадают в медиатеку и перемешивание; добавлены локальный кэш облачных обложек, ожидание при лимитах, Digest-авторизация WebDAV и синхронизация больших плейлистов в iCloud."
+        ],
+        "th": [
+          "โหมดอ่านอย่างเดียวของแหล่งเพลง หมวดหมู่ “อื่นๆ” และการซิงก์คลาวด์ที่เสถียรขึ้น",
+          "เปิดโหมดอ่านอย่างเดียวให้แหล่งเพลงเพื่อเก็บการแก้แท็ก ปก และเนื้อเพลงไว้เฉพาะในเครื่องโดยไม่แตะไฟล์ปลายทาง ตั้งโฟลเดอร์หรือแหล่งเป็น “อื่นๆ” เพื่อดูเฉพาะในหน้าโฟลเดอร์โดยไม่ปนในคลังหรือสุ่มเพลง พร้อมแคชปกคลาวด์ในเครื่อง รอคิวเมื่อถูกจำกัดความถี่ รองรับ Digest ใน WebDAV และซิงก์เพลย์ลิสต์ขนาดใหญ่ขึ้น iCloud"
+        ],
+        "tr": [
+          "Salt okunur kaynak modu, “Diğer” klasör sınıfı ve dayanıklı bulut eşitlemesi",
+          "Kaynaklarda salt okunur modu açarak etiket, kapak ve söz düzenlemelerini uzak dosyalara dokunmadan cihazda tutabilirsiniz; “Diğer” olarak işaretlenen klasörler kitaplık ve karışık çalmaya girmeden yalnızca Klasörler’de görünür; bulut kapak önbelleği, hız sınırı beklemesi, WebDAV Digest doğrulaması ve büyük listelerin iCloud eşitlemesi eklendi."
+        ],
+        "uk": [
+          "Режим «Лише читання», категорія «Інше» та надійна хмарна синхронізація",
+          "Для джерел можна ввімкнути режим «Лише читання», щоб зміни тегів, обкладинок і слів зберігалися лише на пристрої; папки з позначкою «Інше» доступні тільки в огляді папок без змішування з фонотекою й перемішуванням; додано локальний кеш хмарних обкладинок, очікування за лімітів, Digest у WebDAV і синхронізацію великих плейлистів в iCloud."
+        ]
+      }
+    },
+    {
+      "id": "ai-tags-airplay-lan",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "AI 自定义歌曲标签、隔空播放音箱音量联动与局域网直连同步",
+          "支持用自配 AI 按规则为单曲、多选或整库生成自定义标签并在「开始听」中优先匹配；投放到音箱或待机功放时自动等待唤醒并直接调节音箱音量，均衡器自动识别隔空播放设备型号；未连路由器时附近设备也可点对点同步音频缓存，环境音支持按组归类与多选。"
+        ],
+        "en": [
+          "Custom AI song tags, AirPlay speaker volume control and peer-to-peer cache sync",
+          "Generate custom song tags with your configured AI for single tracks, selections or the whole library to guide Start Listening; AirPlay waits for standby receivers to wake, adjusts speaker volume directly and identifies AirPlay models in Equalizer; nearby devices sync audio caches without router Wi-Fi, and ambient sounds support grouping and multi-select."
+        ],
+        "zh-Hant": [
+          "AI 自訂歌曲標籤、AirPlay 喇叭音量聯動與區域網路直連同步",
+          "支援以自配 AI 依規則為單曲、多選或整庫產生自訂標籤並在「開始聽」優先配對；投放至喇叭或待機擴大機時自動等待喚醒並直接調節喇叭音量，等化器自動識別 AirPlay 裝置型號；未連路由器時附近裝置也可點對點同步音訊快取，環境音支援分組與多選。"
+        ],
+        "de": [
+          "Eigene KI-Titel-Tags, AirPlay-Lautsprecherlautstärke und direkter Cache-Abgleich",
+          "Erstelle mit deiner konfigurierten KI eigene Tags für einzelne Titel, Auswahlen oder die ganze Mediathek; AirPlay wartet auf das Aufwachen von Verstärkern, regelt die Lautsprecherlautstärke direkt und erkennt Modelle im Equalizer; Geräte in der Nähe gleichen Audio-Caches auch ohne Router-WLAN ab und Umgebungsgeräusche unterstützen Gruppen."
+        ],
+        "fr": [
+          "Étiquettes IA personnalisées, volume direct des enceintes AirPlay et synchro locale directe",
+          "Générez des étiquettes sur mesure avec votre IA pour un titre, une sélection ou toute la bibliothèque ; AirPlay attend le réveil d’un ampli en veille, règle le volume de l’enceinte et identifie le modèle dans l’égaliseur ; les appareils proches synchronisent le cache audio sans routeur Wi-Fi et les sons d’ambiance se gèrent par groupes."
+        ],
+        "es-MX": [
+          "Etiquetas con IA propia, volumen directo en bocinas AirPlay y sincronización local directa",
+          "Genera etiquetas personalizadas con tu IA para pistas sueltas, selecciones o toda la biblioteca; AirPlay espera a que despierte el receptor, ajusta el volumen de la bocina e identifica el modelo en el ecualizador; los dispositivos cercanos sincronizan caché de audio sin Wi-Fi de router y los sonidos ambientales admiten grupos."
+        ],
+        "pt-BR": [
+          "Tags com IA própria, volume direto em caixas AirPlay e sincronização local ponto a ponto",
+          "Gere tags personalizadas com sua IA para faixas, seleções ou toda a biblioteca; o AirPlay aguarda receivers em espera despertarem, ajusta o volume da caixa diretamente e identifica o modelo no equalizador; aparelhos próximos sincronizam cache de áudio sem roteador Wi-Fi e sons ambientes aceitam grupos e seleção múltipla."
+        ],
+        "ja": [
+          "AIカスタムタグ生成、AirPlayスピーカー音量連動と近距離キャッシュ同期",
+          "設定したAIで単曲・複数選択・ライブラリ全体にカスタムタグを付与し「聴き始める」に反映できます。待機中アンプの起動待ちやAirPlayスピーカー側の音量調整、イコライザでの機種識別に対応し、ルーター未接続でも近くの端末と音声キャッシュを直接同期でき、環境音はグループ整理と複数選択に対応しました。"
+        ],
+        "ko": [
+          "AI 맞춤 곡 태그, AirPlay 스피커 볼륨 연동 및 근거리 직접 캐시 동기화",
+          "연결한 AI로 단곡·다중 선택·전체 라이브러리에 맞춤 태그를 생성해 ‘듣기 시작’에 반영할 수 있습니다. 대기 중인 앰프 깨우기 대기, AirPlay 스피커 자체 볼륨 조절 및 이퀄라이저 기기 모델 인식을 지원하며, 공유기 Wi-Fi 없이도 근처 기기와 오디오 캐시를 직접 동기화하고 환경음 그룹 관리도 가능합니다."
+        ],
+        "ar": [
+          "وسوم ذكاء اصطناعي مخصصة وتحكم بمستوى صوت سماعات AirPlay ومزامنة محلية مباشرة",
+          "أنشئ وسومًا مخصصة عبر الذكاء الاصطناعي المُعدّ لديك للأغاني الفردية أو المحددة أو المكتبة بأكملها؛ وينتظر AirPlay استيقاظ المضخّم ويضبط صوت السماعة مباشرة ويتعرّف على طرازها في المعادل؛ كما تتزامن ذاكرة الصوت بين الأجهزة القريبة دون راوتر وتدعم الأصوات المحيطة التجميع والتحديد المتعدد."
+        ],
+        "hi": [
+          "कस्टम AI गीत टैग, AirPlay स्पीकर वॉल्यूम नियंत्रण और सीधा लोकल कैश सिंक",
+          "अपने कॉन्फ़िगर किए AI से एकल गीत, चयन या पूरी लाइब्रेरी के लिए कस्टम टैग बनाएँ; AirPlay स्टैंडबाय एम्पलीफ़ायर के जागने की प्रतीक्षा करता है, सीधे स्पीकर का वॉल्यूम बदलता है और इक्वलाइज़र में मॉडल पहचानता है; बिना राउटर Wi-Fi के पास के डिवाइस ऑडियो कैश सिंक कर सकते हैं और परिवेश ध्वनियाँ समूह व बहु-चयन सपोर्ट करती हैं।"
+        ],
+        "pl": [
+          "Własne tagi AI, głośność głośników AirPlay i bezpośrednia synchronizacja pamięci podręcznej",
+          "Twórz własne tagi utworów za pomocą skonfigurowanego AI dla pojedynczych piosenek lub całej biblioteki; AirPlay czeka na wybudzenie amplitunera, steruje głośnością samego głośnika i rozpoznaje model w korektorze; pobliskie urządzenia synchronizują pamięć audio bez routera Wi-Fi, a dźwięki tła obsługują grupy."
+        ],
+        "ru": [
+          "Пользовательские ИИ-теги, громкость колонок AirPlay и прямая синхронизация кэша",
+          "Создавайте собственные теги треков через подключённый ИИ для отдельных песен или всей медиатеки; AirPlay ждёт пробуждения ресивера, регулирует громкость самой колонки и определяет её модель в эквалайзере; устройства поблизости синхронизируют аудиокэш напрямую без роутера, а фоновые звуки поддерживают группы."
+        ],
+        "th": [
+          "แท็กเพลง AI ตามกฎ ปรับเสียงลำโพง AirPlay โดยตรง และซิงก์แคชใกล้เคียงแบบไร้เราน์เตอร์",
+          "สร้างแท็กเพลงตามกฎด้วย AI ที่ตั้งค่าไว้ได้ทั้งเพลงเดียว หลายเพลง หรือทั้งคลัง เวลาส่งไปลำโพงหรือแอมป์ที่สแตนด์บายจะรอเครื่องตื่นและปรับเสียงที่ตัวลำโพงโดยตรงพร้อมระบุรุ่นในอีควอไลเซอร์ ซิงก์แคชเสียงกับเครื่องใกล้เคียงได้แม้ไม่ต่อ Wi-Fi เราเตอร์ และจัดกลุ่มเสียงบรรยากาศแบบเลือกหลายรายการได้"
+        ],
+        "tr": [
+          "Özel yapay zekâ etiketleri, AirPlay hoparlör ses kontrolü ve doğrudan önbellek eşitlemesi",
+          "Yapılandırdığınız yapay zekâ ile tek parça, seçim veya tüm kitaplık için özel etiketler üretin; AirPlay beklemedeki amfinin uyanmasını bekler, doğrudan hoparlör sesini ayarlar ve ekolayzırda modeli tanır; yakındaki cihazlar yönlendirici Wi-Fi olmadan ses önbelleğini eşitler ve ortam sesleri gruplamayı destekler."
+        ],
+        "uk": [
+          "Власні ШІ-теги, гучність колонок AirPlay і пряма синхронізація кешу",
+          "Створюйте власні теги пісень через налаштований ШІ для окремих треків або всієї фонотеки; AirPlay чекає на пробудження ресивера, регулює гучність самої колонки й визначає її модель в еквалайзері; пристрої поруч синхронізують аудіокеш напряму без роутера, а фонові звуки підтримують групи."
+        ]
+      }
+    },
+    {
+      "id": "lyrics-folder-navigation-fixes",
+      "kind": "fix",
+      "affectedBuild": "156",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "修复前后台歌词跳变、十万级单源目录加载与首页歌单导航遮挡",
+          "进入多任务切换器或从后台、锁屏返回播放页时歌词连续衔接不再冻结跳变，换句与逐字扫光更顺滑并降低静态耗电；修复数十万首单源目录页一直转圈、自定义首页全部歌单点进详情被遮挡及缩放返回误播、播放页删歌打乱随机队列，以及滑动搜索结果不收起键盘等问题。"
+        ],
+        "en": [
+          "Fixed background-to-foreground lyrics jumps, huge folder loading and Home playlist navigation",
+          "Lyrics keep moving smoothly across the App Switcher and align immediately when returning from background or Lock Screen without jumping, while cutting idle power use; fixed endless loading in single-source folders with hundreds of thousands of songs, hidden playlist details under All Playlists on Custom Home, accidental playback on zoom-back, shuffle order resets after deleting a song, and keyboard dismissal when scrolling search results."
+        ],
+        "zh-Hant": [
+          "修正前後台歌詞跳變、十萬級單源目錄載入與首頁歌單導覽遮擋",
+          "進入多工切換器或從背景、鎖定畫面返回播放頁時歌詞連續銜接不再凍結跳變，換句與逐字掃光更順滑並降低靜態耗電；修正數十萬首單一來源目錄頁持續轉圈、自訂首頁全部歌單點進詳情被遮擋及縮放返回誤播、播放頁刪歌打亂隨機佇列，以及滑動搜尋結果不收起鍵盤等問題。"
+        ],
+        "de": [
+          "Liedtext-Sprünge beim App-Wechsel, große Ordnerlisten und Playlist-Navigation korrigiert",
+          "Liedtexte laufen im App-Umschalter flüssig weiter und stehen beim Zurückkehren sofort an der aktuellen Zeile; außerdem wurden endloses Laden riesiger Einzelquellen-Ordner, verdeckte Playlist-Details unter „Alle Playlists“, versehentliches Abspielen beim Zurückzoomen, gemischte Warteschlangen nach dem Löschen und das Ausblenden der Tastatur in Suchergebnissen behoben."
+        ],
+        "fr": [
+          "Correction du saut des paroles au retour au premier plan, des très grands dossiers et de la navigation",
+          "Les paroles restent fluides dans le sélecteur d’apps et s’alignent dès le retour en avant-plan sans saut tout en réduisant la chauffe au repos ; correction du chargement infini des dossiers de centaines de milliers de titres, du détail de playlist masqué sous Toutes les playlists, de la lecture involontatoire au retour zoomé et du maintien de l’ordre aléatoire après suppression."
+        ],
+        "es-MX": [
+          "Corrección de saltos de letra al volver al frente, carpetas masivas y navegación de listas",
+          "La letra sigue desplazándose en el selector de apps y queda alineada al instante al volver del fondo o bloqueo sin saltos ni gasto extra en reposo; se corrigió la carga infinita en carpetas con cientos de miles de pistas, el detalle oculto al abrir listas desde Todas las listas en Inicio personalizado, toques accidentales al volver con zoom y el cierre del teclado al desplazar resultados."
+        ],
+        "pt-BR": [
+          "Correção de saltos na letra ao voltar ao app, pastas gigantes e navegação de playlists",
+          "A letra continua rolando no alternador de apps e já aparece na linha atual ao voltar do segundo plano ou tela bloqueada sem pular; corrigimos o carregamento infinito em pastas com centenas de milhares de músicas, o detalhe encoberto em Todas as Playlists no Início personalizado, toques acidentais ao voltar com zoom e o recolhimento do teclado na busca."
+        ],
+        "ja": [
+          "バックグラウンド復帰時の歌詞ジャンプ、大規模フォルダ読込とホーム遷移の修正",
+          "Appスイッチャー表示中も歌詞が滑らかに進み、他アプリやロック画面から戻った最初のフレームで現在の歌詞に揃います。数十万曲規模の単一ソースフォルダが開けない問題、カスタムホーム「すべてのプレイリスト」から詳細が隠れる問題、ズーム戻り時の誤再生、曲削除後のシャッフル順乱れも修正しました。"
+        ],
+        "ko": [
+          "백그라운드 복귀 시 가사 점프, 초대형 폴더 로딩 및 홈 플레이리스트 탐색 오류 수정",
+          "앱 전환기에서도 가사가 멈추지 않고 흐르며 백그라운드나 잠금 화면에서 돌아올 때 첫 프레임부터 현재 가사에 맞춰집니다. 수십만 곡 단일 소스 폴더 무한 로딩, 사용자화 홈 전체 플레이리스트에서 상세 화면이 가려지던 문제, 줌 복귀 중 오재생, 곡 삭제 시 셔플 순서 초기화 및 검색 스크롤 시 키보드 닫힘도 해결했습니다."
+        ],
+        "ar": [
+          "إصلاح قفز الكلمات عند العودة للواجهة وتحميل المجلدات الضخمة وتصفح قوائم الرئيسية",
+          "تستمر الكلمات بالحركة بسلاسة في مبدّل التطبيقات وتصطف فور العودة من الخلفية أو شاشة القفل دون قفز مع خفض استهلاك الطاقة؛ كما أُصلح التعليق في مجلدات المئات من آلاف الأغاني، واختفاء تفاصيل القائمة تحت «كل القوائم» في الرئيسية المخصصة، والتشغيل الخاطئ أثناء رجوع التكبير، وبقاء ترتيب الخلط بعد حذف أغنية."
+        ],
+        "hi": [
+          "बैकग्राउंड से लौटते समय लिरिक्स जंप, विशाल फ़ोल्डर लोडिंग और होम प्लेलिस्ट नेविगेशन सुधार",
+          "ऐप स्विचर में लिरिक्स बिना रुके चलते रहते हैं और बैकग्राउंड या लॉक स्क्रीन से लौटते ही सीधे वर्तमान पंक्ति पर दिखते हैं; लाखों गानों वाले एकल-स्रोत फ़ोल्डर के अटकने, कस्टम होम की सभी प्लेलिस्ट से विवरण छिपने, ज़ूम वापसी पर अनचाहे प्ले, गाना हटाने पर शफ़ल क्रम बिगड़ने और खोज स्क्रॉल पर कीबोर्ड हटने की समस्याएँ ठीक हुईं।"
+        ],
+        "pl": [
+          "Naprawiono przeskoki tekstu po powrocie do aplikacji, ogromne foldery i nawigację playlist",
+          "Tekst piosenki przewija się płynnie w przełączniku aplikacji i od razu trafia na bieżący wers po powrocie z tła lub ekranu blokady; naprawiono nieskończone wczytywanie folderów z setkami tysięcy utworów, zasłonięte szczegóły playlisty na własnym ekranie głównym, przypadkowe odtwarzanie przy powrocie z powiększenia oraz chowanie klawiatury w wynikach wyszukiwania."
+        ],
+        "ru": [
+          "Исправлены скачки текста при возврате в приложение, загрузка огромных папок и навигация плейлистов",
+          "Текст песни продолжает плавно идти в переключателе приложений и сразу открывается на нужной строке после возврата из фона или с экрана блокировки; исправлены бесконечная загрузка папок на сотни тысяч треков, перекрытие деталей плейлиста на настраиваемой главной, случайный запуск при возврате зумом и сброс перемешивания после удаления песни."
+        ],
+        "th": [
+          "แก้เนื้อเพลงกระโดดเมื่อสลับกลับ โหลดโฟลเดอร์หลักแสนเพลง และหน้าเพลย์ลิสต์ซ้อนทับบนหน้าแรก",
+          "เนื้อเพลงเลื่อนต่อเนื่องในหน้าสลับแอปและตรงท่อนปัจจุบันทันทีเมื่อกลับจากเบื้องหลังหรือหน้าจอล็อกโดยไม่กระโดด แก้ปัญหาโฟลเดอร์แหล่งเดียวหลายแสนเพลงหมุนค้าง เปิดเพลย์ลิสต์จากเพลย์ลิสต์ทั้งหมดในหน้าแรกกำหนดเองแล้วถูกบัง แตะโดนเล่นเพลงระหว่างซูมกลับ ลบเพลงแล้วลำดับสุ่มเพี้ยน และการเลื่อนผลค้นหาเพื่อเก็บแป้นพิมพ์"
+        ],
+        "tr": [
+          "Arka plandan dönüşte şarkı sözü atlaması, dev klasör yüklemesi ve liste gezinmesi düzeltildi",
+          "Şarkı sözleri uygulama değiştiricide akmaya devam eder ve arka plandan ya da kilit ekranından dönüldüğünde sıçramadan güncel satırda açılır; yüz binlerce şarkılık klasörlerin takılması, özel Ana Ekran Tüm Listeler’de detayın altta kalması, yakınlaştırma dönüşünde yanlışlıkla çalma ve şarkı silince karışık sıranın bozulması giderildi."
+        ],
+        "uk": [
+          "Виправлено стрибки слів після повернення з фону, великі папки та навігацію плейлистів",
+          "Текст пісні плавно рухається в перемикачі програм і одразу відкривається на поточному рядку після повернення з фону чи екрана блокування; виправлено нескінченне завантаження папок на сотні тисяч треків, перекриття деталей плейлиста на власній головній, випадкове відтворення під час повернення масштабуванням і скидання перемішування після видалення."
+        ]
+      }
+    },
+    {
+      "id": "macos-finder-drive-library",
+      "kind": "feature",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "访达直接打开音频、外置硬盘防误删与有声书及表格改进",
+          "支持从访达「打开方式」直接播放或入库音频文件；外置硬盘拔出、推出或改名不再误删曲库歌曲，中断的标签写回重连后可安全恢复；智能歌单支持按歌单、格式、音乐源和日期建规则，五千首以上大曲库全选与滚屏更顺畅，有声书详情页头排版对齐更规整，主窗口关闭后可从菜单或快捷键唤回。"
+        ],
+        "en": [
+          "Finder Open With playback, external drive protection and audiobook & table refinements on Mac",
+          "Open audio files from Finder with Open With to play or import them; unplugging, ejecting or renaming external drives no longer removes library songs and interrupted tag writes recover safely; Smart Playlists add playlist, format, source and date rules, large song tables select and scroll smoothly, audiobook detail headers align cleanly, and closed main windows reopen from the menu or shortcut."
+        ],
+        "zh-Hant": [
+          "Finder 直接打開音訊、外接硬碟防誤刪與有聲書及表格改進",
+          "支援從 Finder「打開檔案的應用程式」直接播放或入庫音訊檔案；外接硬碟拔除、退出或改名不再誤刪曲庫歌曲，中斷的標籤寫回重連後可安全恢復；智慧型歌單支援依歌單、格式、音樂來源與日期建立規則，五千首以上大曲庫全選與捲動更順暢，有聲書詳情頁頭排版對齊更規整，主視窗關閉後可從選單或快捷鍵喚回。"
+        ],
+        "de": [
+          "Öffnen aus dem Finder, Schutz externer Laufwerke sowie Hörbuch- und Tabellenverbesserungen",
+          "Audiodateien lassen sich im Finder über „Öffnen mit“ direkt abspielen oder importieren; abgezogene oder umbenannte externe Laufwerke löschen keine Titel mehr aus der Mediathek; intelligente Playlists filtern nach Playlist, Format, Quelle und Datum, große Tabellen scrollen flüssig, Hörbuch-Kopfzeilen sind sauber ausgerichtet und geschlossene Hauptfenster kehren per Menü zurück."
+        ],
+        "fr": [
+          "Ouverture depuis le Finder, protection des disques externes et améliorations sur Mac",
+          "Ouvrez des fichiers audio via « Ouvrir avec » dans le Finder pour les lire ou les importer ; débrancher ou renommer un disque externe ne supprime plus ses titres ; les playlists intelligentes filtrent par playlist, format, source et date, les grandes tables défilent sans accroc, l’en-tête des livres audio est réaligné et la fenêtre principale se rouvre depuis le menu."
+        ],
+        "es-MX": [
+          "Reproducción desde el Finder, protección de discos externos y mejoras de tablas y audiolibros",
+          "Abre archivos de audio desde «Abrir con» en el Finder para reproducirlos o agregarlos; desconectar o renombrar discos externos ya no borra canciones; las listas inteligentes filtran por lista, formato, fuente y fecha, las tablas grandes seleccionan y desplazan con fluidez, el encabezado de audiolibros queda alineado y la ventana principal vuelve desde el menú."
+        ],
+        "pt-BR": [
+          "Abertura pelo Finder, proteção de discos externos e melhorias em tabelas e audiolivros",
+          "Abra arquivos de áudio pelo “Abrir Com” do Finder para tocar ou importar; desconectar ou renomear discos externos não apaga mais músicas da biblioteca; Playlists Inteligentes ganham regras por playlist, formato, fonte e data, tabelas grandes rolam com fluidez, o cabeçalho de audiolivros foi alinhado e a janela principal reabre pelo menu."
+        ],
+        "ja": [
+          "Finderからの直接再生、外付けドライブ保護とオーディオブック・表表示の改善",
+          "Finderの「このアプリケーションで開く」から音声ファイルを直接再生・追加できます。外付けドライブの取り外しや名前変更で曲が消えなくなり、スマートプレイリストはプレイリスト・形式・音源・日付条件に対応、大規模曲テーブルの全選択やスクロール、オーディオブック詳細ヘッダーの整列、閉じたメインウインドウの再表示も改善しました。"
+        ],
+        "ko": [
+          "Finder에서 바로 열기, 외장 드라이브 보호 및 오디오북·테이블 개선",
+          "Finder의 ‘다음으로 열기’로 오디오 파일을 바로 재생하거나 추가할 수 있으며, 외장 드라이브 분리·이름 변경 시 곡이 삭제되지 않고 중단된 태그 쓰기도 안전하게 복구됩니다. 스마트 플레이리스트 조건 확장, 대용량 곡 테이블 전체 선택·스크롤, 오디오북 상세 헤더 정렬 및 닫힌 메인 윈도우 다시 열기도 개선되었습니다."
+        ],
+        "ar": [
+          "التشغيل من Finder وحماية الأقراص الخارجية وتحسينات الجداول والكتب الصوتية على Mac",
+          "افتح الملفات الصوتية عبر «فتح باستخدام» في Finder لتشغيلها أو إضافتها؛ وفصل الأقراص الخارجية أو إعادة تسميتها لا يحذف الأغاني؛ وتدعم القوائم الذكية قواعد القائمة والصيغة والمصدر والتاريخ مع تمرير سلس للجداول الكبيرة ومحاذاة رأس تفاصيل الكتاب الصوتي وإعادة فتح النافذة الرئيسية من القائمة."
+        ],
+        "hi": [
+          "Finder से सीधा प्लेबैक, बाहरी ड्राइव सुरक्षा और ऑडियोबुक व टेबल सुधार",
+          "Finder के ‘Open With’ से ऑडियो फ़ाइलें सीधे चलाएँ या जोड़ें; बाहरी ड्राइव हटाने या नाम बदलने पर गाने हटते नहीं हैं; स्मार्ट प्लेलिस्ट में प्लेलिस्ट, फ़ॉर्मैट, स्रोत व तारीख़ नियम जुड़े हैं, बड़ी तालिकाओं में चयन व स्क्रॉल सहज है, ऑडियोबुक विवरण हेडर व्यवस्थित हुआ है और बंद मुख्य विंडो मेनू से वापस खुलती है।"
+        ],
+        "pl": [
+          "Otwieranie z Findera, ochrona dysków zewnętrznych oraz ulepszenia tabel i audiobooków",
+          "Otwieraj pliki audio przez „Otwórz w” w Finderze, aby je odtworzyć lub dodać; odłączenie lub zmiana nazwy dysku zewnętrznego nie usuwa utworów; inteligentne playlisty filtrują według playlisty, formatu, źródła i daty, duże tabele przewijają się płynnie, nagłówek audiobooków jest równo ułożony, a zamknięte okno główne wraca z menu."
+        ],
+        "ru": [
+          "Открытие из Finder, защита внешних дисков и улучшения таблиц и аудиокниг на Mac",
+          "Открывайте аудиофайлы через «Открыть в приложении» в Finder для воспроизведения или импорта; отключение или переименование внешнего диска больше не удаляет песни; смарт-плейлисты фильтруют по плейлисту, формату, источнику и дате, большие таблицы плавно прокручиваются, шапка аудиокниги выровнена, а закрытое главное окно возвращается из меню."
+        ],
+        "th": [
+          "เปิดไฟล์เสียงจาก Finder ป้องกันเพลงหายเมื่อถอดไดรฟ์นอก และปรับปรุงหนังสือเสียงกับตารางบน Mac",
+          "เปิดไฟล์เสียงผ่าน “เปิดด้วย” ใน Finder เพื่อเล่นหรือนำเข้าได้ทันที ถอดหรือเปลี่ยนชื่อไดรฟ์ภายนอกแล้วเพลงไม่ถูกลบ เพลย์ลิสต์อัจฉริยะเพิ่มเงื่อนไขตามเพลย์ลิสต์ รูปแบบ แหล่งเพลง และวันที่ ตารางเพลงขนาดใหญ่เลือกทั้งหมดและเลื่อนลื่นขึ้น ส่วนหัวรายละเอียดหนังสือเสียงจัดวางเป็นระเบียบ และเรียกหน้าต่างหลักที่ปิดไปแล้วกลับมาได้จากเมนู"
+        ],
+        "tr": [
+          "Finder’dan doğrudan açma, harici disk koruması ve sesli kitap ile tablo iyileştirmeleri",
+          "Finder’da “Birlikte Aç” ile ses dosyalarını doğrudan çalın veya ekleyin; harici diski çıkarmak ya da yeniden adlandırmak şarkıları silmez; Akıllı Listeler liste, biçim, kaynak ve tarih kuralları kazandı, büyük tablolar akıcı kayar, sesli kitap detay başlığı hizalandı ve kapatılan ana pencere menüden geri çağrılır."
+        ],
+        "uk": [
+          "Відкриття з Finder, захист зовнішніх дисків і покращення таблиць та аудіокниг на Mac",
+          "Відкривайте аудіофайли через «Відкрити в програмі» у Finder для відтворення чи імпорту; від’єднання або перейменування зовнішнього диска більше не видаляє пісні; розумні плейлисти фільтрують за плейлистом, форматом, джерелом і датою, великі таблиці плавно прокручуються, шапку аудіокниги вирівняно, а закрите головне вікно повертається з меню."
+        ]
+      }
+    },
+    {
+      "id": "tvos-library-audio-fixes",
+      "kind": "fix",
+      "affectedBuild": "156",
+      "platforms": [
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "修复 Apple TV 整库续播、多声道人声与大曲库稳定性",
+          "在曲库点播单曲后可按整库顺序接着播放，大曲库开机、扫描与播放更省内存；修复系统音频服务重启后无法续播、多声道歌曲丢失中置人声、证书提示被弹层遮挡，以及曲库繁忙时文件夹页与排行闪烁清空的问题。"
+        ],
+        "en": [
+          "Fixed Apple TV full-library continuation, multichannel vocals and large-library stability",
+          "Picking a song in the library now continues through the rest of the library while using less memory during startup, scanning and playback; fixed playback recovery after tvOS audio resets, missing center-channel vocals on multichannel tracks, certificate alerts hidden behind sheets, and folder or chart pages flashing empty while the database is busy."
+        ],
+        "zh-Hant": [
+          "修正 Apple TV 整庫續播、多聲道人聲與大曲庫穩定性",
+          "在曲庫點播單曲後可依整庫順序接著播放，大曲庫開機、掃描與播放更省記憶體；修正系統音訊服務重啟後無法續播、多聲道歌曲遺失中置人聲、憑證提示被彈層遮擋，以及曲庫繁忙時資料夾頁與排行閃爍清空的問題。"
+        ],
+        "de": [
+          "Durchgehendes Abspielen, Mehrkanal-Stimmen und Stabilität großer Mediatheken auf Apple TV korrigiert",
+          "Nach Auswahl eines Titels spielt Apple TV die Mediathek weiter ab und benötigt beim Starten, Scannen und Abspielen weniger Speicher; außerdem wurden die Fortsetzung nach Audio-Neustarts, fehlende Center-Stimmen bei Mehrkanal-Titeln, verdeckte Zertifikatshinweise und kurz leere Ordner- oder Chartseiten behoben."
+        ],
+        "fr": [
+          "Correction de la lecture continue, des voix multicanaux et des grandes bibliothèques sur Apple TV",
+          "Choisir un titre dans la bibliothèque poursuit désormais la lecture sur le reste du catalogue avec moins de mémoire au démarrage et au scan ; correction de la reprise après réinitialisation audio tvOS, du canal central manquant en multicanal, des alertes de certificat masquées et des pages de dossiers qui se vidaient brièvement."
+        ],
+        "es-MX": [
+          "Corrección de reproducción continua, voces multicanal y bibliotecas grandes en Apple TV",
+          "Al elegir una canción en la biblioteca la reproducción continúa por el resto del catálogo usando menos memoria al iniciar y escanear; se corrigió la reanudación tras reinicios de audio, la voz del canal central en pistas multicanal, avisos de certificados tapados y páginas de carpetas que parpadeaban vacías."
+        ],
+        "pt-BR": [
+          "Correção da reprodução contínua, vozes multicanal e estabilidade em grandes bibliotecas na Apple TV",
+          "Tocar uma música na biblioteca agora continua pelo restante do acervo gastando menos memória ao abrir e escanear; corrigimos a retomada após reinícios de áudio do sistema, o canal central de voz em faixas multicanal, alertas de certificado encobertos e pastas que piscavam vazias."
+        ],
+        "ja": [
+          "Apple TVのライブラリ連続再生、マルチチャンネル音声と大規模ライブラリの安定性修正",
+          "ライブラリで1曲選ぶとそのまま後続の曲を続けて再生し、起動・スキャン・再生時のメモリ使用量も抑えました。システム音声リセット後の再生復帰、マルチチャンネル音源のセンターボーカル欠落、証明書警告の重なり、DB混雑時にフォルダやランキングが一時空になる問題も修正しています。"
+        ],
+        "ko": [
+          "Apple TV 전체 라이브러리 이어 재생, 다채널 보컬 및 대용량 라이브러리 안정성 수정",
+          "라이브러리에서 곡을 선택하면 전체 라이브러리를 순서대로 이어서 재생하며 시작·스캔·재생 시 메모리 사용량을 줄였습니다. 시스템 오디오 재시작 후 재생 복구, 다채널 음원의 센터 보컬 누락, 인증서 알림 가림 및 DB 작업 중 폴더·차트 화면이 비어 보이던 문제도 해결했습니다."
+        ],
+        "ar": [
+          "إصلاح مواصلة تشغيل المكتبة والصوت متعدد القنوات واستقرار المكتبات الضخمة على Apple TV",
+          "اختيار أغنية في المكتبة يواصل التشغيل عبر بقية المكتبة مع استهلاك ذاكرة أقل عند التشغيل والمسح؛ كما أُصلح استئناف الصوت بعد إعادة تشغيل خدمة النظام، وفقدان صوت القناة الوسطى في المسارات متعددة القنوات، واختفاء تنبيهات الشهادات، ووميض صفحات المجلدات فارغة أثناء انشغال القاعدة."
+        ],
+        "hi": [
+          "Apple TV पर पूरी लाइब्रेरी निरंतर प्लेबैक, मल्टीचैनल वोकल और बड़ी लाइब्रेरी स्थिरता सुधार",
+          "लाइब्रेरी में कोई गाना चुनने पर अब पूरी लाइब्रेरी आगे चलती रहती है और स्टार्टअप व स्कैन में कम मेमोरी लगती है; सिस्टम ऑडियो रीसेट के बाद प्लेबैक बहाली, मल्टीचैनल गानों में सेंटर वोकल छूटने, सर्टिफ़िकेट अलर्ट छिपने और डेटाबेस व्यस्त होने पर फ़ोल्डर पेज खाली दिखने की समस्याएँ ठीक हुईं।"
+        ],
+        "pl": [
+          "Naprawiono ciągłe odtwarzanie biblioteki, wielokanałowy wokal i stabilność na Apple TV",
+          "Wybranie utworu w bibliotece kontynuuje odtwarzanie reszty katalogu przy mniejszym zużyciu pamięci; naprawiono wznawianie po resecie dźwięku tvOS, brakujący kanał centralny w nagraniach wielokanałowych, zasłonięte komunikaty o certyfikatach oraz chwilowe znikanie zawartości folderów."
+        ],
+        "ru": [
+          "Исправлены продолжение воспроизведения медиатеки, многоканальный вокал и стабильность на Apple TV",
+          "Выбор песни в медиатеке теперь продолжает воспроизведение по всему каталогу с меньшим расходом памяти при запуске и сканировании; исправлены восстановление звука после перезапуска аудиослужбы, пропажа центрального канала в многоканальных треках, перекрытие предупреждений о сертификате и мигание пустых папок."
+        ],
+        "th": [
+          "แก้การเล่นต่อเนื่องทั้งคลัง เสียงร้องหลายแชนเนล และความเสถียรของคลังขนาดใหญ่บน Apple TV",
+          "เลือกเล่นเพลงในคลังแล้วเล่นเพลงถัดไปทั้งคลังต่อเนื่องพร้อมใช้หน่วยความจำน้อยลงตอนเปิดแอปและสแกน แก้ปัญหาเล่นต่อหลังระบบเสียงรีเซ็ต เสียงร้องแชนเนลกลางหายในเพลงหลายแชนเนล หน้าต่างเตือนใบรับรองถูกบัง และหน้าโฟลเดอร์ว่างชั่วคราวเมื่อฐานข้อมูลทำงานหนัก"
+        ],
+        "tr": [
+          "Apple TV tüm kitaplığı sürdürme, çok kanallı vokal ve büyük kitaplık kararlılığı düzeltildi",
+          "Kitaplıkta bir şarkı seçildiğinde kalan parçalar sırayla çalmaya devam eder ve açılış ile taramada daha az bellek kullanılır; sistem ses sıfırlaması sonrası devam etme, çok kanallı parçalarda merkez vokal kaybı, sertifika uyarılarının altta kalması ve klasör sayfalarının boş yanıp sönmesi giderildi."
+        ],
+        "uk": [
+          "Виправлено продовження відтворення фонотеки, багатоканальний вокал і стабільність на Apple TV",
+          "Вибір пісні у фонотеці тепер продовжує відтворення решти каталогу з меншим споживанням пам’яті під час запуску й сканування; виправлено відновлення звуку після перезапуску аудіослужби, зникнення центрального каналу в багатоканальних треках, перекриття сповіщень про сертифікат і миготіння порожніх папок."
+        ]
+      }
+    }
+  ],
+  "test": {
+    "IOS": {
+      "zh-Hans": "在自定义首页点「全部歌单」进入具体歌单确认直接置顶展示；播放带同步歌词的歌曲时上滑进入多任务切换器、切到其他应用十余秒再切回或锁屏解锁，确认歌词连续不冻结且无旧句跳变；测试播放页彩胶样式、单曲分享中的音乐平台链接、人像卡片顶部代表专辑叠片、音乐源只读模式及大单源目录浏览。若有异常，请反馈机型、iOS 版本和操作步骤。",
+      "en": "On Custom Home, open All Playlists and tap a playlist to confirm its detail appears directly on top; while playing synced lyrics, enter the App Switcher, switch to another app for 10+ seconds or unlock from Lock Screen to confirm lyrics stay continuous without jumping from an old line; also try vinyl styles, streaming links in song sharing, top-album stacks on artist portrait cards, Read-Only Mode on a source and browsing huge single-source folders. Report device, iOS version and steps on any issue.",
+      "zh-Hant": "在自訂首頁點「全部歌單」進入具體歌單確認直接置頂顯示；播放帶同步歌詞的歌曲時上滑進入多工切換器、切到其他應用十餘秒再切回或解鎖螢幕，確認歌詞連續不凍結且無舊句跳變；測試播放頁彩膠樣式、單曲分享中的音樂平台連結、人像卡片頂部代表專輯疊片、音樂來源唯讀模式及大單源目錄瀏覽。若有異常，請回報機型、iOS 版本與操作步驟。",
+      "de": "Öffne auf der eigenen Startseite „Alle Playlists“ und tippe auf eine Playlist, um die Detailansicht direkt oben zu prüfen; wechsle bei laufendem Liedtext in den App-Umschalter oder für 10 Sekunden in eine andere App und zurück, um flüssige Texte ohne alten Zeilensprung zu bestätigen; teste zudem Farbvinyl-Stile, Streaming-Links beim Teilen, Albumstapel auf Künstlerkarten, den schreibgeschützten Modus und große Ordner. Melde Gerät, iOS-Version und Schritte bei Fehlern.",
+      "fr": "Sur l’accueil personnalisé, ouvrez Toutes les playlists puis une playlist pour vérifier qu’elle s’affiche directement au premier plan ; pendant des paroles synchronisées, passez par le sélecteur d’apps ou une autre app durant 10 s puis revenez pour vérifier l’absence de gel ou de saut ; testez aussi les vinyles colorés, les liens musicaux au partage, les albums sur les cartes portrait, le mode lecture seule et les grands dossiers. Indiquez appareil, iOS et étapes en cas de souci.",
+      "es-MX": "En Inicio personalizado abre Todas las listas y toca una lista para confirmar que su detalle aparece arriba; reproduciendo letra sincronizada abre el selector de apps o cambia a otra app por 10 segundos y vuelve para comprobar que la letra no se congela ni salta; prueba también estilos de vinilo, enlaces de plataformas al compartir, miniálbumes en tarjetas de artista, modo solo lectura y carpetas grandes. Reporta dispositivo, iOS y pasos si falla.",
+      "pt-BR": "No Início personalizado abra Todas as Playlists e toque em uma lista para ver se o detalhe abre direto no topo; tocando música com letra sincronizada, abra o alternador de apps ou outro app por 10 segundos e volte para confirmar a letra contínua sem pulos; teste também o vinil colorido, links de plataformas ao compartilhar, minicapas nos cartões de artista, modo somente leitura e pastas grandes. Informe aparelho, iOS e passos se houver erro.",
+      "ja": "カスタムホームの「すべてのプレイリスト」から個別リストを開き最前面に表示されるか確認してください。同期歌詞の再生中にAppスイッチャーを開いたり他アプリへ10秒ほど切り替えて戻ったりした際、古い歌詞から飛ばずに繋がるかもお試しください。カラーヴァイナル表示、曲共有の音楽サービスリンク、人物カードの代表アルバム表示、読み取り専用モードや大規模フォルダ閲覧に問題があれば機種・iOS・手順をお知らせください。",
+      "ko": "사용자화 홈의 ‘전체 플레이리스트’에서 플레이리스트를 눌러 상세 화면이 바로 맨 위에 열리는지 확인하고, 동기화 가사 재생 중 앱 전환기 진입 및 다른 앱으로 10초 이상 이동 후 복귀 시 이전 가사 잔상이나 점프 없이 이어지는지 확인해 보세요. 컬러 바이닐 스타일, 공유 시 음악 플랫폼 링크, 인물 카드 상단 앨범 스택, 소스 읽기 전용 모드와 대용량 폴더 탐색도 시험해 보시고 문제 시 기기·iOS·순서를 알려 주세요.",
+      "ar": "من الرئيسية المخصصة افتح «كل القوائم» واختر قائمة للتأكد من ظهور تفاصيلها مباشرة في الأعلى؛ وأثناء تشغيل كلمات متزامنة افتح مبدّل التطبيقات أو انتقل لتطبيق آخر لعشر ثوانٍ ثم عد للتأكد من استمرار الكلمات دون قفز؛ وجرّب أنماط الفينيل الملون وروابط المنصات عند المشاركة وتكديس الألبومات أعلى بطاقات الفنانين ووضع القراءة فقط والمجلدات الضخمة. أبلغ عن الجهاز وإصدار iOS والخطوات عند أي خلل.",
+      "hi": "कस्टम होम पर ‘सभी प्लेलिस्ट’ खोलकर किसी प्लेलिस्ट पर टैप करें कि विवरण सीधे ऊपर खुले; सिंक लिरिक्स चलते समय ऐप स्विचर खोलें या 10 सेकंड दूसरे ऐप में जाकर लौटें कि लिरिक्स बिना पुराने वाक्य से कूदे निरंतर चलें; रंगीन विनाइल स्टाइल, शेयर में म्यूज़िक प्लेटफ़ॉर्म लिंक, कलाकार कार्ड एल्बम स्टैक, रीड-ओनली मोड व बड़े फ़ोल्डर भी परखें। समस्या पर डिवाइस, iOS व चरण बताएँ।",
+      "pl": "Na własnym ekranie głównym otwórz Wszystkie playlisty i wybierz listę, sprawdzając, czy szczegóły otwierają się od razu na wierzchu; podczas odtwarzania z tekstem przejdź do przełącznika aplikacji lub innej aplikacji na 10 sekund i wróć, by potwierdzić brak przeskoku ze starego wersu; przetestuj też kolorowy winyl, linki serwisów przy udostępnianiu, stosy albumów na kartach artystów i tryb tylko do odczytu. W razie błędu podaj model, iOS i kroki.",
+      "ru": "На настраиваемой главной откройте «Все плейлисты» и выберите плейлист, убедившись, что он сразу открывается поверх; при воспроизведении синхронного текста откройте переключатель приложений или другое приложение на 10 секунд и вернитесь, проверив отсутствие скачка со старой строки; также проверьте цветной винил, ссылки при отправке песни, стопки альбомов на карточках артистов и режим «Только чтение». При сбое укажите модель, iOS и шаги.",
+      "th": "ในหน้าแรกกำหนดเองให้เปิดเพลย์ลิสต์ทั้งหมดแล้วแตะเพลย์ลิสต์เพื่อตรวจว่าหน้ารายละเอียดแสดงขึ้นบนสุดทันที ขณะเล่นเพลงที่มีเนื้อเพลงซิงก์ให้เปิดหน้าสลับแอปหรือสลับไปแอปอื่นราว 10 วินาทีแล้วกลับมาเพื่อดูว่าเนื้อเพลงต่อเนื่องไม่ค้างหรือกระโดด พร้อมลองไวนิลสี ลิงก์แพลตฟอร์มในแผงแชร์ ปกอัลบั้มซ้อนบนการ์ดศิลปิน โหมดอ่านอย่างเดียว และโฟลเดอร์ขนาดใหญ่ หากพบปัญหา แจ้งรุ่นเครื่อง iOS และขั้นตอน",
+      "tr": "Özel Ana Ekran’da Tüm Listeler’i açıp bir listeye dokunarak detayın doğrudan üstte açıldığını doğrulayın; eşzamanlı sözler çalarken uygulama değiştiriciye girin veya 10 saniye başka uygulamaya geçip dönerek sözlerin eski satırdan sıçramadan aktığını kontrol edin; ayrıca renkli plak stilini, paylaşımda platform bağlantılarını, sanatçı kartı albüm yığınını, salt okunur modu ve büyük klasörleri deneyin. Sorunda cihaz, iOS ve adımları bildirin.",
+      "uk": "На власній головній відкрийте «Усі плейлисти» й натисніть плейлист, щоб переконатися, що деталі відкриваються одразу зверху; під час відтворення синхронних слів відкрийте перемикач програм або іншу програму на 10 секунд і поверніться, перевіривши відсутність стрибка зі старого рядка; також протестуйте кольоровий вініл, посилання під час поширення треку, стопки альбомів на картках виконавців і режим «Лише читання». У разі збою повідомте модель, iOS і кроки."
+    },
+    "MAC_OS": {
+      "zh-Hans": "在访达右键音频文件用「打开方式 › Primuse」测试直接播放与入库；检查外置硬盘推出或重连后的曲库保留与有声书详情页头封面文字对齐；测试单曲分享中的音乐平台链接、艺术家人像卡片顶部代表专辑叠片、音乐源只读模式、智能歌单新筛选规则及五千首以上大表格全选滚屏。若有异常，请反馈 macOS 版本与操作步骤。",
+      "en": "In Finder, right-click audio files and use Open With › Primuse to verify playback and import; test external drive eject/reconnect handling and audiobook detail header alignment; try streaming links in song sharing, top-album stacks on artist portrait cards, source Read-Only Mode, new Smart Playlist rules, and Select All plus scrolling in song tables over 5,000 tracks. Report macOS version and steps on any issue.",
+      "zh-Hant": "在 Finder 右鍵音訊檔案以「打開檔案的應用程式 › Primuse」測試直接播放與入庫；檢查外接硬碟退出或重連後的曲庫保留與有聲書詳情頁頭封面文字對齊；測試單曲分享中的音樂平台連結、藝人人像卡片頂部代表專輯疊片、音樂來源唯讀模式、智慧型歌單新篩選規則及五千首以上大表格全選捲動。若有異常，請回報 macOS 版本與操作步驟。",
+      "de": "Öffne im Finder Audiodateien per „Öffnen mit › Primuse“, prüfe das Auswerfen und Wiederverbinden externer Laufwerke sowie die Ausrichtung im Hörbuch-Kopfbereich; teste Streaming-Links beim Teilen, Albumstapel auf Künstlerkarten, den schreibgeschützten Modus, neue Regeln intelligenter Playlists und „Alles auswählen“ samt Scrollen in großen Titeltabellen. Melde bei Fehlern macOS-Version und Schritte.",
+      "fr": "Dans le Finder, ouvrez des fichiers audio via « Ouvrir avec › Primuse », testez l’éjection et la reconnexion d’un disque externe ainsi que l’alignement de l’en-tête des livres audio ; essayez les liens de plateformes au partage, les albums sur les cartes portrait, le mode lecture seule, les nouvelles règles de playlists intelligentes et le défilement des grandes tables. Indiquez version de macOS et étapes en cas d’anomalie.",
+      "es-MX": "En el Finder abre archivos de audio con «Abrir con › Primuse», comprueba la expulsión y reconexión de discos externos y la alineación del encabezado en audiolibros; prueba los enlaces de plataformas al compartir, miniálbumes en tarjetas de artista, el modo solo lectura, las nuevas reglas de listas inteligentes y el desplazamiento en tablas grandes. Indica versión de macOS y pasos si falla.",
+      "pt-BR": "No Finder abra arquivos de áudio com “Abrir Com › Primuse”, teste ejetar e reconectar discos externos e o alinhamento do cabeçalho de audiolivros; experimente os links de plataformas ao compartilhar, minicapas nos cartões de artista, o modo somente leitura, as novas regras de Playlists Inteligentes e a rolagem em tabelas grandes. Informe versão do macOS e passos se algo falhar.",
+      "ja": "Finderの「このアプリケーションで開く › Primuse」からの再生と取り込み、外付けドライブ取り出し・再接続時の曲保持、オーディオブック詳細ヘッダーの整列を確認してください。曲共有の音楽サービスリンク、人物カードの代表アルバム表示、音源の読み取り専用モード、スマートプレイリストの新条件、5,000曲超の表での全選択とスクロールも試し、問題があればmacOSバージョンと手順をお知らせください。",
+      "ko": "Finder에서 오디오 파일을 ‘다음으로 열기 › Primuse’로 열어 재생·추가를 확인하고, 외장 드라이브 추출·재연결 시 곡 유지와 오디오북 상세 헤더 정렬을 점검해 보세요. 곡 공유 시 음악 플랫폼 링크, 인물 카드 상단 앨범 스택, 읽기 전용 모드, 스마트 플레이리스트 새 규칙 및 5,000곡 이상 테이블 전체 선택·스크롤도 시험해 보시고 문제 시 macOS 버전과 순서를 알려 주세요.",
+      "ar": "في Finder افتح ملفات صوتية عبر «فتح باستخدام › Primuse» للتحقق من التشغيل والإضافة، واختبر إخراج القرص الخارجي وإعادة توصيله ومحاذاة رأس تفاصيل الكتاب الصوتي؛ وجرّب روابط المنصات عند مشاركة الأغنية وتكديس الألبومات أعلى بطاقات الفنانين ووضع القراءة فقط وقواعد القوائم الذكية الجديدة والتمرير في الجداول الكبيرة. أبلغ عن إصدار macOS والخطوات عند أي مشكلة.",
+      "hi": "Finder में ऑडियो फ़ाइलों पर ‘Open With › Primuse’ से प्लेबैक व इम्पोर्ट जाँचें, बाहरी ड्राइव निकालने व फिर जोड़ने तथा ऑडियोबुक विवरण हेडर संरेखण को परखें; शेयर में म्यूज़िक प्लेटफ़ॉर्म लिंक, कलाकार कार्ड एल्बम स्टैक, रीड-ओनली मोड, स्मार्ट प्लेलिस्ट के नए नियम और 5,000 से अधिक गानों वाली तालिका में स्क्रॉल भी आज़माएँ। समस्या पर macOS संस्करण व चरण बताएँ।",
+      "pl": "W Finderze otwórz pliki audio przez „Otwórz w › Primuse”, sprawdź wysuwanie i ponowne podłączanie dysku zewnętrznego oraz wyrównanie nagłówka audiobooka; przetestuj linki serwisów przy udostępnianiu, stosy albumów na kartach artystów, tryb tylko do odczytu, nowe reguły inteligentnych playlist oraz przewijanie dużych tabel utworów. W razie problemu podaj wersję macOS i kroki.",
+      "ru": "В Finder откройте аудиофайлы через «Открыть в приложении › Primuse», проверьте извлечение и повторное подключение внешнего диска и выравнивание шапки аудиокниги; протестируйте ссылки на сервисы при отправке трека, стопки альбомов на карточках артистов, режим «Только чтение», новые правила смарт-плейлистов и прокрутку больших таблиц. При сбое укажите версию macOS и шаги.",
+      "th": "ใน Finder ให้คลิกขวาไฟล์เสียงแล้วเลือก “เปิดด้วย › Primuse” เพื่อทดสอบการเล่นและนำเข้า ตรวจการถอดและต่อไดรฟ์ภายนอกรวมถึงการจัดวางส่วนหัวหน้าหนังสือเสียง ลองลิงก์แพลตฟอร์มเพลงในแผงแชร์ ปกอัลบั้มซ้อนบนการ์ดศิลปิน โหมดอ่านอย่างเดียว กฎใหม่ของเพลย์ลิสต์อัจฉริยะ และการเลือกทั้งหมดพร้อมเลื่อนตารางเพลงขนาดใหญ่ หากพบปัญหา แจ้งเวอร์ชัน macOS และขั้นตอน",
+      "tr": "Finder’da ses dosyalarını “Birlikte Aç › Primuse” ile açarak çalma ve içe aktarmayı doğrulayın; harici disk çıkarma/yeniden bağlama davranışını ve sesli kitap başlık hizasını kontrol edin; paylaşımda platform bağlantılarını, sanatçı kartı albüm yığınını, salt okunur modu, yeni Akıllı Liste kurallarını ve büyük tablolarda kaydırmayı deneyin. Sorunda macOS sürümü ve adımları bildirin.",
+      "uk": "У Finder відкрийте аудіофайли через «Відкрити в програмі › Primuse», перевірте вилучення й повторне під’єднання зовнішнього диска та вирівнювання шапки аудіокниги; протестуйте посилання на сервіси під час поширення треку, стопки альбомів на картках виконавців, режим «Лише читання», нові правила розумних плейлистів і прокручування великих таблиць. У разі збою вкажіть версію macOS і кроки."
+    },
+    "TV_OS": {
+      "zh-Hans": "在曲库歌曲列表点播单曲并切下一首，确认按整库顺序接着播放；播放多声道曲目确认中置人声清晰完整；将某个音乐源或文件夹设为只读或「其他」目录并浏览云盘封面，在扫描期间打开文件夹页与排行确认内容平稳不闪烁。若有异常，请反馈 tvOS 版本、机型和操作步骤。",
+      "en": "Pick a song in the Songs library and skip forward to confirm playback continues across the full library; play multichannel tracks to verify clear center-channel vocals; enable Read-Only Mode or mark a folder as Other, browse cloud covers, and open Folders or Charts during a scan to confirm pages stay steady without flashing empty. Report tvOS version, model and steps on any issue.",
+      "zh-Hant": "在曲庫歌曲列表點播單曲並切下一首，確認依整庫順序接著播放；播放多聲道曲目確認中置人聲清晰完整；將某個音樂來源或資料夾設為唯讀或「其他」目錄並瀏覽雲盤封面，於掃描期間打開資料夾頁與排行確認內容平穩不閃爍。若有異常，請回報 tvOS 版本、機型與操作步驟。",
+      "de": "Wähle in der Mediathek einen Titel aus und springe weiter, um die durchgehende Wiedergabe zu prüfen; spiele Mehrkanal-Titel auf klare Center-Stimmen ab; teste den schreibgeschützten Modus oder die Kategorie „Andere“, prüfe Cloud-Cover und öffne während eines Scans Ordner oder Charts, um ruhige Ansichten ohne Leeren zu bestätigen. Melde tvOS-Version, Modell und Schritte bei Fehlern.",
+      "fr": "Lancez un titre depuis la bibliothèque et passez au suivant pour vérifier la lecture continue du catalogue ; écoutez une piste multicanal pour contrôler la voix centrale ; testez le mode lecture seule ou le classement « Autre », les pochettes cloud et l’ouverture des dossiers pendant un scan sans écran vide. Indiquez version de tvOS, modèle et étapes en cas de souci.",
+      "es-MX": "Elige una canción en la biblioteca y pasa a la siguiente para confirmar que continúa toda la biblioteca; reproduce pistas multicanal para verificar las voces del canal central; activa el modo solo lectura o marca una carpeta como «Otros», revisa portadas en la nube y abre Carpetas durante un escaneo para confirmar que no parpadean vacías. Indica tvOS, modelo y pasos si falla.",
+      "pt-BR": "Escolha uma música na biblioteca e avance para confirmar a reprodução contínua do acervo; toque faixas multicanal para conferir a voz do canal central; ative o modo somente leitura ou marque uma pasta como “Outros”, veja capas da nuvem e abra Pastas durante uma varredura confirmando que a tela permanece estável. Informe tvOS, modelo e passos se houver erro.",
+      "ja": "ライブラリの曲一覧から1曲再生して次の曲へ送り、ライブラリ全体が続けて再生されるか確認してください。マルチチャンネル曲のセンターボーカル、音源の読み取り専用モードや「その他」フォルダ設定、クラウド表紙の表示、スキャン中にフォルダやランキングを開いた際の表示安定性も試し、問題があればtvOSバージョン・機種・手順をお知らせください。",
+      "ko": "라이브러리 곡 목록에서 한 곡을 재생하고 다음 곡으로 넘겨 전체 라이브러리가 이어서 재생되는지 확인하고, 다채널 음원의 센터 보컬이 또렷한지 점검해 보세요. 읽기 전용 모드와 ‘기타’ 폴더 설정, 클라우드 표지 표시, 스캔 중 폴더·차트 화면이 비지 않고 유지되는지도 확인하고 문제가 있으면 tvOS 버전·모델·순서를 알려 주세요.",
+      "ar": "اختر أغنية من قائمة أغاني المكتبة وانتقل للتالية للتأكد من استمرار التشغيل عبر المكتبة كاملة؛ وشغّل مسارات متعددة القنوات للتحقق من وضوح صوت القناة الوسطى؛ وجرّب وضع القراءة فقط أو تصنيف «أخرى» وتصفح أغلفة السحابة وافتح المجلدات أثناء المسح للتأكد من ثبات العرض دون وميض فارغ. أبلغ عن إصدار tvOS والطراز والخطوات عند أي خلل.",
+      "hi": "लाइब्रेरी गीत सूची से कोई गाना चलाकर अगला ट्रैक दबाएँ और पुष्टि करें कि पूरी लाइब्रेरी क्रम से चलती है; मल्टीचैनल गानों में साफ़ सेंटर वोकल जाँचें; रीड-ओनली मोड या ‘अन्य’ फ़ोल्डर सेटिंग व क्लाउड कवर देखें और स्कैन के दौरान फ़ोल्डर या चार्ट खोलकर देखें कि पेज खाली नहीं झपकता। समस्या पर tvOS संस्करण, मॉडल व चरण बताएँ।",
+      "pl": "Wybierz utwór na liście w bibliotece i przejdź do następnego, aby potwierdzić ciągłe odtwarzanie katalogu; sprawdź wokal kanału centralnego w nagraniach wielokanałowych; przetestuj tryb tylko do odczytu lub kategorię „Inne”, okładki z chmury oraz stabilność widoku folderów podczas skanowania. W razie błędu podaj wersję tvOS, model i kroki.",
+      "ru": "Выберите песню в медиатеке и переключите на следующую, чтобы проверить продолжение по всему каталогу; проверьте центральный вокал на многоканальных треках; включите режим «Только чтение» или категорию «Другое», проверьте облачные обложки и откройте папки во время сканирования, убедившись, что список не мигает пустым. При сбое укажите tvOS, модель и шаги.",
+      "th": "เลือกเล่นเพลงในคลังแล้วกดข้ามไปเพลงถัดไปเพื่อตรวจว่าเล่นต่อเนื่องทั้งคลัง ทดสอบเพลงหลายแชนเนลว่าเสียงร้องแชนเนลกลางชัดเจน ลองเปิดโหมดอ่านอย่างเดียวหรือตั้งโฟลเดอร์เป็น “อื่นๆ” ดูปกคลาวด์ และเปิดหน้าโฟลเดอร์ระหว่างสแกนว่าเนื้อหาไม่กะพริบว่าง หากพบปัญหา แจ้งเวอร์ชัน tvOS รุ่นเครื่อง และขั้นตอน",
+      "tr": "Kitaplık şarkı listesinden bir parça seçip sonrakine geçerek tüm kitaplığın sırayla devam ettiğini doğrulayın; çok kanallı parçalarda merkez vokalin netliğini kontrol edin; salt okunur modu veya “Diğer” klasör ayarını, bulut kapaklarını ve tarama sırasında Klasörler sayfasının boş yanıp sönmeden sabit kaldığını deneyin. Sorunda tvOS sürümü, model ve adımları bildirin.",
+      "uk": "Виберіть пісню у фонотеці й перейдіть до наступної, щоб перевірити продовження відтворення всього каталогу; перевірте центральний вокал у багатоканальних треках; увімкніть режим «Лише читання» або категорію «Інше», перегляньте хмарні обкладинки й відкрийте папки під час сканування, переконавшись, що сторінка не миготить порожньою. У разі збою повідомте tvOS, модель і кроки."
+    }
+  }
+}
