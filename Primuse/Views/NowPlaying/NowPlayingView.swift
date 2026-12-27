@@ -19743,7 +19743,7 @@ struct CastDevicePickerSheet: View {
                 title: String(localized: "cast_this_mac"),
                 subtitle: nil,
                 selected: !player.isCastingMode
-            ) {
+            ) { [player] in
                 await player.stopCasting()
             }
 
@@ -19785,7 +19785,7 @@ struct CastDevicePickerSheet: View {
             title: dev.friendlyName,
             subtitle: rendererSubtitle(for: dev),
             selected: player.castingRenderer?.udn == dev.udn
-        ) {
+        ) { [player] in
             await player.startCasting(to: dev)
         }
     }
@@ -19798,10 +19798,8 @@ struct CastDevicePickerSheet: View {
         action: @escaping @MainActor () async -> Void
     ) -> some View {
         Button {
-            Task {
-                await action()
-                dismiss()
-            }
+            dismiss()
+            Task { await action() }
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
@@ -19926,7 +19924,9 @@ struct CastDevicePickerSheet: View {
                     Section {
                         ForEach(remoteRenderers) { dev in
                             Button {
-                                Task { await player.startCasting(to: dev); dismiss() }
+                                let targetPlayer = player
+                                dismiss()
+                                Task { await targetPlayer.startCasting(to: dev) }
                             } label: {
                                 HStack {
                                     Image(systemName: "tv.and.hifispeaker.fill")

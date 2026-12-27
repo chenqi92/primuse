@@ -38,6 +38,31 @@ final class SourceTypeLocalImportPickerTests: XCTestCase {
         for _ in 0..<40 where modes.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
 
         XCTAssertEqual(modes.first, .items)
+        // 默认收起远端协议与网盘分类，不铺出 SMB/WebDAV/网盘长列表；点开分类后再显示，再点收起。
+        let protocolHeader = try XCTUnwrap(element("sourceCategory.protocol", in: window))
+        XCTAssertNotNil(element("sourceCategory.cloudDrive", in: window))
+        XCTAssertNil(element("sourceType.smb", in: window))
+        XCTAssertNil(element("sourceType.webdav", in: window))
+        XCTAssertNil(element("sourceType.baiduPan", in: window))
+
+        XCTAssertTrue(protocolHeader.accessibilityActivate())
+        var smbRow: NSObject?
+        for _ in 0..<20 where smbRow == nil {
+            try await Task.sleep(for: .milliseconds(50))
+            window.layoutIfNeeded()
+            smbRow = element("sourceType.smb", in: window)
+        }
+        XCTAssertNotNil(smbRow)
+        XCTAssertNotNil(element("sourceType.webdav", in: window))
+        XCTAssertNil(element("sourceType.baiduPan", in: window))
+
+        let expandedHeader = try XCTUnwrap(element("sourceCategory.protocol", in: window))
+        XCTAssertTrue(expandedHeader.accessibilityActivate())
+        for _ in 0..<20 where element("sourceType.smb", in: window) != nil {
+            try await Task.sleep(for: .milliseconds(50))
+            window.layoutIfNeeded()
+        }
+        XCTAssertNil(element("sourceType.smb", in: window))
     }
 
     private func hostSourceTypeSelection() async throws -> UIWindow {

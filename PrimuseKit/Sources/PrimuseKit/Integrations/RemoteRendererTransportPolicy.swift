@@ -818,6 +818,8 @@ public struct DLNACastingSessionState: Sendable {
     }
 
     public var activeURI: String?
+    public var activeTrackMetadata: DLNACastTrackMetadata?
+    public var activeSeekStartSeconds: TimeInterval = 0
     public var activeMediaToken: String?
     public var activeArtworkToken: String?
     public var activeUsesLocalServer = false
@@ -825,6 +827,13 @@ public struct DLNACastingSessionState: Sendable {
     public var cueEndTime: TimeInterval?
     public var preloadedNext: PreloadedTrack?
     public var nextURISupportedByRenderer = true
+    public var rendererHasPlayedInSession = false
+    public var standbyWakeDeadlineUptime: TimeInterval?
+    public var standbyWakeLastAttemptUptime: TimeInterval = 0
+    public var standbyWakeAttemptCount: Int = 0
+    public var standbyWakeLastError: String?
+    public var standbyWakeRetryInFlight = false
+    public var standbyWakeTiming = RemoteRendererStandbyWakeTiming.production
 
     public init() {}
 
@@ -845,8 +854,39 @@ public struct DLNACastingSessionState: Sendable {
         preloadedNext = nil
     }
 
+    public mutating func armStandbyWakeIfNeeded(nowUptime: TimeInterval) {
+        guard !rendererHasPlayedInSession else { return }
+        if standbyWakeDeadlineUptime == nil {
+            standbyWakeDeadlineUptime = nowUptime + standbyWakeTiming.wakeWindowSeconds
+            standbyWakeAttemptCount = 0
+            standbyWakeLastError = nil
+        }
+        standbyWakeLastAttemptUptime = nowUptime
+        standbyWakeAttemptCount += 1
+    }
+
+    public mutating func recordStandbyWakeFailure(nowUptime: TimeInterval, message: String) {
+        standbyWakeLastAttemptUptime = nowUptime
+        standbyWakeLastError = message
+    }
+
+    public mutating func markRendererAwake() {
+        rendererHasPlayedInSession = true
+        clearStandbyWake()
+    }
+
+    public mutating func clearStandbyWake() {
+        standbyWakeDeadlineUptime = nil
+        standbyWakeLastAttemptUptime = 0
+        standbyWakeAttemptCount = 0
+        standbyWakeLastError = nil
+        standbyWakeRetryInFlight = false
+    }
+
     public mutating func reset() {
         activeURI = nil
+        activeTrackMetadata = nil
+        activeSeekStartSeconds = 0
         activeMediaToken = nil
         activeArtworkToken = nil
         activeUsesLocalServer = false
@@ -854,5 +894,7 @@ public struct DLNACastingSessionState: Sendable {
         cueEndTime = nil
         preloadedNext = nil
         nextURISupportedByRenderer = true
+        rendererHasPlayedInSession = false
+        clearStandbyWake()
     }
 }
