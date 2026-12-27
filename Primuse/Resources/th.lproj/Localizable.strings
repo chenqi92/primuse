@@ -8517,6 +8517,7 @@
 "comments_loading_more" = "กำลังโหลดเพิ่มเติม…";
 "comments_load_more" = "โหลดเพิ่มเติม";
 "comments_end_of_list" = "ไม่มีความคิดเห็นเพิ่มเติม";
+"comments_end_at_limit_format" = "แสดงเฉพาะความคิดเห็น %d รายการแรก";
 "comments_empty_title" = "ยังไม่มีความคิดเห็น";
 "comments_load_failed" = "ไม่สามารถโหลดความคิดเห็นได้";
 "comments_retry" = "ลองอีกครั้ง";

@@ -8517,6 +8517,7 @@
 "comments_loading_more" = "جارٍ تحميل المزيد…";
 "comments_load_more" = "تحميل المزيد";
 "comments_end_of_list" = "لا توجد تعليقات أخرى";
+"comments_end_at_limit_format" = "يتم عرض أول %d تعليق فقط";
 "comments_empty_title" = "لا توجد تعليقات بعد";
 "comments_load_failed" = "تعذّر تحميل التعليقات";
 "comments_retry" = "إعادة المحاولة";

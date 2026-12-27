@@ -134,7 +134,8 @@ struct MacNowPlayingView: View {
     @State private var preferences = MacUIPreferences.shared
     @State var libraryActions = NowPlayingLibraryActions()
     @State private var showsAudioDetails = false
-    @State var showComments = false
+    /// 评论弹框是哪首歌的。打开时定下来,放到下一首也不换:正在看、正在写的还是这一首。
+    @State var commentsSong: Song?
     @State var showsAudioOutputPicker = false
     @State var showsCastPicker = false
     @AppStorage(FullscreenPlayerEffect.storageKey)
@@ -499,9 +500,7 @@ struct MacNowPlayingView: View {
                 song: library.storedSong(id: presentation.songID) ?? (player.currentSong?.id == presentation.songID ? player.currentSong : nil))
                 .playerPresentationColorScheme()
         }
-        .sheet(isPresented: $showComments) {
-            SongCommentsSheet(song: player.currentSong)
-        }
+        .sheet(item: $commentsSong) { SongCommentsSheet(song: $0) }
         .task(id: lyricsLoadTaskIdentity) {
             let identity = lyricsLoadTaskIdentity
             if player.isLiveRadio {
@@ -713,8 +712,8 @@ struct MacNowPlayingView: View {
         return parts.joined(separator: " · ")
     }
 
-    /// 复用跨端 `NowPlayingAmbientBackdrop`，使 Mac 设置中的经典/网格渐变、鲜明网格、
-    /// 动效与低频律动、流动色彩、声音律动和背景图选项与 iOS 保持一致。
+    /// 和 iPhone 播放页同一份 `NowPlayingAmbientBackdrop`:设置里的来源、经典 / 网格渐变、动效与律动、背景图
+    /// 都在那里生效,浓度和底色是 Mac 自己的一档。它先铺不透明的底,后面的详情页透不过来。
     private var backdrop: some View {
         let isSurfaceVisible = !isImmersiveStageActive
             && !isMusicVideoStageActive

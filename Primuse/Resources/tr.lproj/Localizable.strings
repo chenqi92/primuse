@@ -8517,6 +8517,7 @@
 "comments_loading_more" = "Daha fazla yükleniyor…";
 "comments_load_more" = "Daha fazla yükle";
 "comments_end_of_list" = "Başka yorum yok";
+"comments_end_at_limit_format" = "Yalnızca ilk %d yorum gösteriliyor";
 "comments_empty_title" = "Henüz yorum yok";
 "comments_load_failed" = "Yorumlar yüklenemedi";
 "comments_retry" = "Yeniden Dene";

@@ -8517,6 +8517,7 @@
 "comments_loading_more" = "Wczytywanie…";
 "comments_load_more" = "Wczytaj więcej";
 "comments_end_of_list" = "Brak kolejnych komentarzy";
+"comments_end_at_limit_format" = "Wyświetlono tylko pierwsze %d komentarzy";
 "comments_empty_title" = "Brak komentarzy";
 "comments_load_failed" = "Nie udało się wczytać komentarzy";
 "comments_retry" = "Ponów";

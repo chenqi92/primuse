@@ -5,6 +5,43 @@ import SwiftUI
 /// (封面模糊 / 专辑封底 / 自选图片)。播放页和设置里「播放页样式与按钮」那张预览共用,
 /// 预览里看到的就是播放页的背景。
 struct NowPlayingAmbientBackdrop: View {
+    /// 色场的底色,和封面色铺多浓,两端各调过一套:iPhone 的播放页占满整屏,颜色给得足;Mac 的播放页挨着
+    /// 侧栏,侧栏按这里约一半的浓度染色(`MacSidebarPlayerTint`),淡一档,底色用窗口自己的。
+    private struct Tone {
+        let base: Color
+        let artworkAccent: Double
+        let artworkLowerAccent: Double
+        let fallbackAccent: Double
+        let fallbackLowerAccent: Double
+        /// 浅色外观「氛围强度」拉满时想要的浓度;实际还要过 `NowPlayingLightAmbientPolicy` 的深色字下限。
+        let vividLight: NowPlayingLightAmbientLevels
+
+        init(_ appearance: NowPlayingAppearance) {
+            #if os(macOS)
+            let isLight = appearance.isLight
+            base = isLight ? PMColor.bg : PMColor.ambientDarkBase
+            artworkAccent = isLight ? 0.34 : 0.74
+            artworkLowerAccent = isLight ? 0.22 : 0.58
+            fallbackAccent = isLight ? 0.12 : 0.32
+            fallbackLowerAccent = isLight ? 0.08 : 0.24
+            vividLight = appearance.contrast == .increased
+                ? NowPlayingLightAmbientLevels(
+                    primaryOpacity: 0.56, secondaryOpacity: 0.40, overlayTopOpacity: 0.20, overlayBottomOpacity: 0.08
+                )
+                : NowPlayingLightAmbientLevels(
+                    primaryOpacity: 0.72, secondaryOpacity: 0.52, overlayTopOpacity: 0.06, overlayBottomOpacity: 0
+                )
+            #else
+            base = appearance.backgroundBase
+            artworkAccent = appearance.artworkAccentOpacity
+            artworkLowerAccent = appearance.artworkLowerAccentOpacity
+            fallbackAccent = appearance.fallbackAccentOpacity
+            fallbackLowerAccent = appearance.fallbackLowerAccentOpacity
+            vividLight = appearance.vividLightAmbientLevels
+            #endif
+        }
+    }
+
     @Environment(\.playerBackdropMode) private var previewBackdropMode
     private enum AmbientBackdropTuning {
         static let transitionDuration = 0.5
@@ -33,6 +70,7 @@ struct NowPlayingAmbientBackdrop: View {
 
     var body: some View {
         let isSurfaceVisible = isSurfaceVisible && !(motion?.isHeld ?? false)
+        let tone = Tone(appearance)
         let strength = AppThemePreferences.normalizedAmbientStrength(ambientStrength)
         let mode = previewBackdropMode ?? mode
         let store = PlayerBackdropSettingsStore.shared
@@ -53,11 +91,11 @@ struct NowPlayingAmbientBackdrop: View {
             || (usesMesh && theme.coverDrivenAmbient && !theme.artworkLiquidPalette.isEmpty)
         let meshLuma = MeshBackdropPalettePolicy.minimumLuma(in: meshPalette)
         var accentOpacity = usesVividMesh ? strength : (hasArtworkTheme
-            ? appearance.artworkAccentOpacity
-            : appearance.fallbackAccentOpacity) * strength
+            ? tone.artworkAccent
+            : tone.fallbackAccent) * strength
         var lowerAccentOpacity = (hasArtworkTheme
-            ? appearance.artworkLowerAccentOpacity
-            : appearance.fallbackLowerAccentOpacity) * strength
+            ? tone.artworkLowerAccent
+            : tone.fallbackLowerAccent) * strength
         var lightOverlay = AmbientLightOverlayPolicy.resolve(
             hasArtworkTheme: hasArtworkTheme,
             usesIncreasedContrast: colorSchemeContrast == .increased,
@@ -74,12 +112,12 @@ struct NowPlayingAmbientBackdrop: View {
             )
             let levels = NowPlayingLightAmbientPolicy.levels(
                 atDefault: NowPlayingLightAmbientLevels(
-                    primaryOpacity: appearance.artworkAccentOpacity * defaultStrength,
-                    secondaryOpacity: appearance.artworkLowerAccentOpacity * defaultStrength,
+                    primaryOpacity: tone.artworkAccent * defaultStrength,
+                    secondaryOpacity: tone.artworkLowerAccent * defaultStrength,
                     overlayTopOpacity: defaultOverlay.topOpacity,
                     overlayBottomOpacity: defaultOverlay.bottomOpacity
                 ),
-                vivid: appearance.vividLightAmbientLevels,
+                vivid: tone.vividLight,
                 strength: strength,
                 defaultStrength: defaultStrength,
                 primaryLuma: usesMesh ? meshLuma : theme.artworkAccentLuma,
@@ -114,8 +152,8 @@ struct NowPlayingAmbientBackdrop: View {
             if usesLiquid {
                 // 转屏时露出的区域沿用播放页底色。
                 NowPlayingRotationTintedBase(
-                    base: appearance.backgroundBase,
-                    rotationFill: appearance.backgroundBase.mix(with: theme.accentColor, by: min(accentOpacity * 0.5, 1))
+                    base: tone.base,
+                    rotationFill: tone.base.mix(with: theme.accentColor, by: min(accentOpacity * 0.5, 1))
                 )
                 LiquidArtworkBackdrop(
                     palette: meshPalette,
@@ -130,7 +168,7 @@ struct NowPlayingAmbientBackdrop: View {
                 .id(usesVividMesh)
             } else {
                 AdaptiveNowPlayingBackdrop(
-                    baseColor: appearance.backgroundBase,
+                    baseColor: tone.base,
                     primaryAccent: theme.accentColor,
                     secondaryAccent: theme.secondaryAccent,
                     darkAccent: theme.darkAccent,

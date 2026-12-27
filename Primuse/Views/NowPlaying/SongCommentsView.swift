@@ -22,6 +22,8 @@ final class SongCommentsSession {
     private(set) var hotComments: [SongCommentItem] = []
     private(set) var comments: [SongCommentItem] = []
     private(set) var hasMore = false
+    /// 服务器上还有,只是这里留满了 `maxCachedComments` 条:列表末尾写「只显示前 N 条」,不写「已显示全部」。
+    private(set) var stoppedAtLimit = false
     private(set) var isLoadingMore = false
     private(set) var loadMoreError: String?
     private(set) var toastMessage: String?
@@ -175,6 +177,7 @@ extension SongCommentsSession {
             contentRevision &+= 1
             totalCount = nil
             hasMore = false
+            stoppedAtLimit = false
         } else {
             phase = .loading
         }
@@ -196,20 +199,16 @@ extension SongCommentsSession {
                 if let result {
                     self.activeServer = result.server
                     self.totalCount = result.page.total
-                    self.hotComments = Array(result.page.hotComments.prefix(Self.maxCachedComments))
-                    self.comments = Array(result.page.comments.prefix(Self.maxCachedComments))
-                    self.contentRevision &+= 1
-                    self.hasMore = result.page.hasMore && self.comments.count < Self.maxCachedComments
+                    self.adoptFirstPage(
+                        hot: result.page.hotComments, regular: result.page.comments, serverHasMore: result.page.hasMore
+                    )
                     self.nextCursor = result.page.nextCursor
                     self.nextPage = 2
                     self.phase = result.page.isEmpty ? .empty : .loaded
                 } else {
                     self.activeServer = enabledServers.first(where: { $0.id == preferredID }) ?? enabledServers.first
                     self.totalCount = 0
-                    self.hotComments = []
-                    self.comments = []
-                    self.contentRevision &+= 1
-                    self.hasMore = false
+                    self.adoptFirstPage(hot: [], regular: [], serverHasMore: false)
                     self.nextCursor = nil
                     self.nextPage = 2
                     self.phase = .empty
@@ -224,10 +223,6 @@ extension SongCommentsSession {
 
     func loadMore(query: SongCommentQuery?) {
         guard hasMore, !isLoadingMore, let query, let server = activeServer else { return }
-        if comments.count >= Self.maxCachedComments {
-            hasMore = false
-            return
-        }
         isLoadingMore = true
         loadMoreError = nil
         let targetPage = nextPage
@@ -246,17 +241,10 @@ extension SongCommentsSession {
                     cursor: cursor
                 )
                 guard !Task.isCancelled, let self else { return }
-                let remainingBudget = max(0, Self.maxCachedComments - self.comments.count)
-                let existingIDs = Set(self.comments.map(\.id)).union(self.hotComments.map(\.id))
-                let appended = Array(page.comments.filter { !existingIDs.contains($0.id) }.prefix(remainingBudget))
-                if !appended.isEmpty {
-                    self.comments.append(contentsOf: appended)
-                    self.contentRevision &+= 1
-                }
+                self.appendPage(page.comments, serverHasMore: page.hasMore)
                 if let total = page.total { self.totalCount = total }
                 self.nextCursor = page.nextCursor
                 self.nextPage = targetPage + 1
-                self.hasMore = page.hasMore && !appended.isEmpty && self.comments.count < Self.maxCachedComments
                 self.isLoadingMore = false
             } catch {
                 guard !Task.isCancelled, let self else { return }
@@ -266,38 +254,37 @@ extension SongCommentsSession {
         }
     }
 
-    /// 供单元测试验证有界分页与按修订号缓存过滤去重行为。
-    func installSnapshotForTesting(
-        hotComments: [SongCommentItem] = [],
-        comments: [SongCommentItem] = [],
-        hasMore: Bool = false
-    ) {
-        self.hotComments = Array(hotComments.prefix(Self.maxCachedComments))
-        self.comments = Array(comments.prefix(Self.maxCachedComments))
-        self.hasMore = hasMore && self.comments.count < Self.maxCachedComments
-        self.phase = (self.hotComments.isEmpty && self.comments.isEmpty) ? .empty : .loaded
-        self.contentRevision &+= 1
+    /// 换上第一页。
+    func adoptFirstPage(hot: [SongCommentItem], regular: [SongCommentItem], serverHasMore: Bool) {
+        hotComments = Array(hot.prefix(Self.maxCachedComments))
+        comments = Array(regular.prefix(Self.maxCachedComments))
+        contentRevision &+= 1
+        settlePaging(moreExist: serverHasMore || regular.count > comments.count)
     }
 
-    func appendNextPageForTesting(_ incoming: [SongCommentItem], serverHasMore: Bool) {
-        let remainingBudget = max(0, Self.maxCachedComments - comments.count)
-        let existingIDs = Set(comments.map(\.id)).union(hotComments.map(\.id))
-        let appended = Array(incoming.filter { !existingIDs.contains($0.id) }.prefix(remainingBudget))
-        if !appended.isEmpty {
-            comments.append(contentsOf: appended)
+    /// 接上后一页:已经有的不重复。这一页一条新的都没有时不再往后翻。
+    func appendPage(_ incoming: [SongCommentItem], serverHasMore: Bool) {
+        let knownIDs = Set(comments.map(\.id)).union(hotComments.map(\.id))
+        let fresh = incoming.filter { !knownIDs.contains($0.id) }
+        let room = max(0, Self.maxCachedComments - comments.count)
+        if room > 0, !fresh.isEmpty {
+            comments.append(contentsOf: fresh.prefix(room))
             contentRevision &+= 1
         }
-        hasMore = serverHasMore && !appended.isEmpty && comments.count < Self.maxCachedComments
+        settlePaging(moreExist: !fresh.isEmpty && (serverHasMore || fresh.count > room))
+    }
+
+    private func settlePaging(moreExist: Bool) {
+        let isFull = comments.count >= Self.maxCachedComments
+        hasMore = moreExist && !isFull
+        stoppedAtLimit = moreExist && isFull
     }
 
     private func resetContent(phase: Phase) {
         self.phase = phase
         activeServer = nil
         totalCount = nil
-        hotComments = []
-        comments = []
-        contentRevision &+= 1
-        hasMore = false
+        adoptFirstPage(hot: [], regular: [], serverHasMore: false)
         isLoadingMore = false
         loadMoreError = nil
         nextPage = 2

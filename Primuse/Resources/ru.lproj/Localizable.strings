@@ -8517,6 +8517,7 @@
 "comments_loading_more" = "Загрузка…";
 "comments_load_more" = "Загрузить ещё";
 "comments_end_of_list" = "Больше комментариев нет";
+"comments_end_at_limit_format" = "Показаны только первые %d комментариев";
 "comments_empty_title" = "Комментариев пока нет";
 "comments_load_failed" = "Не удалось загрузить комментарии";
 "comments_retry" = "Повторить";

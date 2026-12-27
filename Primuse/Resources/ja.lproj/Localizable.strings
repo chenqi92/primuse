@@ -8612,6 +8612,7 @@
 "comments_loading_more" = "さらに読み込み中…";
 "comments_load_more" = "もっと見る";
 "comments_end_of_list" = "コメントは以上です";
+"comments_end_at_limit_format" = "最初の %d 件のコメントのみ表示しています";
 "comments_empty_title" = "コメントはありません";
 "comments_load_failed" = "コメントを読み込めませんでした";
 "comments_retry" = "再試行";

@@ -8611,6 +8611,7 @@
 "comments_loading_more" = "더 불러오는 중…";
 "comments_load_more" = "더 보기";
 "comments_end_of_list" = "더 이상 댓글이 없습니다";
+"comments_end_at_limit_format" = "처음 %d개의 댓글만 표시됩니다";
 "comments_empty_title" = "댓글이 없습니다";
 "comments_load_failed" = "댓글을 불러올 수 없습니다";
 "comments_retry" = "다시 시도";

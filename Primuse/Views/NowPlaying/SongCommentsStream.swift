@@ -388,7 +388,9 @@ struct SongCommentsStreamBody: View {
                 .buttonStyle(.plain)
                 .padding(.vertical, 14)
             } else {
-                Text("comments_end_of_list")
+                Text(verbatim: session.stoppedAtLimit
+                    ? String(format: String(localized: "comments_end_at_limit_format"), SongCommentsSession.maxCachedComments)
+                    : String(localized: "comments_end_of_list"))
                     .font(.caption)
                     .foregroundStyle(tertiaryColor)
                     .padding(.vertical, 16)

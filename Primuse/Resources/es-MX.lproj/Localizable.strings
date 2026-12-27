@@ -8517,6 +8517,7 @@
 "comments_loading_more" = "Cargando más…";
 "comments_load_more" = "Cargar más";
 "comments_end_of_list" = "No hay más comentarios";
+"comments_end_at_limit_format" = "Solo se muestran los primeros %d comentarios";
 "comments_empty_title" = "Sin comentarios aún";
 "comments_load_failed" = "No se pudieron cargar los comentarios";
 "comments_retry" = "Reintentar";

@@ -8380,6 +8380,7 @@
 "comments_loading_more" = "Loading more…";
 "comments_load_more" = "Load more";
 "comments_end_of_list" = "No more comments";
+"comments_end_at_limit_format" = "Showing the first %d comments";
 "comments_empty_title" = "No comments yet";
 "comments_load_failed" = "Unable to load comments";
 "comments_retry" = "Retry";

@@ -8517,6 +8517,7 @@
 "comments_loading_more" = "Завантаження…";
 "comments_load_more" = "Завантажити ще";
 "comments_end_of_list" = "Більше коментарів немає";
+"comments_end_at_limit_format" = "Показано лише перші %d коментарів";
 "comments_empty_title" = "Коментарів ще немає";
 "comments_load_failed" = "Не вдалося завантажити коментарі";
 "comments_retry" = "Повторити";

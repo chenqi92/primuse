@@ -6957,9 +6957,9 @@ struct NowPlayingView: View {
     }
 
     /// 有声内容总走效果链(`AudioPlayerService.outputMode(for:)`),语速随时可调;
-    /// 音乐只有效果模式能变速。
+    /// 音乐只有效果模式能变速。投放时由对方设备出声,都变不了。
     private var canChangeCurrentPlaybackRate: Bool {
-        player.currentItemIsSpokenWord || playbackSettings.outputMode == .effects
+        !player.isCastingMode && (player.currentItemIsSpokenWord || playbackSettings.outputMode == .effects)
     }
 
     /// 音乐、有声书、播客、电台各用各的(「播放页样式与按钮」右上角切到那一页挑)。
@@ -9951,29 +9951,10 @@ struct NowPlayingView: View {
             return
         }
         Task {
-            // Move off the deleted song AND drop every queue entry that
-            // points at it before touching the files. Otherwise the stale
-            // entries linger in the queue (played / up-next), and repeat-all
-            // wrap, previous(), or tapping the row would re-play a song whose
-            // file is already gone + tombstoned → resolveURL throws.
-            let remainingQueue = player.queue.filter { $0.id != song.id }
-            if remainingQueue.isEmpty {
-                // This was the only thing queued — replaying it via next()
-                // would just decode the file we're about to delete. Tear the
-                // queue down instead.
-                player.stop()
-                player.clearQueue()
-            } else {
-                // Skip to a different track first so playback keeps going,
-                // then rebuild the queue without the deleted song. setQueue
-                // resets currentIndex, bumps the queue generation, and (when
-                // shuffle is on) rebuilds the shuffle order around the new
-                // current song.
-                await player.next()
-                let newSongID = player.currentSong?.id
-                let anchorIndex = remainingQueue.firstIndex { $0.id == newSongID } ?? 0
-                player.setQueue(remainingQueue, startAt: anchorIndex, keepsContinuation: true)
-            }
+            // Move off the song before touching its file (or stop when nothing else is queued). Its queue
+            // entries go once the deletion went through, in place: the shuffle order stays, and a refused
+            // deletion leaves the queue alone.
+            await player.prepareForDeletingSong(withID: song.id)
             let deleteSidecars = await CatalogSidecarDeletion.shouldDeleteSidecars(for: song, in: library)
             let result = await sourceManager.deleteSourceFilesAndCaches(
                 for: song,
@@ -9987,6 +9968,9 @@ struct NowPlayingView: View {
             // 源文件已确认删除, 墓碑可以在同一路径换了文件时让路。
             let remaining = library.deleteSong(song, sourceFileDeleted: true)
             sourcesStore.updateLocal(song.sourceID) { $0.songCount = remaining }
+            // Played or up-next entries must not linger: repeat-all wrap, previous(), or tapping the row
+            // would re-play a song whose file is gone + tombstoned → resolveURL throws.
+            player.removeQueuedSongs(withID: song.id)
         }
     }
 
@@ -12473,6 +12457,12 @@ struct NowPlayingView: View {
                 return NowPlayingControlNotice(
                     title: String(localized: "playback_rate"),
                     message: String(localized: "player_controls_unavailable_speed_apple_music")
+                )
+            }
+            if player.isCastingMode {
+                return NowPlayingControlNotice(
+                    title: String(localized: "playback_rate"),
+                    message: String(localized: "playback_pitch_casting_unavailable")
                 )
             }
             guard !canChangeCurrentPlaybackRate else { return nil }

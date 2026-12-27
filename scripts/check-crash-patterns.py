@@ -1625,6 +1625,27 @@ def export_staged_beside_chosen_file(lines):
         yield line_of(text, match.start())
 
 
+@rule("sheet-follows-the-playing-song",
+      "弹框里的歌直接取 `currentSong`:弹着的时候放到下一首,内容就换成了另一首,正在改的标签、正在写的评论会落到别的歌上。"
+      "打开时把歌定下来:存一份 `Song?`,用 `.sheet(item:)`",
+      "#665:Mac 播放页的歌曲信息、编辑标签、评论弹框放到下一首时跟着换了歌",
+      paths=product_code, hints=("currentSong",))
+def sheet_follows_the_playing_song(lines):
+    """`.sheet(isPresented:)`、`.fullScreenCover(isPresented:)` 的内容把 `currentSong`(或 `if let` 接下来的那一份)当 `song:` 传进去。
+    经别的属性转一道的(`tagEditorSong` 之类)认不出。"""
+    text = code_text(lines)
+    for match in re.finditer(r"\.(?:sheet|fullScreenCover)(\()\s*isPresented:", text):
+        end = closing(lines, match.start(1)) + 1
+        opening = re.match(r"\s*(?=\{)", text[end:])
+        if not opening:
+            continue
+        start = end + opening.end()
+        body = text[start:closing(lines, start)]
+        if re.search(r"\bsong:\s*(?:\w+\.)*currentSong\b(?!\s*[.?])", body) \
+                or re.search(r"\blet\s+(\w+)\s*=\s*(?:\w+\.)*currentSong\b(?!\s*[.?])[\s\S]*?\bsong:\s*\1\b", body):
+            yield line_of(text, match.start())
+
+
 @rule("searchable-scroll-keeps-keyboard",
       "带搜索框的页面用 ScrollView 摆内容,却没写 `.scrollDismissesKeyboard(…)`:List、Form 一滑就自己收键盘,ScrollView 不会,"
       "键盘一直盖着下半屏,底下的播放条、标签栏都点不到。在滚动区上加 `.scrollDismissesKeyboard(.immediately)`",
@@ -3254,6 +3275,10 @@ SELF_TEST = [
     ("export-staged-beside-chosen-file", "let panel = NSSavePanel()\nlet staging = destination.deletingLastPathComponent().appendingPathComponent(\n    \".\\(name).partial\"\n)", True),
     ("export-staged-beside-chosen-file", "let panel = NSSavePanel()\nlet folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)\nlet staging = folder.appendingPathComponent(name)", False),
     ("export-staged-beside-chosen-file", "let partial = cached.deletingLastPathComponent().appendingPathComponent(\".partial\")", False),
+    ("sheet-follows-the-playing-song", "view.sheet(isPresented: $showComments) {\n    CommentsSheet(song: player.currentSong)\n}", True),
+    ("sheet-follows-the-playing-song", "view.sheet(isPresented: $showInfo, onDismiss: { reload() }) {\n    if let song = player.currentSong {\n        InfoSheet(song: song)\n    }\n}", True),
+    ("sheet-follows-the-playing-song", "view.sheet(item: $commentsSong) { CommentsSheet(song: $0) }\n    .onAppear { note(song: player.currentSong) }", False),
+    ("sheet-follows-the-playing-song", "view.sheet(isPresented: $showsTypography) {\n    TypographyPanel(offsetSong: player.currentSong)\n}\n.task { load(song: player.currentSong) }", False),
     ("searchable-scroll-keeps-keyboard", "struct Albums: View {\n  var body: some View {\n    ScrollView { LazyVStack { rows } }\n      .searchable(text: $query)\n  }\n}", True),
     ("searchable-scroll-keeps-keyboard", "private struct PageFind: ViewModifier {\n  func body(content: Content) -> some View {\n    content.searchable(text: $text, prompt: Text(prompt))\n  }\n}", True),
     ("searchable-scroll-keeps-keyboard", "struct Albums: View {\n  var body: some View {\n    ScrollView { LazyVStack { rows } }\n      .scrollDismissesKeyboard(.immediately)\n      .searchable(text: $query)\n  }\n}", False),

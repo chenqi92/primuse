@@ -277,7 +277,8 @@ final class NowPlayingSheetsAndRateTests: XCTestCase {
         let initialRegular = (1...300).map { idx in
             SongCommentItem(id: "c-\(idx)", authorName: "User \(idx)", authorID: "u-\(idx)", content: "Comment \(idx)")
         }
-        session.installSnapshotForTesting(hotComments: hot, comments: initialRegular, hasMore: true)
+        session.adoptFirstPage(hot: hot, regular: initialRegular, serverHasMore: true)
+        XCTAssertTrue(session.hasMore)
 
         let first = session.visibleSections(using: moderation)
         XCTAssertEqual(first.hot.count, 2)
@@ -309,9 +310,17 @@ final class NowPlayingSheetsAndRateTests: XCTestCase {
         let page2 = (301...600).map { idx in
             SongCommentItem(id: "c-\(idx)", authorName: "User \(idx)", authorID: "u-\(idx)", content: "Comment \(idx)")
         }
-        session.appendNextPageForTesting(page2, serverHasMore: true)
+        session.appendPage(page2, serverHasMore: false)
         XCTAssertEqual(session.comments.count, SongCommentsSession.maxCachedComments)
         XCTAssertFalse(session.hasMore)
+        XCTAssertTrue(session.stoppedAtLimit, "The list must not claim to show every comment when some were left out")
+
+        // A short thread that really ended is not "stopped at the limit"
+        session.adoptFirstPage(hot: hot, regular: Array(initialRegular.prefix(20)), serverHasMore: true)
+        session.appendPage(Array(initialRegular[20..<40]), serverHasMore: false)
+        XCTAssertEqual(session.comments.count, 40)
+        XCTAssertFalse(session.hasMore)
+        XCTAssertFalse(session.stoppedAtLimit)
     }
 
     // MARK: - NP-P2-10: MacCascadingMenuCoordinator passes Escape through active NSTextView

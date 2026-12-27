@@ -102,10 +102,14 @@ final class MacQueuePanelSnapshotCache {
                 order: player.queueListOrder
             )
         } else {
+            // currentIndex 在切歌/换队列瞬间可能越界, 钳到合法区间。
             let cur = min(max(player.currentIndex, 0), entryCount - 1)
             let currentEntry = player.queueEntries[cur]
+            // 随机播放时队列里的先后不是播放先后:「播放过」「接下来」跟这一轮真正的顺序走。
+            // 分段(默认)或「播放列表保持」时的一整列,见 `QueueListOrder`。
             let list = player.queueList(historyLimit: historyLimit)
             let layout = list.layout
+            // 播完后自动续上的相似歌曲单独一段,和自己排的歌分开。
             let upNext = QueueContinuationPolicy.splitUpcoming(list.upcoming) {
                 player.isAutoContinuationEntry($0.entry)
             }

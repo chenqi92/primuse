@@ -120,44 +120,38 @@ extension AudioPlayerService {
 
     /// Ensures the player is no longer playing, decoding, or prefetching `songID`
     /// before its underlying source file is deleted from disk or a server.
-    /// When the queue contains only `songID` (or no playable successor differs),
-    /// playback stops immediately so deletion never races with an open file handle.
+    /// Playback of anything else is left alone. The queue keeps its entries until
+    /// the deletion went through (`removeQueuedSongs(withID:)`): a refused deletion
+    /// leaves it as it was.
     func prepareForDeletingSong(withID songID: String) async {
-        let hasOtherQueuedSongs = queueEntries.contains { $0.song.id != songID }
-        if !hasOtherQueuedSongs {
-            if currentSong?.id == songID || isPlaying || isLoading {
-                stop()
+        guard currentSong?.id == songID else {
+            if nextQueueEntryInQueue()?.song.id == songID {
+                cancelGaplessTasks()
+                cancelCrossfadeAttempt()
+                invalidatePreparedQueueSuccessor()
             }
             return
         }
 
-        if currentSong?.id == songID {
-            if let direct = manualNextTraversalTarget(),
-               queueEntries.indices.contains(direct.queueIndex),
-               queueEntries[direct.queueIndex].song.id != songID {
-                _ = await next()
-            } else if let alternate = upcomingQueueTraversalTargets(
-                maximumCount: queueEntries.count,
-                respectsRepeatOne: false,
-                wrapsAtEnd: true
-            ).first(where: {
-                queueEntries.indices.contains($0.queueIndex)
-                    && queueEntries[$0.queueIndex].song.id != songID
-            }) {
-                await playFromQueue(at: alternate.queueIndex)
-            } else {
-                stop()
-            }
+        if let direct = manualNextTraversalTarget(),
+           queueEntries.indices.contains(direct.queueIndex),
+           queueEntries[direct.queueIndex].song.id != songID {
+            _ = await next()
+        } else if let alternate = upcomingQueueTraversalTargets(
+            maximumCount: queueEntries.count,
+            respectsRepeatOne: false,
+            wrapsAtEnd: true
+        ).first(where: {
+            queueEntries.indices.contains($0.queueIndex)
+                && queueEntries[$0.queueIndex].song.id != songID
+        }) {
+            await playFromQueue(at: alternate.queueIndex)
+        }
 
-            // If advancing could not leave the deleted song (e.g. end of a non-repeating
-            // queue or all other tracks are unreachable), stop before unlinking the file.
-            if currentSong?.id == songID {
-                stop()
-            }
-        } else if nextQueueEntryInQueue()?.song.id == songID {
-            cancelGaplessTasks()
-            cancelCrossfadeAttempt()
-            invalidatePreparedQueueSuccessor()
+        // Nothing else is queued, or advancing could not leave the song (e.g. all other
+        // tracks are unreachable): stop, so no decoder holds the file when it goes away.
+        if currentSong?.id == songID {
+            stop()
         }
     }
 
@@ -173,9 +167,7 @@ extension AudioPlayerService {
         guard !removalIndices.isEmpty else { return 0 }
 
         if removalIndices.count == queueEntries.count {
-            if currentSong?.id == songID || isPlaying || isLoading {
-                stop()
-            }
+            if currentSong?.id == songID { stop() }
             clearQueue()
             return removalIndices.count
         }

@@ -8611,6 +8611,7 @@
 "comments_loading_more" = "Chargement…";
 "comments_load_more" = "Charger plus";
 "comments_end_of_list" = "Fin des commentaires";
+"comments_end_at_limit_format" = "Seuls les %d premiers commentaires sont affichés";
 "comments_empty_title" = "Aucun commentaire";
 "comments_load_failed" = "Impossible de charger les commentaires";
 "comments_retry" = "Réessayer";

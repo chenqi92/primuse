@@ -8704,6 +8704,7 @@
 "comments_loading_more" = "正在加载更多…";
 "comments_load_more" = "加载更多";
 "comments_end_of_list" = "已显示全部评论";
+"comments_end_at_limit_format" = "只显示前 %d 条评论";
 "comments_empty_title" = "暂无评论";
 "comments_load_failed" = "无法加载评论";
 "comments_retry" = "重试";

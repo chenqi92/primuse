@@ -428,6 +428,7 @@ struct MacSleepTimerPopover: View {
                 }
         }
         .buttonStyle(.plain)
+        // 带 value:这个面板每秒会被倒计时刷新一次,不带触发值的 .animation 会每秒开一次事务。
         .pmAnimation(.hover, value: selected)
     }
 

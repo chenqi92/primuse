@@ -251,7 +251,7 @@ extension MacNowPlayingView {
 
             SongCommentsEntryGate(isEligible: !isSpokenWord && !player.isLiveRadio && player.currentSong != nil) {
                 Button {
-                    showComments = true
+                    commentsSong = player.currentSong
                 } label: {
                     circleIcon("bubble.left.and.text.bubble.right")
                 }

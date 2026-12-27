@@ -8517,6 +8517,7 @@
 "comments_loading_more" = "और लोड हो रहा है…";
 "comments_load_more" = "और लोड करें";
 "comments_end_of_list" = "सभी टिप्पणियाँ दिखाई गईं";
+"comments_end_at_limit_format" = "केवल पहली %d टिप्पणियाँ दिखाई गई हैं";
 "comments_empty_title" = "अभी कोई टिप्पणी नहीं";
 "comments_load_failed" = "टिप्पणियाँ लोड नहीं हो सकीं";
 "comments_retry" = "पुनः प्रयास करें";

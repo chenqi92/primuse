@@ -8588,6 +8588,7 @@
 "comments_loading_more" = "正在載入更多…";
 "comments_load_more" = "載入更多";
 "comments_end_of_list" = "已顯示全部評論";
+"comments_end_at_limit_format" = "只顯示前 %d 則評論";
 "comments_empty_title" = "尚無評論";
 "comments_load_failed" = "無法載入評論";
 "comments_retry" = "重試";

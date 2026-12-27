@@ -8611,6 +8611,7 @@
 "comments_loading_more" = "Weitere werden geladen…";
 "comments_load_more" = "Mehr laden";
 "comments_end_of_list" = "Keine weiteren Kommentare";
+"comments_end_at_limit_format" = "Nur die ersten %d Kommentare werden angezeigt";
 "comments_empty_title" = "Noch keine Kommentare";
 "comments_load_failed" = "Kommentare konnten nicht geladen werden";
 "comments_retry" = "Erneut versuchen";
