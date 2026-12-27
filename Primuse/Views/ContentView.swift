@@ -459,7 +459,7 @@ private struct MediaZoomDestinationModifier: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
         if let namespace, !reduceMotion {
-            content.navigationTransition(.zoom(sourceID: transitionID, in: namespace))
+            content.modifier(MediaZoomDestinationTransitionModifier(transitionID: transitionID, namespace: namespace))
         } else {
             content
         }

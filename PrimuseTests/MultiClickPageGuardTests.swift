@@ -140,6 +140,16 @@ final class FollowUpTapGuardTests: XCTestCase {
         XCTAssertFalse(tapGuard.touchDown(at: card, time: 0.3, pages: playlistStack, isOpening: false))
     }
 
+    func testExitingPageTapIsSwallowedWithoutBlockingNextHomeTap() throws {
+        var tapGuard = FollowUpTapGuard()
+        tapGuard.holdExitingPageTap(at: card, time: 1.0)
+        XCTAssertTrue(tapGuard.isHolding)
+        XCTAssertEqual(try XCTUnwrap(tapGuard.touchUp(at: card, time: 1.05)), 0, accuracy: 0.001)
+        XCTAssertFalse(tapGuard.isHolding)
+        // 退场残影的那一下不记成首页的点击,紧接着在首页同位置点开歌单不被当成连点误拦。
+        XCTAssertFalse(tapGuard.touchDown(at: card, time: 1.2, pages: homeStack, isOpening: false))
+    }
+
     func testMovingOrHoldingLetsGoForGood() {
         let moved = CGPoint(x: card.x, y: card.y - FollowUpTapGuard.movementTolerance - 1)
         let releases: [(CGPoint, TimeInterval)] = [(moved, 0.45), (card, 0.41 + FollowUpTapGuard.longestTap)]
@@ -497,6 +507,141 @@ final class FollowUpTapRecognizerTests: XCTestCase {
         XCTAssertTrue(contents, "contents sheet")
     }
 
+    func testExitingBranchViewsDisablesOnlyFromBranchAndRestoresAppropriately() {
+        let container = UIView()
+        let toWrapper = UIView()
+        let toView = UIView()
+        let fromOuterWrapper = UIView()
+        let fromInnerWrapper = UIView()
+        let fromView = UIView()
+        let preDisabled = UIView()
+        preDisabled.isUserInteractionEnabled = false
+
+        container.addSubview(toWrapper)
+        toWrapper.addSubview(toView)
+        container.addSubview(fromOuterWrapper)
+        fromOuterWrapper.addSubview(fromInnerWrapper)
+        fromInnerWrapper.addSubview(fromView)
+        fromView.addSubview(preDisabled)
+
+        let branch = MediaZoomPopHitTestShield.exitingBranchViews(
+            fromView: fromView,
+            toView: toView,
+            in: container
+        )
+        XCTAssertEqual(branch.count, 3)
+        XCTAssertTrue(branch.contains(where: { $0 === fromView }))
+        XCTAssertTrue(branch.contains(where: { $0 === fromInnerWrapper }))
+        XCTAssertTrue(branch.contains(where: { $0 === fromOuterWrapper }))
+        XCTAssertFalse(branch.contains(where: { $0 === container }))
+        XCTAssertFalse(branch.contains(where: { $0 === toWrapper }))
+
+        let shield = MediaZoomPopHitTestShield.ShieldViewController()
+        shield.disableHitTesting(fromView: fromView, toView: toView, containerView: container)
+        XCTAssertFalse(fromView.isUserInteractionEnabled)
+        XCTAssertFalse(fromInnerWrapper.isUserInteractionEnabled)
+        XCTAssertFalse(fromOuterWrapper.isUserInteractionEnabled)
+        XCTAssertTrue(container.isUserInteractionEnabled)
+        XCTAssertTrue(toWrapper.isUserInteractionEnabled)
+
+        // 交互式返回中途取消:退场页自身与包装层全部恢复可点。
+        shield.restoreDisabledViews(includingPageView: true)
+        XCTAssertTrue(fromView.isUserInteractionEnabled)
+        XCTAssertTrue(fromInnerWrapper.isUserInteractionEnabled)
+        XCTAssertTrue(fromOuterWrapper.isUserInteractionEnabled)
+        XCTAssertFalse(preDisabled.isUserInteractionEnabled)
+
+        // 返回完成:外层包装恢复干净,退场页自身保持禁点防止拆树前一拍漏点。
+        shield.disableHitTesting(fromView: fromView, toView: toView, containerView: container)
+        shield.restoreDisabledViews(includingPageView: false)
+        XCTAssertFalse(fromView.isUserInteractionEnabled)
+        XCTAssertTrue(fromInnerWrapper.isUserInteractionEnabled)
+        XCTAssertTrue(fromOuterWrapper.isUserInteractionEnabled)
+    }
+
+    func testAnimatedPopMarksExitingDetailPageAndSwallowsGhostTapWithoutBlockingRoot() throws {
+        let scene = try navigationWindow()
+        scene.navigation.pushViewController(scene.detail, animated: false)
+        window?.layoutIfNeeded()
+        XCTAssertFalse(FollowUpTapRecognizer.navigationPages(under: scene.detail.view).isExiting)
+
+        _ = scene.navigation.popViewController(animated: true)
+        XCTAssertNotNil(scene.navigation.transitionCoordinator)
+        XCTAssertTrue(FollowUpTapRecognizer.navigationPages(under: scene.detail.view).isExiting)
+
+        let start = ProcessInfo.processInfo.systemUptime
+        let ghostTap = ProbeTouch(on: scene.detail.view, at: scene.card, time: start)
+        XCTAssertTrue(scene.recognizer.gestureRecognizer(scene.recognizer, shouldReceive: ghostTap))
+        scene.recognizer.touchesBegan([ghostTap], with: UIEvent())
+        XCTAssertTrue(FollowUpTapRecognizer.isHoldingTap(in: window))
+        ghostTap.time = start + 0.05
+        scene.recognizer.touchesEnded([ghostTap], with: UIEvent())
+        XCTAssertEqual(scene.recognizer.state, .recognized)
+
+        // 紧接着落在已露出的根页同一坐标上的点击必须直接放行,不能被当成连点吞掉。
+        scene.recognizer.reset()
+        scene.recognizer.state = .possible
+        let homeTap = ProbeTouch(on: scene.root.view, at: scene.card, time: start + 0.25)
+        XCTAssertFalse(scene.recognizer.gestureRecognizer(scene.recognizer, shouldReceive: homeTap))
+    }
+
+    /// 回归缩放返回弹簧收尾期误播:从 `.mediaZoomDestination` 歌单详情页返回首页期间,
+    /// 旧详情页根分支立即退出 `hitTest`,屏幕下方坐标直接命中底层首页而非旧详情页里的歌曲行。
+    func testZoomPopDisablesExitingDetailHitTestingDuringSpringTail() async throws {
+        let model = ZoomPopProbeModel()
+        let window = try show(UIHostingController(rootView: ZoomPopProbe(model: model)))
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.layoutIfNeeded()
+
+        func findNavigation(_ controller: UIViewController) -> UINavigationController? {
+            if let nav = controller as? UINavigationController { return nav }
+            return controller.children.lazy.compactMap(findNavigation).first
+        }
+
+        try await waitUntil { findNavigation(window.rootViewController!)?.viewControllers.count == 1 }
+        let navigation = try XCTUnwrap(findNavigation(try XCTUnwrap(window.rootViewController)))
+        let homeController = try XCTUnwrap(navigation.topViewController)
+        let lowerPlaylistPoint = CGPoint(x: 180, y: 620)
+
+        model.path = ["001"]
+        try await waitUntil {
+            navigation.viewControllers.count == 2 && navigation.transitionCoordinator == nil
+        }
+        window.layoutIfNeeded()
+        let detailController = try XCTUnwrap(navigation.topViewController)
+        XCTAssertFalse(detailController === homeController)
+        let hitWhileInDetail = try XCTUnwrap(window.hitTest(lowerPlaylistPoint, with: nil))
+        XCTAssertTrue(hitWhileInDetail.isDescendant(of: detailController.view))
+
+        _ = navigation.popViewController(animated: true)
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(120))
+
+        XCTAssertNotNil(navigation.transitionCoordinator, "expected animated zoom pop transition still in spring tail at 120ms")
+        XCTAssertFalse(
+            detailController.view.isUserInteractionEnabled,
+            "popped zoom detail view must disable hit-testing during zoom pop spring tail"
+        )
+        if let hitDuringSpringTail = window.hitTest(lowerPlaylistPoint, with: nil) {
+            var chain: [String] = []
+            var cursor: UIView? = hitDuringSpringTail
+            while let v = cursor {
+                chain.append("\(type(of: v))(uie=\(v.isUserInteractionEnabled))")
+                cursor = v.superview
+            }
+            XCTAssertFalse(
+                hitDuringSpringTail.isDescendant(of: detailController.view),
+                "touches during zoom pop spring tail must never hit popped detail view; chain=\(chain.joined(separator: " -> "))"
+            )
+            XCTAssertTrue(
+                hitDuringSpringTail.isDescendant(of: homeController.view),
+                "touches during zoom pop spring tail should pass through to underlying home page; chain=\(chain.joined(separator: " -> "))"
+            )
+        } else {
+            XCTFail("expected hitTest during zoom pop spring tail to reach underlying home view")
+        }
+    }
+
     // MARK: - Helpers
 
     /// 第一下点在空页上,接着 `content` 盖上来,0.4 秒时同一个位置再点一下:这第二下扣没扣住。
@@ -653,5 +798,49 @@ private struct StackProbe: View {
 
     private func page(_ color: Color) -> some View {
         color.contentShape(Rectangle()).onTapGesture {}
+    }
+}
+
+@MainActor @Observable
+private final class ZoomPopProbeModel {
+    var path: [String] = []
+}
+
+private struct ZoomPopProbe: View {
+    @Bindable var model: ZoomPopProbeModel
+    @Namespace private var zoomNamespace
+
+    var body: some View {
+        NavigationStack(path: $model.path) {
+            VStack(spacing: 24) {
+                Spacer()
+                Text("Playlist 001")
+                    .frame(width: 120, height: 120)
+                    .background(Color.blue)
+                    .mediaZoomSource(.playlist, id: "001", shape: .roundedRect(12))
+                Text("Playlist 003")
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .background(Color.orange)
+                    .mediaZoomSource(.playlist, id: "003", shape: .roundedRect(12))
+            }
+            .padding(20)
+            .navigationDestination(for: String.self) { playlistID in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(0..<20, id: \.self) { row in
+                            Text("Song \(row)")
+                                .frame(maxWidth: .infinity, minHeight: 56)
+                                .contentShape(Rectangle())
+                                .onTapGesture {}
+                        }
+                    }
+                }
+                .modifier(MediaZoomDestinationTransitionModifier(
+                    transitionID: MediaZoomTransitionID(kind: .playlist, id: playlistID),
+                    namespace: zoomNamespace
+                ))
+            }
+        }
+        .mediaZoomNamespace(zoomNamespace)
     }
 }

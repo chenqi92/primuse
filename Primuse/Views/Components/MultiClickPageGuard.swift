@@ -128,8 +128,16 @@ struct FollowUpTapGuard: Equatable, Sendable {
     private(set) var replacedAt: TimeInterval?
     /// 先扣着的这一下,松手时才知道是不是点按。
     private var held: Touch?
+    /// 这一下是因为落在了已经从导航栈退场、仍在走收尾动画的旧页面上而扣住的;吞掉后不改 `previous`,紧接着点底下露出的页面照常。
+    private var holdsExitingPage = false
 
     var isHolding: Bool { held != nil }
+
+    /// 手指落在了正在从导航栈退场的旧页残影上:只拦点按,拖拽、滑动照旧放手。
+    mutating func holdExitingPageTap(at point: CGPoint, time: TimeInterval) {
+        held = Touch(point: point, time: time)
+        holdsExitingPage = true
+    }
 
     /// 手指按下。`pages` 是导航栈里从根到手指底下的各页;上一下那一页垫在现在这一页下面,才是点开了更深的一页。
     /// `onSameView`:还是上一下点到的那个视图,它没被换掉(开合队列的按钮留在原处),连点照常。
@@ -137,6 +145,7 @@ struct FollowUpTapGuard: Equatable, Sendable {
     mutating func touchDown(
         at point: CGPoint, time: TimeInterval, pages: [ObjectIdentifier], isOpening: Bool, onSameView: Bool = false
     ) -> Bool {
+        holdsExitingPage = false
         var keepsReplacement = false
         if let previous, hypot(point.x - previous.point.x, point.y - previous.point.y) < Self.radius {
             let elapsed = time - previous.time
@@ -181,7 +190,16 @@ struct FollowUpTapGuard: Equatable, Sendable {
     /// 松手。返回和上一下的间隔:这一下吞掉;不是点按就返回 nil 并放手。
     /// 吞掉之后仍从第一下算起,连点三下都拦得住,过了时限再点就是新的一下。
     mutating func touchUp(at point: CGPoint, time: TimeInterval) -> TimeInterval? {
-        guard isStillTap(at: point, time: time), let held, let previous else {
+        guard isStillTap(at: point, time: time), let held else {
+            release()
+            return nil
+        }
+        if holdsExitingPage {
+            self.held = nil
+            self.holdsExitingPage = false
+            return 0
+        }
+        guard let previous else {
             release()
             return nil
         }
@@ -192,6 +210,11 @@ struct FollowUpTapGuard: Equatable, Sendable {
     /// 不扣了。这一下算新页上的操作,之后在同一个位置再点不再拦。
     mutating func release() {
         guard isHolding else { return }
+        if holdsExitingPage {
+            held = nil
+            holdsExitingPage = false
+            return
+        }
         self = FollowUpTapGuard()
     }
 }
@@ -226,6 +249,10 @@ final class FollowUpTapRecognizer: UIGestureRecognizer, UIGestureRecognizerDeleg
         }
         Self.lastTouched = self
         let location = Self.navigationPages(under: touch.view)
+        if location.isExiting {
+            tapGuard.holdExitingPageTap(at: touch.location(in: nil), time: touch.timestamp)
+            return true
+        }
         let holds = tapGuard.touchDown(
             at: touch.location(in: nil), time: touch.timestamp,
             pages: location.pages, isOpening: location.isOpening,
@@ -346,19 +373,28 @@ extension FollowUpTapRecognizer {
         window?.gestureRecognizers?.first { $0 is FollowUpTapRecognizer } as? FollowUpTapRecognizer
     }
 
-    /// 手指底下的视图在导航栈里的位置:从根到它所在那一页的各页,和那个栈(或弹出页)是不是正在打开。分栏、嵌套的栈从外往里接。
+    /// 手指底下的视图在导航栈里的位置:从根到它所在那一页的各页、那个栈(或弹出页)是不是正在打开,
+    /// 以及这一页是不是已经从父容器退场却仍在走收尾动画(`isExiting`)。分栏、嵌套的栈从外往里接。
     /// 只取标识,不持有页面。
-    static func navigationPages(under view: UIView?) -> (pages: [ObjectIdentifier], isOpening: Bool) {
+    static func navigationPages(under view: UIView?) -> (pages: [ObjectIdentifier], isOpening: Bool, isExiting: Bool) {
         var pages: [ObjectIdentifier] = []
         var isOpening = false
+        var isExiting = false
         var responder: UIResponder? = view
         while let current = responder {
             if let controller = current as? UIViewController {
-                if let navigation = controller.parent as? UINavigationController {
+                if controller.isMovingFromParent {
+                    isExiting = true
+                }
+                if let navigation = (controller.parent as? UINavigationController) ?? controller.navigationController {
                     let stack = navigation.viewControllers
                     if let depth = stack.firstIndex(where: { $0 === controller }) {
-                        pages.insert(contentsOf: stack[...depth].map { ObjectIdentifier($0) }, at: 0)
-                        isOpening = isOpening || navigation.transitionCoordinator != nil
+                        if controller.parent === navigation {
+                            pages.insert(contentsOf: stack[...depth].map { ObjectIdentifier($0) }, at: 0)
+                            isOpening = isOpening || navigation.transitionCoordinator != nil
+                        }
+                    } else if navigation.transitionCoordinator?.viewController(forKey: .from) === controller {
+                        isExiting = true
                     }
                 }
                 // 弹出页的响应链会接回把它弹出来的那一页:到这里为止,弹出页不算更深的一页。
@@ -369,7 +405,7 @@ extension FollowUpTapRecognizer {
             }
             responder = current.next
         }
-        return (pages, isOpening)
+        return (pages, isOpening, isExiting)
     }
 }
 #endif
