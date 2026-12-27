@@ -41,6 +41,81 @@ public struct NowPlayingVisualActivityPolicy: Equatable, Sendable {
     }
 }
 
+/// 歌词滚动与行预览的前后台衔接策略（REQ-533 / MSG-211）：
+/// - 前台与过渡态（`.active`、App Switcher / 控制中心 / 锁屏解锁与切回过渡的 `.inactive`）保持实时滚动与逐字扫光；
+/// - 真正退入 `.background` 且仍在播放音频时，关闭帧率级渲染时钟，仅按下一句/间奏边界定时静默对齐当前行，
+///   并在 `willEnterForeground` 首帧同步无动画归位，避免切回或解锁时先看到旧歌词再跳变。
+public enum NowPlayingLyricsBackgroundSyncPolicy {
+    public static func isSceneActiveForLyrics(
+        isSceneForeground: Bool,
+        isPlayerDormant: Bool
+    ) -> Bool {
+        isSceneForeground && !isPlayerDormant
+    }
+
+    public static func shouldTrackLinesInBackground(
+        isLyricsSceneActive: Bool,
+        isFollowingPlayback: Bool,
+        isPlaying: Bool,
+        hasSynchronizedLyrics: Bool
+    ) -> Bool {
+        !isLyricsSceneActive && isFollowingPlayback && isPlaying && hasSynchronizedLyrics
+    }
+
+    /// 计算后台播放时距离下一次行或间奏目标变化的睡眠秒数；已到曲末无后续变化时返回 `nil`。
+    public static func nextBackgroundWakeDelay(
+        in lyrics: [LyricLine],
+        at playbackTime: TimeInterval,
+        lookahead: TimeInterval,
+        showsInterludes: Bool = true,
+        playbackRate: Double = 1.0,
+        minimumDelay: TimeInterval = 0.25
+    ) -> TimeInterval? {
+        guard playbackTime.isFinite, !lyrics.isEmpty else { return nil }
+        let effectiveLookahead = max(0, lookahead)
+        let targetTime = playbackTime + effectiveLookahead
+        let tolerance = LyricPlaybackPositionPolicy.sameRowTolerance
+
+        var earliestTarget: TimeInterval?
+        func consider(_ candidate: TimeInterval) {
+            guard candidate.isFinite, candidate > targetTime + tolerance else { return }
+            if let current = earliestTarget {
+                if candidate < current { earliestTarget = candidate }
+            } else {
+                earliestTarget = candidate
+            }
+        }
+
+        for line in lyrics where line.isSynchronized {
+            if line.timestamp > targetTime + tolerance {
+                consider(line.timestamp)
+                break
+            }
+        }
+
+        if showsInterludes {
+            if let activeIndex = LyricPlaybackPositionPolicy.activeLineIndex(
+                in: lyrics,
+                at: playbackTime,
+                lookahead: effectiveLookahead
+            ) {
+                if let window = LyricPlaybackPositionPolicy.interludeWindow(afterLine: activeIndex, in: lyrics) {
+                    consider(window.activation)
+                    consider(window.nextLineStart)
+                }
+            } else if let intro = LyricPlaybackPositionPolicy.introWindow(in: lyrics) {
+                consider(intro.activation)
+                consider(intro.nextLineStart)
+            }
+        }
+
+        guard let nextTarget = earliestTarget else { return nil }
+        let rate = playbackRate.isFinite && playbackRate > 0 ? max(playbackRate, 0.25) : 1.0
+        let wallWait = (nextTarget - targetTime) / rate + 0.02
+        return max(minimumDelay, wallWait)
+    }
+}
+
 /// Controls the decorative, cover-driven color field used by the standard
 /// Now Playing screen. It is deliberately separate from playback so a paused,
 /// hidden, or thermally constrained app never keeps a decorative timeline

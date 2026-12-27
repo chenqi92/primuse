@@ -368,6 +368,64 @@ struct NowPlayingVisualActivityPolicyTests {
         #expect(!cellular.shouldFetchRemoteAnimation)
     }
 
+    @Test("Lyrics remain active in foreground and inactive app-switcher transition, stopping only in background or dormancy")
+    func lyricsForegroundAndBackgroundSyncEligibility() {
+        #expect(NowPlayingLyricsBackgroundSyncPolicy.isSceneActiveForLyrics(isSceneForeground: true, isPlayerDormant: false))
+        #expect(!NowPlayingLyricsBackgroundSyncPolicy.isSceneActiveForLyrics(isSceneForeground: true, isPlayerDormant: true))
+        #expect(!NowPlayingLyricsBackgroundSyncPolicy.isSceneActiveForLyrics(isSceneForeground: false, isPlayerDormant: false))
+
+        #expect(NowPlayingLyricsBackgroundSyncPolicy.shouldTrackLinesInBackground(
+            isLyricsSceneActive: false, isFollowingPlayback: true, isPlaying: true, hasSynchronizedLyrics: true
+        ))
+        #expect(!NowPlayingLyricsBackgroundSyncPolicy.shouldTrackLinesInBackground(
+            isLyricsSceneActive: true, isFollowingPlayback: true, isPlaying: true, hasSynchronizedLyrics: true
+        ))
+        #expect(!NowPlayingLyricsBackgroundSyncPolicy.shouldTrackLinesInBackground(
+            isLyricsSceneActive: false, isFollowingPlayback: true, isPlaying: false, hasSynchronizedLyrics: true
+        ))
+        #expect(!NowPlayingLyricsBackgroundSyncPolicy.shouldTrackLinesInBackground(
+            isLyricsSceneActive: false, isFollowingPlayback: false, isPlaying: true, hasSynchronizedLyrics: true
+        ))
+    }
+
+    @Test("Background lyrics line sync sleeps until the next line or interlude boundary and stops at end of song")
+    func backgroundWakeDelayFollowsLineAndInterludeBoundaries() {
+        let lines = [
+            LyricLine(id: "l1", timestamp: 2.0, text: "微风吹过山岗的晨光"),
+            LyricLine(id: "l2", timestamp: 6.0, text: "远处的钟声轻轻回响"),
+            LyricLine(id: "l3", timestamp: 24.0, text: "穿过林间薄雾的小径"),
+        ]
+
+        // At t = 2.5s with 0.25s lookahead (targetTime = 2.75s), next line is at 6.0s -> ~3.27s wait.
+        let delayToSecond = NowPlayingLyricsBackgroundSyncPolicy.nextBackgroundWakeDelay(
+            in: lines, at: 2.5, lookahead: 0.25, showsInterludes: false
+        )
+        #expect(delayToSecond != nil)
+        #expect(abs((delayToSecond ?? 0) - 3.27) < 0.05)
+
+        // At 2x playback rate, wall-clock sleep scales down proportionally.
+        let doubleRateDelay = NowPlayingLyricsBackgroundSyncPolicy.nextBackgroundWakeDelay(
+            in: lines, at: 2.5, lookahead: 0.25, showsInterludes: false, playbackRate: 2.0
+        )
+        #expect(doubleRateDelay != nil)
+        #expect(abs((doubleRateDelay ?? 0) - 1.645) < 0.05)
+
+        // Long gap between 6.0s and 24.0s triggers an interlude activation before 24.0s when interludes are enabled.
+        let interludeDelay = NowPlayingLyricsBackgroundSyncPolicy.nextBackgroundWakeDelay(
+            in: lines, at: 6.5, lookahead: 0.25, showsInterludes: true
+        )
+        let directLineDelay = NowPlayingLyricsBackgroundSyncPolicy.nextBackgroundWakeDelay(
+            in: lines, at: 6.5, lookahead: 0.25, showsInterludes: false
+        )
+        #expect((interludeDelay ?? .infinity) < (directLineDelay ?? 0))
+
+        // After the final line starts, background task finishes cleanly instead of polling.
+        let afterFinal = NowPlayingLyricsBackgroundSyncPolicy.nextBackgroundWakeDelay(
+            in: lines, at: 25.0, lookahead: 0.25, showsInterludes: true
+        )
+        #expect(afterFinal == nil)
+    }
+
     @Test("Foreground lyrics scheduler wakes right at upcoming line boundary and caps idle checks at 0.25s")
     func foregroundWakeDelaySnapsToBoundaryAndCapsIdleInterval() {
         let lines = [

@@ -6,6 +6,10 @@ import AppKit
 extension EnvironmentValues {
     /// 画面只关心能否播放动效，离开前台后不必再为 inactive → background 排版一次。
     var isRenderingSceneActive: Bool { scenePhase == .active }
+
+    /// 歌词与行预览在前台及多任务切换器、控制中心、解锁/切回过渡（`.inactive`）期间保持实时滚动与逐字扫光，
+    /// 仅在真正退入 `.background` 后停掉帧率级渲染时钟。
+    var isLyricsSceneForeground: Bool { scenePhase != .background }
 }
 
 /// 惰性列表的边缘行可能在一次布局里移出又移回（Duo 分栏转场、机身开合、回到前台重新排版）。

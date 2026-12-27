@@ -1504,7 +1504,7 @@ struct HomeView: View {
     @State private var showsListeningIntentManager = false
     /// 没有对应胶囊时,卡片上的「全部」「书架」推进来的那一页。
     @State private var pushedSpacePage: ListeningSpace?
-    @State private var pushedFreeformRoute: HomeFreeformNavigationRoute?
+    @State private var homeNavigationPath = NavigationPath()
     @AppStorage(HomeFreeformWorkspace.storageKey) private var homeFreeformRawValue = ""
 
     private var activeFreeformScheme: HomeFreeformScheme? {
@@ -1825,7 +1825,7 @@ struct HomeView: View {
     }
 
     private var navigationRoot: some View {
-        NavigationStack {
+        NavigationStack(path: $homeNavigationPath) {
             observedHomeContent
             .navigationTitle("home_title")
             .toolbarTitleDisplayMode(.inlineLarge)
@@ -1855,7 +1855,6 @@ struct HomeView: View {
             ))
             #endif
             .modifier(HomeLibraryDestinationsModifier(
-                pushedFreeformRoute: $pushedFreeformRoute,
                 pendingInsecureHomeStation: $pendingInsecureHomeStation,
                 onAllowInsecureRadio: performHomeRadioToggle
             ))
@@ -2123,12 +2122,12 @@ struct HomeView: View {
                         allowsWideArrangement: !editorMode && isWideHomeCanvas,
                         gridCanvas: canvasTraits.grid,
                         cardSurface: homeCardSurface,
-                        onOpenSlice: { pushedFreeformRoute = .slice($0) },
-                        onOpenBuiltin: { pushedFreeformRoute = .builtin($0) },
-                        onOpenAlbum: { pushedFreeformRoute = .album($0) },
-                        onOpenArtist: { pushedFreeformRoute = .artist($0) },
-                        onOpenPlaylist: { pushedFreeformRoute = .playlist($0) },
-                        onOpenSmartPlaylist: { pushedFreeformRoute = .smartPlaylist($0) },
+                        onOpenSlice: { homeNavigationPath.append(HomeFreeformNavigationRoute.slice($0)) },
+                        onOpenBuiltin: { homeNavigationPath.append(HomeFreeformNavigationRoute.builtin($0)) },
+                        onOpenAlbum: { homeNavigationPath.append($0) },
+                        onOpenArtist: { homeNavigationPath.append($0) },
+                        onOpenPlaylist: { homeNavigationPath.append($0) },
+                        onOpenSmartPlaylist: { homeNavigationPath.append($0) },
                         onOpenSpace: openSpace,
                         onOpenLibraryPodcastShow: { podcastNavigation.pushedLocalShowID = $0 }
                     )

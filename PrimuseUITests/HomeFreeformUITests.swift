@@ -508,4 +508,252 @@ final class HomeFreeformUITests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
     }
+
+    private func attachImmediate(_ screenshot: XCUIScreenshot, _ name: String) {
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func quotedJSON(_ json: String) -> String {
+        "\"" + json.replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+
+    /// 自由首页全部歌单下钻层级与播放页歌词前后台衔接回归:
+    /// 1. 自定义首页 -> 全部歌单 -> 点击具体歌单,详情页直接呈现在最顶层无需回退;
+    /// 2. 播放页歌词在多任务切换器(.inactive)持续滚动,切其他 App 进后台(.background)播放后再切回前台首帧直接对准最新歌词无旧句跳变。
+    func testAllPlaylistsDrilldownAndLyricsBackgroundForegroundContinuity() throws {
+        continueAfterFailure = false
+        let app = configuredApp()
+        let settingsApp = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+
+        addTeardownBlock { @MainActor in
+            self.continueAfterFailure = true
+            app.terminate()
+        }
+
+        // MARK: - 1. 自定义首页 -> 全部歌单 -> 点击歌单直接展示在最顶层
+        let freeformJSON = #"{"activeMode":{"kind":"freeform","schemeID":"verify-215"},"schemes":[{"id":"verify-215","name":"自定义首页验证","blocks":[{"id":"all-pl-215","displayStyle":"compactCards","itemLimit":6,"source":{"kind":"dynamicFeed","feedKind":"allPlaylists"}}]}]}"#
+        app.launchArguments += [
+            "-primuse.diagnostics.frameRateHUD", "NO",
+            "-primuse.diagnostics.hitchLog", "NO",
+            "-primuse.player.controls.music.v1", quotedJSON("{}"),
+            "-primuse.player.controls.music.lyrics.v1", quotedJSON("{}"),
+            "-primuse.player.carousel.enabled", "NO",
+            "-primuse.home.freeformWorkspace.v1", quotedJSON(freeformJSON)
+        ]
+        app.launch()
+
+        let allPlaylistsHeader = app.buttons["home.freeform.viewAll.all-pl-215"]
+        require(allPlaylistsHeader.waitForExistence(timeout: 35), "自定义首页应渲染出「全部歌单」区块标题入口", in: app)
+        attachImmediate(XCUIScreen.main.screenshot(), "215-01-freeform-home-all-playlists")
+
+        tapOnceWhenSettled(allPlaylistsHeader, "全部歌单标题入口")
+        let playlistsNavBar = app.navigationBars["歌单"]
+        require(playlistsNavBar.waitForExistence(timeout: 10), "点击全部歌单后应推入歌单列表页", in: app)
+        Thread.sleep(forTimeInterval: 1.0)
+        attachImmediate(XCUIScreen.main.screenshot(), "215-02-all-playlists-page")
+
+        // 单次快照选取歌单列表可视区内的第一个真实歌单条目并点击
+        let topLimit = playlistsNavBar.frame.maxY + 12
+        let bottomLimit = app.frame.maxY - 140
+        let rootSnap = try app.snapshot()
+        var foundPlaylist: (label: String, frame: CGRect)?
+        func findFirstPlaylist(_ el: XCUIElementSnapshot) {
+            if foundPlaylist != nil { return }
+            if el.elementType == .button || el.elementType == .cell {
+                let f = el.frame
+                let label = el.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let excluded = ["新建", "更多", "排序", "播放", "随机播放", "暂停", "正在播放", "过滤歌单"]
+                if f.minY >= topLimit, f.maxY <= bottomLimit, f.height >= 40, !label.isEmpty,
+                   !excluded.contains(where: { label.hasPrefix($0) }) {
+                    foundPlaylist = (label, f)
+                    return
+                }
+            }
+            for child in el.children { findFirstPlaylist(child) }
+        }
+        findFirstPlaylist(rootSnap)
+        let targetPlaylist = try XCTUnwrap(foundPlaylist, "全部歌单列表中应至少有一个可点击的歌单条目")
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: targetPlaylist.frame.midX, dy: targetPlaylist.frame.midY))
+            .tap()
+
+        // 核心验收:无需点返回,「歌单」列表导航栏必须立即退居下层,新歌单详情页成为最顶层
+        require(playlistsNavBar.waitForNonExistence(timeout: 8),
+                "点击歌单「\(targetPlaylist.label)」后详情页必须直接呈现在最顶层,不得仍停留在全部歌单页遮挡", in: app)
+        Thread.sleep(forTimeInterval: 0.8)
+        attachImmediate(XCUIScreen.main.screenshot(), "215-03-playlist-detail-topmost")
+
+        // 直接在歌单详情页点击「全部播放」(离线缓存流行歌单无远端缓冲等待、也不触发首页轮播空闲超时)
+        let playlistPlayAll = app.buttons.matching(NSPredicate(format: "label CONTAINS '全部播放'")).firstMatch
+        if playlistPlayAll.waitForExistence(timeout: 5), playlistPlayAll.isHittable {
+            playlistPlayAll.tap()
+            Thread.sleep(forTimeInterval: 1.2)
+        }
+
+        // 点击左上角返回一次应回到「歌单」(全部歌单)列表页
+        let backBtn = app.navigationBars.buttons.element(boundBy: 0)
+        require(backBtn.waitForExistence(timeout: 5), "歌单详情页左上角应有返回按钮", in: app)
+        backBtn.tap()
+        require(playlistsNavBar.waitForExistence(timeout: 8), "从歌单详情页返回一次后应回到全部歌单列表页", in: app)
+        attachImmediate(XCUIScreen.main.screenshot(), "215-04-back-to-all-playlists")
+
+        // MARK: - 2. 播放页歌词进入后台与多任务过渡不冻结、切回前台首帧无旧歌词跳变
+        let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '正在播放:'")).firstMatch
+        require(mini.waitForExistence(timeout: 10), "底部迷你播放条应存在", in: app)
+        mini.tap()
+        Thread.sleep(forTimeInterval: 1.2)
+
+        // 确保处于播放中并切换到歌词页
+        let playButton = app.buttons["播放"].firstMatch
+        if playButton.waitForExistence(timeout: 2), playButton.isHittable {
+            playButton.tap()
+        }
+
+        let showLyricsButton = app.buttons["显示歌词"].firstMatch
+        if showLyricsButton.waitForExistence(timeout: 5), showLyricsButton.isHittable {
+            showLyricsButton.tap()
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+
+        // 若当前曲目暂无同步滚动歌词或仍处于开头前奏,跳到副歌段(35%)并确认歌词行确实随播放向上滚动
+        let slider = app.descendants(matching: .any).matching(NSPredicate(
+            format: "value CONTAINS ' / '"
+        )).firstMatch
+
+        func lyricLinesSnapshot() -> [String: CGFloat] {
+            guard let root = try? app.snapshot() else { return [:] }
+            var lyricsScroll: XCUIElementSnapshot?
+            func findLyricsScroll(_ el: XCUIElementSnapshot) {
+                if el.elementType == .scrollView {
+                    let f = el.frame
+                    if f.minY >= 115, f.minY <= 175, f.height >= 300, f.width >= 300 {
+                        lyricsScroll = el
+                    }
+                }
+                for child in el.children { findLyricsScroll(child) }
+            }
+            findLyricsScroll(root)
+            guard let scroll = lyricsScroll else { return [:] }
+
+            var buckets: [Int: [(x: CGFloat, y: CGFloat, text: String)]] = [:]
+            func collect(_ el: XCUIElementSnapshot) {
+                if el.children.isEmpty,
+                   el.elementType == .button || el.elementType == .staticText || el.elementType == .other {
+                    let f = el.frame
+                    let text = el.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty, f.height >= 12, f.height <= 180, f.midY > 60, f.midY < 900 {
+                        let bucket = Int((f.midY / 14.0).rounded())
+                        buckets[bucket, default: []].append((f.minX, f.midY, text))
+                    }
+                }
+                for child in el.children { collect(child) }
+            }
+            collect(scroll)
+
+            var map: [String: CGFloat] = [:]
+            for (_, items) in buckets {
+                let sorted = items.sorted { $0.x < $1.x }
+                let line = sorted.map(\.text).joined()
+                guard line.count >= 2 else { continue }
+                let avgY = sorted.reduce(CGFloat.zero) { $0 + $1.y } / CGFloat(sorted.count)
+                map[line] = (avgY * 2).rounded() / 2
+            }
+            return map
+        }
+
+        var confirmedScrollingLyrics = false
+        for attempt in 0..<4 {
+            if attempt > 0 {
+                if playButton.exists && playButton.isHittable { playButton.tap() }
+                if showLyricsButton.exists && showLyricsButton.isHittable {
+                    showLyricsButton.tap()
+                    Thread.sleep(forTimeInterval: 0.8)
+                }
+                if slider.exists && slider.isHittable {
+                    let sf = slider.frame
+                    let to = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: sf.minX + sf.width * 0.36, dy: sf.midY))
+                    to.tap()
+                }
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+            let noLyrics = app.staticTexts["暂无歌词"].firstMatch
+            if !(noLyrics.exists && noLyrics.isHittable) {
+                let snapA = lyricLinesSnapshot()
+                if snapA.count >= 3 {
+                    Thread.sleep(forTimeInterval: 5.5)
+                    let snapB = lyricLinesSnapshot()
+                    let moved = snapA.contains { key, yA in
+                        guard let yB = snapB[key] else { return false }
+                        return abs(yB - yA) >= 10
+                    }
+                    if moved {
+                        confirmedScrollingLyrics = true
+                        break
+                    }
+                }
+            }
+            let nextBtn = app.buttons["下一首"].firstMatch
+            if nextBtn.exists && nextBtn.isHittable {
+                nextBtn.tap()
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+        }
+        require(confirmedScrollingLyrics, "应找到正在随时间轴实时逐句滚动的歌词曲目进行实测", in: app)
+        attachImmediate(XCUIScreen.main.screenshot(), "211-01-lyrics-playing-before-switcher")
+
+        // 2a. 打开 iOS 多任务切换器 (.inactive),悬停 5.5 秒采集两帧验证歌词在过渡态不冻结
+        let bottomEdge = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.992))
+        let screenCenter = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52))
+        bottomEdge.press(forDuration: 0.05, thenDragTo: screenCenter, withVelocity: .slow, thenHoldForDuration: 0.65)
+        attachImmediate(XCUIScreen.main.screenshot(), "211-02-app-switcher-t0")
+        Thread.sleep(forTimeInterval: 5.5)
+        attachImmediate(XCUIScreen.main.screenshot(), "211-03-app-switcher-t5")
+        screenCenter.tap()
+        _ = app.wait(for: .runningForeground, timeout: 5)
+        Thread.sleep(forTimeInterval: 1.0)
+
+        // 2b. 切换到系统「设置」让 Primuse 真正退入 .background 后台播放 12 秒,再切回前台立即抓首帧与稳定帧
+        let valueBeforeBg = (slider.exists ? (slider.value as? String) : nil) ?? ""
+        let snapBeforeBg = lyricLinesSnapshot()
+        attachImmediate(XCUIScreen.main.screenshot(), "211-04-before-background-12s")
+
+        settingsApp.activate()
+        let enteredBg = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.state == .runningBackground || app.state == .runningBackgroundSuspended
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [enteredBg], timeout: 6), .completed, "切到系统设置后 Primuse 应进入后台运行")
+
+        // 在后台真实播放 12 秒(跨过 2~3 句歌词)
+        Thread.sleep(forTimeInterval: 12.0)
+
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        // 切回前台第一时间抓首帧,再隔 0.9 秒抓稳定帧对照无旧句跳变
+        attachImmediate(XCUIScreen.main.screenshot(), "211-05-foreground-first-frame")
+        let snapFirstFrame = lyricLinesSnapshot()
+        Thread.sleep(forTimeInterval: 0.9)
+        attachImmediate(XCUIScreen.main.screenshot(), "211-06-foreground-after-900ms")
+
+        let valueAfterBg = (slider.exists ? (slider.value as? String) : nil) ?? ""
+        if !valueBeforeBg.isEmpty, !valueAfterBg.isEmpty {
+            XCTAssertNotEqual(valueBeforeBg, valueAfterBg, "后台 12 秒期间音频播放进度必须持续前进")
+        }
+        if !snapBeforeBg.isEmpty, !snapFirstFrame.isEmpty {
+            let lyricsAdvancedInFirstFrame = snapBeforeBg.contains { key, yBefore in
+                guard let yFirst = snapFirstFrame[key] else { return true }
+                return abs(yFirst - yBefore) >= 12
+            }
+            XCTAssertTrue(lyricsAdvancedInFirstFrame, "切回前台首帧歌词位置必须已随后台播放进度前进,不得停在退后台时的旧歌词上")
+        }
+
+        // 收尾:暂停播放
+        let pauseNow = app.buttons["暂停"].firstMatch
+        if pauseNow.exists && pauseNow.isHittable {
+            pauseNow.tap()
+        }
+    }
 }

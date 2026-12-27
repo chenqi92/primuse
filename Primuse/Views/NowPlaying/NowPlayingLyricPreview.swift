@@ -1,5 +1,8 @@
 import SwiftUI
 import PrimuseKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// 播放页封面模式里跟着播放走的那一行歌词: 手机横屏普通模式右栏的「当前歌词行」;
 /// 竖屏进度条上面那一行(设置里打开;默认只放一行,设置里可以放几行)。
@@ -135,6 +138,14 @@ struct NowPlayingLyricPreview: View {
         }
     }
 
+    private func snapImmediate() {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            update(animated: false)
+        }
+    }
+
     var body: some View {
         Group {
             if rowCount > 1 {
@@ -145,7 +156,6 @@ struct NowPlayingLyricPreview: View {
                         .id(displayIdentity)
                         .transition(.opacity)
                 }
-                .animation(.smooth(duration: 0.35, extraBounce: 0), value: displayIdentity)
             }
         }
         // 没有歌词时也占同样高度, 布局不会在有无歌词、几种状态之间上下跳。
@@ -154,33 +164,62 @@ struct NowPlayingLyricPreview: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
         .task(id: followIdentity) {
-            update()
-            guard hasSynchronizedLyrics, activityPolicy.shouldPollLyrics else { return }
-            while !Task.isCancelled {
-                let now = player.interpolatedTime()
-                let untilChange = nextChange.map { $0 - now } ?? Self.maximumPollInterval
-                let wait = min(max(untilChange, 0.02), Self.maximumPollInterval)
-                do {
-                    try await Task.sleep(for: .seconds(wait))
-                } catch {
-                    return
+            if activityPolicy.shouldPollLyrics {
+                snapImmediate()
+                guard hasSynchronizedLyrics else { return }
+                while !Task.isCancelled {
+                    let now = player.interpolatedTime()
+                    let untilChange = nextChange.map { $0 - now } ?? Self.maximumPollInterval
+                    let wait = min(max(untilChange, 0.02), Self.maximumPollInterval)
+                    do {
+                        try await Task.sleep(for: .seconds(wait))
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
+                    update(animated: true)
                 }
-                guard !Task.isCancelled else { return }
-                update()
+            } else {
+                snapImmediate()
+                guard NowPlayingLyricsBackgroundSyncPolicy.shouldTrackLinesInBackground(
+                    isLyricsSceneActive: isSceneActive,
+                    isFollowingPlayback: true,
+                    isPlaying: player.isPlaying,
+                    hasSynchronizedLyrics: hasSynchronizedLyrics
+                ) else { return }
+                while !Task.isCancelled {
+                    let now = player.interpolatedTime()
+                    guard let targetChange = nextChange, targetChange.isFinite else { return }
+                    let wait = max(0.25, targetChange - now + 0.02)
+                    do {
+                        try await Task.sleep(for: .seconds(wait))
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled, player.isPlaying else { return }
+                    snapImmediate()
+                }
             }
         }
+        .onChange(of: isSceneActive) { wasActive, active in
+            if active, !wasActive { snapImmediate() }
+        }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            snapImmediate()
+        }
+        #endif
         .background {
             // 暂停时没有轮询, 拖动进度条后的新位置靠这个零尺寸观察者补上。
             LyricsPausedTimeObserver(
                 player: player,
                 isEnabled: hasSynchronizedLyrics && isSceneActive
             ) {
-                update()
+                snapImmediate()
             }
         }
         .onChange(of: songID) { _, _ in
-            apply(.init(display: .empty, nextChange: nil))
-            if !rows.isEmpty { rows = [] }
+            apply(.init(display: .empty, nextChange: nil), nextRows: [], animated: false)
         }
     }
 
@@ -233,8 +272,6 @@ struct NowPlayingLyricPreview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.45, extraBounce: 0), value: rows)
-        .animation(.smooth(duration: 0.35, extraBounce: 0), value: displayIdentity)
     }
 
     private func opacity(for role: NowPlayingLyricPreviewPolicy.LineRole) -> Double {
@@ -303,10 +340,9 @@ struct NowPlayingLyricPreview: View {
         }
     }
 
-    private func update() {
+    private func update(animated: Bool = false) {
         guard hasSynchronizedLyrics else {
-            apply(.init(display: .empty, nextChange: nil))
-            if !rows.isEmpty { rows = [] }
+            apply(.init(display: .empty, nextChange: nil), nextRows: [], animated: false)
             return
         }
         let now = player.interpolatedTime()
@@ -316,7 +352,6 @@ struct NowPlayingLyricPreview: View {
             lookahead: Self.lookahead,
             showsInterludes: showsLyricsInterlude
         )
-        apply(resolution)
         // 一行时不排格子;多行时每次都按同一刻重排(几十句的筛选,一秒最多四次)。
         let nextRows = rowCount > 1
             ? NowPlayingLyricPreviewPolicy.rows(
@@ -327,12 +362,25 @@ struct NowPlayingLyricPreview: View {
                 rowCount: rowCount
             )
             : []
-        if rows != nextRows { rows = nextRows }
+        apply(resolution, nextRows: nextRows, animated: animated && isSceneActive)
     }
 
-    private func apply(_ resolution: NowPlayingLyricPreviewPolicy.Resolution) {
-        if display != resolution.display { display = resolution.display }
+    private func apply(
+        _ resolution: NowPlayingLyricPreviewPolicy.Resolution,
+        nextRows: [NowPlayingLyricPreviewPolicy.Row],
+        animated: Bool
+    ) {
         if nextChange != resolution.nextChange { nextChange = resolution.nextChange }
+        guard display != resolution.display || rows != nextRows else { return }
+        let mutate = {
+            if display != resolution.display { display = resolution.display }
+            if rows != nextRows { rows = nextRows }
+        }
+        if animated {
+            withAnimation(reduceMotion ? .smooth(duration: 0.35, extraBounce: 0) : .smooth(duration: 0.4, extraBounce: 0), mutate)
+        } else {
+            mutate()
+        }
     }
 }
 

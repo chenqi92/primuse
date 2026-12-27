@@ -17306,6 +17306,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
     @State private var scrollRestoreState = LyricScrollRestoreState()
     @State private var scrollDriver = LyricScrollDriver()
     @State private var playbackSnapshotRevision = 0
+    @State private var backgroundSnapTick = 0
     @State private var suppressedAnimatedTarget: LyricsScrollTarget?
     /// 惰性列表定位前只占位，定位后从当前句上方 `lazyRowFloorMargin` 行起建行。回跳时上移，手动拖动则全放开。
     @State private var lazyRowFloor: Int?
@@ -17462,28 +17463,23 @@ struct LyricsScrollView: View, @MainActor Equatable {
         .background {
             // 将歌词显隐观察与轮询隔离在零尺寸子视图中，避免封面 ⇄ 歌词切换触发整棵歌词列表树重算。
             LyricsPlaybackActivityHost(
-                player: player,
-                presentation: presentation,
-                lyrics: lyrics,
-                isSceneActive: isSceneActive,
-                hasSynchronizedLyrics: hasSynchronizedLyrics,
+                player: player, presentation: presentation, lyrics: lyrics,
+                isSceneActive: isSceneActive, hasSynchronizedLyrics: hasSynchronizedLyrics,
                 lookahead: hasWordLevelLyrics ? Self.wordLevelLineLookahead : Self.lineLevelLookahead,
-                showsSimulatedWordTiming: showsSimulatedWordTiming,
-                showsLyricsInterlude: showsLyricsInterlude,
-                songID: songID,
-                lyricsRevision: lyricsRevision,
-                reduceMotion: reduceMotion,
+                showsSimulatedWordTiming: showsSimulatedWordTiming, showsLyricsInterlude: showsLyricsInterlude,
+                songID: songID, lyricsRevision: lyricsRevision, reduceMotion: reduceMotion,
                 onClearSynchronizedState: {
                     if currentLineIndex != -1 { currentLineIndex = -1 }
                     if concurrentRows != nil { concurrentRows = nil }
                     if activeInterlude != nil { activeInterlude = nil }
                 },
-                onPollTick: { disableAnimations in
-                    _ = updateCurrentLine(disableAnimations: disableAnimations)
+                onPollTick: { disableAnimations in _ = updateCurrentLine(disableAnimations: disableAnimations) },
+                onBackgroundSnapTick: {
+                    let target = updateCurrentLine(disableAnimations: true)
+                    suppressedAnimatedTarget = target
+                    backgroundSnapTick &+= 1
                 },
-                onSceneDeactivated: {
-                    resetLyricsInteraction()
-                }
+                onSceneDeactivated: { resetLyricsInteraction() }
             )
         }
         .onChange(of: currentLineIndex) { _, index in
@@ -17678,17 +17674,12 @@ struct LyricsScrollView: View, @MainActor Equatable {
             let isDuet = isDuetLyrics
 
             ScrollViewReader { proxy in
-                let _ = scrollDriver.bind(proxy: proxy, viewportSize: size, animatesOnlyWhilePlaying: false)
                 ScrollView(showsIndicators: false) {
                     LyricsRowStack(isLazy: usesLazyRows, spacing: lyricsRowSpacing) {
-                        // Give the first and last rows enough physical room to
-                        // reach the same visual anchor as every middle row.
                         Spacer().frame(height: size.height * Self.lyricsVisualAnchor)
-
                         lyricRowCells(pass: pass, isDuet: isDuet, textWidth: textWidth) { index in
                             lineLevelRowVisualActivity(index: index)
                         }
-
                         Spacer().frame(height: size.height * (1 - Self.lyricsVisualAnchor))
                     }
                     .frame(width: layoutWidth, alignment: .topLeading)
@@ -17765,54 +17756,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                         break
                     }
                 }
-                .onChange(of: playbackScrollTarget) { previous, target in
-                    if suppressedAnimatedTarget == target {
-                        suppressedAnimatedTarget = nil
-                        return
-                    }
-                    suppressedAnimatedTarget = nil
-                    guard isLyricsSceneActive,
-                          !isRestoringVisualPosition,
-                          !isPinchingLyrics,
-                          let target else { return }
-                    // 用户手动滚动后 manualScrollGracePeriod 内不要把视图拽回当前行,
-                    // 否则刚拖到想看的位置又被自动 scrollTo 弹回, 等同不能浏览。
-                    guard Date().timeIntervalSince(lastUserScrollTime) >= Self.manualScrollGracePeriod
-                    else { return }
-                    scroll(to: target, proxy: proxy, animated: true, following: previous)
-                    recordAlignedScrollState(target: target, viewportSize: size)
-                }
-                .task(id: size) {
-                    guard size.width > 0, size.height > 0 else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled, isLyricsSceneActive,
-                          !isRestoringVisualPosition, !isManuallyBrowsingLyrics,
-                          !isPinchingLyrics, let target = playbackScrollTarget else { return }
-                    scroll(to: target, proxy: proxy, animated: false)
-                    recordAlignedScrollState(target: target, viewportSize: size)
-                }
-                .onChange(of: lyricsTypography) { _, _ in
-                    scrollRestoreState.invalidate()
-                    scheduleLineAutoFollowResume(proxy: proxy, delay: 0)
-                }
-                .onChange(of: lyricsTranslationFontScale) { _, _ in
-                    scrollRestoreState.invalidate()
-                    scheduleLineAutoFollowResume(proxy: proxy, delay: 0)
-                }
-                .background {
-                    LyricsScrollRestoreHost(
-                        songID: songID,
-                        lyricsRevision: lyricsRevision,
-                        isSceneActive: isSceneActive,
-                        preparesHiddenPosition: preparesHiddenPosition,
-                        presentation: presentation
-                    ) {
-                        await restoreScrollPositionIfNeeded(proxy: proxy, viewportSize: size)
-                    }
-                }
-                .onDisappear {
-                    resetLyricsInteraction()
-                }
+                .modifier( scrollFollowLifecycle(proxy: proxy, viewportSize: size, animatesOnlyWhilePlaying: false) )
             }
         }
         .clipped()
@@ -17827,7 +17771,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
             let textWidth = lyricTextWidth(in: size.width)
             let isDuet = isDuetLyrics
             ScrollViewReader { proxy in
-                let _ = scrollDriver.bind(proxy: proxy, viewportSize: size, animatesOnlyWhilePlaying: true)
                 ScrollView(showsIndicators: false) {
                     LyricsRowStack(isLazy: usesLazyRows, spacing: lyricsRowSpacing) {
                         Spacer().frame(height: size.height * Self.lyricsVisualAnchor)
@@ -17883,52 +17826,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                         break
                     }
                 }
-                .onChange(of: playbackScrollTarget) { previous, target in
-                    if suppressedAnimatedTarget == target {
-                        suppressedAnimatedTarget = nil
-                        return
-                    }
-                    suppressedAnimatedTarget = nil
-                    guard isLyricsSceneActive,
-                          !isRestoringVisualPosition,
-                          !isPinchingLyrics,
-                          let target,
-                          Date().timeIntervalSince(lastUserScrollTime) >= Self.manualScrollGracePeriod
-                    else { return }
-                    scroll(to: target, proxy: proxy, animated: player.isPlaying, following: previous)
-                    recordAlignedScrollState(target: target, viewportSize: size)
-                }
-                .task(id: size) {
-                    guard size.width > 0, size.height > 0 else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled, isLyricsSceneActive,
-                          !isRestoringVisualPosition, !isManuallyBrowsingLyrics,
-                          !isPinchingLyrics, let target = playbackScrollTarget else { return }
-                    scroll(to: target, proxy: proxy, animated: false)
-                    recordAlignedScrollState(target: target, viewportSize: size)
-                }
-                .onChange(of: lyricsTypography) { _, _ in
-                    scrollRestoreState.invalidate()
-                    scheduleLineAutoFollowResume(proxy: proxy, delay: 0)
-                }
-                .onChange(of: lyricsTranslationFontScale) { _, _ in
-                    scrollRestoreState.invalidate()
-                    scheduleLineAutoFollowResume(proxy: proxy, delay: 0)
-                }
-                .background {
-                    LyricsScrollRestoreHost(
-                        songID: songID,
-                        lyricsRevision: lyricsRevision,
-                        isSceneActive: isSceneActive,
-                        preparesHiddenPosition: preparesHiddenPosition,
-                        presentation: presentation
-                    ) {
-                        await restoreScrollPositionIfNeeded(proxy: proxy, viewportSize: size)
-                    }
-                }
-                .onDisappear {
-                    resetLyricsInteraction()
-                }
+                .modifier( scrollFollowLifecycle(proxy: proxy, viewportSize: size, animatesOnlyWhilePlaying: true) )
             }
         }
         .clipped()
@@ -17948,26 +17846,70 @@ struct LyricsScrollView: View, @MainActor Equatable {
         )
     }
 
+    private func scrollFollowLifecycle(
+        proxy: ScrollViewProxy, viewportSize: CGSize, animatesOnlyWhilePlaying: Bool
+    ) -> LyricsScrollFollowLifecycleModifier {
+        scrollDriver.bind(proxy: proxy, viewportSize: viewportSize, animatesOnlyWhilePlaying: animatesOnlyWhilePlaying)
+        return LyricsScrollFollowLifecycleModifier(
+            playbackScrollTarget: playbackScrollTarget, viewportSize: viewportSize,
+            lyricsTypography: lyricsTypography, translationFontScale: lyricsTranslationFontScale,
+            backgroundSnapTick: backgroundSnapTick, isLyricsSceneActive: isLyricsSceneActive,
+            isFollowingPlayback: presentation?.isFollowingPlayback ?? true,
+            songID: songID, lyricsRevision: lyricsRevision, isSceneActive: isSceneActive,
+            preparesHiddenPosition: preparesHiddenPosition, presentation: presentation,
+            onTargetChanged: { previous, target in
+                if suppressedAnimatedTarget == target {
+                    suppressedAnimatedTarget = nil
+                    return
+                }
+                suppressedAnimatedTarget = nil
+                guard isLyricsSceneActive, !isRestoringVisualPosition, !isPinchingLyrics, let target,
+                      Date().timeIntervalSince(lastUserScrollTime) >= Self.manualScrollGracePeriod else { return }
+                scroll(to: target, proxy: proxy, animated: animatesOnlyWhilePlaying ? player.isPlaying : true, following: previous)
+                recordAlignedScrollState(target: target, viewportSize: viewportSize)
+            },
+            onViewportSettled: {
+                guard !isRestoringVisualPosition, !isManuallyBrowsingLyrics, !isPinchingLyrics,
+                      isLyricsSceneActive, let target = playbackScrollTarget else { return }
+                scroll(to: target, proxy: proxy, animated: false)
+                recordAlignedScrollState(target: target, viewportSize: viewportSize)
+            },
+            onImmediateSnap: { snapScrollPositionImmediate(proxy: proxy, viewportSize: viewportSize) },
+            onTypographyChanged: {
+                scrollRestoreState.invalidate()
+                scheduleLineAutoFollowResume(proxy: proxy, delay: 0)
+            },
+            onRestore: { await restoreScrollPositionIfNeeded(proxy: proxy, viewportSize: viewportSize) },
+            onDisappear: { resetLyricsInteraction() }
+        )
+    }
+
+    /// 后台换句或 `willEnterForeground` / 场景恢复首帧同步无动画对齐当前句，消除切回或锁屏解锁时的旧句停留与追赶跳变。
+    private func snapScrollPositionImmediate(proxy: ScrollViewProxy, viewportSize: CGSize) {
+        guard !isPinchingLyrics, (presentation?.isFollowingPlayback ?? true) || preparesHiddenPosition else { return }
+        isRestoringVisualPosition = true
+        defer { isRestoringVisualPosition = false }
+        let target = updateCurrentLine(disableAnimations: true)
+        suppressedAnimatedTarget = target
+        restoreInitialPosition(to: target, proxy: proxy)
+        recordAlignedScrollState(target: target, viewportSize: viewportSize)
+    }
+
     private func restoreScrollPositionIfNeeded(proxy: ScrollViewProxy, viewportSize: CGSize) async {
         await presentation?.prepareHiddenRows(count: lyrics.count, usesLazyRows: usesLazyRows)
         guard !Task.isCancelled else { return }
+        isRestoringVisualPosition = true
+        defer { isRestoringVisualPosition = false }
         let target = updateCurrentLine(disableAnimations: true)
+        suppressedAnimatedTarget = target
         if viewportSize.width > 0, viewportSize.height > 0,
            scrollRestoreState.isAligned(
-               songID: songID,
-               lyricsRevision: lyricsRevision,
-               target: target,
-               viewportSize: viewportSize,
-               typography: lyricsTypography,
-               translationScale: lyricsTranslationFontScale
+               songID: songID, lyricsRevision: lyricsRevision, target: target,
+               viewportSize: viewportSize, typography: lyricsTypography, translationScale: lyricsTranslationFontScale
            ) {
             lowerLazyRowFloor(toCover: currentLineIndex)
             return
         }
-        isRestoringVisualPosition = true
-        defer { isRestoringVisualPosition = false }
-        await Task.yield()
-        guard !Task.isCancelled else { return }
         restoreInitialPosition(to: target, proxy: proxy)
         if viewportSize.width > 0, viewportSize.height > 0 {
             recordAlignedScrollState(target: target, viewportSize: viewportSize)
@@ -17977,12 +17919,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
     private func recordAlignedScrollState(target: LyricsScrollTarget?, viewportSize: CGSize) {
         guard viewportSize.width > 0, viewportSize.height > 0 else { return }
         scrollRestoreState.markAligned(
-            songID: songID,
-            lyricsRevision: lyricsRevision,
-            target: target,
-            viewportSize: viewportSize,
-            typography: lyricsTypography,
-            translationScale: lyricsTranslationFontScale
+            songID: songID, lyricsRevision: lyricsRevision, target: target,
+            viewportSize: viewportSize, typography: lyricsTypography, translationScale: lyricsTranslationFontScale
         )
     }
 
@@ -17993,9 +17931,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             lowerLazyRowFloor(toCover: currentLineIndex)
-            if let target {
-                scroll(to: target, proxy: proxy, animated: false)
-            }
+            if let target { scroll(to: target, proxy: proxy, animated: false) }
         }
     }
 
@@ -18025,43 +17961,75 @@ struct LyricsScrollView: View, @MainActor Equatable {
         private var alignedKey: Key?
 
         func isAligned(
-            songID: String?,
-            lyricsRevision: UInt,
-            target: LyricsScrollTarget?,
-            viewportSize: CGSize,
-            typography: LyricsTypography,
-            translationScale: Double
+            songID: String?, lyricsRevision: UInt, target: LyricsScrollTarget?,
+            viewportSize: CGSize, typography: LyricsTypography, translationScale: Double
         ) -> Bool {
             alignedKey == Key(
-                songID: songID,
-                lyricsRevision: lyricsRevision,
-                target: target,
-                viewportSize: viewportSize,
-                typography: typography,
-                translationScale: translationScale
+                songID: songID, lyricsRevision: lyricsRevision, target: target,
+                viewportSize: viewportSize, typography: typography, translationScale: translationScale
             )
         }
 
         func markAligned(
-            songID: String?,
-            lyricsRevision: UInt,
-            target: LyricsScrollTarget?,
-            viewportSize: CGSize,
-            typography: LyricsTypography,
-            translationScale: Double
+            songID: String?, lyricsRevision: UInt, target: LyricsScrollTarget?,
+            viewportSize: CGSize, typography: LyricsTypography, translationScale: Double
         ) {
             alignedKey = Key(
-                songID: songID,
-                lyricsRevision: lyricsRevision,
-                target: target,
-                viewportSize: viewportSize,
-                typography: typography,
-                translationScale: translationScale
+                songID: songID, lyricsRevision: lyricsRevision, target: target,
+                viewportSize: viewportSize, typography: typography, translationScale: translationScale
             )
         }
 
-        func invalidate() {
-            alignedKey = nil
+        func invalidate() { alignedKey = nil }
+    }
+
+    private struct LyricsScrollFollowLifecycleModifier: ViewModifier {
+        let playbackScrollTarget: LyricsScrollTarget?
+        let viewportSize: CGSize
+        let lyricsTypography: LyricsTypography
+        let translationFontScale: Double
+        let backgroundSnapTick: Int
+        let isLyricsSceneActive: Bool
+        let isFollowingPlayback: Bool
+        let songID: String?
+        let lyricsRevision: UInt
+        let isSceneActive: Bool
+        let preparesHiddenPosition: Bool
+        let presentation: NowPlayingLyricsPresentation?
+        let onTargetChanged: (LyricsScrollTarget?, LyricsScrollTarget?) -> Void
+        let onViewportSettled: () -> Void
+        let onImmediateSnap: () -> Void
+        let onTypographyChanged: () -> Void
+        let onRestore: () async -> Void
+        let onDisappear: () -> Void
+
+        func body(content: Content) -> some View {
+            content
+                .onChange(of: playbackScrollTarget) { prev, next in onTargetChanged(prev, next) }
+                .onChange(of: backgroundSnapTick) { _, _ in onImmediateSnap() }
+                .onChange(of: isLyricsSceneActive) { wasActive, active in
+                    if active, !wasActive, isFollowingPlayback { onImmediateSnap() }
+                }
+                #if os(iOS)
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                    if isFollowingPlayback { onImmediateSnap() }
+                }
+                #endif
+                .task(id: viewportSize) {
+                    guard viewportSize.width > 0, viewportSize.height > 0 else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    onViewportSettled()
+                }
+                .onChange(of: lyricsTypography) { _, _ in onTypographyChanged() }
+                .onChange(of: translationFontScale) { _, _ in onTypographyChanged() }
+                .background {
+                    LyricsScrollRestoreHost(
+                        songID: songID, lyricsRevision: lyricsRevision, isSceneActive: isSceneActive,
+                        preparesHiddenPosition: preparesHiddenPosition, presentation: presentation, onRestore: onRestore
+                    )
+                }
+                .onDisappear(perform: onDisappear)
         }
     }
 
@@ -18079,61 +18047,63 @@ struct LyricsScrollView: View, @MainActor Equatable {
         let reduceMotion: Bool
         let onClearSynchronizedState: () -> Void
         let onPollTick: (Bool) -> Void
+        let onBackgroundSnapTick: () -> Void
         let onSceneDeactivated: () -> Void
 
         var body: some View {
-            let active = isSceneActive && (presentation?.isFollowingPlayback ?? true)
+            let following = presentation?.isFollowingPlayback ?? true
+            let active = isSceneActive && following
             let policy = NowPlayingVisualActivityPolicy(
-                isSceneActive: active,
-                isPlaying: player.isPlaying,
-                usesRealtimeSpectrum: false,
-                reduceMotion: reduceMotion
+                isSceneActive: active, isPlaying: player.isPlaying, usesRealtimeSpectrum: false, reduceMotion: reduceMotion
             )
             let taskID = PlaybackFollowTaskIdentity(
-                showsSimulatedWordTiming: showsSimulatedWordTiming,
-                songID: songID,
-                lyricsRevision: lyricsRevision,
-                isPlaying: player.isPlaying,
-                isSceneActive: active,
-                reduceMotion: reduceMotion
+                showsSimulatedWordTiming: showsSimulatedWordTiming, songID: songID,
+                lyricsRevision: lyricsRevision, isPlaying: player.isPlaying, isSceneActive: active, reduceMotion: reduceMotion
             )
             Color.clear
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .background {
-                    LyricsPausedTimeObserver(
-                        player: player,
-                        isEnabled: hasSynchronizedLyrics && active
-                    ) {
-                        onPollTick(true)
-                    }
+                    LyricsPausedTimeObserver(player: player, isEnabled: hasSynchronizedLyrics && active) { onPollTick(true) }
                 }
                 .task(id: taskID) {
                     guard hasSynchronizedLyrics else {
                         onClearSynchronizedState()
                         return
                     }
-                    guard policy.shouldPollLyrics else {
+                    if policy.shouldPollLyrics {
                         onPollTick(true)
-                        return
-                    }
-                    onPollTick(true)
-                    while !Task.isCancelled {
-                        let wait = LyricsForegroundSchedulePolicy.nextWakeDelay(
-                            in: lyrics, at: player.interpolatedTime(),
-                            lookahead: lookahead, showsInterludes: showsLyricsInterlude,
-                            playbackRate: Double(player.requestedPlaybackRate)
-                        )
-                        do { try await Task.sleep(for: .seconds(wait)) } catch { return }
-                        guard !Task.isCancelled, policy.shouldPollLyrics else { break }
-                        onPollTick(false)
+                        while !Task.isCancelled {
+                            let wait = LyricsForegroundSchedulePolicy.nextWakeDelay(
+                                in: lyrics, at: player.interpolatedTime(),
+                                lookahead: lookahead, showsInterludes: showsLyricsInterlude,
+                                playbackRate: Double(player.requestedPlaybackRate)
+                            )
+                            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+                            guard !Task.isCancelled, policy.shouldPollLyrics else { break }
+                            onPollTick(false)
+                        }
+                    } else if NowPlayingLyricsBackgroundSyncPolicy.shouldTrackLinesInBackground(
+                        isLyricsSceneActive: active, isFollowingPlayback: following,
+                        isPlaying: player.isPlaying, hasSynchronizedLyrics: hasSynchronizedLyrics
+                    ) {
+                        onBackgroundSnapTick()
+                        while !Task.isCancelled, player.isPlaying {
+                            guard let wait = NowPlayingLyricsBackgroundSyncPolicy.nextBackgroundWakeDelay(
+                                in: lyrics, at: player.interpolatedTime(),
+                                lookahead: lookahead, showsInterludes: showsLyricsInterlude
+                            ) else { return }
+                            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+                            guard !Task.isCancelled, player.isPlaying else { return }
+                            onBackgroundSnapTick()
+                        }
+                    } else {
+                        onPollTick(true)
                     }
                 }
                 .onChange(of: active) { _, isActive in
-                    if !isActive {
-                        onSceneDeactivated()
-                    }
+                    if !isActive { onSceneDeactivated() }
                 }
         }
     }

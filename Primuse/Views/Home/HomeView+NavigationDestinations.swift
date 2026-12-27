@@ -100,7 +100,6 @@ struct HomePrimaryDestinationsModifier: ViewModifier {
 /// 拆分 `HomeView.navigationRoot` 的第二组自由版面与曲库子页导航目标及电台弹窗。
 struct HomeLibraryDestinationsModifier: ViewModifier {
     @Environment(MusicLibrary.self) private var library
-    @Binding var pushedFreeformRoute: HomeFreeformNavigationRoute?
     @Binding var pendingInsecureHomeStation: RadioStation?
     let onAllowInsecureRadio: (RadioStation) -> Void
 
@@ -115,10 +114,13 @@ struct HomeLibraryDestinationsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .navigationDestination(item: $pushedFreeformRoute) { route in
+            .navigationDestination(for: HomeFreeformNavigationRoute.self) { route in
                 switch route {
                 case .slice(let slice):
                     HomeFreeformSliceDetailView(destination: slice)
+                        #if os(iOS)
+                        .minimalNavigationDetail()
+                        #endif
                 case .album(let album):
                     AlbumDetailView(album: album)
                 case .artist(let artist):
@@ -131,30 +133,58 @@ struct HomeLibraryDestinationsModifier: ViewModifier {
                     switch builtin {
                     case .recentlyAddedAlbums:
                         pageWhenReady { RecentlyAddedAlbumsView() }
+                            #if os(iOS)
+                            .minimalNavigationDetail()
+                            #endif
                     case .recentlyAddedSongs:
                         pageWhenReady { HomeRecentlyAddedSongsView() }
+                            #if os(iOS)
+                            .minimalNavigationDetail()
+                            #endif
                     case .recentlyPlayed:
                         pageWhenReady { RecentlyPlayedAllView() }
+                            #if os(iOS)
+                            .minimalNavigationDetail()
+                            #endif
                     case .topArtists:
                         pageWhenReady { HomeTopArtistsAllView() }
+                            #if os(iOS)
+                            .minimalNavigationDetail()
+                            #endif
                     case .playlists:
                         pageWhenReady {
                             PlaylistListView()
                                 .environment(\.libraryStackRegistersCollectionDetails, true)
                         }
+                        #if os(iOS)
+                        .navigationTitle(Text("tab_playlists"))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .minimalNavigationDetail()
+                        #endif
                     case .quickAccess:
                         FavoriteCollectionView()
                             #if os(iOS)
                             .navigationTitle(Text("library_quick_access"))
+                            .navigationBarTitleDisplayMode(.inline)
+                            .minimalNavigationDetail()
                             #endif
                     case .musicVideos:
                         pageWhenReady { MusicVideoLibraryView() }
+                            #if os(iOS)
+                            .minimalNavigationDetail()
+                            #endif
                     case .radio:
                         HomeRadioStationsPage()
                     case .audiobooks:
                         SpokenWordLibraryView()
+                            #if os(iOS)
+                            .minimalNavigationDetail()
+                            #endif
                     case .podcasts:
                         PodcastLibraryView()
+                            #if os(iOS)
+                            .minimalNavigationDetail()
+                            #endif
                     }
                 }
             }
