@@ -9497,4 +9497,4 @@
 "content_type_apply_to_overrides_format" = "Réinitialiser aussi %lld classements individuels";
 "content_type_keep_overrides" = "Conserver les classements individuels";
 "source_read_only_mode" = "Mode lecture seule";
-"source_read_only_mode_info" = "Lorsqu'il est activé, Primuse ne modifie ni ne supprime aucun fichier ou métadonnée sur cette source. Les modifications des tags, pochettes et paroles restent dans Primuse, et la suppression, le renommage et le déplacement à distance sont désactivés.";
+"source_read_only_mode_info" = "Lorsqu'il est activé, Primuse ne modifie ni ne supprime aucun fichier ou métadonnée sur cette source. Les modifications des tags, pochettes et paroles restent dans Primuse, et la suppression, le renommage et le déplacement à distance sont désactivés. Les j’aime, les notes, l’historique de lecture et les listes des serveurs musicaux restent synchronisés.";

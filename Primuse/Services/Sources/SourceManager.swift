@@ -101,7 +101,8 @@ struct SongFileDeletionResult: Sendable {
     var failedPaths: [Failure] = []
     var sidecarWarnings: [Failure] = []
     var audioStatus: SourceAudioDeletionStatus = .failed
-    var stopsSource = false
+    /// 源拒绝了删除:同一个源里哪些歌也一样,不用再逐首去试。
+    var refusalScope: SourceDeletionRefusals.Scope?
 
     var hasFailures: Bool { !failedPaths.isEmpty }
     var shouldRemoveLibraryRecord: Bool {
@@ -117,7 +118,7 @@ struct SongFileDeletionResult: Sendable {
         failedPaths.append(contentsOf: other.failedPaths)
         sidecarWarnings.append(contentsOf: other.sidecarWarnings)
         audioStatus = other.audioStatus
-        stopsSource = stopsSource || other.stopsSource
+        refusalScope = refusalScope ?? other.refusalScope
     }
 }
 
@@ -11498,10 +11499,10 @@ extension SourceManager {
                 continue
             }
             if SourceWriteProtectionPolicy.isBlocked(source) {
-                Self.fillRemainingDeletionOutcomes(
-                    sourceSongs[...], with: .init(path: "", error: SourceFileMutationError.readOnly),
-                    into: &outcomeBySongID, completedCount: &completedCount
-                )
+                for song in sourceSongs {
+                    outcomeBySongID[song.id] = SongFileDeletionOutcome(song: song, result: Self.readOnlyDeletionResult(for: song))
+                }
+                completedCount += sourceSongs.count
                 onProgress(completedCount)
                 continue
             }
@@ -11523,6 +11524,7 @@ extension SourceManager {
 
             let sidecarSongIDs = Self.guessesSidecarPaths(for: source) ? deleteSidecarsForSongIDs : []
             let batchSize = max(1, conn.preferredDeleteBatchSize)
+            var refusals = SourceDeletionRefusals()
             if batchSize > 1 {
                 // Cloud providers such as Baidu expose a real batch recycle-bin
                 // API. Deleting 4K duplicates one HTTP call at a time takes
@@ -11531,7 +11533,13 @@ extension SourceManager {
                 for start in stride(from: 0, to: sourceSongs.count, by: batchSize) {
                     if Task.isCancelled { break sourceLoop }
                     let end = min(start + batchSize, sourceSongs.count)
-                    let chunk = Array(sourceSongs[start..<end])
+                    var chunk: [Song] = []
+                    for song in sourceSongs[start..<end] {
+                        guard let refused = refusals.outcome(for: song) else { chunk.append(song); continue }
+                        outcomeBySongID[song.id] = refused
+                        completedCount += 1
+                    }
+                    guard !chunk.isEmpty else { onProgress(completedCount); continue }
                     do {
                         try await conn.deleteFiles(at: chunk.map(\.filePath))
                         for song in chunk {
@@ -11559,43 +11567,26 @@ extension SourceManager {
                         }
                     } catch {
                         let aggregateMissing = Self.isMissingFileError(error)
-                        let stopsSource = Self.isSourceWideDeletionRefusal(error)
                         if SourceBatchDeletionFailurePolicy.shouldRetryIndividually(
                             batchCount: chunk.count,
                             aggregateErrorIndicatesMissing: aggregateMissing,
-                            aggregateErrorStopsSource: stopsSource
+                            aggregateErrorRefusesAll: refusals.note(error, for: chunk)
                         ) {
                             plog("⚠️ Batch source deletion incomplete; confirming \(chunk.count) items individually for source \(sourceID)")
                             for song in chunk {
                                 if Task.isCancelled { break sourceLoop }
-                                let result = await Self.performSourceFileDeletion(
-                                    for: song,
-                                    connector: conn,
-                                    deleteSidecars: sidecarSongIDs.contains(song.id),
-                                    connectFirst: false
-                                )
-                                outcomeBySongID[song.id] = SongFileDeletionOutcome(
-                                    song: song,
-                                    result: result
+                                outcomeBySongID[song.id] = await Self.deleteUnlessRefused(
+                                    song, connector: conn, deleteSidecars: sidecarSongIDs.contains(song.id), refusals: &refusals
                                 )
                                 completedCount += 1
                                 onProgress(completedCount)
                             }
                             continue
                         }
-                        if stopsSource {
-                            Self.fillRemainingDeletionOutcomes(
-                                sourceSongs[start...], with: .init(path: "", error: error),
-                                into: &outcomeBySongID, completedCount: &completedCount
-                            )
-                            plog("⚠️ Batch source deletion stopped (source-wide refusal) source=\(sourceID) remaining=\(sourceSongs.count - start): \(error.localizedDescription)")
-                            onProgress(completedCount)
-                            break
-                        }
 
                         let message = error.localizedDescription
                         for song in chunk {
-                            var result = SongFileDeletionResult()
+                            var result = SongFileDeletionResult(refusalScope: SourceDeletionRefusals.scope(of: error))
                             if aggregateMissing {
                                 result.missingPaths.append(song.filePath)
                                 result.audioStatus = .alreadyMissing
@@ -11610,25 +11601,12 @@ extension SourceManager {
                     onProgress(completedCount)
                 }
             } else {
-                for (index, song) in sourceSongs.enumerated() {
+                for song in sourceSongs {
                     if Task.isCancelled { break sourceLoop }
-                    let result = await Self.performSourceFileDeletion(
-                        for: song,
-                        connector: conn,
-                        deleteSidecars: sidecarSongIDs.contains(song.id),
-                        connectFirst: false
+                    outcomeBySongID[song.id] = await Self.deleteUnlessRefused(
+                        song, connector: conn, deleteSidecars: sidecarSongIDs.contains(song.id), refusals: &refusals
                     )
-                    outcomeBySongID[song.id] = SongFileDeletionOutcome(song: song, result: result)
                     completedCount += 1
-                    if result.stopsSource, let failure = result.failedPaths.first, index + 1 < sourceSongs.count {
-                        Self.fillRemainingDeletionOutcomes(
-                            sourceSongs[(index + 1)...], with: failure,
-                            into: &outcomeBySongID, completedCount: &completedCount
-                        )
-                        plog("⚠️ Source deletion stopped (source-wide refusal) source=\(sourceID) remaining=\(sourceSongs.count - index - 1)")
-                        onProgress(completedCount)
-                        break
-                    }
                     onProgress(completedCount)
                 }
             }
@@ -11740,7 +11718,7 @@ extension SourceManager {
         return result
     }
 
-    private nonisolated static func performSourceFileDeletion(
+    nonisolated static func performSourceFileDeletion(
         for song: Song,
         connector: any MusicSourceConnector,
         deleteSidecars: Bool,
@@ -11762,7 +11740,7 @@ extension SourceManager {
                     result.audioStatus = .alreadyMissing
                 } else {
                     result.failedPaths.append(.init(path: song.filePath, error: error))
-                    result.stopsSource = Self.isSourceWideDeletionRefusal(error)
+                    result.refusalScope = SourceDeletionRefusals.scope(of: error)
                     logDeletionFailures(result, song: song)
                     return result
                 }
@@ -11791,7 +11769,7 @@ extension SourceManager {
             }
         } catch {
             result.failedPaths.append(.init(path: song.filePath, error: error))
-            result.stopsSource = Self.isSourceWideDeletionRefusal(error)
+            result.refusalScope = SourceDeletionRefusals.scope(of: error)
         }
 
         logDeletionFailures(result, song: song)
@@ -17221,7 +17199,7 @@ extension SourceManager {
               !SourceWriteProtectionPolicy.isBlocked(source) else { return false }
         switch source.type {
         case .jellyfin, .emby, .plex, .fnMusic: return true
-        default: return false
+        default: return false // Keep Airsonic's native web editor on the manual tag-save path.
         }
     }
 

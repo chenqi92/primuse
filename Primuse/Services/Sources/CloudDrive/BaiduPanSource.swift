@@ -729,8 +729,8 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
                     guard let http = response as? HTTPURLResponse else {
                         throw CloudDriveError.invalidResponse
                     }
-                    if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
-                    if http.statusCode == 403 { throw Self.writeForbiddenError(data: data) }
+                    if let refusal = Self.writeRefusal(in: data) { throw refusal }
+                    if http.statusCode == 401 || http.statusCode == 403 { throw CloudDriveError.tokenExpired }
                     guard http.statusCode == 200,
                           let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                         throw CloudDriveError.apiError(
@@ -1258,10 +1258,10 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
             // endpoint has no idempotency key/conditional-write contract, so an
             // uncertain POST must return to its caller without being replayed.
             let (data, response) = try await sendWrite(request)
-            if let http = response as? HTTPURLResponse, http.statusCode == 403 {
-                throw Self.writeForbiddenError(data: data)
-            }
-            if let http = response as? HTTPURLResponse, http.statusCode == 401, !didRefreshRejectedToken {
+            if let refusal = Self.writeRefusal(in: data) { throw refusal }
+            if let http = response as? HTTPURLResponse,
+               http.statusCode == 401 || http.statusCode == 403,
+               !didRefreshRejectedToken {
                 _ = try await helper.tokenManager.refreshDeduped(.ifMatches(token), refresh: refreshToken)
                 didRefreshRejectedToken = true
                 continue

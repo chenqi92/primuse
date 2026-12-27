@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -32,7 +33,9 @@ final class RemoteProviderWritePermissionTests: XCTestCase {
             tokenProvider: { "token" },
             requests: CloudRequestScheduler(),
             storedAccessMode: .personalClient,
-            tokenExtraProvider: { ["scope": "https://www.googleapis.com/auth/drive.readonly"] }
+            tokenExtraProvider: {
+                [GoogleDrivePickerPolicy.oauthScopeExtraKey: "https://www.googleapis.com/auth/drive.readonly"]
+            }
         )
 
         do {
@@ -81,7 +84,7 @@ final class RemoteProviderWritePermissionTests: XCTestCase {
             tokenProvider: { "token" },
             requests: CloudRequestScheduler(),
             storedAccessMode: .legacyFullDrive,
-            tokenExtraProvider: { ["scope": "https://www.googleapis.com/auth/drive"] }
+            tokenExtraProvider: { [GoogleDrivePickerPolicy.oauthScopeExtraKey: "https://www.googleapis.com/auth/drive"] }
         )
 
         do {
@@ -204,7 +207,7 @@ final class RemoteProviderWritePermissionTests: XCTestCase {
         do {
             try await source.deleteFile(at: "file-1")
             XCTFail("Expected write permission denied")
-        } catch CloudDriveError.permissionDenied(.fileWrite) {}
+        } catch SourceFileMutationError.permissionDenied {}
 
         do {
             try await source.deleteFile(at: "file-2")
@@ -225,6 +228,33 @@ final class RemoteProviderWritePermissionTests: XCTestCase {
             try AliyunDriveSource.validatePartUploadResponse(data: ossExpiredSig, response: resp403, operation: "part PUT")
             XCTFail("Expired OSS signature must stay apiError(403)")
         } catch CloudDriveError.apiError(403, _) {}
+    }
+
+    /// Only an answer that says "no permission" counts as one. Everything else keeps its own message and is
+    /// tried again, instead of telling the listener to change a permission that is fine.
+    func testAliyunDriveWriteErrorsNameOnlyDocumentedRefusals() {
+        func error(_ code: String) -> any Error {
+            AliyunDriveSource.writeAccessError(body: Data(#"{"code":"\#(code)","message":"m"}"#.utf8), operation: "delete")
+        }
+        for code in ["ForbiddenNoPermission.File", "ForbiddenNoPermission.Drive"] {
+            guard case SourceFileMutationError.permissionDenied = error(code) else { return XCTFail("\(code): \(error(code))") }
+        }
+        guard case CloudDriveError.permissionDenied(.fileWrite) = error("Forbidden") else {
+            return XCTFail("The whole app may not use this call: \(error("Forbidden"))")
+        }
+        guard case CloudDriveError.tokenExpired = error("AccessTokenInvalid") else {
+            return XCTFail("\(error("AccessTokenInvalid"))")
+        }
+        for code in ["ForbiddenRiskControl", "ForbiddenAccountInDebt", "ForbiddenFileInTheRecycleBin", "QuotaExhausted.Drive"] {
+            guard case CloudDriveError.apiError(403, _) = error(code) else { return XCTFail("\(code): \(error(code))") }
+        }
+        guard case CloudDriveError.apiError(403, _) = AliyunDriveSource.writeAccessError(body: Data(), operation: "delete") else {
+            return XCTFail("An empty 403 says nothing about permissions")
+        }
+        let expired = Data("<Error><Code>AccessDenied</Code><Message>Request has expired.</Message></Error>".utf8)
+        guard case CloudDriveError.apiError(403, _) = AliyunDriveSource.writeAccessError(body: expired, operation: "part PUT") else {
+            return XCTFail("An expired upload address is not a missing permission")
+        }
     }
 
     func testPan123403SeparatesWriteFromReadAndStopsUploadRetry() async throws {
@@ -269,10 +299,52 @@ final class RemoteProviderWritePermissionTests: XCTestCase {
         XCTAssertEqual(uploadCalls, 3, "Detail + domain + single upload 403 must not retry with domain refresh")
     }
 
-    func testBaiduPan403MapsWritePermissionNotTokenExpiredUnlessErrno111() async throws {
+    /// The upload host is remembered between files. When it stops accepting this client, a new one is asked for
+    /// once before the upload counts as refused.
+    func testPan123AsksForANewUploadHostWhenTheRememberedOneRefuses() async throws {
+        let served = OSAllocatedUnfairLock(initialState: (domains: 0, oldHostUploads: 0))
+        let fixture = CloudHTTPFixture(responses: [], responder: { request, _ in
+            let path = request.url?.path ?? ""
+            let accepted = CloudHTTPFixture.Response(
+                status: 200, body: Data(#"{"code":0,"data":{"completed":true,"fileID":77}}"#.utf8)
+            )
+            if path.contains("/api/v1/file/detail") {
+                return .init(status: 200, body: Data(#"{"code":0,"data":{"filename":"01.flac","parentFileID":10}}"#.utf8))
+            }
+            if path.contains("/upload/v2/file/domain") {
+                let first = served.withLock { $0.domains += 1; return $0.domains == 1 }
+                let host = first ? "old.123.invalid" : "new.123.invalid"
+                return .init(status: 200, body: Data(#"{"code":0,"data":["https://\#(host)"]}"#.utf8))
+            }
+            if request.url?.host == "old.123.invalid" {
+                let first = served.withLock { $0.oldHostUploads += 1; return $0.oldHostUploads == 1 }
+                return first ? accepted : .init(status: 403, body: Data(#"{"code":403,"message":"Forbidden"}"#.utf8))
+            }
+            if request.url?.host == "new.123.invalid" { return accepted }
+            // Reading the uploaded file back is not what this test is about.
+            return .init(status: 500)
+        })
+        let session = fixture.session()
+        defer {
+            session.invalidateAndCancel()
+            fixture.remove()
+        }
+        let source = Pan123Source(
+            sourceID: "pan123-host-\(UUID().uuidString)",
+            session: session,
+            tokenProvider: { "token" },
+            requests: CloudRequestScheduler()
+        )
+        try? await source.writeFile(data: Data("first".utf8), to: "1001.lrc")
+        try? await source.writeFile(data: Data("second".utf8), to: "1001.lrc")
+        let uploadHosts = fixture.requests.filter { $0.url?.path == "/upload/v2/file/single/create" }.map { $0.url?.host }
+        XCTAssertEqual(uploadHosts, ["old.123.invalid", "old.123.invalid", "new.123.invalid"])
+    }
+
+    func testBaiduPanStopsOnlyAtDocumentedWriteRefusals() async throws {
         let fixture = CloudHTTPFixture(responses: [
-            .init(status: 403, body: Data(#"{"errno":31045,"errmsg":"no write permission"}"#.utf8)),
-            .init(status: 403, body: Data(#"{"errno":31045,"errmsg":"no delete permission"}"#.utf8)),
+            .init(status: 403, body: Data(#"{"errno":31024,"errmsg":"no write permission"}"#.utf8)),
+            .init(status: 403, body: Data(#"{"errno":31024,"errmsg":"no delete permission"}"#.utf8)),
         ])
         let session = fixture.session()
         defer {
@@ -296,10 +368,14 @@ final class RemoteProviderWritePermissionTests: XCTestCase {
             try await source.deleteFiles(at: ["/music/track.flac"])
             XCTFail("Expected fileWrite permission denied on delete")
         } catch CloudDriveError.permissionDenied(.fileWrite) {}
+        XCTAssertEqual(fixture.requests.count, 2, "A documented refusal is not tried again with a new token")
 
-        let errno111 = BaiduPanSource.writeForbiddenError(data: Data(#"{"errno":111}"#.utf8))
-        guard case CloudDriveError.tokenExpired = errno111 else {
-            return XCTFail("Expected errno 111 to remain tokenExpired, got \(errno111)")
+        guard case SourceFileMutationError.permissionDenied? = BaiduPanSource.writeRefusal(in: Data(#"{"errno":"42213"}"#.utf8)) else {
+            return XCTFail("A shared folder without permission is only that folder's own answer")
+        }
+        // An outdated token, a rate limit or a bare 403 goes the usual way: refresh the sign-in or wait.
+        for body in [#"{"errno":111}"#, #"{"errno":31045}"#, #"{"errno":31034}"#, "", "<html>Forbidden</html>"] {
+            XCTAssertNil(BaiduPanSource.writeRefusal(in: Data(body.utf8)), body)
         }
     }
 

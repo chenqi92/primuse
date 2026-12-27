@@ -16,56 +16,20 @@ extension SourceManager {
     nonisolated static func readOnlyDeletionResult(for song: Song) -> SongFileDeletionResult {
         var result = SongFileDeletionResult()
         result.failedPaths.append(.init(path: song.filePath, error: SourceFileMutationError.readOnly))
-        result.stopsSource = true
+        result.refusalScope = .source
         return result
     }
 
-    /// Whether a deletion error applies to the entire source (read-only mount,
-    /// missing OAuth write scope, media-server deletion disabled, or auth
-    /// failure) rather than a single locked/missing file. Stopping the loop and
-    /// suppressing per-item batch expansion prevents N redundant refused calls.
-    nonisolated static func isSourceWideDeletionRefusal(_ error: any Error, depth: Int = 0) -> Bool {
-        guard !OperationCancellationPolicy.isCancellation(error) else { return false }
-        switch error {
-        case SourceFileMutationError.readOnly,
-             CloudDriveError.permissionDenied,
-             is MusicServerDeletionError,
-             SourceError.authenticationFailed,
-             SourceError.credentialUnavailable,
-             CloudDriveError.notAuthenticated,
-             CloudDriveError.tokenExpired,
-             CloudDriveError.tokenRefreshFailed,
-             SynologyError.notLoggedIn:
-            return true
-        case EmbeddedMetadataCoordinatedWritebackError.accessDenied(_, _, .readOnly):
-            return true
-        case SynologyError.fileOperationError(let code, _) where code == 411:
-            return true
-        default:
-            break
-        }
-        let ns = error as NSError
-        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(EROFS) { return true }
-        if ns.domain == NSCocoaErrorDomain, ns.code == NSFileWriteVolumeReadOnlyError { return true }
-        if depth < 8, let underlying = ns.userInfo[NSUnderlyingErrorKey] as? any Error {
-            return isSourceWideDeletionRefusal(underlying, depth: depth + 1)
-        }
-        return false
-    }
-
-    nonisolated static func fillRemainingDeletionOutcomes(
-        _ songs: ArraySlice<Song>,
-        with failure: SongFileDeletionResult.Failure,
-        into outcomeBySongID: inout [String: SongFileDeletionOutcome],
-        completedCount: inout Int
-    ) {
-        for song in songs {
-            var result = SongFileDeletionResult()
-            result.failedPaths.append(.init(path: song.filePath, message: failure.message, reason: failure.reason))
-            result.stopsSource = true
-            outcomeBySongID[song.id] = SongFileDeletionOutcome(song: song, result: result)
-            completedCount += 1
-        }
+    /// 删一首;它的文件夹或整个源已经拒绝过的,不再去试。
+    nonisolated static func deleteUnlessRefused(
+        _ song: Song, connector: any MusicSourceConnector, deleteSidecars: Bool, refusals: inout SourceDeletionRefusals
+    ) async -> SongFileDeletionOutcome {
+        if let refused = refusals.outcome(for: song) { return refused }
+        let result = await performSourceFileDeletion(
+            for: song, connector: connector, deleteSidecars: deleteSidecars, connectFirst: false
+        )
+        refusals.note(result, for: song)
+        return SongFileDeletionOutcome(song: song, result: result)
     }
 
     func writeScrapedMetadataToMediaServer(
@@ -91,7 +55,10 @@ extension SourceManager {
             )
             let writesFnMusicFile = sourceType == .fnMusic
                 && !changedFields.intersection(TagMetadataWritebackField.metadataFields.union([.cover])).isEmpty
-            defer { if writesFnMusicFile { deleteAudioCache(for: original) } }
+            defer {
+                // A lost response can follow a successful server-side tag edit.
+                if writesFnMusicFile { deleteAudioCache(for: original) }
+            }
             return await writer.writeScrapedMetadata(
                 original: original,
                 updated: updated,

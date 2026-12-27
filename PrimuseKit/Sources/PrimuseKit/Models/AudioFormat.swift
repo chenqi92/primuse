@@ -552,31 +552,6 @@ public enum TagWritebackFolderKey {
     }
 }
 
-/// When a song whose edit is kept only in Primuse is written to its file again.
-/// Transient failures retry once reachable (at most every 10 min otherwise);
-/// permission refusals wait a day and stop after `maxRefusedAutomaticAttempts`.
-public enum PendingTagWritebackSchedule {
-    public static let unreachableInterval: TimeInterval = 10 * 60
-    public static let refusedInterval: TimeInterval = 24 * 60 * 60
-    public static let reachableInterval: TimeInterval = 60
-    public static let maxRefusedAutomaticAttempts = SourceWriteProtectionPolicy.maxAutomaticRefusedRetries
-
-    public static func isDue(
-        lastAttemptAt: Date?, refused: Bool, refusedAutomaticAttempts: Int = 0,
-        sourceIsReadOnly: Bool = false, sourceJustReachable: Bool, now: Date
-    ) -> Bool {
-        guard SourceWriteProtectionPolicy.allowsAutomaticRetry(
-            refused: refused, refusedAutomaticAttempts: refusedAutomaticAttempts, sourceIsReadOnly: sourceIsReadOnly
-        ) else { return false }
-        guard let lastAttemptAt else { return true }
-        let elapsed = now.timeIntervalSince(lastAttemptAt)
-        if elapsed < 0 { return true }
-        if refused { return elapsed >= refusedInterval }
-        if sourceJustReachable { return elapsed >= reachableInterval }
-        return elapsed >= unreachableInterval
-    }
-}
-
 /// 手改标签写不进音乐源时怎么留。
 ///
 /// 和刮削对只读源的做法一致:写不进源的修改一律完整存在 Primuse,不因为源写不进去就不让改。
@@ -625,9 +600,10 @@ public enum TagWritebackKeepPolicy {
     /// - Parameters:
     ///   - sourceTakesWrites: 音乐源收标签写回。只读源上留在 Primuse 的字段不算没写成。
     ///   - refusedThisTime: 这次源明确拒绝了写入(只读、没有写入权限)。
-    ///   - refusalIsReadOnly: 源明确回报只读(只读范围/405/501/只读卷),自动重试不会改变结果。
     public static func outcome(
-        fields: [Field], sourceTakesWrites: Bool, refusedThisTime: Bool, refusalIsReadOnly: Bool = false
+        fields: [Field],
+        sourceTakesWrites: Bool,
+        refusedThisTime: Bool
     ) -> Outcome {
         var isLocalOnly = false
         var missedWrite = false
@@ -649,8 +625,9 @@ public enum TagWritebackKeepPolicy {
             if field.isCover { coverMissed = true }
         }
         return Outcome(
-            isLocalOnly: isLocalOnly, missedWrite: missedWrite,
-            canRetry: missedWrite && !coverMissed && !refusalIsReadOnly
+            isLocalOnly: isLocalOnly,
+            missedWrite: missedWrite,
+            canRetry: missedWrite && !coverMissed
         )
     }
 

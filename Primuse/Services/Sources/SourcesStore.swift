@@ -748,7 +748,7 @@ extension SourcesStore {
             merged.lastScannedAt = allSources[index].lastScannedAt
             merged.songCount = allSources[index].songCount
             merged.deviceId = allSources[index].deviceId
-            merged = merged.mergingPalveniConnect(fromLocal: allSources[index])
+            merged = merged.keepingWhatItOmits(from: allSources[index]).mergingPalveniConnect(fromLocal: allSources[index])
             noteSyncedIsEnabled(remote)
             // 同一块墓碑再拉一遍(全量重拉、本机推上去又回来)不重写也不广播。
             if Self.isSameIgnoringSubsecondDates(merged, allSources[index]) { return }
@@ -797,13 +797,9 @@ extension SourcesStore {
             // with another device's token, otherwise the next scan needlessly
             // falls back to password + TOTP.
             merged.deviceId = existing.deviceId
-            // 旧版本 App 存回来的源不带 Google Drive 的访问方式;没带不等于整盘,留着本机的。
-            merged.googleDriveAccessMode = GoogleDrivePickerPolicy.mergedStoredAccessMode(
-                local: existing.googleDriveAccessMode,
-                remote: remote.googleDriveAccessMode
-            )
-            // 旧版本存回来的源没有 Palveni Connect 绑定;没带不等于删掉了,留着本机的。
-            merged = merged.mergingPalveniConnect(fromLocal: existing)
+            // 旧版本 App 存回来的源不带 Google Drive 的访问方式、「只读模式」和 Palveni Connect 绑定;
+            // 没带不等于改回了默认值,留着本机的。
+            merged = merged.keepingWhatItOmits(from: existing).mergingPalveniConnect(fromLocal: existing)
             noteSyncedIsEnabled(remote)
             // iCloud 会把本机刚推上去的那份原样拉回来。一个字段都没变的记录
             // 不落盘也不广播: 广播会被当成源被改过 —— 缓存审查、连接器重建、
@@ -854,7 +850,7 @@ extension SourcesStore {
             merged.lastScannedAt = existing.lastScannedAt
             merged.songCount = existing.songCount
             merged.deviceId = existing.deviceId
-            merged = merged.mergingPalveniConnect(fromLocal: existing)
+            merged = merged.keepingWhatItOmits(from: existing).mergingPalveniConnect(fromLocal: existing)
             return !Self.isSameIgnoringSubsecondDates(merged, existing)
         }
         let restoresRecordedDeletion: Bool
@@ -874,11 +870,7 @@ extension SourcesStore {
         merged.lastScannedAt = existing.lastScannedAt
         merged.songCount = existing.songCount
         merged.deviceId = existing.deviceId
-        merged.googleDriveAccessMode = GoogleDrivePickerPolicy.mergedStoredAccessMode(
-            local: existing.googleDriveAccessMode,
-            remote: remote.googleDriveAccessMode
-        )
-        merged = merged.mergingPalveniConnect(fromLocal: existing)
+        merged = merged.keepingWhatItOmits(from: existing).mergingPalveniConnect(fromLocal: existing)
         return restoresRecordedDeletion || !Self.isSameIgnoringSubsecondDates(merged, existing)
     }
 

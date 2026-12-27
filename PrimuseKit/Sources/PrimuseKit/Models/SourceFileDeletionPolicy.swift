@@ -330,16 +330,14 @@ public struct DuplicateCleanupDeletionScope: Hashable, Sendable {
 }
 
 /// A failed batch can contain both successful and failed deletions. Confirm
-/// each item before updating its library row unless the aggregate error proves
-/// a source-wide refusal (read-only mount, missing OAuth write scope, server
-/// deletion disabled, or auth failure), in which case individual retries would
-/// repeat the same refusal N times.
+/// each item before updating its library row, unless the error says that every
+/// one of them is refused (no write scope, sign-in expired, a read-only mount).
 public enum SourceBatchDeletionFailurePolicy {
     public static func shouldRetryIndividually(
         batchCount: Int,
         aggregateErrorIndicatesMissing: Bool,
-        aggregateErrorStopsSource: Bool = false
+        aggregateErrorRefusesAll: Bool = false
     ) -> Bool {
-        batchCount > 1 && !aggregateErrorStopsSource
+        batchCount > 1 && !aggregateErrorRefusesAll
     }
 }

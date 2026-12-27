@@ -2,17 +2,18 @@ import Foundation
 import PrimuseKit
 
 extension BaiduPanSource {
-    /// Maps HTTP 403 on write, block upload, or delete endpoints to a write
-    /// permission denial instead of token expiry, unless the JSON body
-    /// explicitly reports an expired access token (`errno == 111`).
-    nonisolated static func writeForbiddenError(data: Data) -> any Error {
-        if let json = try? JSONSerialization.jsonObject(with: data.prefix(16 * 1024)) as? [String: Any],
-           let errno = (json["errno"] as? NSNumber)?.intValue
-            ?? (json["errno"] as? String).flatMap(Int.init),
-           errno == 111 {
-            return CloudDriveError.tokenExpired
+    /// 写入、上传、删除被拒,而且错误码写明是没有权限。别的(只回一个 403、令牌失效、限流)返回 nil,
+    /// 照原来那样先刷新令牌或等一会儿再试。
+    nonisolated static func writeRefusal(in data: Data) -> (any Error)? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let errno = (json["errno"] as? NSNumber)?.intValue ?? (json["errno"] as? String).flatMap(Int.init) else {
+            return nil
         }
-        return CloudDriveError.permissionDenied(.fileWrite)
+        return switch BaiduAPIErrorPolicy.writeRefusal(errno: errno) {
+        case .account: CloudDriveError.permissionDenied(.fileWrite)
+        case .location: SourceFileMutationError.permissionDenied
+        case nil: nil
+        }
     }
 
     nonisolated static func validateSidecarWriteHTTP(
@@ -23,8 +24,8 @@ extension BaiduPanSource {
         guard let http = response as? HTTPURLResponse else {
             throw CloudDriveError.invalidResponse
         }
+        if let refusal = writeRefusal(in: data) { throw refusal }
         if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
-        if http.statusCode == 403 { throw writeForbiddenError(data: data) }
         guard (200...299).contains(http.statusCode) else {
             throw CloudDriveError.apiError(http.statusCode, "Baidu \(stage) HTTP failure")
         }

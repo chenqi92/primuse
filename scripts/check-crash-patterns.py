@@ -1598,6 +1598,20 @@ def cue_id_recipe_copied(lines):
             yield number
 
 
+@rule("source-field-omitted-means-default",
+      "`MusicSource` 的字段解码时补默认值(`decodeIfPresent(…) ?? 默认值`):别的设备上旧版本的 App 不认识新字段,存回来的源里就没有它,"
+      "补成默认值以后分不清是「没带」还是「改回了默认值」,合并时本机的设置被悄悄改掉。新字段声明成可选,"
+      "在 `keepingWhatItOmits(from:)` 里对方没带时沿用本机的",
+      "#718:「只读模式」的开关,在旧版本的设备上改一下同一个源就自己关掉了,合并时读代码查出",
+      paths=lambda path: path == "<self-test>" or path.endswith("/Models/MusicSource.swift"), hints=("decodeIfPresent(",))
+def source_field_omitted_means_default(lines):
+    text = code_text(lines)
+    for match in re.finditer(r"\bdecodeIfPresent\(", text):
+        after = closing(lines, match.end() - 1) + 1
+        if re.compile(r"\s*\)?\s*\?\?\s*(?!nil\b)\S").match(text, after):
+            yield line_of(text, match.start())
+
+
 @rule("export-staged-beside-chosen-file",
       "导出到用户选的位置时,在旁边另写一个临时文件再换过去:沙盒只放行存储面板里选中的那一个文件,同一个文件夹里别的名字写不进去,"
       "覆盖已有文件时必定失败。临时文件放 `FileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)`",
@@ -3232,6 +3246,11 @@ SELF_TEST = [
     ("cue-id-recipe-copied", "let songID = hash(\"\\(sourceID):\\(nfcPath)#cue:\\(nfcCue)#track:\\(key)\")", True),
     ("cue-id-recipe-copied", "let songID = TVScanPipelinePolicy.cueSongID(\n    sourceID: sourceID, path: item.path, cuePath: cuePath, trackNumber: 3\n)", False),
     ("cue-id-recipe-copied", "// 编号是 \\(path)#cue:\\(sheet)#track:\\(number) 的摘要\nlet id = song.id", False),
+    ("source-field-omitted-means-default", "self.isReadOnly = try c.decodeIfPresent(Bool.self, forKey: .isReadOnly) ?? false", True),
+    ("source-field-omitted-means-default", "self.names = try c.decodeIfPresent(\n    [String: String].self, forKey: .names\n) ?? [:]", True),
+    ("source-field-omitted-means-default", "self.mode = (try? c.decodeIfPresent(Mode.self, forKey: .mode)) ?? .direct", True),
+    ("source-field-omitted-means-default", "self.mode = (try? c.decodeIfPresent(\n    Mode.self, forKey: .mode\n)) ?? nil", False),
+    ("source-field-omitted-means-default", "self.readOnlyMode = try c.decodeIfPresent(Bool.self, forKey: .readOnlyMode)", False),
     ("export-staged-beside-chosen-file", "let panel = NSSavePanel()\nlet staging = destination.deletingLastPathComponent().appendingPathComponent(\n    \".\\(name).partial\"\n)", True),
     ("export-staged-beside-chosen-file", "let panel = NSSavePanel()\nlet folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)\nlet staging = folder.appendingPathComponent(name)", False),
     ("export-staged-beside-chosen-file", "let partial = cached.deletingLastPathComponent().appendingPathComponent(\".partial\")", False),

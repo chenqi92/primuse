@@ -164,7 +164,6 @@ enum LibraryInsightWriteback {
             let data = Data(document.utf8)
             try await connector.writeFile(data: data, to: destination, priority: .background)
             try await connector.verifySidecarWrite(data: data, at: destination)
-            SourceWriteRefusalMemory.recordWrite(sourceID: source.id)
             report.written.append(fileName)
         } catch {
             if MetadataWriteFailurePolicy.denial(error) != nil {
@@ -184,10 +183,16 @@ enum LibraryInsightWriteback {
         report: inout Report
     ) async {
         guard !SourceWriteProtectionPolicy.isBlocked(source) else { return }
+        var writable: [Song] = []
+        for song in songs where await sourceManager.supportsEmbeddedTagWrite(for: song) { writable.append(song) }
         var written = 0
-        var failed = 0
-        for (index, song) in songs.enumerated() {
-            guard await sourceManager.supportsEmbeddedTagWrite(for: song) else { continue }
+        // 每首都要整首下载再传回去:一个共享文件夹的头一首被拒绝,这个文件夹里剩下的不再逐首去试。
+        var scheduler = TagWritebackRefusalScheduler(
+            keys: writable.map { TagWritebackFolderKey.key(sourceID: $0.sourceID, filePath: $0.filePath) }
+        )
+        while let step = scheduler.next() {
+            guard case .write(let index) = step else { continue }
+            let song = writable[index]
             // 冲突判断按库里记的文件身份做。
             var target = song
             if let latest = library.storedSong(id: song.id) {
@@ -208,27 +213,19 @@ enum LibraryInsightWriteback {
                 }
                 SourceWriteRefusalMemory.recordWrite(sourceID: source.id)
                 written += 1
+                scheduler.finished(index, .written)
             } catch {
                 plog("⚠️ Library insight comment write failed songID=\(song.id): \(error.localizedDescription)")
-                if MetadataWriteFailurePolicy.stopsSourceWrites(error) {
-                    if MetadataWriteFailurePolicy.denial(error) != nil {
-                        SourceWriteRefusalMemory.recordRefusal(sourceID: source.id)
-                    }
-                    let remaining = songs[index...].filter {
-                        SourceWriteProtectionPolicy.allowsEmbeddedWrite(
-                            sourceType: source.type,
-                            isReadOnly: source.isReadOnly,
-                            format: $0.fileFormat,
-                            isCueTrack: $0.isCueTrack,
-                            isStreamDescriptor: $0.isStreamDescriptor
-                        )
-                    }.count
-                    failed += max(1, remaining)
+                if MetadataWriteFailurePolicy.denial(error) != nil {
+                    SourceWriteRefusalMemory.recordRefusal(sourceID: source.id)
+                    scheduler.finished(index, .refused)
+                } else if MetadataWriteFailurePolicy.needsSignIn(error) {
+                    // 要重新登录:这个源剩下的都一样。
                     break
                 }
-                failed += 1
             }
         }
+        let failed = writable.count - written
         let label = String(format: String(localized: "library_insight_writeback_comments_format"), written)
         if written > 0 { report.written.append(label) }
         if failed > 0 {
@@ -472,13 +469,17 @@ final class LibraryFolderMarksService {
     private var importTasks: [String: Task<Void, Never>] = [:]
     /// 刚从文件读回、在曲库里真的变了的评分键:通知回来时不用再写回同一个文件。
     private var importedReviewKeys: Set<String> = []
-    /// 本次运行里已拒绝写入的音乐源(只读/无权限/未授权)，不再反复重试 album.nfo。
-    private(set) var refusedSourceIDs: Set<String> = []
+    /// 眼下写不进去、先放着的改动;也算没写,一起存进待写记录。
+    private var held = HeldFolderMarks()
 
     private enum WriteOutcome {
         case done
+        /// 连不上、超时:过一会儿再试。
+        case failed
+        /// 这个共享文件夹只读或没有写权限。
         case refused
-        case retryableFailure
+        /// 过一会儿再试也一样(说不清原因的拒绝、刚打开「只读模式」;要重新登录时整个源都一样)。
+        case waiting(wholeSource: Bool)
     }
 
     init(
@@ -517,11 +518,24 @@ final class LibraryFolderMarksService {
             guard ids.contains(MusicLibrary.likedSongsPlaylistID) else { return }
             Task { @MainActor in self?.likesMayHaveChanged() }
         })
+        observers.append(center.addObserver(forName: .primuseSourcesDidChange, object: nil, queue: .main) {
+            [weak self] note in
+            let ids = Set((note.userInfo?["ids"] as? [String]) ?? [])
+            Task { @MainActor in self?.sourcesChanged(ids) }
+        })
         scheduleFlush()
+    }
+
+    /// 关掉了「只读模式」、换了账号或地址:以前的拒绝不作数,放着的改动再写一次。
+    func sourcesChanged(_ sourceIDs: Set<String>) {
+        held.forgetRefusals(sourceIDs: sourceIDs)
+        if releaseHeld() { scheduleFlush(cancellingRetry: true) }
     }
 
     /// 音乐源扫描成功:读回各专辑文件夹 album.nfo 里的评分、评论与红心。
     func sourceScanSucceeded(sourceID: String) {
+        // 连得上、也登录着:因为要重新登录放着的改动接着写。
+        if releaseHeld() { scheduleFlush(cancellingRetry: true) }
         guard importTasks[sourceID] == nil else { return }
         importTasks[sourceID] = Task { [weak self] in
             await self?.importMarks(sourceID: sourceID)
@@ -600,6 +614,7 @@ final class LibraryFolderMarksService {
     }
 
     var pendingDirtyCount: Int { dirtySongIDs.count + dirtyAlbumIDs.count }
+    var heldCount: Int { held.count }
 
     func markDirtyForTesting(songIDs: Set<String> = [], albumIDs: Set<String> = []) {
         dirtySongIDs.formUnion(songIDs)
@@ -607,16 +622,36 @@ final class LibraryFolderMarksService {
         savePending()
     }
 
-    /// 写一批改动,返回有没有需要重试的临时失败(临时失败放回待写记录;只读/无权限拒绝会直接熔断并清理待写条目)。
+    /// 这个共享文件夹眼下写不进去:源开着「只读模式」,或者一天内拒绝过写入。
+    private func isBlocked(_ folderKey: String, sourceID: String) -> Bool {
+        isReadOnly(sourceID) || held.isRefused(folderKey)
+    }
+
+    private func isReadOnly(_ sourceID: String) -> Bool {
+        SourceWriteProtectionPolicy.isBlocked(sourcesStore.source(id: sourceID))
+    }
+
+    /// 放着的改动里,现在能写的放回待写。返回有没有。
+    @discardableResult
+    private func releaseHeld() -> Bool {
+        let released = held.release(readOnly: isReadOnly)
+        dirtySongIDs.formUnion(released.songIDs)
+        dirtyAlbumIDs.formUnion(released.albumIDs)
+        return !released.songIDs.isEmpty || !released.albumIDs.isEmpty
+    }
+
+    /// 写一批改动,返回有没有过一会儿该再试的(放回待写记录);写不进去的放进 `held`。
     func flush() async -> Bool {
         guard LibraryFolderMarksPolicy.writesMarks(defaults: defaults) else {
             dirtySongIDs = []
             dirtyAlbumIDs = []
+            held.removeAll()
             likedChangedAt = [:]
             savePending()
             return false
         }
         guard let catalog = await library.catalogHost?.mirror.caughtUpCatalog else { return true }
+        releaseHeld()
         let songIDs = dirtySongIDs
         let albumIDs = dirtyAlbumIDs
         dirtySongIDs = []
@@ -628,28 +663,32 @@ final class LibraryFolderMarksService {
             writingAlbumIDs = []
             savePending()
         }
+        let sourceIDs = Set(sourcesStore.sources.filter {
+            $0.isEnabled && LibraryFolderMarksPolicy.supports($0.type)
+        }.map(\.id))
         var wanted: [String: Set<String>] = [:]  // sourceID → albumIDs
+        var heldSongIDs = Set<String>()
         for id in songIDs {
-            guard let song = library.storedSong(id: id), let albumID = song.albumID else { continue }
-            wanted[song.sourceID, default: []].insert(albumID)
-        }
-        for albumID in albumIDs {
-            for song in library.albumSongs(albumID) {
+            guard let song = library.storedSong(id: id), let albumID = song.albumID,
+                  sourceIDs.contains(song.sourceID) else { continue }
+            let key = TagWritebackFolderKey.key(sourceID: song.sourceID, filePath: song.filePath)
+            if isBlocked(key, sourceID: song.sourceID) {
+                heldSongIDs.insert(id)
+                held.hold(songIDs: [id], albumID: nil, folder: key, sourceID: song.sourceID)
+            } else {
                 wanted[song.sourceID, default: []].insert(albumID)
             }
         }
-        let recentlyRefused = SourceWriteRefusalMemory.recentlyRefused(
-            among: Set(sourcesStore.sources.map(\.id)),
-            defaults: defaults
-        )
-        let sourceIDs = Set(sourcesStore.sources.filter {
-            $0.isEnabled
-                && !SourceWriteProtectionPolicy.isBlocked($0)
-                && !refusedSourceIDs.contains($0.id)
-                && !recentlyRefused.contains($0.id)
-                && LibraryFolderMarksPolicy.supports($0.type)
-        }.map(\.id))
-        wanted = wanted.filter { sourceIDs.contains($0.key) }
+        for albumID in albumIDs {
+            for song in library.albumSongs(albumID) where sourceIDs.contains(song.sourceID) {
+                let key = TagWritebackFolderKey.key(sourceID: song.sourceID, filePath: song.filePath)
+                if isBlocked(key, sourceID: song.sourceID) {
+                    held.hold(songIDs: [], albumID: albumID, folder: key, sourceID: song.sourceID)
+                } else {
+                    wanted[song.sourceID, default: []].insert(albumID)
+                }
+            }
+        }
         guard let targets = try? await Task.detached(priority: .utility, operation: { () throws -> [FolderMarkTarget] in
             var targets: [FolderMarkTarget] = []
             for (sourceID, albums) in wanted.sorted(by: { $0.key < $1.key }) {
@@ -679,44 +718,48 @@ final class LibraryFolderMarksService {
             dirtyAlbumIDs.formUnion(albumIDs)
             return true
         }
-        // 落不到哪个专辑文件夹上的歌(没有专辑、源不支持或只读、歌已经删了):红心时间也不用留着了。
+        // 落不到哪个专辑文件夹上的歌(没有专辑、源不支持、歌已经删了):红心时间也不用留着了。
         var covered = Set<String>()
         for target in targets {
             for song in target.songs { covered.insert(song.id) }
         }
-        for id in songIDs where !covered.contains(id) { likedChangedAt[id] = nil }
+        for id in songIDs where !covered.contains(id) && !heldSongIDs.contains(id) { likedChangedAt[id] = nil }
         var failed = false
+        var stoppedSourceIDs = Set<String>()
         for target in targets {
-            if refusedSourceIDs.contains(target.sourceID) {
-                for song in target.songs { likedChangedAt[song.id] = nil }
-                continue
-            }
-            switch await write(target) {
+            let key = TagWritebackFolderKey.key(sourceID: target.sourceID, filePath: target.songs.first?.filePath ?? "")
+            let stopped = stoppedSourceIDs.contains(target.sourceID) || isBlocked(key, sourceID: target.sourceID)
+            let outcome = stopped ? WriteOutcome.waiting(wholeSource: false) : await write(target)
+            let songs = target.songs.lazy.map(\.id).filter { songIDs.contains($0) }
+            let albumID = albumIDs.contains(target.albumID) ? target.albumID : nil
+            switch outcome {
             case .done:
                 continue
-            case .refused:
-                refusedSourceIDs.insert(target.sourceID)
-                for song in target.songs { likedChangedAt[song.id] = nil }
-            case .retryableFailure:
+            case .failed:
                 failed = true
-                dirtySongIDs.formUnion(target.songs.lazy.map(\.id).filter { songIDs.contains($0) })
-                if albumIDs.contains(target.albumID) { dirtyAlbumIDs.insert(target.albumID) }
+                dirtySongIDs.formUnion(songs)
+                if let albumID { dirtyAlbumIDs.insert(albumID) }
+                continue
+            case .refused:
+                held.noteRefusal(key)
+            case .waiting(wholeSource: true):
+                stoppedSourceIDs.insert(target.sourceID)
+            case .waiting:
+                break
             }
+            held.hold(songIDs: songs, albumID: albumID, folder: key, sourceID: target.sourceID)
         }
         return failed
     }
 
-    /// 写一个文件夹。返回 `.retryableFailure` 才会重试;源只读、无写权限或不可写时直接收敛，不再反复重试。
+    /// 写一个文件夹。写不了也不必再试(源不能写伴随文件、album.nfo 是别的软件的格式)时算写完。
     private func write(_ target: FolderMarkTarget) async -> WriteOutcome {
         guard let first = target.songs.first, let source = sourcesStore.source(id: target.sourceID),
-              !source.isDeleted, !SourceWriteProtectionPolicy.isBlocked(source),
-              !refusedSourceIDs.contains(target.sourceID) else { return .done }
+              !source.isDeleted else { return .done }
         let path = LibraryInsightFolderPolicy.filePath(in: target.folder, kind: .album)
         let lockKey = target.sourceID + "|" + path
         await SidecarFileWriteLocks.shared.acquire(lockKey)
         defer { SidecarFileWriteLocks.shared.release(lockKey) }
-        guard !SourceWriteProtectionPolicy.isBlocked(sourcesStore.source(id: target.sourceID) ?? source),
-              !refusedSourceIDs.contains(target.sourceID) else { return .done }
         do {
             let connector = try await sourceManager.sidecarWriteConnector(for: first)
             guard connector.supportsSidecarWriting else { return .done }
@@ -743,23 +786,21 @@ final class LibraryFolderMarksService {
                 let data = Data(document.utf8)
                 try await connector.writeFile(data: data, to: destination, priority: .background)
                 try await connector.verifySidecarWrite(data: data, at: destination)
-                SourceWriteRefusalMemory.recordWrite(sourceID: target.sourceID, defaults: defaults)
                 plog("📝 Library marks written tracks=\(merged.tracks.count) source=\(source.type.rawValue)")
             }
             // 红心的时间已经在文件里了;写的这一会儿又变过的留着下次写。
             for (id, date) in local.likeDates where likedChangedAt[id] == date { likedChangedAt[id] = nil }
             return .done
         } catch {
-            if MetadataWriteFailurePolicy.stopsSourceWrites(error) {
-                refusedSourceIDs.insert(target.sourceID)
-                if MetadataWriteFailurePolicy.denial(error) != nil {
-                    SourceWriteRefusalMemory.recordRefusal(sourceID: target.sourceID, defaults: defaults)
-                }
-                plog("⚠️ Library marks nfo write stopped (read-only/permission) source=\(source.type.rawValue): \(error.localizedDescription)")
+            plog("⚠️ Library marks nfo write failed source=\(source.type.rawValue): \(error.localizedDescription)")
+            // 等着写的时候打开了「只读模式」:不是源拒绝的。
+            if isReadOnly(target.sourceID) { return .waiting(wholeSource: true) }
+            if MetadataWriteFailurePolicy.denial(error) != nil {
+                SourceWriteRefusalMemory.recordRefusal(sourceID: target.sourceID, defaults: defaults)
                 return .refused
             }
-            plog("⚠️ Library marks nfo write failed source=\(source.type.rawValue): \(error.localizedDescription)")
-            return .retryableFailure
+            if MetadataWriteFailurePolicy.needsSignIn(error) { return .waiting(wholeSource: true) }
+            return MetadataWriteFailurePolicy.stopsSourceWrites(error) ? .waiting(wholeSource: false) : .failed
         }
     }
 
@@ -807,8 +848,8 @@ final class LibraryFolderMarksService {
 
     private func savePending() {
         let pending = PendingWrites(
-            songIDs: dirtySongIDs.union(writingSongIDs),
-            albumIDs: dirtyAlbumIDs.union(writingAlbumIDs),
+            songIDs: dirtySongIDs.union(writingSongIDs).union(held.songIDs),
+            albumIDs: dirtyAlbumIDs.union(writingAlbumIDs).union(held.albumIDs),
             likedChangedAt: likedChangedAt.mapValues(\.timeIntervalSince1970)
         )
         if pending.songIDs.isEmpty, pending.albumIDs.isEmpty, pending.likedChangedAt.isEmpty {

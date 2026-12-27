@@ -1160,7 +1160,7 @@ final class LibrarySnapshotSync: Sendable {
 
         if !winner.isDeleted {
             // 启用状态按设备:来的那份赢了也保留本机这行的选择。
-            winner = MusicSourceDeviceSettings.applyingLocalEnablement(to: winner, local: local)
+            winner = MusicSourceDeviceSettings.applyingLocalEnablement(to: winner.keepingWhatItOmits(from: local), local: local)
             // Device-local authentication state always comes from the local
             // row, independent of which user-editable payload wins LWW.
             winner.deviceId = local.deviceId

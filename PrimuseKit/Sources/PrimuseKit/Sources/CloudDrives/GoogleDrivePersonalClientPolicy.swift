@@ -96,18 +96,9 @@ public enum GoogleDrivePersonalClientPolicy {
             .contains(readWriteScope)
     }
 
-    /// Whether a Google Drive token is known to be read-only before attempting
-    /// any upload, replacement, or deletion. Personal clients without the
-    /// read-write `drive` scope, or any token explicitly carrying only
-    /// `drive.readonly` (without `drive` or `drive.file`), must fail fast as
-    /// read-only without downloading or uploading audio bytes.
-    public static func isReadOnlyScope(
-        storedAccessMode: GoogleDrivePickerPolicy.AccessMode?,
-        tokenExtra: [String: String]?
-    ) -> Bool {
-        if storedAccessMode == .personalClient {
-            return !grantsWriting(tokenExtra: tokenExtra)
-        }
+    /// 登录时只拿到了只读权限:改和删都不必先把整个文件下载下来再被拒。
+    /// 没记下权限的令牌说不准,照常去试,由 Google 回答。
+    public static func isKnownReadOnly(tokenExtra: [String: String]?) -> Bool {
         let scopes = GoogleDrivePickerPolicy.scopeTokens(
             from: tokenExtra?[GoogleDrivePickerPolicy.oauthScopeExtraKey]
         )

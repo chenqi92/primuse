@@ -83,13 +83,19 @@ enum MetadataWriteFailurePolicy {
     }
 
     static func stopsSourceWrites(_ error: any Error) -> Bool {
-        if denial(error) != nil { return true }
+        if denial(error) != nil || needsSignIn(error) { return true }
         switch error {
-        case SourceFileMutationError.writeRejected,
-             SourceError.authenticationFailed, SourceError.credentialUnavailable,
+        case SourceFileMutationError.writeRejected, CloudDriveError.permissionDenied: return true
+        default: return false
+        }
+    }
+
+    /// 登录失效:这个源上的每个文件都一样,重新登录之前不必再试。
+    static func needsSignIn(_ error: any Error) -> Bool {
+        switch error {
+        case SourceError.authenticationFailed, SourceError.credentialUnavailable,
              CloudDriveError.notAuthenticated, CloudDriveError.tokenExpired,
-             CloudDriveError.tokenRefreshFailed, CloudDriveError.permissionDenied,
-             SynologyError.notLoggedIn:
+             CloudDriveError.tokenRefreshFailed, SynologyError.notLoggedIn:
             return true
         default: return false
         }

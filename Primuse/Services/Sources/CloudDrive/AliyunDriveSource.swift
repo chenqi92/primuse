@@ -687,9 +687,7 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
             throw CloudDriveError.invalidResponse
         }
         if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
-        if http.statusCode == 403 {
-            throw isWrite ? writeAccessError(status: 403, body: data, operation: operation) : CloudDriveError.permissionDenied(.fileRead)
-        }
+        if http.statusCode == 403, isWrite { throw writeAccessError(body: data, operation: operation) }
         if http.statusCode == 409 || http.statusCode == 412 {
             throw EmbeddedMetadataWritebackSourceError.conflict
         }

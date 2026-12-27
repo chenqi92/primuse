@@ -74,7 +74,7 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
     // MARK: - 1. LibraryFolderMarksService (album.nfo) Read-Only Circuit Breaker
 
     @MainActor
-    func testFolderMarksRefusalStopsRetriesAndDropsDirtyQueue() async throws {
+    func testFolderMarksRefusalStopsRetriesAndHoldsTheChange() async throws {
         let fixture = try await makeLibraryFixture()
         defer { fixture.cleanup() }
 
@@ -98,8 +98,9 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
 
         let shouldRetry = await service.flush()
         XCTAssertFalse(shouldRetry, "Read-only refusal must not schedule 60/120/300/600s retries")
-        XCTAssertEqual(service.pendingDirtyCount, 0, "Dirty targets for refused source must be cleared")
-        XCTAssertTrue(service.refusedSourceIDs.contains(source.id))
+        XCTAssertEqual(service.pendingDirtyCount, 0, "Nothing is left on the retry schedule")
+        XCTAssertEqual(service.heldCount, 1, "The like waits until the folder takes writes again")
+        XCTAssertEqual(try pendingSongIDs(in: fixture.defaults), [song.id], "Waiting changes survive a relaunch")
         XCTAssertTrue(
             SourceWriteRefusalMemory.recentlyRefused(among: [source.id], defaults: fixture.defaults)
                 .contains(source.id)
@@ -112,8 +113,14 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         let secondRetry = await service.flush()
         XCTAssertFalse(secondRetry)
         XCTAssertEqual(service.pendingDirtyCount, 0)
+        XCTAssertEqual(service.heldCount, 1)
         let totalWriteAttempts = await connector.writeFileCount
-        XCTAssertEqual(totalWriteAttempts, 1, "Refused source must stay circuit-broken without new write calls")
+        XCTAssertEqual(totalWriteAttempts, 1, "Refused folder must stay circuit-broken without new write calls")
+
+        // The source was edited (another account, new address): the old refusal no longer counts.
+        service.sourcesChanged([source.id])
+        XCTAssertEqual(service.heldCount, 0)
+        XCTAssertEqual(service.pendingDirtyCount, 1)
     }
 
     @MainActor
@@ -142,16 +149,16 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         let shouldRetry = await service.flush()
         XCTAssertTrue(shouldRetry, "Transient timeout must keep retry scheduling")
         XCTAssertEqual(service.pendingDirtyCount, 1)
-        XCTAssertTrue(service.refusedSourceIDs.isEmpty)
+        XCTAssertEqual(service.heldCount, 0)
         XCTAssertTrue(SourceWriteRefusalMemory.recentlyRefused(among: [source.id], defaults: fixture.defaults).isEmpty)
     }
 
     @MainActor
-    func testFolderMarksSkipsReadOnlyProtectedSourceWithZeroWrites() async throws {
+    func testFolderMarksWaitWhileTheSourceIsInReadOnlyMode() async throws {
         let fixture = try await makeLibraryFixture()
         defer { fixture.cleanup() }
 
-        let source = MusicSource(id: "protected-\(UUID().uuidString)", name: "Protected", type: .webdav, host: "nas.invalid", isReadOnly: true)
+        let source = MusicSource(id: "protected-\(UUID().uuidString)", name: "Protected", type: .webdav, host: "nas.invalid", readOnlyMode: true)
         fixture.sourcesStore.add(source)
         let song = sampleSong(sourceID: source.id)
         fixture.library.addSongs([song])
@@ -172,15 +179,46 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         let shouldRetry = await service.flush()
         XCTAssertFalse(shouldRetry)
         XCTAssertEqual(service.pendingDirtyCount, 0)
+        XCTAssertEqual(service.heldCount, 1)
+        XCTAssertEqual(try pendingSongIDs(in: fixture.defaults), [song.id])
         let writes = await connector.writeFileCount
         XCTAssertEqual(writes, 0)
+
+        // Switching the mode off writes what was set aside.
+        fixture.sourcesStore.update(source.id) { $0.readOnlyMode = false }
+        let writable = try XCTUnwrap(fixture.sourcesStore.source(id: source.id))
+        XCTAssertFalse(writable.isReadOnly)
+        let openManager = SourceManager(sourcesProvider: { [writable] }, connectorFactory: { _ in connector })
+        let resumed = LibraryFolderMarksService(
+            library: fixture.library,
+            sourceManager: openManager,
+            sourcesStore: fixture.sourcesStore,
+            defaults: fixture.defaults,
+            signaturesURL: fixture.directory.appendingPathComponent("sigs.json")
+        )
+        resumed.markDirtyForTesting(songIDs: try pendingSongIDs(in: fixture.defaults))
+        let retriesAgain = await resumed.flush()
+        XCTAssertFalse(retriesAgain)
+        XCTAssertEqual(resumed.heldCount, 0)
+        XCTAssertEqual(resumed.pendingDirtyCount, 0)
+        let writesAfterSwitchingOff = await connector.writeFileCount
+        XCTAssertEqual(writesAfterSwitchingOff, 1)
+    }
+
+    /// The song ids stored for the next launch.
+    @MainActor
+    private func pendingSongIDs(in defaults: UserDefaults) throws -> Set<String> {
+        let key = LibraryFolderMarksService.pendingWritesKey
+        let data = try XCTUnwrap(defaults.data(forKey: key))
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return Set(try XCTUnwrap(saved["songIDs"] as? [String]))
     }
 
     // MARK: - 2. Bounded Pending Tag Retries, Loop Circuit-Breakers & Fallbacks
 
     @MainActor
     func testPendingTagWritebackEntryDecodesLegacyJSONAndCapsRefusedRetries() async throws {
-        // Legacy JSON missing `refusedAutomaticAttempts` must default to 0.
+        // A list saved by an older version does not know `refusedAutomaticAttempts`.
         let legacyJSON = Data("""
         {
           "songID": "legacy-1",
@@ -194,7 +232,7 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         }
         """.utf8)
         let decoded = try JSONDecoder().decode(PendingTagWritebackStore.Entry.self, from: legacyJSON)
-        XCTAssertEqual(decoded.refusedAutomaticAttempts, 0)
+        XCTAssertNil(decoded.refusedAutomaticAttempts)
 
         let fixture = try await makeLibraryFixture()
         defer { fixture.cleanup() }
@@ -250,6 +288,13 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         XCTAssertEqual(secondWritten, 0)
         let attemptsAfterSecond = await connector.embeddedWriteCount
         XCTAssertEqual(attemptsAfterSecond, 1, "Refused pending tag write must not loop every 24h forever")
+
+        // It stays in the list, and the listener can still write it by hand.
+        XCTAssertTrue(store.entries.contains { $0.songID == original.id })
+        _ = await store.retry(songIDs: [original.id])
+        let attemptsByHand = await connector.embeddedWriteCount
+        XCTAssertEqual(attemptsByHand, 2)
+        XCTAssertNil(store.entries.first { $0.songID == original.id }?.refusedAutomaticAttempts)
     }
 
     @MainActor
@@ -303,7 +348,8 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         let callsAfterSecondWindow = await permConnector.embeddedWriteCount
         XCTAssertEqual(callsAfterSecondWindow, 1, "Both probe and sibling must stop retrying after cap")
 
-        // B) Permanent .readOnly refusal on probe drops all same-source siblings immediately.
+        // B) A read-only answer costs one try as well, and every song stays in the list: whoever fixes the
+        //    permission later still finds them there.
         let roSource = MusicSource(id: "multi-ro-\(UUID().uuidString)", name: "RO", type: .webdav, host: "ro.invalid")
         let (r1, r2) = seedTwoTransient(sourceID: roSource.id)
         defer { store.remove(songIDs: [r1.id, r2.id]) }
@@ -319,7 +365,10 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
             player: fixture.player
         )
         _ = await store.runAutomaticRetry(now: t1, reachable: [], respectingEnvironment: false)
-        XCTAssertFalse(store.entries.contains(where: { $0.sourceID == roSource.id }), "Read-only refusal must drop all pending siblings")
+        let roCalls = await roConnector.embeddedWriteCount
+        XCTAssertEqual(roCalls, 1)
+        XCTAssertEqual(Set(store.entries.filter { $0.sourceID == roSource.id }.map(\.songID)), [r1.id, r2.id])
+        XCTAssertTrue(store.entries.filter { $0.sourceID == roSource.id }.allSatisfy(\.refused))
 
         // C) Non-refusal drop (.unsupported) on probe must NOT mark sibling refused or bump refusal attempts.
         let unsupSource = MusicSource(id: "multi-unsup-\(UUID().uuidString)", name: "Unsup", type: .webdav, host: "u.invalid")
@@ -337,11 +386,11 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         _ = await store.runAutomaticRetry(now: t1, reachable: [], respectingEnvironment: false)
         let u2Entry = try XCTUnwrap(store.entries.first(where: { $0.songID == u2.id }))
         XCTAssertFalse(u2Entry.refused, "Non-refusal drop must not poison sibling with refused=true")
-        XCTAssertEqual(u2Entry.refusedAutomaticAttempts, 0)
+        XCTAssertNil(u2Entry.refusedAutomaticAttempts)
     }
 
     @MainActor
-    func testBatchEditReadOnlyFolderSkipDoesNotQueueSiblings() async throws {
+    func testBatchEditRefusedAsReadOnlyKeepsEverySongForALaterRetry() async throws {
         let fixture = try await makeLibraryFixture()
         defer { fixture.cleanup() }
         let source = MusicSource(id: "batch-ro-skip-\(UUID().uuidString)", name: "RO DAV", type: .webdav, host: "ro.invalid")
@@ -368,9 +417,9 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         ) { _, _ in }
 
         XCTAssertEqual(outcome.localOnlyWrites.count, 6)
-        XCTAssertTrue(outcome.localOnlyWrites.allSatisfy { !$0.canRetry && $0.refusedAsReadOnly })
+        XCTAssertTrue(outcome.localOnlyWrites.allSatisfy { $0.canRetry && $0.refused })
         let queued = PendingTagWritebackStore.shared.entries.filter { $0.sourceID == source.id }
-        XCTAssertTrue(queued.isEmpty, "Read-only skipped folder siblings must not be queued into PendingTagWritebackStore")
+        XCTAssertEqual(Set(queued.map(\.songID)), Set(songs.map(\.id)), "Skipped siblings wait in the list like the refused ones")
         let attempts = await connector.embeddedWriteCount
         XCTAssertLessThan(attempts, 6, "Songs after the first wave (concurrency=3) must take .skip(index) -> skippedAfterRefusal")
     }
@@ -426,7 +475,9 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         let batchManager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in batchConnector })
         let batchOutcomes = await batchManager.deleteSourceFiles(for: songs, deleteSidecarsForSongIDs: []) { _ in }
         XCTAssertEqual(batchOutcomes.count, 3)
-        XCTAssertTrue(batchOutcomes.allSatisfy { $0.result.stopsSource && $0.result.hasFailures && !$0.result.shouldRemoveLibraryRecord })
+        XCTAssertTrue(batchOutcomes.allSatisfy {
+            $0.result.refusalScope == .source && $0.result.hasFailures && !$0.result.shouldRemoveLibraryRecord
+        })
         let batchDeleteCalls = await batchConnector.deleteFilesBatchCount
         let singleDeleteCalls = await batchConnector.deleteFileSingleCount
         XCTAssertEqual(batchDeleteCalls, 1)
@@ -441,9 +492,9 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         let singleManager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in singleConnector })
         let singleOutcomes = await singleManager.deleteSourceFiles(for: songs, deleteSidecarsForSongIDs: []) { _ in }
         XCTAssertEqual(singleOutcomes.count, 3)
-        XCTAssertTrue(singleOutcomes.allSatisfy { $0.result.stopsSource })
+        XCTAssertTrue(singleOutcomes.allSatisfy { $0.result.refusalScope == .folder })
         let stoppedSingleCalls = await singleConnector.deleteFileSingleCount
-        XCTAssertEqual(stoppedSingleCalls, 1, "Single-item deletion loop must stop on first source-wide readOnly refusal")
+        XCTAssertEqual(stoppedSingleCalls, 1, "Single-item deletion loop must stop for the folder that is read-only")
     }
 
     @MainActor
@@ -480,7 +531,7 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         fixture.defaults.set(999.0, forKey: MusicScraperService.sidecarWriteTimeoutKey)
         XCTAssertEqual(ScrapeWritebackCenter.sidecarWriteTimeout(defaults: fixture.defaults), 120)
 
-        // Embedded scrape refusal returns .localOnlyFallback immediately with ZERO follow-up sidecar upload.
+        // The audio file refusing its tags says nothing about a cover file next to it: that one is still tried once.
         let embedRefuseSource = MusicSource(id: "scrape-embed-ro-\(UUID().uuidString)", name: "DAV", type: .webdav, host: "dav.invalid")
         let embedSong = sampleSong(sourceID: embedRefuseSource.id)
         fixture.library.addSongs([embedSong])
@@ -505,14 +556,14 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         let embedAttempts = await embedConnector.embeddedWriteCount
         let sidecarAttempts = await embedConnector.writeFileCount
         XCTAssertEqual(embedAttempts, 1)
-        XCTAssertEqual(sidecarAttempts, 0, "Refused embedded scrape writeback must not issue a doomed sidecar upload")
+        XCTAssertEqual(sidecarAttempts, 1)
         XCTAssertTrue(
             SourceWriteRefusalMemory.recentlyRefused(among: [embedRefuseSource.id], defaults: fixture.defaults)
                 .contains(embedRefuseSource.id)
         )
 
         // Locally protected read-only source must NOT pollute 30-day SourceWriteRefusalMemory.
-        let localROSource = MusicSource(id: "scrape-local-ro-\(UUID().uuidString)", name: "Local RO", type: .webdav, host: "dav.invalid", isReadOnly: true)
+        let localROSource = MusicSource(id: "scrape-local-ro-\(UUID().uuidString)", name: "Local RO", type: .webdav, host: "dav.invalid", readOnlyMode: true)
         let localROSong = sampleSong(sourceID: localROSource.id)
         fixture.library.addSongs([localROSong])
         let localROConnector = Wave4RecordingConnector(sourceID: localROSource.id)
@@ -533,31 +584,32 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         )
     }
 
-    func testTagEditorEmbeddedPictureFallbackMatchesStandardTagEdits() {
+    func testRefusedEmbeddedPictureIsKeptOnlyWhenItIsTheSongsCover() {
         let cover = Data([0x89, 0x50, 0x4E, 0x47])
-        let denied = TagEditorEmbeddedPictureFallback.resolve(
-            error: SourceFileMutationError.permissionDenied,
-            stagedPictures: ["pic-1": cover],
-            primaryPictureID: "pic-1",
-            explicitDisplayPicture: nil
+        let denied = KeptEmbeddedPicture(
+            error: SourceFileMutationError.permissionDenied, stagedPictures: ["pic-1": cover], shownPictureID: "pic-1"
         )
-        XCTAssertEqual(denied?.localCoverData, cover)
+        XCTAssertEqual(denied?.cover, cover)
         XCTAssertEqual(denied?.notice, MetadataWriteFailurePolicy.localSaveNotice)
 
-        let readOnly = TagEditorEmbeddedPictureFallback.resolve(
-            error: SourceFileMutationError.readOnly,
-            stagedPictures: [:],
-            primaryPictureID: nil,
-            explicitDisplayPicture: cover
+        let readOnly = KeptEmbeddedPicture(
+            error: SourceFileMutationError.readOnly, stagedPictures: ["pic-1": cover], shownPictureID: "pic-1"
         )
-        XCTAssertEqual(readOnly?.localCoverData, cover)
+        XCTAssertEqual(readOnly?.cover, cover)
         XCTAssertEqual(readOnly?.notice, String(localized: "save_location_tags_read_only_source"))
 
-        let transient = TagEditorEmbeddedPictureFallback.resolve(
-            error: URLError(.timedOut),
-            stagedPictures: ["pic-1": cover],
-            primaryPictureID: "pic-1",
-            explicitDisplayPicture: nil
+        let backCover = KeptEmbeddedPicture(
+            error: SourceFileMutationError.permissionDenied, stagedPictures: ["back": cover], shownPictureID: "front"
+        )
+        XCTAssertNil(backCover, "A replaced back cover must not become the song's cover")
+        let both = KeptEmbeddedPicture(
+            error: SourceFileMutationError.permissionDenied,
+            stagedPictures: ["front": cover, "back": Data([1])], shownPictureID: "front"
+        )
+        XCTAssertNil(both, "Primuse has no place for the second picture, so the editor says that nothing was written")
+
+        let transient = KeptEmbeddedPicture(
+            error: URLError(.timedOut), stagedPictures: ["pic-1": cover], shownPictureID: "pic-1"
         )
         XCTAssertNil(transient, "Transient network failures must not silently fall back as permission refusal")
     }
@@ -566,11 +618,11 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
 
     @MainActor
     func testMusicSourceReadOnlyCodableBackwardCompatibilityAndCentralEnforcement() async throws {
-        // Legacy JSON without `isReadOnly` decodes as false; explicit true round-trips.
+        // Legacy JSON without the switch decodes as off; an explicit choice round-trips.
         var encoded = MusicSource(id: "ro-codable", name: "My WebDAV", type: .webdav, host: "dav.invalid")
         let legacyData = try JSONEncoder().encode(encoded)
         var legacyDict = try XCTUnwrap(JSONSerialization.jsonObject(with: legacyData) as? [String: Any])
-        legacyDict.removeValue(forKey: "isReadOnly")
+        legacyDict.removeValue(forKey: "readOnlyMode")
         let strippedData = try JSONSerialization.data(withJSONObject: legacyDict)
         let decodedLegacy = try JSONDecoder().decode(MusicSource.self, from: strippedData)
         XCTAssertFalse(decodedLegacy.isReadOnly)
@@ -582,8 +634,8 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         // End-to-end enforcement across all remote mutation gates with ZERO connector calls.
         let fixture = try await makeLibraryFixture()
         defer { fixture.cleanup() }
-        let roSource = MusicSource(id: "ro-full-\(UUID().uuidString)", name: "Protected NAS", type: .webdav, host: "dav.invalid", isReadOnly: true)
-        let roServer = MusicSource(id: "ro-jf-\(UUID().uuidString)", name: "Protected Jellyfin", type: .jellyfin, host: "jf.invalid", isReadOnly: true)
+        let roSource = MusicSource(id: "ro-full-\(UUID().uuidString)", name: "Protected NAS", type: .webdav, host: "dav.invalid", readOnlyMode: true)
+        let roServer = MusicSource(id: "ro-jf-\(UUID().uuidString)", name: "Protected Jellyfin", type: .jellyfin, host: "jf.invalid", readOnlyMode: true)
         fixture.sourcesStore.add(roSource)
         fixture.sourcesStore.add(roServer)
 
@@ -638,7 +690,7 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
 
         // File deletion & rename blocked.
         let singleDelete = await manager.deleteSourceFiles(for: song)
-        XCTAssertTrue(singleDelete.stopsSource)
+        XCTAssertEqual(singleDelete.refusalScope, .source)
         XCTAssertEqual(singleDelete.failedPaths.first?.reason, .readOnly)
 
         do {

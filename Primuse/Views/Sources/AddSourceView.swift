@@ -2474,7 +2474,7 @@ struct AddSourceView: View {
             plexServerIdentifier: sourceType == .plex ? plexServerIdentifier : nil,
             excludedServerLibraryIDs: contentType.excludedLibraryIDs(fallback: latestEditingSource?.excludedServerLibraryIDs ?? []),
             googleDriveAccessMode: latestEditingSource?.googleDriveAccessMode,
-            isReadOnly: showsReadOnlyToggle ? isReadOnly : (latestEditingSource?.isReadOnly ?? false)
+            readOnlyMode: isReadOnly == (editingSource?.isReadOnly ?? false) ? latestEditingSource?.readOnlyMode : isReadOnly
         )
         if supportsAdaptiveConnections {
             source = source.projectingPreferredConnectionForLegacy()

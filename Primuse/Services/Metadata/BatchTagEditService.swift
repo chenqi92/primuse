@@ -1,9 +1,6 @@
 import Foundation
 import Observation
 import PrimuseKit
-#if canImport(UIKit)
-import UIKit
-#endif
 
 /// Applies a reviewed set of tag changes to many songs at once.
 ///
@@ -105,7 +102,6 @@ enum BatchTagEditService {
         /// The source refused the write (read-only, no permission), rather
         /// than the connection failing.
         var refused = false
-        var refusedAsReadOnly = false
         /// 音乐源本来收这些修改、这次没写成(失败或被拒);只读源上的歌不算。
         var missedWrite = false
         /// The library row before the edit; a retry writes from its tags.
@@ -127,7 +123,6 @@ enum BatchTagEditService {
         var missedWrite = false
         /// The source refused this embedded write; its folder stops.
         var wasRefused = false
-        var refusedAsReadOnly = false
         /// 封面两边都换了:文件里留着别处那张,这首不换资料库的封面。
         var keptFileCover = false
     }
@@ -151,8 +146,7 @@ enum BatchTagEditService {
             // 同一项两边都改了:自动补写还会撞上同一个冲突,要用户在标签编辑里选。
             canRetry: keep.canRetry && report.conflict == nil,
             missedWrite: keep.missedWrite,
-            wasRefused: report.localSaveNotice != nil && report.mode == .embedded,
-            refusedAsReadOnly: report.refusalReason == .readOnly
+            wasRefused: report.localSaveNotice != nil && report.mode == .embedded
         )
     }
 
@@ -208,13 +202,11 @@ enum BatchTagEditService {
         // started stay in Primuse instead of each downloading, rewriting and
         // uploading a whole file only to be refused too.
         let modes = await sourceManager.tagMetadataPersistenceModes(for: pending.map(\.original))
-        let folderKeys: [String?] = pending.map { change in
+        var scheduler = TagWritebackRefusalScheduler(keys: pending.map { change in
             modes[change.original.id] == .embedded
                 ? TagWritebackFolderKey.key(sourceID: change.original.sourceID, filePath: change.original.filePath)
                 : nil
-        }
-        var scheduler = TagWritebackRefusalScheduler(keys: folderKeys)
-        var readOnlyRefusedFolders: Set<String> = []
+        })
         onProgress(0, pending.count)
 
         // A stop request drains the writes already in flight. Cancelling a
@@ -237,8 +229,7 @@ enum BatchTagEditService {
                         running += 1
                     case .skip(let index):
                         // Its folder refused: keep it in Primuse, no transfer.
-                        let skippedReadOnly = folderKeys[index].map { readOnlyRefusedFolders.contains($0) } ?? false
-                        results[index] = .success(skippedAfterRefusal(pending[index], coverData: coverData, refusedAsReadOnly: skippedReadOnly))
+                        results[index] = .success(skippedAfterRefusal(pending[index], coverData: coverData))
                         skipped += 1
                         done += 1
                         onProgress(done, pending.count)
@@ -251,7 +242,6 @@ enum BatchTagEditService {
                 onProgress(done, pending.count)
                 switch result {
                 case .success(let written) where written.wasRefused:
-                    if written.refusedAsReadOnly, let key = folderKeys[index] { readOnlyRefusedFolders.insert(key) }
                     scheduler.finished(index, .refused)
                 case .success(let written) where !written.isLocalOnly:
                     scheduler.finished(index, .written)
@@ -387,7 +377,6 @@ enum BatchTagEditService {
                         reason: written.notice,
                         canRetry: written.canRetry,
                         refused: written.wasRefused,
-                        refusedAsReadOnly: written.refusedAsReadOnly,
                         missedWrite: written.missedWrite,
                         original: pending[index].original
                     )
@@ -532,8 +521,7 @@ enum BatchTagEditService {
     @MainActor
     private static func skippedAfterRefusal(
         _ change: (original: Song, updated: Song),
-        coverData: Data?,
-        refusedAsReadOnly: Bool = false
+        coverData: Data?
     ) -> Written {
         var updated = change.updated
         updated.userMetadataEditedAt = Date()
@@ -542,10 +530,9 @@ enum BatchTagEditService {
             notice: String(localized: "batch_writeback_skipped_after_refusal"),
             previousFileTags: nil,
             isLocalOnly: true,
-            canRetry: coverData == nil && !refusedAsReadOnly,
+            canRetry: coverData == nil,
             missedWrite: true,
-            wasRefused: true,
-            refusedAsReadOnly: refusedAsReadOnly
+            wasRefused: true
         )
     }
 
@@ -805,375 +792,5 @@ final class ArtistMergeService {
         guard !isRunning else { return }
         outcome = nil
         rewrittenCount = 0
-    }
-}
-
-// MARK: - Pending write-back
-
-/// Tag edits kept only in Primuse that may still reach their files: kept
-/// across launches, written again on their own once the source looks
-/// reachable, and listed in Settings until they are.
-///
-/// Every batch write and every retry goes through `BatchTagEditService`,
-/// which records the retryable local-only songs here and removes the ones a
-/// retry wrote. The single-song editor records a save the source did not
-/// take the same way.
-/// An entry keeps the tags the file still holds, so a later edit of the same
-/// song goes along when it is written.
-@MainActor
-@Observable
-final class PendingTagWritebackStore {
-
-    var entries: [Entry] = []
-    var isRetrying = false
-    /// Songs written to their files by retries from the list since launch.
-    var rewrittenCount = 0
-
-    @ObservationIgnored private let fileURL: URL?
-    @ObservationIgnored var context: Context?
-    @ObservationIgnored private var persistTask: Task<Void, Never>?
-    @ObservationIgnored var automaticTask: Task<Void, Never>?
-    @ObservationIgnored private var automaticFollowUp = false
-    @ObservationIgnored var reachableSourceIDs: Set<String> = []
-    @ObservationIgnored var isRunningAutomaticRetry = false
-
-    init(fileURL: URL? = PendingTagWritebackStore.defaultFileURL()) {
-        self.fileURL = fileURL
-        // A few hundred bytes per song; read once, before anything records.
-        if let fileURL, let data = try? Data(contentsOf: fileURL),
-           let storage = try? JSONDecoder().decode(Storage.self, from: data) {
-            entries = storage.entries
-        }
-    }
-}
-
-extension PendingTagWritebackStore {
-    static let shared = PendingTagWritebackStore()
-
-    /// The text tags as the file holds them.
-    struct FileTags: Codable, Sendable, Equatable {
-        var title: String
-        var artistName: String?
-        var sourceArtistNames: [String]?
-        var albumTitle: String?
-        var albumArtistName: String?
-        var sourceAlbumArtistNames: [String]?
-        var genre: String?
-        var year: Int?
-        var trackNumber: Int?
-        var discNumber: Int?
-
-        init(_ song: Song) {
-            title = song.title
-            artistName = song.artistName
-            sourceArtistNames = song.sourceArtistNames
-            albumTitle = song.albumTitle
-            albumArtistName = song.albumArtistName
-            sourceAlbumArtistNames = song.sourceAlbumArtistNames
-            genre = song.genre
-            year = song.year
-            trackNumber = song.trackNumber
-            discNumber = song.discNumber
-        }
-
-        func applied(to song: Song) -> Song {
-            var song = song
-            song.title = title
-            song.artistName = artistName
-            song.sourceArtistNames = sourceArtistNames
-            song.albumTitle = albumTitle
-            song.albumArtistName = albumArtistName
-            song.sourceAlbumArtistNames = sourceAlbumArtistNames
-            song.genre = genre
-            song.year = year
-            song.trackNumber = trackNumber
-            song.discNumber = discNumber
-            return song
-        }
-    }
-
-    struct Entry: Codable, Sendable, Identifiable, Equatable {
-        let songID: String
-        var sourceID: String
-        var filePath: String
-        var title: String
-        var artist: String?
-        var reason: String?
-        var refused: Bool
-        var refusedAutomaticAttempts: Int = 0
-        var fileTags: FileTags
-        var recordedAt: Date
-        var lastAttemptAt: Date?
-
-        var id: String { songID }
-    }
-
-    private struct Storage: Codable {
-        var entries: [Entry]
-    }
-
-    struct Context {
-        let library: MusicLibrary
-        let sourceManager: SourceManager
-        let player: AudioPlayerService
-    }
-    private static let writeQueue = DispatchQueue(label: "primuse.pendingTagWritebacks.write", qos: .utility)
-
-    nonisolated static func defaultFileURL() -> URL {
-        FileManager.default.primuseDirectoryURL(for: .applicationSupportDirectory)
-            .appendingPathComponent("Primuse", isDirectory: true)
-            .appendingPathComponent("pending-tag-writebacks.json")
-    }
-
-    func attach(library: MusicLibrary, sourceManager: SourceManager, player: AudioPlayerService) {
-        context = Context(library: library, sourceManager: sourceManager, player: player)
-    }
-
-    // MARK: Recording
-
-    /// A song kept only in Primuse. Only retryable ones are kept: a field
-    /// the source never takes, or a cover, comes back the same.
-    func record(_ write: BatchTagEditService.LocalOnlyWrite, at date: Date = Date()) {
-        guard write.canRetry else { return }
-        if let index = entries.firstIndex(where: { $0.songID == write.songID }) {
-            // The file still holds the tags of the first edit that missed it.
-            entries[index].sourceID = write.sourceID
-            entries[index].filePath = write.filePath
-            entries[index].title = write.title
-            entries[index].artist = write.artist
-            entries[index].reason = write.reason
-            entries[index].refused = write.refused
-            entries[index].lastAttemptAt = date
-            if isRunningAutomaticRetry {
-                if write.refused { entries[index].refusedAutomaticAttempts += 1 }
-            } else {
-                entries[index].refusedAutomaticAttempts = 0
-            }
-        } else {
-            entries.append(Entry(
-                songID: write.songID,
-                sourceID: write.sourceID,
-                filePath: write.filePath,
-                title: write.title,
-                artist: write.artist,
-                reason: write.reason,
-                refused: write.refused,
-                refusedAutomaticAttempts: (isRunningAutomaticRetry && write.refused) ? 1 : 0,
-                fileTags: FileTags(write.original),
-                recordedAt: date,
-                lastAttemptAt: date
-            ))
-        }
-        schedulePersist()
-    }
-
-    func remove(songIDs: Set<String>) {
-        guard !songIDs.isEmpty else { return }
-        let before = entries.count
-        entries.removeAll { songIDs.contains($0.songID) }
-        if entries.count != before { schedulePersist() }
-    }
-
-    /// Stops writing these songs to their files. Their edits stay in Primuse.
-    func removeAll() {
-        guard !entries.isEmpty else { return }
-        plog("Pending tag write-back list cleared songs=\(entries.count)")
-        entries.removeAll()
-        schedulePersist()
-    }
-
-    /// The entries as rows of the write-back list, from the library rows as
-    /// they are now. Songs not in the library right now are left out.
-    func localOnlyWrites(in library: MusicLibrary) -> [BatchTagEditService.LocalOnlyWrite] {
-        entries.compactMap { entry in
-            guard let current = library.storedSong(id: entry.songID) ?? library.song(id: entry.songID) else {
-                return nil
-            }
-            return Self.localOnlyWrite(entry, current: current)
-        }
-    }
-
-    /// Drops the entries that have nothing left to write.
-    func dropFinished() {
-        guard let context, !isRetrying else { return }
-        _ = currentWrites(in: context.library)
-        Task { await dropWritesTheSourceNeverTakes(context: context) }
-    }
-
-    /// 只读音乐源(Apple Music 资料库也在内)上的歌再写也写不进去,不留在清单里。以前的版本把它们
-    /// 也当成能补写的记了进来,这里顺手清掉。
-    func dropWritesTheSourceNeverTakes(context: Context) async {
-        let songs = entries.compactMap {
-            context.library.storedSong(id: $0.songID) ?? context.library.song(id: $0.songID)
-        }
-        guard !songs.isEmpty else { return }
-        let modes = await context.sourceManager.tagMetadataPersistenceModes(for: songs)
-        let neverWritable = Set(modes.compactMap { $0.value == .localOnly ? $0.key : nil })
-        guard !neverWritable.isEmpty else { return }
-        plog("Pending tag write-back dropped songs on read-only sources count=\(neverWritable.count)")
-        remove(songIDs: neverWritable)
-    }
-
-    // MARK: Retrying
-
-    /// Writes the listed songs (all when nil) to their files again, as the
-    /// listener asked. Returns how many reached their files.
-    @discardableResult
-    func retry(songIDs: Set<String>? = nil) async -> Int {
-        guard let context, !isRetrying, !ArtistMergeService.shared.isRunning else { return 0 }
-        var writes = currentWrites(in: context.library)
-        if let songIDs { writes = writes.filter { songIDs.contains($0.songID) } }
-        guard !writes.isEmpty else { return 0 }
-        isRetrying = true
-        defer { finishRun() }
-        let written = await write(writes, context: context)
-        plog("Pending tag write-back retry songs=\(writes.count) written=\(written)")
-        return written
-    }
-
-    /// Something suggests a source may be reachable again: launch, back in
-    /// the foreground, a network change, or a scan of `reachableSourceID`
-    /// that went through.
-    func scheduleAutomaticRetry(after delay: Duration, reachableSourceID: String? = nil) {
-        if let reachableSourceID { reachableSourceIDs.insert(reachableSourceID) }
-        guard !entries.isEmpty else { return }
-        guard !isRetrying else {
-            automaticFollowUp = true
-            return
-        }
-        automaticTask?.cancel()
-        automaticTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            _ = await self?.runAutomaticRetry()
-        }
-    }
-
-    func finishRun() {
-        isRetrying = false
-        if automaticFollowUp {
-            automaticFollowUp = false
-            scheduleAutomaticRetry(after: .seconds(5))
-        }
-    }
-
-    /// Writes these songs again. `BatchTagEditService` drops the written ones
-    /// from the list and records the rest with this attempt.
-    func write(_ writes: [BatchTagEditService.LocalOnlyWrite], context: Context) async -> Int {
-        await writeReporting(writes, context: context).written
-    }
-
-    /// The entries that still have something to write, as retry input.
-    /// Entries of songs that left the library, or whose file already holds
-    /// what the library holds (an undo, a restore of the file's tags), are
-    /// dropped. Songs of a switched-off source wait.
-    func currentWrites(in library: MusicLibrary) -> [BatchTagEditService.LocalOnlyWrite] {
-        guard library.isReady else { return [] }
-        var finished: Set<String> = []
-        var writes: [BatchTagEditService.LocalOnlyWrite] = []
-        for entry in entries {
-            if library.disabledSourceIDs.contains(entry.sourceID) { continue }
-            guard let current = library.storedSong(id: entry.songID) ?? library.song(id: entry.songID) else {
-                finished.insert(entry.songID)
-                continue
-            }
-            let base = BatchTagEditService.retryBase(before: entry.fileTags.applied(to: current), current: current)
-            guard SongUserMetadataPolicy.editableFieldsChanged(from: base, to: current) else {
-                finished.insert(entry.songID)
-                continue
-            }
-            writes.append(Self.localOnlyWrite(entry, current: current))
-        }
-        remove(songIDs: finished)
-        return writes
-    }
-
-    private static func localOnlyWrite(_ entry: Entry, current: Song) -> BatchTagEditService.LocalOnlyWrite {
-        BatchTagEditService.LocalOnlyWrite(
-            songID: entry.songID,
-            title: current.title,
-            artist: current.artistName,
-            sourceID: current.sourceID,
-            filePath: current.filePath,
-            reason: entry.reason,
-            canRetry: true,
-            refused: entry.refused,
-            original: entry.fileTags.applied(to: current)
-        )
-    }
-
-    /// Automatic retries stay out of the way like other automatic work: in
-    /// the foreground, off cellular and Low Data Mode, not on low power or a
-    /// hot device. Playing music does not hold them back; it is a file or two.
-    static func automaticWorkIsAllowed() -> Bool {
-        #if os(iOS)
-        guard UIApplication.shared.applicationState == .active else { return false }
-        #endif
-        let network = NetworkMonitor.shared
-        guard network.hasDeterminedPath, network.isReachable, network.isOnUnmeteredNetwork else { return false }
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return false }
-        switch ProcessInfo.processInfo.thermalState {
-        case .serious, .critical: return false
-        default: return true
-        }
-    }
-
-    // MARK: Persistence
-
-    func schedulePersist() {
-        guard persistTask == nil else { return }
-        persistTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            self?.persistTask = nil
-            self?.writeNow()
-        }
-    }
-
-    private func writeNow() {
-        guard let fileURL else { return }
-        let storage = Storage(entries: entries)
-        Self.writeQueue.async {
-            if storage.entries.isEmpty {
-                try? FileManager.default.removeItem(at: fileURL)
-                return
-            }
-            guard let data = try? JSONEncoder().encode(storage) else { return }
-            try? FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try? data.write(to: fileURL, options: .atomic)
-        }
-    }
-
-    /// Writes what is pending now, for tests and before the app goes away.
-    func flushPendingWrite() {
-        persistTask?.cancel()
-        persistTask = nil
-        writeNow()
-        Self.writeQueue.sync {}
-    }
-}
-
-extension PendingTagWritebackStore.Entry {
-    private enum CodingKeys: String, CodingKey {
-        case songID, sourceID, filePath, title, artist, reason, refused
-        case refusedAutomaticAttempts, fileTags, recordedAt, lastAttemptAt
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        songID = try c.decode(String.self, forKey: .songID)
-        sourceID = try c.decode(String.self, forKey: .sourceID)
-        filePath = try c.decode(String.self, forKey: .filePath)
-        title = try c.decode(String.self, forKey: .title)
-        artist = try c.decodeIfPresent(String.self, forKey: .artist)
-        reason = try c.decodeIfPresent(String.self, forKey: .reason)
-        refused = try c.decode(Bool.self, forKey: .refused)
-        refusedAutomaticAttempts = try c.decodeIfPresent(Int.self, forKey: .refusedAutomaticAttempts) ?? 0
-        fileTags = try c.decode(PendingTagWritebackStore.FileTags.self, forKey: .fileTags)
-        recordedAt = try c.decode(Date.self, forKey: .recordedAt)
-        lastAttemptAt = try c.decodeIfPresent(Date.self, forKey: .lastAttemptAt)
     }
 }

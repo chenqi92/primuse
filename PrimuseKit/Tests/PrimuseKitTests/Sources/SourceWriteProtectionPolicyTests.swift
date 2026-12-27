@@ -6,28 +6,50 @@ import Testing
 struct SourceWriteProtectionPolicyTests {
     private typealias Policy = SourceWriteProtectionPolicy
 
-    @Test("MusicSource.isReadOnly defaults to false and decodes legacy JSON without the field")
+    @Test("The read-only switch is off by default, and a source saved without it says nothing about it")
     func musicSourceReadOnlyCodableBackwardCompatibility() throws {
         let defaultSource = MusicSource(name: "NAS", type: .webdav, host: "nas.local")
         #expect(!defaultSource.isReadOnly)
+        #expect(defaultSource.readOnlyMode == nil)
 
-        var readOnlySource = MusicSource(name: "Archive", type: .webdav, host: "nas.local", isReadOnly: true)
+        var readOnlySource = MusicSource(name: "Archive", type: .webdav, host: "nas.local", readOnlyMode: true)
         #expect(readOnlySource.isReadOnly)
         let encoded = try JSONEncoder().encode(readOnlySource)
         let decoded = try JSONDecoder().decode(MusicSource.self, from: encoded)
         #expect(decoded.isReadOnly)
 
         var object = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        object.removeValue(forKey: "isReadOnly")
+        #expect(object.removeValue(forKey: "readOnlyMode") as? Bool == true)
         let legacyData = try JSONSerialization.data(withJSONObject: object)
         let legacyDecoded = try JSONDecoder().decode(MusicSource.self, from: legacyData)
         #expect(!legacyDecoded.isReadOnly)
+        #expect(legacyDecoded.readOnlyMode == nil)
 
         readOnlySource.connectionConfiguration = SourceConnectionConfiguration(
             localEndpoint: SourceConnectionEndpoint(host: "192.168.1.10", port: 5006, useSsl: true)
         )
         let projected = readOnlySource.projectingPreferredConnectionForLegacy()
         #expect(projected.isReadOnly)
+    }
+
+    @Test("A copy from another device that leaves out the switch keeps what this device has")
+    func syncedCopyWithoutTheSwitchKeepsIt() {
+        var local = MusicSource(id: "s", name: "Harbour NAS", type: .googleDrive, readOnlyMode: true)
+        local.googleDriveAccessMode = .personalClient
+        var remote = local
+        remote.name = "Harbour"
+        remote.readOnlyMode = nil
+        remote.googleDriveAccessMode = nil
+        let fromOlderVersion = remote.keepingWhatItOmits(from: local)
+        #expect(fromOlderVersion.isReadOnly)
+        #expect(fromOlderVersion.googleDriveAccessMode == .personalClient)
+        #expect(fromOlderVersion.name == "Harbour")
+
+        remote.isReadOnly = false
+        #expect(!remote.keepingWhatItOmits(from: local).isReadOnly)
+        local.readOnlyMode = nil
+        remote.isReadOnly = true
+        #expect(remote.keepingWhatItOmits(from: local).isReadOnly)
     }
 
     @Test("Read-only mode switch is offered for writable remote sources and omitted for local or read-only catalogues")
@@ -53,8 +75,8 @@ struct SourceWriteProtectionPolicyTests {
 
     @Test("Read-only protection blocks embedded, sidecar, and deletion capabilities")
     func readOnlyProtectionOverridesCapabilities() {
-        let writable = MusicSource(name: "DAV", type: .webdav, host: "dav.example", isReadOnly: false)
-        let readOnly = MusicSource(name: "DAV", type: .webdav, host: "dav.example", isReadOnly: true)
+        let writable = MusicSource(name: "DAV", type: .webdav, host: "dav.example", readOnlyMode: false)
+        let readOnly = MusicSource(name: "DAV", type: .webdav, host: "dav.example", readOnlyMode: true)
         #expect(!Policy.isBlocked(writable))
         #expect(!Policy.isBlocked(nil))
         #expect(Policy.isBlocked(readOnly))
@@ -78,8 +100,8 @@ struct SourceWriteProtectionPolicyTests {
 
     @Test("Deletion policies and duplicate cleanup respect MusicSource.isReadOnly")
     func deletionPoliciesRespectReadOnly() {
-        let writable = MusicSource(id: "w", name: "Writable", type: .webdav, host: "w.local", isReadOnly: false)
-        let readOnly = MusicSource(id: "r", name: "ReadOnly", type: .webdav, host: "r.local", isReadOnly: true)
+        let writable = MusicSource(id: "w", name: "Writable", type: .webdav, host: "w.local", readOnlyMode: false)
+        let readOnly = MusicSource(id: "r", name: "ReadOnly", type: .webdav, host: "r.local", readOnlyMode: true)
         let writableSong = Song(id: "sw", title: "A", fileFormat: .flac, filePath: "/a.flac", sourceID: "w")
         let readOnlySong = Song(id: "sr", title: "A", fileFormat: .flac, filePath: "/b.flac", sourceID: "r")
 
@@ -103,13 +125,13 @@ struct SourceWriteProtectionPolicyTests {
     @Test("Batch deletion failure policy never expands source-wide refusals into individual retries")
     func batchDeletionStopsSourceWideRefusal() {
         #expect(SourceBatchDeletionFailurePolicy.shouldRetryIndividually(
-            batchCount: 50, aggregateErrorIndicatesMissing: false, aggregateErrorStopsSource: false
+            batchCount: 50, aggregateErrorIndicatesMissing: false, aggregateErrorRefusesAll: false
         ))
         #expect(!SourceBatchDeletionFailurePolicy.shouldRetryIndividually(
-            batchCount: 50, aggregateErrorIndicatesMissing: false, aggregateErrorStopsSource: true
+            batchCount: 50, aggregateErrorIndicatesMissing: false, aggregateErrorRefusesAll: true
         ))
         #expect(!SourceBatchDeletionFailurePolicy.shouldRetryIndividually(
-            batchCount: 1, aggregateErrorIndicatesMissing: false, aggregateErrorStopsSource: false
+            batchCount: 1, aggregateErrorIndicatesMissing: false, aggregateErrorRefusesAll: false
         ))
     }
 
@@ -140,14 +162,13 @@ struct SourceWriteProtectionPolicyTests {
             sourceIsReadOnly: false, sourceJustReachable: false, now: now
         ))
 
-        // Explicitly read-only refusal produces canRetry == false.
-        let readOnlyRefusal = TagWritebackKeepPolicy.outcome(
+        // A refused edit can still be written by hand once the permission is fixed.
+        let refusal = TagWritebackKeepPolicy.outcome(
             fields: [TagWritebackKeepPolicy.Field(isCover: false, result: .keptLocal)],
             sourceTakesWrites: true,
-            refusedThisTime: true,
-            refusalIsReadOnly: true
+            refusedThisTime: true
         )
-        #expect(readOnlyRefusal == TagWritebackKeepPolicy.Outcome(isLocalOnly: true, missedWrite: true, canRetry: false))
+        #expect(refusal == TagWritebackKeepPolicy.Outcome(isLocalOnly: true, missedWrite: true, canRetry: true))
     }
 
     @Test("GoogleDrivePersonalClientPolicy detects read-only OAuth scopes proactively")
@@ -160,16 +181,25 @@ struct SourceWriteProtectionPolicyTests {
                 "\(GoogleDrivePersonalClientPolicy.readOnlyScope) \(GoogleDrivePersonalClientPolicy.readWriteScope)"
         ]
 
-        #expect(GoogleDrivePersonalClientPolicy.isReadOnlyScope(storedAccessMode: .personalClient, tokenExtra: readOnlyExtra))
-        #expect(GoogleDrivePersonalClientPolicy.isReadOnlyScope(storedAccessMode: .personalClient, tokenExtra: nil))
-        #expect(!GoogleDrivePersonalClientPolicy.isReadOnlyScope(storedAccessMode: .personalClient, tokenExtra: readWriteExtra))
-        #expect(!GoogleDrivePersonalClientPolicy.isReadOnlyScope(storedAccessMode: .personalClient, tokenExtra: mixedExtra))
+        #expect(GoogleDrivePersonalClientPolicy.isKnownReadOnly(tokenExtra: readOnlyExtra))
+        #expect(!GoogleDrivePersonalClientPolicy.isKnownReadOnly(tokenExtra: readWriteExtra))
+        #expect(!GoogleDrivePersonalClientPolicy.isKnownReadOnly(tokenExtra: mixedExtra))
+        #expect(!GoogleDrivePersonalClientPolicy.isKnownReadOnly(tokenExtra: fileScopeExtra))
+        // A sign-in from before the scope was recorded says nothing; Google answers.
+        #expect(!GoogleDrivePersonalClientPolicy.isKnownReadOnly(tokenExtra: nil))
+        #expect(!GoogleDrivePersonalClientPolicy.isKnownReadOnly(tokenExtra: [:]))
+    }
 
-        #expect(GoogleDrivePersonalClientPolicy.isReadOnlyScope(storedAccessMode: .legacyFullDrive, tokenExtra: readOnlyExtra))
-        #expect(GoogleDrivePersonalClientPolicy.isReadOnlyScope(storedAccessMode: nil, tokenExtra: readOnlyExtra))
-        #expect(!GoogleDrivePersonalClientPolicy.isReadOnlyScope(storedAccessMode: nil, tokenExtra: nil))
-        #expect(!GoogleDrivePersonalClientPolicy.isReadOnlyScope(storedAccessMode: .pickedFiles, tokenExtra: fileScopeExtra))
-        #expect(!GoogleDrivePersonalClientPolicy.isReadOnlyScope(storedAccessMode: .legacyFullDrive, tokenExtra: readWriteExtra))
+    @Test("Only Baidu's documented permission codes count as a refused write", arguments: [
+        (20013, BaiduWriteRefusal.account), (31024, .account), (20020, .location), (42213, .location),
+    ])
+    func baiduDocumentedWriteRefusals(errno: Int, refusal: BaiduWriteRefusal) {
+        #expect(BaiduAPIErrorPolicy.writeRefusal(errno: errno) == refusal)
+    }
+
+    @Test("Expired sign-ins, rate limits and missing files are not refused writes", arguments: [0, -6, -9, 111, 403, 31034, 31045])
+    func baiduOtherErrorsAreNotWriteRefusals(errno: Int) {
+        #expect(BaiduAPIErrorPolicy.writeRefusal(errno: errno) == nil)
     }
 
     @Test("SourceFormAdvancedSectionPolicy shows advanced section when read-only switch is offered")

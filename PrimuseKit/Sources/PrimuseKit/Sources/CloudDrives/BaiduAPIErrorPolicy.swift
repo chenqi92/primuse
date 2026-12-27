@@ -8,6 +8,12 @@ public enum BaiduAPIErrorDisposition: Equatable, Sendable {
     case fail
 }
 
+/// 百度写明「没有权限」时,是整个登录都写不了,还是只有这个位置写不了。
+public enum BaiduWriteRefusal: Equatable, Sendable {
+    case account
+    case location
+}
+
 /// Baidu returns application errors in an HTTP-200 JSON body. Keep the
 /// provider-specific values out of generic HTTP classification: notably,
 /// `-9` is a missing path, while only `31034` is the documented rate limit.
@@ -24,6 +30,16 @@ public enum BaiduAPIErrorPolicy {
             return .missingPath
         default:
             return .fail
+        }
+    }
+
+    /// 官方错误码表里写明没有权限的才算写不进去。光一个 HTTP 403(表里没有)、`31045` 这类令牌失效、
+    /// `31034` 限流都不是:当成没有权限的话,重新登录或等一会儿就能写的改动会被搁下。
+    public static func writeRefusal(errno: Int) -> BaiduWriteRefusal? {
+        switch errno {
+        case 20013, 31024: .account
+        case 20020, 42213: .location
+        default: nil
         }
     }
 }

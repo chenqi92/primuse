@@ -424,28 +424,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
         let sidecarName = (srcName as NSString).deletingPathExtension + suffix
 
         // 2. 单步上传(multipart 一次完成),duplicate=2 覆盖原 sidecar
-        let domain = try await uploadDomain()
-        do {
-            _ = try await singleStepUpload(
-                domain: domain,
-                parentFileID: parentID,
-                filename: sidecarName,
-                data: data
-            )
-        } catch {
-            guard !MetadataWriteFailurePolicy.stopsSourceWrites(error) else { throw error }
-            // Upload hosts are assigned dynamically and may be retired before
-            // this actor is recreated. Refresh once; duplicate=2 makes retrying
-            // the same sidecar idempotent if the first response was lost.
-            cachedUploadDomain = nil
-            let refreshedDomain = try await uploadDomain()
-            _ = try await singleStepUpload(
-                domain: refreshedDomain,
-                parentFileID: parentID,
-                filename: sidecarName,
-                data: data
-            )
-        }
+        _ = try await uploadSidecar(parentFileID: parentID, filename: sidecarName, data: data)
         let expectedMD5 = Insecure.MD5.hash(data: data)
             .map { String(format: "%02x", $0) }
             .joined()
@@ -516,26 +495,9 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
             throw EmbeddedMetadataWritebackSourceError.conflict
         }
 
-        let domain = try await uploadDomain()
-        let uploadedFileID: String
-        do {
-            uploadedFileID = try await singleStepUpload(
-                domain: domain,
-                parentFileID: parentID,
-                filename: target.fileName,
-                data: data
-            )
-        } catch {
-            guard !MetadataWriteFailurePolicy.stopsSourceWrites(error) else { throw error }
-            cachedUploadDomain = nil
-            let refreshedDomain = try await uploadDomain()
-            uploadedFileID = try await singleStepUpload(
-                domain: refreshedDomain,
-                parentFileID: parentID,
-                filename: target.fileName,
-                data: data
-            )
-        }
+        let uploadedFileID = try await uploadSidecar(
+            parentFileID: parentID, filename: target.fileName, data: data
+        )
 
         let expectedMD5 = Insecure.MD5.hash(data: data)
             .map { String(format: "%02x", $0) }
@@ -629,6 +591,25 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
         }
         cachedUploadDomain = (domain, Date().addingTimeInterval(Self.uploadDomainTTL))
         return domain
+    }
+
+    /// Upload hosts are assigned dynamically and may be retired before this
+    /// actor is recreated. Refresh once; duplicate=2 makes retrying the same
+    /// sidecar idempotent if the first response was lost. A refusal from a host
+    /// that was just assigned is the account's own and isn't tried again; one
+    /// from a remembered host may only mean that the host is gone.
+    private func uploadSidecar(parentFileID: Int, filename: String, data: Data) async throws -> String {
+        let remembered = cachedUploadDomain?.value
+        let domain = try await uploadDomain()
+        do {
+            return try await singleStepUpload(domain: domain, parentFileID: parentFileID, filename: filename, data: data)
+        } catch {
+            guard domain == remembered || !MetadataWriteFailurePolicy.stopsSourceWrites(error) else { throw error }
+            cachedUploadDomain = nil
+            return try await singleStepUpload(
+                domain: try await uploadDomain(), parentFileID: parentFileID, filename: filename, data: data
+            )
+        }
     }
 
     /// V2 单步上传:POST {上传域名}/upload/v2/file/single/create(multipart/form-data)。

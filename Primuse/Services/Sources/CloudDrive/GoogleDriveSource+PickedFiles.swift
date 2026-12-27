@@ -41,15 +41,9 @@ extension GoogleDriveSource {
     func connect() async throws { _ = try await getToken() }
     func disconnect() async {}
 
-    /// Proactively rejects write/replace/delete calls when the OAuth token is
-    /// known to carry only `drive.readonly` (or a read-only personal client),
-    /// avoiding wasted full-file downloads and uploads.
+    /// 只读登录改不了文件:先在本机挡下,不必把整首歌下载、上传一遍再被拒。
     func requireWriteScope() async throws {
-        let extra = try await tokenExtra()
-        if GoogleDrivePersonalClientPolicy.isReadOnlyScope(
-            storedAccessMode: storedAccessMode,
-            tokenExtra: extra
-        ) {
+        if GoogleDrivePersonalClientPolicy.isKnownReadOnly(tokenExtra: try await tokenExtra()) {
             throw SourceFileMutationError.readOnly
         }
     }

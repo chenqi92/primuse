@@ -9266,4 +9266,4 @@
 "content_type_apply_to_overrides_format" = "Also Reset %lld Individual Overrides";
 "content_type_keep_overrides" = "Keep Individual Overrides";
 "source_read_only_mode" = "Read-Only Mode";
-"source_read_only_mode_info" = "When on, Primuse never modifies or deletes files or metadata on this source. Tag, cover, and lyrics edits stay in Primuse, and remote file deletion, rename, and move are disabled.";
+"source_read_only_mode_info" = "When on, Primuse never modifies or deletes files or metadata on this source. Tag, cover, and lyrics edits stay in Primuse, and remote file deletion, rename, and move are disabled. Likes, ratings, play history and playlists on music servers still sync as usual.";

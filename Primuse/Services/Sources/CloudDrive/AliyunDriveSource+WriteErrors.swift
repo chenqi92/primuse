@@ -2,48 +2,28 @@ import Foundation
 import PrimuseKit
 
 extension AliyunDriveSource {
-    /// Classifies HTTP 403 write/upload/delete responses from Aliyun PDS and OSS.
-    /// Explicit permission/scope/read-only refusals map to write-permission denial;
-    /// quota, rate-limit, token-expiry, and presigned-URL expiry failures remain
-    /// regular API errors so they are never mistaken for a read-only drive.
-    nonisolated static func writeAccessError(status: Int, body: Data, operation: String) -> any Error {
-        guard status == 403 else {
-            return CloudDriveError.apiError(
-                status,
-                String(data: body.prefix(4_096), encoding: .utf8) ?? "Aliyun \(operation) failed"
-            )
-        }
-        if let json = try? JSONSerialization.jsonObject(with: body.prefix(16 * 1024)) as? [String: Any],
+    /// 上传、改动、删除收到 403 是哪一种。错误码写明没有权限的才算写不进去;空间不足、限流、欠费、风控、
+    /// 文件在回收站、上传地址过期,还有没带错误码的,都是普通失败。
+    nonisolated static func writeAccessError(body: Data, operation: String) -> any Error {
+        let text = String(data: body.prefix(4_096), encoding: .utf8) ?? ""
+        if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
            let rawCode = json["code"] as? String, !rawCode.isEmpty {
             let code = rawCode.lowercased()
-            if code.contains("token") || code.contains("expired") {
-                return CloudDriveError.tokenExpired
-            }
-            if code.contains("quota") || code.contains("space") || code.contains("rate") || code.contains("limit")
-                || code.contains("signature") {
-                return CloudDriveError.apiError(status, "\(rawCode): \(json["message"] as? String ?? operation)")
-            }
-            if code.contains("permission") || code.contains("accessdenied") || code.contains("scope")
-                || code.contains("readonly") || code.hasPrefix("forbidden") {
-                return CloudDriveError.permissionDenied(.fileWrite)
-            }
-            return CloudDriveError.apiError(status, "\(rawCode): \(json["message"] as? String ?? operation)")
-        }
-        let text = String(data: body.prefix(4_096), encoding: .utf8) ?? ""
-        let lower = text.lowercased()
-        if lower.contains("<code") {
-            if lower.contains("signaturedoesnotmatch") || lower.contains("invalidaccesskeyid")
-                || lower.contains("request has expired") || lower.contains("expiredtoken") {
-                return CloudDriveError.apiError(status, text)
-            }
-            if lower.contains("<code") && lower.contains("accessdenied") {
+            if code.contains("token") { return CloudDriveError.tokenExpired }
+            // 这个应用或账号不许用这个接口:整个盘都一样。
+            if code == "forbidden" || code.contains("scope") { return CloudDriveError.permissionDenied(.fileWrite) }
+            // 「No Permission to access resource …」只说这一个文件或文件夹。
+            if ["nopermission", "permissiondenied", "accessdenied", "readonly"].contains(where: code.contains) {
                 return SourceFileMutationError.permissionDenied
             }
+            return CloudDriveError.apiError(403, "\(rawCode): \(json["message"] as? String ?? operation)")
         }
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return CloudDriveError.permissionDenied(.fileWrite)
+        // 分片直接传到 OSS,回的是 XML;上传地址过期也用 AccessDenied,靠说明分辨。
+        let lower = text.lowercased()
+        if lower.contains("<code>accessdenied</code>"), !lower.contains("expired") {
+            return SourceFileMutationError.permissionDenied
         }
-        return CloudDriveError.apiError(status, text)
+        return CloudDriveError.apiError(403, text.isEmpty ? "Aliyun \(operation) failed" : text)
     }
 
     nonisolated static func validatePartUploadResponse(
@@ -56,7 +36,7 @@ extension AliyunDriveSource {
         }
         if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
         if http.statusCode == 403 {
-            throw writeAccessError(status: 403, body: data, operation: operation)
+            throw writeAccessError(body: data, operation: operation)
         }
         guard (200...299).contains(http.statusCode) else {
             throw CloudDriveError.apiError(
@@ -68,7 +48,7 @@ extension AliyunDriveSource {
 
     nonisolated static func validateDeleteResponse(data: Data, http: HTTPURLResponse) throws {
         if http.statusCode == 403 {
-            throw writeAccessError(status: 403, body: data, operation: "delete")
+            throw writeAccessError(body: data, operation: "delete")
         }
         guard (200...299).contains(http.statusCode) else {
             throw CloudDriveError.apiError(http.statusCode, String(data: data, encoding: .utf8) ?? "")

@@ -4,23 +4,23 @@ import PrimuseKit
 extension ScrapeWritebackCenter {
     enum FileMetadataOutcome: Equatable, Sendable {
         case written
-        /// The remote refused write access (403/405/501/read-only), so the cover
-        /// stayed safely saved in Primuse instead of reporting a hard error.
+        /// 音乐源不让写(没有权限、只读):改动留在 Primuse 里,不算出错。
         case localOnlyFallback(String)
         case failed(String)
     }
 
-    private struct DetachedWriteResult: Sendable {
-        let outcome: FileMetadataOutcome
-        var recordedWrite = false
-        var recordedRefusal = false
+    private struct FileWrite: Sendable {
+        var outcome = FileMetadataOutcome.written
+        var wroteCoverFile = false
+        /// 这次音乐源让不让改文件,批量编辑标签前据此提醒;没试到的为 nil。
+        var sourceAllowsWriting: Bool?
     }
 
     /// 封面写回音乐源旁的封面文件（选了嵌入时先嵌进音频文件）。
     ///
-    /// 网络写入全在 detached 任务里跑，回到主线程的只有改资料库和刷新封面那几步。
-    /// 旁路文件写入遵循 `MusicScraperService.sidecarWriteTimeoutKey`（默认 30 秒）；
-    /// 源明确拒绝写入（`coverWriteDenied` / 只读拒绝）时降级为本机生效并记录拒写记忆，不报硬错误。
+    /// 网络写入全在 detached 任务里跑，回到主线程的只有改资料库和刷新封面那几步：NAS 写到一半挂住时
+    /// 主线程不被占着。旁路文件写入套「写回超时」设置的时长（默认 30 秒）；嵌入要整首下载、改写、替换，
+    /// 不套超时，开始了就做完。
     static func writeFileMetadata(
         coverData: Data?,
         selectedTags: Set<ScrapeField>,
@@ -32,12 +32,12 @@ extension ScrapeWritebackCenter {
     ) async -> FileMetadataOutcome {
         let songID = song.id
         let coverEmbeddingMode = await sm.coverEmbeddingMode(for: song)
-        let sourceIsReadOnly = await sm.isReadOnlySource(id: song.sourceID)
         let timeout = sidecarWriteTimeout(defaults: defaults)
-        let result = await Task.detached(priority: .utility) { () -> DetachedWriteResult in
+        let write = await Task.detached(priority: .utility) { () -> FileWrite in
+            var write = FileWrite()
             // 有的网盘替换后文件换了 ID，封面文件要跟着新文件走。
             var embeddedSnapshot: Song?
-            var embedFailure: String?
+            var embedProblem: FileMetadataOutcome?
             let embeddedCover = coverEmbeddingMode != .off ? coverData : nil
             if embeddedCover != nil || !selectedTags.isEmpty {
                 var policy = EmbeddedAssetWritePolicy.replace
@@ -50,18 +50,19 @@ extension ScrapeWritebackCenter {
                 )
                 embeddedSnapshot = outcome.updatedSong
                 if outcome.writeDenied {
-                    return DetachedWriteResult(
-                        outcome: .localOnlyFallback(MetadataWriteFailurePolicy.localSaveNotice),
-                        recordedRefusal: !sourceIsReadOnly
-                    )
-                }
-                if let failure = outcome.failure {
-                    embedFailure = outcome.failureDetail ?? BatchScrapeSummaryText.reason(failure)
+                    embedProblem = .localOnlyFallback(MetadataWriteFailurePolicy.localSaveNotice)
+                    write.sourceAllowsWriting = false
+                } else if let failure = outcome.failure {
+                    embedProblem = .failed(outcome.failureDetail ?? BatchScrapeSummaryText.reason(failure))
+                } else if !outcome.unchanged {
+                    write.sourceAllowsWriting = true
                 }
             }
             guard let coverData else {
-                return DetachedWriteResult(outcome: embedFailure.map(FileMetadataOutcome.failed) ?? .written)
+                write.outcome = embedProblem ?? .written
+                return write
             }
+            // 音频文件不让改，不等于旁边不能放封面文件：照样试一次。
             let sidecarSnapshot = embeddedSnapshot ?? song
             let createsCoverFile = coverEmbeddingMode != .embedOnly
             plog("📝 Sidecar: writing back to source for '\(song.title)'")
@@ -76,49 +77,46 @@ extension ScrapeWritebackCenter {
                 )
                 plog("📝 Sidecar: result cover=\(writeResult.coverWritten) lyrics=\(writeResult.lyricsWritten) denied=\(writeResult.coverWriteDenied)")
                 if writeResult.coverWritten {
-                    // 旁路文件已落盘，直接覆写本地缓存当可信副本。
+                    // 旁路文件已落盘，直接覆写本地缓存当可信副本；先清再写会留出空窗，期间界面回源
+                    // 可能拿到 HTTP 缓存里的旧封面。封面引用照旧指着用户挑的那张（本机存的同一张图）：
+                    // 换成音乐源上的文件路径会丢掉「用户选的」，路径上的旧缓存还会把封面显示回去。
                     await MetadataAssetStore.shared.cacheCover(coverData, forSongID: songID)
+                    write.wroteCoverFile = true
                 }
                 if !writeResult.errors.isEmpty {
                     plog("⚠️ Sidecar write errors: \(writeResult.errors)")
                 }
-                if let embedFailure {
-                    return DetachedWriteResult(outcome: .failed(embedFailure), recordedWrite: writeResult.coverWritten)
+                if let embedProblem {
+                    write.outcome = embedProblem
+                } else if writeResult.coverWriteDenied {
+                    write.outcome = .localOnlyFallback(MetadataWriteFailurePolicy.localSaveNotice)
+                    write.sourceAllowsWriting = write.sourceAllowsWriting ?? false
+                } else if createsCoverFile, !writeResult.coverWritten {
+                    write.outcome = .failed(writeResult.coverError ?? writeResult.errors.first ?? String(localized: "scrape_song_failed"))
                 }
-                if writeResult.coverWriteDenied {
-                    return DetachedWriteResult(
-                        outcome: .localOnlyFallback(MetadataWriteFailurePolicy.localSaveNotice),
-                        recordedWrite: writeResult.coverWritten,
-                        recordedRefusal: !sourceIsReadOnly
-                    )
-                }
-                if createsCoverFile, !writeResult.coverWritten {
-                    let message = writeResult.coverError ?? writeResult.errors.first ?? String(localized: "scrape_song_failed")
-                    return DetachedWriteResult(outcome: .failed(message))
-                }
-                return DetachedWriteResult(outcome: .written, recordedWrite: writeResult.coverWritten)
             } catch is CancellationError {
                 plog("⚠️ Sidecar write timed out (\(timeout.finiteInt())s) for '\(song.title)' ── 本地缓存已是新的，只有音乐源上的封面文件没写成。")
-                return DetachedWriteResult(outcome: .failed(String(localized: "scrape_progress_source_timeout")))
+                write.outcome = embedProblem ?? .failed(String(localized: "scrape_progress_source_timeout"))
             } catch {
-                if MetadataWriteFailurePolicy.allowsLocalSave(error) {
-                    return DetachedWriteResult(
-                        outcome: .localOnlyFallback(MetadataWriteFailurePolicy.localSaveNotice),
-                        recordedRefusal: !sourceIsReadOnly
-                    )
-                }
                 plog("⚠️ Sidecar write failed for '\(song.title)': \(error.localizedDescription)")
-                return DetachedWriteResult(outcome: .failed(error.localizedDescription))
+                if let embedProblem {
+                    write.outcome = embedProblem
+                } else if MetadataWriteFailurePolicy.allowsLocalSave(error) {
+                    write.outcome = .localOnlyFallback(MetadataWriteFailurePolicy.localSaveNotice)
+                    write.sourceAllowsWriting = write.sourceAllowsWriting ?? false
+                } else {
+                    write.outcome = .failed(error.localizedDescription)
+                }
             }
+            return write
         }.value
-        if result.recordedWrite {
-            CachedArtworkView.invalidateCache(for: songID)
+        if write.wroteCoverFile { CachedArtworkView.invalidateCache(for: songID) }
+        if write.sourceAllowsWriting == true {
             SourceWriteRefusalMemory.recordWrite(sourceID: song.sourceID, defaults: defaults)
-        }
-        if result.recordedRefusal && !sourceIsReadOnly {
+        } else if write.sourceAllowsWriting == false, !(await sm.isReadOnlySource(id: song.sourceID)) {
             SourceWriteRefusalMemory.recordRefusal(sourceID: song.sourceID, defaults: defaults)
         }
-        return result.outcome
+        return write.outcome
     }
 
     nonisolated static func sidecarWriteTimeout(defaults: UserDefaults = .standard) -> TimeInterval {
@@ -139,6 +137,7 @@ extension ScrapeWritebackCenter {
         try await withThrowingTaskGroup(of: SidecarWriteService.WriteResult.self) { group in
             defer { group.cancelAll() }
             group.addTask {
+                // 旁路写回用独立 connector，不复用正在播放或离线缓存的云盘 connector。
                 let connector = try await sourceManager.sidecarWriteConnector(for: song)
                 let writeResult = await SidecarWriteService.shared.writeSidecars(
                     for: song,
@@ -161,6 +160,7 @@ extension ScrapeWritebackCenter {
                 try await Task.sleep(nanoseconds: nanoseconds)
                 throw CancellationError()
             }
+            // 先完成的那个说了算：写完了就取消计时；时间先到就取消写入并抛给外层。
             guard let first = try await group.next() else { throw CancellationError() }
             return first
         }

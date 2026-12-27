@@ -77,8 +77,9 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
     /// 授权的整盘源。旧版本 App 读得出带这个字段的源,但存回去时会丢掉它,所以合并远端改动时
     /// nil 不覆盖本机的值(`GoogleDrivePickerPolicy.mergedStoredAccessMode`)。
     public var googleDriveAccessMode: GoogleDrivePickerPolicy.AccessMode?
-    /// 只读保护模式：开启后禁止一切远端写入、替换、删除、重命名与移动操作，编辑仅保存在 Primuse。
-    public var isReadOnly: Bool
+    /// 「只读模式」：开着时不改音乐源上的文件，编辑只存在 Primuse。nil 是没设过；旧版本 App 存回来的
+    /// 源不带这个字段，所以合并远端改动时 nil 不覆盖本机的值(`keepingWhatItOmits`)。
+    public var readOnlyMode: Bool?
 
     public init(
         id: String = UUID().uuidString,
@@ -116,7 +117,7 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
         plexServerIdentifier: String? = nil,
         excludedServerLibraryIDs: [String] = [],
         googleDriveAccessMode: GoogleDrivePickerPolicy.AccessMode? = nil,
-        isReadOnly: Bool = false
+        readOnlyMode: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -154,7 +155,7 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
         self.plexServerIdentifier = plexServerIdentifier
         self.excludedServerLibraryIDs = excludedServerLibraryIDs
         self.googleDriveAccessMode = googleDriveAccessMode
-        self.isReadOnly = isReadOnly
+        self.readOnlyMode = readOnlyMode
     }
 
     public var supportsRangeStreaming: Bool {
@@ -205,13 +206,16 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
         self.isEnabled = try c.decode(Bool.self, forKey: .isEnabled)
         self.songCount = try c.decode(Int.self, forKey: .songCount)
         self.extraConfig = try c.decodeIfPresent(String.self, forKey: .extraConfig)
+        // crash-pattern: allow source-field-omitted-means-default 只是显示用的目录名,下次扫描会重新填
         self.scannedDirectoryDisplayNames = try c.decodeIfPresent(
             [String: String].self,
             forKey: .scannedDirectoryDisplayNames
         ) ?? [:]
         // Default to .distantPast so any subsequent edit on this device wins
         // over the migration default — but loses to a fresh remote write.
+        // crash-pattern: allow source-field-omitted-means-default 没有时间就算最旧的一份,合并时不会赢过本机
         self.modifiedAt = try c.decodeIfPresent(Date.self, forKey: .modifiedAt) ?? .distantPast
+        // crash-pattern: allow source-field-omitted-means-default 没写就是没删,每个版本都写
         self.isDeleted = try c.decodeIfPresent(Bool.self, forKey: .isDeleted) ?? false
         self.deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
         self.restoredAt = try c.decodeIfPresent(Date.self, forKey: .restoredAt)
@@ -220,12 +224,13 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
         // will populate this for existing OAuth sources.
         self.cloudAccountID = try c.decodeIfPresent(String.self, forKey: .cloudAccountID)
         self.plexServerIdentifier = try c.decodeIfPresent(String.self, forKey: .plexServerIdentifier)
+        // crash-pattern: allow source-field-omitted-means-default 2026-10 起的版本都写它
         self.excludedServerLibraryIDs = try c.decodeIfPresent([String].self, forKey: .excludedServerLibraryIDs) ?? []
         // 以后新加的方式旧版本不认识时当作没写,别让整条音乐源读不出来。
         self.googleDriveAccessMode = (try? c.decodeIfPresent(
             GoogleDrivePickerPolicy.AccessMode.self, forKey: .googleDriveAccessMode
         )) ?? nil
-        self.isReadOnly = try c.decodeIfPresent(Bool.self, forKey: .isReadOnly) ?? false
+        self.readOnlyMode = try c.decodeIfPresent(Bool.self, forKey: .readOnlyMode)
     }
 }
 
@@ -240,6 +245,23 @@ public enum SourceDirectoryLabelPolicy {
 }
 
 public extension MusicSource {
+    /// 「只读模式」开着。
+    var isReadOnly: Bool {
+        get { readOnlyMode ?? false }
+        set { readOnlyMode = newValue }
+    }
+
+    /// 别的设备传来的这一份里没带的字段(旧版本 App 不认识、存回来时丢了)沿用本机的:
+    /// 没带不等于改回默认值。
+    func keepingWhatItOmits(from local: MusicSource) -> MusicSource {
+        var merged = self
+        merged.googleDriveAccessMode = GoogleDrivePickerPolicy.mergedStoredAccessMode(
+            local: local.googleDriveAccessMode, remote: googleDriveAccessMode
+        )
+        merged.readOnlyMode = readOnlyMode ?? local.readOnlyMode
+        return merged
+    }
+
     /// Legacy Synology sources had only host/port/SSL, so they remain direct.
     var effectiveSynologyConnectionMode: SynologyConnectionMode {
         if let synologyConnectionMode { return synologyConnectionMode }

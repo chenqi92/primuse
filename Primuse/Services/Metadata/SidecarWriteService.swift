@@ -52,7 +52,6 @@ actor SidecarWriteService {
         var verifiedLyricsWrite: VerifiedLyricsWrite?
         var coverError: String?
         var coverWriteDenied = false
-        var coverWriteDenialReason: SourceFileMutationError?
         var lyricsError: String?
         var lyricsWriteDenied = false
         /// Every remote path a write or delete was sent to, verified or not:
@@ -94,12 +93,8 @@ actor SidecarWriteService {
     /// the definitive ACL check when `writeFile` executes.
     func preflightLyricsWrite(
         for song: Song,
-        using connector: any MusicSourceConnector,
-        sourceIsReadOnly: Bool = false
+        using connector: any MusicSourceConnector
     ) async throws -> LyricsPreflightResult {
-        guard !sourceIsReadOnly else {
-            throw SourceFileMutationError.readOnly
-        }
         guard await canWriteBeside(song, using: connector) else {
             throw SourceError.connectionFailed("Source does not support sidecar writing")
         }
@@ -145,24 +140,9 @@ actor SidecarWriteService {
         expectedLyricsTarget: LyricsPreflightResult? = nil,
         createsLyricsFile: Bool = true,
         createsCoverFile: Bool = true,
-        keepsExistingFiles: Bool = false,
-        sourceIsReadOnly: Bool = false
+        keepsExistingFiles: Bool = false
     ) async -> WriteResult {
         var result = WriteResult()
-        if sourceIsReadOnly {
-            let reason = SourceFileMutationError.readOnly
-            if coverData?.isEmpty == false {
-                result.coverError = reason.localizedDescription
-                result.coverWriteDenied = true
-                result.coverWriteDenialReason = .readOnly
-            }
-            if lyricsLines?.isEmpty == false {
-                result.lyricsError = reason.localizedDescription
-                result.lyricsWriteDenied = true
-            }
-            result.sourceUnavailable = true
-            return result
-        }
         guard await canWriteBeside(song, using: connector) else {
             result.errors.append("Source does not support sidecar writing")
             return result
@@ -212,7 +192,6 @@ actor SidecarWriteService {
             } catch {
                 result.coverError = error.localizedDescription
                 result.coverWriteDenied = !uploaded && MetadataWriteFailurePolicy.allowsLocalSave(error)
-                result.coverWriteDenialReason = !uploaded ? MetadataWriteFailurePolicy.denial(error) : nil
                 result.errors.append("Cover: \(SourceErrorPresentation.userFacingDescription(error))")
                 result.sourceUnavailable = Self.isSourceUnavailable(error)
                 // Never pass user-controlled paths or remote error descriptions
@@ -327,15 +306,9 @@ actor SidecarWriteService {
     func removeLyrics(
         for song: Song,
         using connector: any MusicSourceConnector,
-        expectedLyricsTarget: LyricsPreflightResult? = nil,
-        sourceIsReadOnly: Bool = false
+        expectedLyricsTarget: LyricsPreflightResult? = nil
     ) async -> WriteResult {
         var result = WriteResult()
-        if sourceIsReadOnly {
-            result.lyricsError = SourceFileMutationError.readOnly.localizedDescription
-            result.sourceUnavailable = true
-            return result
-        }
         guard await canWriteBeside(song, using: connector) else {
             result.errors.append("Source does not support sidecar writing")
             return result
