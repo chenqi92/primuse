@@ -39,6 +39,18 @@ struct BoundedExpiringCacheTests {
         #expect(cache.value(forKey: "c", now: t1) == "newest")
     }
 
+    @Test("An entry is over at the very moment it expires, not before")
+    func expiresAtTheVeryMoment() {
+        let end = Date(timeIntervalSince1970: 1_010)
+        var cache = BoundedExpiringCache<String, String>(capacity: 2)
+        cache.insert("link", forKey: "a", expiresAt: end, now: end.addingTimeInterval(-10))
+        #expect(cache.peek(forKey: "a", now: end.addingTimeInterval(-0.001)) == "link")
+        #expect(cache.peek(forKey: "a", now: end) == nil)
+        #expect(cache.value(forKey: "a", now: end) == nil)
+        cache.insert("late", forKey: "b", expiresAt: end, now: end)
+        #expect(cache.isEmpty)
+    }
+
     @Test("Entries without TTL stay live until evicted or removed")
     func nilExpirationNeverExpires() {
         let t0 = Date(timeIntervalSince1970: 1_000)

@@ -1859,35 +1859,33 @@ final class CloudRequestTests: XCTestCase {
 
     func testCancellingQueuedTCPRangeDoesNotWaitForAnotherTransfer() async throws {
         // A TCP peer holding the TLS handshake keeps the production per-host
-        // connection occupied without relying on a real CDN or certificate.
+        // connections occupied without relying on a real CDN or certificate.
         let server = try LocalCloudServer(response: .init(status: 206), holdConnections: true)
         let address = try await server.start()
         var components = URLComponents(url: address, resolvingAgainstBaseURL: false)!
         components.scheme = "https"
         let url = try XCTUnwrap(components.url)
         let helper = CloudDriveHelper(sourceID: UUID().uuidString)
-        let first = Task { try await helper.rangeRequest(url: url, offset: 0, length: 4, forceTCP: true) }
-        defer { first.cancel(); server.stop() }
-        for _ in 0..<10000 {
-            if server.connectionCount > 0 { break }
-            try await Task.sleep(for: .milliseconds(1))
+        // 同一个服务器最多同时三条连接,占满以后再来的才排队。
+        let occupying = (0..<3).map { index in
+            Task { try await helper.rangeRequest(url: url, offset: Int64(index * 4), length: 4, forceTCP: true) }
         }
-        XCTAssertEqual(server.connectionCount, 1)
+        defer { occupying.forEach { $0.cancel() }; server.stop() }
+        for _ in 0..<10000 where server.connectionCount < 3 { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertEqual(server.connectionCount, 3)
         let started = CloudTestCounter()
         let queued = Task {
             started.increment()
-            return try await helper.rangeRequest(url: url, offset: 4, length: 4, forceTCP: true)
+            return try await helper.rangeRequest(url: url, offset: 12, length: 4, forceTCP: true)
         }
-        for _ in 0..<10000 {
-            if started.value == 1 { break }
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        for _ in 0..<10000 where started.value == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        try await Task.sleep(for: .milliseconds(50))
         queued.cancel()
-        do { _ = try await queued.value; XCTFail("Expected cancellation before releasing the occupied connection") }
+        do { _ = try await queued.value; XCTFail("Expected cancellation before releasing an occupied connection") }
         catch { XCTAssertTrue(error is CancellationError) }
-        first.cancel()
-        _ = await first.result
-        XCTAssertEqual(server.connectionCount, 1)
+        occupying.forEach { $0.cancel() }
+        for task in occupying { _ = await task.result }
+        XCTAssertEqual(server.connectionCount, 3)
     }
 
 }

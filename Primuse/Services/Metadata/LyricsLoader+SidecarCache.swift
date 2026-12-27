@@ -9,11 +9,13 @@ import PrimuseKit
 /// API calls). Once Track 1 lists the album folder, all sibling audio and lyric
 /// items are cached for `ttl` (60s) so Tracks 2..15 resolve locally with zero
 /// extra network calls. Write paths bypass this cache and invalidate the affected
-/// folder immediately upon completion.
+/// folder immediately upon completion; a listing that was already on its way at that
+/// moment still shows the folder before the write, so it is used once but not kept.
 actor LyricsSidecarDirectoryCache {
     static let shared = LyricsSidecarDirectoryCache()
     static let defaultTTL: TimeInterval = 60
-    static let defaultDirectoryCapacity = 64
+    /// 只为连着放同一张专辑的那几首。每一份都是整个文件夹的名单,不多留。
+    static let defaultDirectoryCapacity = 16
     static let defaultItemIndexCapacity = 1_024
 
     private struct DirectoryKey: Hashable, Sendable {
@@ -41,6 +43,8 @@ actor LyricsSidecarDirectoryCache {
     private var directories: BoundedExpiringCache<DirectoryKey, [RemoteFileItem]>
     private var itemHints: BoundedExpiringCache<ItemKey, ItemHint>
     private let listCoalescer = InFlightTaskCoalescer<DirectoryKey, [RemoteFileItem]>()
+    /// 作废过几次。列之前记下,列完变了说明中途有人写过歌词:这一份是写之前的样子,不存。
+    private(set) var invalidationCount = 0
 
     init(
         ttl: TimeInterval = defaultTTL,
@@ -77,10 +81,11 @@ actor LyricsSidecarDirectoryCache {
         if let cached = directories.value(forKey: key, now: now) {
             return cached
         }
+        let startedAt = invalidationCount
         let items = try await listCoalescer.run(forKey: key) {
             try await list()
         }
-        record(sourceID: sourceID, containerPath: containerPath, items: items)
+        record(sourceID: sourceID, containerPath: containerPath, items: items, listedSince: startedAt)
         return items
     }
 
@@ -101,12 +106,16 @@ actor LyricsSidecarDirectoryCache {
         return CachedItemListing(containerPath: hint.containerPath, itemName: hint.itemName, items: items)
     }
 
+    /// - Parameter startedAt: 开始列之前的 `invalidationCount`。
     func record(
         sourceID: String,
         containerPath: String,
         items: [RemoteFileItem],
+        listedSince startedAt: Int,
         now: Date = Date()
     ) {
+        directories.pruneExpired(now: now)
+        guard startedAt == invalidationCount, items.count < LibraryScale.maxMaterializedRows else { return }
         let key = DirectoryKey(sourceID: sourceID, containerPath: containerPath)
         directories.insert(items, forKey: key, ttl: ttl, now: now)
         for item in items where !item.isDirectory && !item.path.isEmpty {
@@ -121,6 +130,7 @@ actor LyricsSidecarDirectoryCache {
     }
 
     func invalidate(sourceID: String, containerPath: String) async {
+        invalidationCount += 1
         let key = DirectoryKey(sourceID: sourceID, containerPath: containerPath)
         if let removed = directories.removeValue(forKey: key) {
             for item in removed where !item.isDirectory {
@@ -131,6 +141,7 @@ actor LyricsSidecarDirectoryCache {
     }
 
     func invalidateAll() async {
+        invalidationCount += 1
         directories.removeAll()
         itemHints.removeAll()
         await listCoalescer.invalidateAll()
@@ -173,13 +184,16 @@ extension LyricsLoader {
                 return try await resolver.lyricsSidecarTarget(for: song, request: request)
             }
             let captured = LockedListingCapture()
+            let startedAt = await cache.invalidationCount
             let target = try await LyricsSidecarTargetPolicy.$listingObserver.withValue({ sourceID, containerPath, items in
                 captured.record(sourceID: sourceID, containerPath: containerPath, items: items)
             }) {
                 try await resolver.lyricsSidecarTarget(for: song, request: request)
             }
             for entry in captured.takeAll() {
-                await cache.record(sourceID: entry.sourceID, containerPath: entry.containerPath, items: entry.items)
+                await cache.record(
+                    sourceID: entry.sourceID, containerPath: entry.containerPath, items: entry.items, listedSince: startedAt
+                )
             }
             return target
         }

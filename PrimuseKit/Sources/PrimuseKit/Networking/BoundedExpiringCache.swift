@@ -14,7 +14,7 @@ public struct BoundedExpiringCache<Key: Hashable & Sendable, Value: Sendable>: S
 
         func isExpired(at now: Date) -> Bool {
             guard let expiresAt else { return false }
-            return expiresAt <= now
+            return BoundedExpiringCache.isOver(expiresAt, at: now)
         }
     }
 
@@ -57,7 +57,7 @@ public struct BoundedExpiringCache<Key: Hashable & Sendable, Value: Sendable>: S
         now: Date = Date()
     ) {
         guard capacity > 0 else { return }
-        if let expiresAt, expiresAt <= now {
+        if let expiresAt, Self.isOver(expiresAt, at: now) {
             removeValue(forKey: key)
             return
         }
@@ -128,6 +128,11 @@ public struct BoundedExpiringCache<Key: Hashable & Sendable, Value: Sendable>: S
             cursor = node.next
         }
         return result
+    }
+
+    /// 到点那一刻就算过期。比秒数而不是直接比 `Date`:有的系统测试版里没有 `Date` 的 `<=`、`>=`,一用到就闪退。
+    private static func isOver(_ expiresAt: Date, at now: Date) -> Bool {
+        expiresAt.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate
     }
 
     // MARK: - Doubly-linked LRU list

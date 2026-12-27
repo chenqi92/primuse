@@ -2908,6 +2908,76 @@ def parsed_int_arithmetic(lines):
 
 # ---------------------------------------------------------------------------
 
+WITH_OR_EQUAL_RE = re.compile(r"(?<![<>=!&|.])[<>]=(?![=>])")
+DECLARED_AS_RE = re.compile(r"\s*:\s*(?:inout\s+)?(?:((?:Foundation\.)?[A-Z]\w*)(?![\w.(])|([\[(]))|\s*=\s*([^\n]*)")
+DATE_VALUE_RE = re.compile(r"(?:Foundation\.)?Date(?:\.now|\.distantPast|\.distantFuture|\((?:[^()]|\([^()]*\))*\))|"
+                           r"(?:[\w.?!]|\((?:[^()]|\([^()]*\))*\))*\.addingTimeInterval\((?:[^()]|\([^()]*\))*\)")
+VALUE_TAIL_RE = re.compile(r"\s*(?:,.*|else\s*\{.*|\{.*|\?\?\s*Date(?:\(\)|\.\w+))?$")
+
+
+def operand(code, position, step):
+    """比较号一边的那一截:名字、成员、调用连着括号里的内容。"""
+    while 0 <= position < len(code) and code[position] == " ":
+        position += step
+    depth, start = 0, position
+    while 0 <= position < len(code):
+        character = code[position]
+        if character in "()":
+            depth += 1 if character == ("(" if step > 0 else ")") else -1
+            if depth < 0:
+                break
+        elif depth == 0 and not (character.isalnum() or character in "_$.?!"):
+            break
+        position += step
+    return (code[start:position] if step > 0 else code[position + 1:start + 1]).lstrip("!")
+
+
+def declared_as_date(text, name):
+    """本文件里声明这个名字的地方都是 `Date`,而且至少有一处。"""
+    found = False
+    for position in occurrences(text, (name,)):
+        before, after = text[position - 1:position], text[position + len(name):position + len(name) + 1]
+        if before and (before.isalnum() or before in "_.$") or after.isalnum() or after == "_":
+            continue
+        match = DECLARED_AS_RE.match(text, position + len(name))
+        if not match:
+            continue
+        kind, collection, value = match.groups()
+        if value is not None:
+            if text[max(0, position - 4):position] not in ("let ", "var "):
+                continue
+            value = VALUE_TAIL_RE.sub("", value)
+            if value.rstrip("?!").split(".")[-1] == name:
+                continue
+            kind = "Date" if DATE_VALUE_RE.fullmatch(value) else None
+        if collection or kind not in ("Date", "Foundation.Date"):
+            return False
+        found = True
+    return found
+
+
+@rule("date-ordered-with-or-equal",
+      "两个 `Date` 直接用 `<=`、`>=` 比:27.2 的 SDK 里这两个运算符是新加的符号,有的系统测试版里没有,一用到就闪退。"
+      "比 `timeIntervalSinceReferenceDate`;只要早晚、不在乎相等的用 `<`、`>`",
+      "2026-12-19 查安装包时发现(LineBy、Viozi 已传上去的包里也有);#716 新加的下载链接缓存又写了两处,合并时读代码查出",
+      paths=product_code, hints=("Date", "addingTimeInterval"))
+def date_ordered_with_or_equal(lines):
+    """类型只在本文件里认。认不出的(属性声明在别的文件里)由发版前的 `--binary` 兜底。"""
+    text, known = code_text(lines), {}
+    for number, code in enumerate(code_only(lines), start=1):
+        for match in WITH_OR_EQUAL_RE.finditer(code) if ">=" in code or "<=" in code else ():
+            sides = operand(code, match.start() - 1, -1), operand(code, match.end(), 1)
+            if not all(sides) or any(side[0].isdigit() or side[0] == "." for side in sides):
+                continue
+            for side in sides:
+                parts = side.rstrip("?!").split(".")
+                name = parts[-1]
+                if name.isidentifier() and name not in known:
+                    known[name] = declared_as_date(text, name)
+                if DATE_VALUE_RE.fullmatch(side) or known.get(name) and not any("lock" in part for part in parts[:-1]):
+                    yield number
+
+
 def allowed(rule_id, lines, number):
     for candidate in (lines[number - 1], lines[number - 2] if number >= 2 else ""):
         match = ALLOW_RE.search(candidate)
@@ -3029,7 +3099,8 @@ def update_baseline():
 
 
 # 27.2 SDK 的 back-deployment thunk 按系统版本选择新符号；部分 27.2 beta
-# 没有这些符号，weak import 解析为 0。源代码检查无法可靠区分 Date 和数值。
+# 没有这些符号，weak import 解析为 0。源代码检查(date-ordered-with-or-equal)只认得
+# 本文件里声明成 Date 的，类型写在别处的要靠这里查成品。
 INCOMPATIBLE_IMPORTS = {
     "$s10Foundation4DateV2leoiySbAC_ACtFZ": "Foundation.Date.<=",
     "$s10Foundation4DateV2geoiySbAC_ACtFZ": "Foundation.Date.>=",
@@ -3320,6 +3391,16 @@ SELF_TEST = [
     ("sheet-follows-the-playing-song", "view.sheet(isPresented: $showInfo, onDismiss: { reload() }) {\n    if let song = player.currentSong {\n        InfoSheet(song: song)\n    }\n}", True),
     ("sheet-follows-the-playing-song", "view.sheet(item: $commentsSong) { CommentsSheet(song: $0) }\n    .onAppear { note(song: player.currentSong) }", False),
     ("sheet-follows-the-playing-song", "view.sheet(isPresented: $showsTypography) {\n    TypographyPanel(offsetSong: player.currentSong)\n}\n.task { load(song: player.currentSong) }", False),
+    ("date-ordered-with-or-equal", "struct Link {\n    var expiresAt: Date?\n    func isOver(at now: Date) -> Bool {\n        guard let expiresAt else { return false }\n        return expiresAt <= now\n    }\n}", True),
+    ("date-ordered-with-or-equal", "func keep(until: Date) -> Bool { Date() >= until }", True),
+    ("date-ordered-with-or-equal", "let deadline = Date().addingTimeInterval(20)\nwhile deadline >= Date.now { step() }", True),
+    ("date-ordered-with-or-equal", "let isFresh = link.savedAt.addingTimeInterval(60) >= clock()", True),
+    ("date-ordered-with-or-equal", "struct Link {\n    var expiresAt: Date\n    func isOver(at now: Date) -> Bool {\n        expiresAt.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate\n    }\n}", False),
+    ("date-ordered-with-or-equal", "func keep(until: Date) -> Bool { Date() < until && until.timeIntervalSinceNow >= 5 }", False),
+    ("date-ordered-with-or-equal", "let now = Date()\nlet waited = Date().timeIntervalSince(start)\nif waited >= limit { stop() }", False),
+    ("date-ordered-with-or-equal", "func wait(now: Date) {}\nfunc wait(now: TimeInterval, until: TimeInterval) -> Bool { now >= until }", False),
+    ("date-ordered-with-or-equal", "let clock = ContinuousClock()\nlet now = Date()\nif clock.now >= deadline { stop() }", False),
+    ("date-ordered-with-or-equal", "let updatedAt: Date\n// updatedAt <= now 时不更新\nlet hint = \"updatedAt <= now\"", False),
     ("searchable-scroll-keeps-keyboard", "struct Albums: View {\n  var body: some View {\n    ScrollView { LazyVStack { rows } }\n      .searchable(text: $query)\n  }\n}", True),
     ("searchable-scroll-keeps-keyboard", "private struct PageFind: ViewModifier {\n  func body(content: Content) -> some View {\n    content.searchable(text: $text, prompt: Text(prompt))\n  }\n}", True),
     ("searchable-scroll-keeps-keyboard", "struct Albums: View {\n  var body: some View {\n    ScrollView { LazyVStack { rows } }\n      .scrollDismissesKeyboard(.immediately)\n      .searchable(text: $query)\n  }\n}", False),

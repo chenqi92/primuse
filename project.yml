@@ -1147,6 +1147,7 @@ targets:
       - path: Primuse/Services/Metadata/MetadataAssetStore.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore+BoundedCaches.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore+CatalogCleanup.swift
+      - path: Primuse/Services/Metadata/MetadataAssetStore+DisplayCovers.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore+UserLyricsSync.swift
       - path: Primuse/Services/Metadata/FileMetadataReader.swift
       - path: Primuse/Services/Metadata/FileMetadataReader+Containers.swift

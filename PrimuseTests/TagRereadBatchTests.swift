@@ -131,7 +131,7 @@ final class TagRereadBatchTests: LibraryReadyCatalogFixture {
     private func newTitles(_ range: Range<Int>) -> [String] { range.map { "New \($0)" } }
 
     /// ID3v2.3 的歌名和(有的话)内嵌图片,后面一百帧 128 kbps 的 MP3。
-    private static func mp3(title: String, picture: Data?) -> Data {
+    static func mp3(title: String, picture: Data?) -> Data {
         var frames = Data()
         func append(_ id: String, _ parts: [Data]) {
             let count = parts.reduce(0) { $0 + $1.count }
@@ -349,8 +349,17 @@ final class TagRereadBatchTests: LibraryReadyCatalogFixture {
     }
 
     func testSongsAreNotCountedAsFailedWhileTheSourceIsUnreachable() async throws {
-        let setup = try await makeSetup("outage", count: 110)
-        await setup.connector.fail(with: SourceError.authenticationFailed)
+        try await assertWaits(for: SourceError.authenticationFailed, "outage")
+    }
+
+    /// 网盘限流也是停下来等,不把后面的歌一首首试成失败。
+    func testSongsAreNotCountedAsFailedWhileTheSourceIsRateLimited() async throws {
+        try await assertWaits(for: CloudDriveError.rateLimited, "crowded")
+    }
+
+    private func assertWaits(for failure: any Error, _ name: String) async throws {
+        let setup = try await makeSetup(name, count: 110)
+        await setup.connector.fail(with: failure)
         let service = try await makeService(setup)
         let everything = try await wholeSource(setup, service)
         XCTAssertTrue(service.enqueueTagReread(everything))

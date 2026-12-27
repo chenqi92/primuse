@@ -224,7 +224,9 @@ extension MetadataBackfillService {
     private func selectBatchOffMain(limit: Int, allowedSourceIDs: Set<String>?) async -> [Song]? {
         let input = makeBatchSelectionInput(limit: limit, allowedSourceIDs: allowedSourceIDs)
         let (cursor, catalog) = (batchSelectionCursor, catalogBatchSelection())
-        let wanted: Set<String> = input.scopedSourceID.map { [$0] } ?? input.sourceIDs
+        let wanted = (input.scopedSourceID.map { [$0] } ?? input.sourceIDs).subtracting(input.restingSourceIDs)
+        // 要读的源都在限流歇着:不为它们把曲库走一遍。
+        if wanted.isEmpty, !input.restingSourceIDs.isEmpty { return [] }
         let rows = catalog.map { unfinishedRows(ofSources: wanted, in: $0.catalog, pending: $0.pending) }
         let walk = Task.detached(priority: .utility) {
             var (next, source) = (cursor, catalog)

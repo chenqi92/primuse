@@ -75,10 +75,12 @@ final class CloudCacheLinkBackfillTests: XCTestCase {
             id: "track-2", title: "Two", fileFormat: .flac,
             filePath: "audio-2", sourceID: sourceID, coverArtFileName: folderCoverID
         )
+        let catalog = try LibraryCatalog(path: root.appendingPathComponent("library.sqlite").path)
+        try catalog.apply(upserts: [track2])
         await reopened.invalidateRemovedSongCaches(
             songs: [track1],
             songIDs: [track1.id],
-            retainingSongs: [track2],
+            reader: LibraryCatalogReader(catalog: { catalog }),
             lastWrittenBefore: Date().addingTimeInterval(60)
         )
         XCTAssertEqual(
@@ -476,14 +478,32 @@ final class CloudCacheLinkBackfillTests: XCTestCase {
 
         // Cooldown state escalates exponentially, clamps Retry-After, isolates sources, and resets on success.
         var state = MetadataBackfillRateLimitState()
-        let t0 = Date(timeIntervalSince1970: 10_000)
-        XCTAssertEqual(state.recordHit(sourceID: "src-a", suggestedRetryAfter: nil, now: t0), 15)
-        XCTAssertTrue(state.isCoolingDown(sourceID: "src-a", now: t0.addingTimeInterval(5)))
-        XCTAssertFalse(state.isCoolingDown(sourceID: "src-b", now: t0.addingTimeInterval(5)))
-        XCTAssertEqual(state.recordHit(sourceID: "src-a", suggestedRetryAfter: nil, now: t0), 30)
-        XCTAssertEqual(state.recordHit(sourceID: "src-a", suggestedRetryAfter: 2, now: t0), 5)
+        var now = Date(timeIntervalSince1970: 10_000)
+        XCTAssertEqual(state.recordHit(sourceID: "src-a", suggestedRetryAfter: nil, now: now), .coolsDown(15))
+        now += 5
+        XCTAssertEqual(state.coolingDownSourceIDs(now: now), ["src-a"])
+        XCTAssertFalse(state.isCoolingDown(sourceID: "src-b", now: now))
+        // Requests that were already on their way count as the same hit; the longest wait wins.
+        XCTAssertEqual(state.recordHit(sourceID: "src-a", suggestedRetryAfter: 40, now: now), .alreadyCooling)
+        XCTAssertEqual(state.recordHit(sourceID: "src-a", suggestedRetryAfter: nil, now: now), .alreadyCooling)
+        XCTAssertEqual(state.consecutiveHits(sourceID: "src-a"), 1)
+        XCTAssertEqual(state.remainingCooldown(sourceID: "src-a", now: now), 40)
+        now += 40
+        XCTAssertEqual(state.coolingDownSourceIDs(now: now), [])
+        XCTAssertEqual(state.recordHit(sourceID: "src-a", suggestedRetryAfter: nil, now: now), .coolsDown(30))
+        now += 30
+        XCTAssertEqual(state.recordHit(sourceID: "src-a", suggestedRetryAfter: 2, now: now), .coolsDown(5))
+        // Still refused after the last allowed rest: no more waiting, and the count starts over.
+        for _ in state.consecutiveHits(sourceID: "src-a")..<MetadataBackfillRateLimitState.maximumConsecutiveHits {
+            now += 300
+            XCTAssertEqual(state.recordHit(sourceID: "src-a", suggestedRetryAfter: 60, now: now), .coolsDown(60))
+        }
+        now += 300
+        XCTAssertEqual(state.recordHit(sourceID: "src-a", suggestedRetryAfter: 60, now: now), .givesUp)
+        XCTAssertEqual(state.consecutiveHits(sourceID: "src-a"), 0)
+        XCTAssertEqual(state.recordHit(sourceID: "src-a", suggestedRetryAfter: nil, now: now), .coolsDown(15))
         state.recordSuccess(sourceID: "src-a")
-        XCTAssertFalse(state.isCoolingDown(sourceID: "src-a", now: t0))
+        XCTAssertFalse(state.isCoolingDown(sourceID: "src-a", now: now))
         XCTAssertEqual(state.consecutiveHits(sourceID: "src-a"), 0)
     }
 
@@ -684,6 +704,29 @@ final class CloudCacheLinkBackfillTests: XCTestCase {
             for: song1, connector: source, request: .current(pinned: nil), cache: cache
         )
         XCTAssertEqual(fixture.requests.count, 4)
+    }
+
+    /// 列文件夹的途中有人写了歌词:列回来的是写之前的样子,这一次照用,不留给后面的歌。太大的文件夹也不留。
+    func testAFolderListedWhileLyricsWereWrittenIsNotKept() async throws {
+        let cache = LyricsSidecarDirectoryCache(ttl: 60)
+        let lyrics = RemoteFileItem(name: "01 Dawn.lrc", path: "lrc-1", isDirectory: false, size: 10, modifiedDate: nil)
+        func list(_ folder: String, _ answer: @escaping @Sendable () async -> [RemoteFileItem]) async throws -> [String] {
+            try await cache.cachedOrListFiles(sourceID: "cloud", containerPath: folder, list: answer).map(\.path)
+        }
+        let before = try await list("album") {
+            await cache.invalidate(sourceID: "cloud", containerPath: "album")
+            return []
+        }
+        XCTAssertEqual(before, [])
+        let after = try await list("album") { [lyrics] }
+        XCTAssertEqual(after, ["lrc-1"], "the folder is listed again")
+        let kept = try await list("album") { [] }
+        XCTAssertEqual(kept, ["lrc-1"])
+
+        let crowd = Array(repeating: lyrics, count: LibraryScale.maxMaterializedRows)
+        _ = try await list("everything") { crowd }
+        let listedAgain = try await list("everything") { [] }
+        XCTAssertEqual(listedAgain, [])
     }
 
     // MARK: - Helpers
