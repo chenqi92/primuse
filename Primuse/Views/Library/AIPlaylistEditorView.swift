@@ -222,6 +222,8 @@ struct AIPlaylistEditorView: View {
     var createsListeningScene = false
     var initialName = ""
     var initialPrompt = ""
+    /// 新建的存好以后交出去,由打开编辑页的那一页接着打开它。
+    var onCreate: ((SmartPlaylist) -> Void)?
 
     @Environment(MusicLibrary.self) private var library
     @Environment(MusicIntelligenceService.self) private var intelligence
@@ -646,6 +648,7 @@ struct AIPlaylistEditorView: View {
             ListeningIntentService.shared.refresh(library: library)
             ListeningIntentService.shared.setSmartPlaylistPinned(true, playlistID: smart.id)
         }
+        if !isEditing { onCreate?(smart) }
         dismiss()
     }
 

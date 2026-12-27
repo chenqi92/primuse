@@ -19,6 +19,8 @@ import AppKit
 struct SmartPlaylistEditorView: View {
     /// 编辑现有时传 existing; 创建新的传 nil。
     let existing: SmartPlaylist?
+    /// 新建的存好以后交出去,由打开编辑页的那一页接着打开它。
+    private let onCreate: ((SmartPlaylist) -> Void)?
 
     @Environment(MusicLibrary.self) private var library
     @Environment(\.dismiss) private var dismiss
@@ -37,8 +39,9 @@ struct SmartPlaylistEditorView: View {
     @State private var hasLoadedMacPreview = false
     #endif
 
-    init(existing: SmartPlaylist?) {
+    init(existing: SmartPlaylist?, onCreate: ((SmartPlaylist) -> Void)? = nil) {
         self.existing = existing
+        self.onCreate = onCreate
         if let existing {
             let initialGroups = existing.effectiveRuleGroups
             _name = State(initialValue: existing.name)
@@ -430,6 +433,7 @@ struct SmartPlaylistEditorView: View {
         smart.kind = .rules
         smart.aiConfiguration = nil
         library.saveSmartPlaylist(smart)
+        if !isEditing { onCreate?(smart) }
         dismiss()
     }
 

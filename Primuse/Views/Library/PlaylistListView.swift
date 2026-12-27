@@ -20,8 +20,6 @@ struct PlaylistListView: View {
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     @Environment(\.librarySectionRailActive) private var sectionRailActive
     @State private var showNewPlaylist = false
-    @State private var newPlaylistName = ""
-    @State private var newPlaylistDescription = ""
     @State private var showSmartEditor = false
     @State private var showAIEditor = false
     @State private var showPlaylistImport = false
@@ -651,17 +649,9 @@ struct PlaylistListView: View {
             }
         }
         #endif
-        .alert("new_playlist", isPresented: $showNewPlaylist) {
-            TextField("playlist_name", text: $newPlaylistName)
-            Button("cancel", role: .cancel) { newPlaylistName = "" }
-            Button("create") { createPlaylist() }
-        }
-        .sheet(isPresented: $showSmartEditor) {
-            SmartPlaylistEditorView(existing: nil)
-        }
-        .sheet(isPresented: $showAIEditor) {
-            AIPlaylistEditorView(existing: nil)
-        }
+        .modifier(PlaylistCreationModifier(
+            showsNewPlaylist: $showNewPlaylist, showsSmartEditor: $showSmartEditor, showsAIEditor: $showAIEditor
+        ))
         .modifier(SmartPlaylistDestinationModifier(isRegistered: stackRegistersDetails || showsHiddenPlaylists))
     }
 
@@ -1062,29 +1052,9 @@ struct PlaylistListView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(PMColor.bg.ignoresSafeArea())
-        .sheet(isPresented: $showNewPlaylist) {
-            MacNewPlaylistSheet(
-                name: $newPlaylistName,
-                description: $newPlaylistDescription,
-                onCancel: {
-                    newPlaylistName = ""
-                    newPlaylistDescription = ""
-                    showNewPlaylist = false
-                },
-                onCreate: { name in
-                    _ = library.createPlaylist(name: name, descriptionText: newPlaylistDescription)
-                    newPlaylistName = ""
-                    newPlaylistDescription = ""
-                    showNewPlaylist = false
-                }
-            )
-        }
-        .sheet(isPresented: $showSmartEditor) {
-            SmartPlaylistEditorView(existing: nil)
-        }
-        .sheet(isPresented: $showAIEditor) {
-            AIPlaylistEditorView(existing: nil)
-        }
+        .modifier(PlaylistCreationModifier(
+            showsNewPlaylist: $showNewPlaylist, showsSmartEditor: $showSmartEditor, showsAIEditor: $showAIEditor
+        ))
     }
 
     /// 窄窗口保持单列；正文变宽后自动增加列数，避免列表固定在左侧而让右侧闲置。
@@ -1450,13 +1420,6 @@ struct PlaylistListView: View {
                 systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: isCollected)
             )
         }
-    }
-
-    private func createPlaylist() {
-        let trimmedName = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return }
-        _ = library.createPlaylist(name: trimmedName)
-        newPlaylistName = ""
     }
 
     func playPlaylist(_ playlist: Playlist, shuffled: Bool = false) {

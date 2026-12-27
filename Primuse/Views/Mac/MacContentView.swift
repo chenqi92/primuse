@@ -160,8 +160,6 @@ struct MacContentView: View {
     @State private var showSmartEditor = false
     @State private var showAIPlaylistEditor = false
     @State private var showInitialOnboarding = false
-    @State private var newPlaylistName = ""
-    @State private var newPlaylistDescription = ""
     /// 「暂无歌词」那颗刮削按钮由主窗口发起、取结果，不挂在播放页上：播放页收起时会被拆掉，
     /// 挂在它身上的任务会丢掉结果。刮削本身在 `MusicScraperService` 里跑，结果按发起时那首歌的 id
     /// 取（`MacAutomaticScrapeResults`），进度和结果显示在主窗口的进度卡片里，和 iPhone 同一套。
@@ -485,29 +483,15 @@ struct MacContentView: View {
                 )
             }
         }
-        .sheet(isPresented: $showNewPlaylist) {
-            MacNewPlaylistSheet(
-                name: $newPlaylistName,
-                description: $newPlaylistDescription,
-                onCancel: {
-                    newPlaylistName = ""
-                    newPlaylistDescription = ""
-                    showNewPlaylist = false
-                },
-                onCreate: { name in
-                    _ = library.createPlaylist(name: name, descriptionText: newPlaylistDescription)
-                    newPlaylistName = ""
-                    newPlaylistDescription = ""
-                    showNewPlaylist = false
+        .modifier(PlaylistCreationModifier(
+            showsNewPlaylist: $showNewPlaylist, showsSmartEditor: $showSmartEditor, showsAIEditor: $showAIPlaylistEditor,
+            openOnMac: { created in
+                switch created {
+                case .playlist(let playlist): selectRoute(.playlist(playlist))
+                case .smart(let smart): selectRoute(.smartPlaylist(smart))
                 }
-            )
-        }
-        .sheet(isPresented: $showSmartEditor) {
-            SmartPlaylistEditorView(existing: nil).macLibraryPage(.smartPlaylistEditor)
-        }
-        .sheet(isPresented: $showAIPlaylistEditor) {
-            AIPlaylistEditorView(existing: nil).macLibraryPage(.smartPlaylistEditor)
-        }
+            }
+        ))
         .sheet(item: $tagEditorSong) { song in
             TagEditorView(song: song) { updated in
                 player.syncSongMetadata(updated)
@@ -555,8 +539,6 @@ struct MacContentView: View {
             MacCurrentSongDismissObserver { nowPlayingPresented = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseSidebarRequestNewPlaylist)) { _ in
-            newPlaylistName = ""
-            newPlaylistDescription = ""
             showNewPlaylist = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseSidebarRequestNewSmartPlaylist)) { _ in
