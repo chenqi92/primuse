@@ -23,10 +23,17 @@ struct HomeFreeformCanvasView: View {
     var cardSurface: Color
     var onOpenSlice: (HomeFreeformSliceDestination) -> Void
     var onOpenBuiltin: (HomeFreeformBuiltinDestination) -> Void = { _ in }
+    #if os(macOS)
+    var onOpenAlbum: (Album) -> Void = { NotificationCenter.default.post(name: .primuseDetailOpenAlbum, object: $0) }
+    var onOpenArtist: (Artist) -> Void = { NotificationCenter.default.post(name: .primuseDetailOpenArtist, object: $0) }
+    var onOpenPlaylist: (Playlist) -> Void = { NotificationCenter.default.post(name: .primuseDetailOpenPlaylist, object: $0) }
+    var onOpenSmartPlaylist: (SmartPlaylist) -> Void = { NotificationCenter.default.post(name: .primuseDetailOpenPlaylist, object: $0) }
+    #else
     var onOpenAlbum: (Album) -> Void = { _ in }
     var onOpenArtist: (Artist) -> Void = { _ in }
     var onOpenPlaylist: (Playlist) -> Void = { _ in }
     var onOpenSmartPlaylist: (SmartPlaylist) -> Void = { _ in }
+    #endif
     var onOpenSpace: (ListeningSpace) -> Void = { _ in }
     var onOpenLibraryPodcastShow: (String) -> Void = { _ in }
     /// 编辑态里改一处:宿主在动手那一刻重读存档,在里面找到这一套方案再改。画面上的这一份不整套写回去,
@@ -531,6 +538,8 @@ struct HomeFreeformBlockSectionView: View {
             String(library.searchRevision),
             String(library.readableCatalogReader != nil),
             String(library.playlistCollectionRevision),
+            String(library.playlistDisplay.revision),
+            String(PlaylistHiddenState.shared.revision),
             String(PlayHistoryStore.shared.revision),
             String(LibraryFavoritesStore.shared.revision),
             String(radioStore.stations.count),

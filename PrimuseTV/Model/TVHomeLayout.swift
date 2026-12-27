@@ -170,10 +170,25 @@ extension TVStore {
             }
             return songs.map { .song(songMapper.map($0)) }
         case .curatedGroup(let entries):
-            return entries.prefix(limit).compactMap { entry in
-                guard let source = TVHomeLayout.category(entry) else { return nil }
-                return .category(source, title: entry.title, icon: entry.symbolName ?? "music.note")
+            var resolved: [TVHomeItem] = []
+            for entry in entries {
+                guard resolved.count < limit else { break }
+                switch entry.kind {
+                case .playlist:
+                    if let list = playlists.first(where: { $0.id == entry.targetID && $0.kind != .smart }) {
+                        resolved.append(.playlist(list))
+                    }
+                case .smartPlaylist:
+                    if let list = playlists.first(where: { $0.id == entry.targetID && $0.kind == .smart }) {
+                        resolved.append(.playlist(list))
+                    }
+                default:
+                    if let source = TVHomeLayout.category(entry) {
+                        resolved.append(.category(source, title: entry.title, icon: entry.symbolName ?? "music.note"))
+                    }
+                }
             }
+            return resolved
         case .playlist(let id, _), .smartPlaylist(let id, _, _):
             guard let playlist = playlists.first(where: { $0.id == id }) else { return [] }
             let ids: [String]?

@@ -1845,7 +1845,6 @@ struct ImmersiveStageView<Artwork: View>: View {
     // MARK: - 4. 黑胶唱机
 
     private var vinylDeckScene: some View {
-        let isCompactDisc = discStyle == .compactDisc
         let layout = ImmersiveDiscGeometry.layout(metrics: metrics, platform: platform, controlsInset: controlsInset, hasTonearm: true)
         let recordFrame = layout.frame(at: discPosition)
         let compactText = discUsesCompactText || discFullTextHeight > layout.textBounds.height + 1.5
@@ -1855,7 +1854,7 @@ struct ImmersiveStageView<Artwork: View>: View {
                            center: UnitPoint(x: recordFrame.midX / max(metrics.size.width, 1), y: recordFrame.midY / max(metrics.size.height, 1)),
                            startRadius: 0, endRadius: layout.diameter * 1.1)
             ImmersiveVignette(color: .black, clearStop: 0.20, strength: 0.70)
-            turntable(diameter: layout.diameter, isCompactDisc: isCompactDisc)
+            turntable(diameter: layout.diameter)
                 .position(x: recordFrame.midX, y: recordFrame.midY)
             // 紧凑时另藏一份完整版量高,带迟滞放得下再换回,避免亚像素高度抖动来回切换。
             discText(width: layout.textBounds.width, compact: compactText)
@@ -1916,29 +1915,15 @@ struct ImmersiveStageView<Artwork: View>: View {
         else if discUsesCompactText, height <= maxHeight - 1.5 { discUsesCompactText = false }
     }
 
-    private func turntable(diameter: CGFloat, isCompactDisc: Bool) -> some View {
-        let width = diameter * 1.14
-        return ZStack(alignment: .topLeading) {
-            ImmersiveVinylRecord(
-                palette: palette,
-                isSpinning: decorativeClockIsActive,
-                reduceMotion: reduceMotion,
-                diameter: diameter,
-                face: discFace,
-                isCompactDisc: isCompactDisc
-            ) { side in
-                artwork(side)
-            }
-            if !isCompactDisc {
-                ImmersiveVinylTonearm(
-                    recordDiameter: diameter,
-                    isPlaying: track.isPlaying,
-                    tint: palette.primary
-                )
-            }
+    private func turntable(diameter: CGFloat) -> some View {
+        ImmersiveStereoTurntableView(
+            track: track, palette: palette,
+            levelsProvider: scheduledLevelsProvider ?? levelsProvider, fallbackLevels: levels,
+            diameter: diameter, discStyle: discStyle, discFace: discFace,
+            isSpinning: decorativeClockIsActive, reduceMotion: reduceMotion
+        ) { side in
+            artwork(side)
         }
-        .frame(width: width, height: diameter, alignment: .topLeading)
-        .animation(.easeInOut(duration: reduceMotion ? 0 : 0.3), value: discStyle)
     }
 
     // MARK: - 5. 星夜极光

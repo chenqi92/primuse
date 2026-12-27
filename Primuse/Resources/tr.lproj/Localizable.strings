@@ -9347,6 +9347,23 @@
 "settings_precondition_default_home_layout" = "Bu ayarı değiştirmek için Ana Ekran Düzenini Varsayılan Ana Ekran olarak değiştirin.";
 "recently_deleted_delete_item_confirm_format" = "“%@” kalıcı olarak silinsin mi? Bu işlem geri alınamaz.";
 
+"player_artwork_style_turntable" = "Pikap";
+"vinyl_pressing_title" = "Plak Görünümü";
+"vinyl_pressing_automatic" = "Otomatik Uyum";
+"vinyl_pressing_tri_split" = "Üç Renkli";
+"vinyl_pressing_marble" = "Mermer Desen";
+"vinyl_pressing_splatter" = "Renk Sıçramalı";
+"vinyl_pressing_crystal" = "Kristal Şeffaf";
+"vinyl_pressing_liquid" = "Sıvı Çekirdek";
+"vinyl_pressing_picture" = "Resimli Plak";
+"vinyl_pressing_classic" = "Klasik Siyah";
+"duo_era_evolution" = "Gramofon Evrimi";
+"duo_era_antique" = "Borulu Klasik Gramofon";
+"duo_era_vintage" = "Retro Çanta Pikap";
+"duo_era_studio" = "Doğrudan Tahrikli Pikap";
+"duo_era_modern" = "Modern Akrilik Pikap";
+"immersive_vinyl_stereo" = "3B Pikap Sahnesi";
+
 "ai_song_tagging_title" = "Yapay Zeka Özel Etiketleri";
 "ai_song_tagging_generate" = "YZ ile Oluştur";
 "ai_song_tagging_generating" = "Oluşturuluyor…";

@@ -14,6 +14,7 @@ struct NowPlayingArtworkStyleTests {
         #expect(NowPlayingArtworkStyle.card.rawValue == "card")
         #expect(NowPlayingArtworkStyle.fullBleed.rawValue == "fullBleed")
         #expect(NowPlayingArtworkStyle(storedValue: "card") == .card)
+        #expect(NowPlayingArtworkStyle(storedValue: "turntable") == .turntable)
         #expect(NowPlayingArtworkStyle(storedValue: "fullBleed") == .fullBleed)
         #expect(NowPlayingArtworkStyle(storedValue: "fullScreen") == .fullScreen)
     }
@@ -36,11 +37,14 @@ struct NowPlayingArtworkStyleTests {
         }
     }
 
-    @Test("Full screen is offered for music only; podcast and radio read it as edge to edge")
-    func fullScreenIsMusicOnly() {
-        #expect(NowPlayingArtworkStyle.offered(on: .music) == [.card, .fullBleed, .fullScreen])
+    @Test("Turntable and full screen are offered for music only; podcast and radio fall back by bleed behavior")
+    func musicOnlyStylesFallBackCleanly() {
+        #expect(NowPlayingArtworkStyle.offered(on: .music) == [.card, .turntable, .fullBleed, .fullScreen])
         #expect(NowPlayingArtworkStyle.offered(on: .podcast) == [.card, .fullBleed])
         #expect(NowPlayingArtworkStyle.offered(on: .radio) == [.card, .fullBleed])
+        #expect(NowPlayingArtworkStyle(storedValue: "turntable", on: .music) == .turntable)
+        #expect(NowPlayingArtworkStyle(storedValue: "turntable", on: .podcast) == .card)
+        #expect(NowPlayingArtworkStyle(storedValue: "turntable", on: .radio) == .card)
         #expect(NowPlayingArtworkStyle(storedValue: "fullScreen", on: .music) == .fullScreen)
         #expect(NowPlayingArtworkStyle(storedValue: "fullScreen", on: .podcast) == .fullBleed)
         #expect(NowPlayingArtworkStyle(storedValue: "fullScreen", on: .radio) == .fullBleed)
@@ -48,12 +52,14 @@ struct NowPlayingArtworkStyleTests {
         #expect(NowPlayingArtworkStyle(storedValue: "bogus", on: .podcast) == .card)
     }
 
-    @Test("Edge to edge and full screen both bleed; every style has a title")
+    @Test("Card and turntable stay inset while edge to edge and full screen bleed; every style has a unique title")
     func bleedingAndTitles() {
         #expect(!NowPlayingArtworkStyle.card.bleeds)
+        #expect(!NowPlayingArtworkStyle.turntable.bleeds)
         #expect(NowPlayingArtworkStyle.fullBleed.bleeds)
         #expect(NowPlayingArtworkStyle.fullScreen.bleeds)
         #expect(Set(NowPlayingArtworkStyle.allCases.map(\.titleKey)).count == NowPlayingArtworkStyle.allCases.count)
+        #expect(NowPlayingArtworkStyle.turntable.titleKey == "player_artwork_style_turntable")
         #expect(NowPlayingArtworkStyle.fullScreen.titleKey == "player_artwork_style_full_screen")
     }
 
@@ -64,6 +70,7 @@ struct NowPlayingArtworkStyleTests {
         #expect(Policy.fillsScreen(style: .fullScreen, context: phonePortrait))
         #expect(!Policy.fillsScreen(style: .fullBleed, context: phonePortrait))
         #expect(!Policy.fillsScreen(style: .card, context: phonePortrait))
+        #expect(!Policy.fillsScreen(style: .turntable, context: phonePortrait))
         var context = phonePortrait
         context.isPhone = false
         #expect(!Policy.fillsScreen(style: .fullScreen, context: context))

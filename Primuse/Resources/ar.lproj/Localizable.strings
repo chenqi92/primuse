@@ -9347,6 +9347,23 @@
 "settings_precondition_default_home_layout" = "قم بتبديل مخطط الصفحة الرئيسية إلى الصفحة الرئيسية الافتراضية لتعديل هذا الإعداد.";
 "recently_deleted_delete_item_confirm_format" = "هل تريد حذف «%@» نهائيًا؟ لا يمكن التراجع عن هذا الإجراء.";
 
+"player_artwork_style_turntable" = "مشغل أسطوانات";
+"vinyl_pressing_title" = "نمط الأسطوانة";
+"vinyl_pressing_automatic" = "تنسيق تلقائي";
+"vinyl_pressing_tri_split" = "ثلاثي الألوان";
+"vinyl_pressing_marble" = "رخامي متموج";
+"vinyl_pressing_splatter" = "مرقط بالألوان";
+"vinyl_pressing_crystal" = "كريستال شفاف";
+"vinyl_pressing_liquid" = "قلب سائل";
+"vinyl_pressing_picture" = "أسطوانة مصورة";
+"vinyl_pressing_classic" = "أسود كلاسيكي";
+"duo_era_evolution" = "تطور الفونوغراف";
+"duo_era_antique" = "فونوغراف ببوق كلاسيكي";
+"duo_era_vintage" = "مشغل حقيبة كلاسيكي";
+"duo_era_studio" = "مشغل دفع مباشر";
+"duo_era_modern" = "مشغل أكريليك حديث";
+"immersive_vinyl_stereo" = "منصة أسطوانات ثلاثية الأبعاد";
+
 "ai_song_tagging_title" = "وسوم مخصصة بالذكاء الاصطناعي";
 "ai_song_tagging_generate" = "إنشاء بالذكاء الاصطناعي";
 "ai_song_tagging_generating" = "جارٍ الإنشاء…";

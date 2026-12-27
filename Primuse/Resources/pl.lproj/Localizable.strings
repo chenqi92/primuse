@@ -9347,6 +9347,23 @@
 "settings_precondition_default_home_layout" = "Przełącz układ ekranu głównego na Domyślny ekran główny, aby zmienić to ustawienie.";
 "recently_deleted_delete_item_confirm_format" = "Usunąć trwale „%@”? Tej operacji nie można cofnąć.";
 
+"player_artwork_style_turntable" = "Gramofon";
+"vinyl_pressing_title" = "Wykończenie płyty";
+"vinyl_pressing_automatic" = "Automatyczne";
+"vinyl_pressing_tri_split" = "Trójkolorowa";
+"vinyl_pressing_marble" = "Marmurkowa";
+"vinyl_pressing_splatter" = "Nakrapiana";
+"vinyl_pressing_crystal" = "Krystaliczna";
+"vinyl_pressing_liquid" = "Płynny rdzeń";
+"vinyl_pressing_picture" = "Picture Disc";
+"vinyl_pressing_classic" = "Klasyczna czerń";
+"duo_era_evolution" = "Ewolucja gramofonu";
+"duo_era_antique" = "Gramofon z tubą";
+"duo_era_vintage" = "Gramofon walizkowy";
+"duo_era_studio" = "Napęd bezpośredni";
+"duo_era_modern" = "Nowoczesny akryl";
+"immersive_vinyl_stereo" = "Scena 3D gramofonu";
+
 "ai_song_tagging_title" = "Własne tagi AI";
 "ai_song_tagging_generate" = "Generuj z AI";
 "ai_song_tagging_generating" = "Generowanie…";

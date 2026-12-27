@@ -10,15 +10,17 @@ struct TVHomeSourcePicker: View {
     let dimensions: TVHomeDimensions?
     let add: (HomeFreeformBlock) -> Void
     @State private var section = Section.genres
+    @State private var chosenPlaylists: [HomeFreeformCuratedEntry] = []
 
     private enum Section: CaseIterable {
-        case genres, decades, playlists, languages, moods, feeds
+        case genres, decades, playlists, chosenPlaylists, languages, moods, feeds
 
         var title: String {
             switch self {
             case .genres: String(localized: "tab_genres")
             case .decades: Texts.string(HomeFreeformTagField.decade.titleKey)
             case .playlists: String(localized: "tab_playlists")
+            case .chosenPlaylists: String(localized: "home_playlists_scope_chosen")
             case .languages: Texts.string(HomeFreeformTagField.language.titleKey)
             case .moods: Texts.string(HomeFreeformTagField.mood.titleKey)
             case .feeds: Texts.string("home_freeform_feeds_header")
@@ -57,6 +59,8 @@ struct TVHomeSourcePicker: View {
                                 : .playlist(playlistID: playlist.id, playlistName: playlist.name)
                             return TVHomeLayout.block(title: playlist.name, icon: "music.note.list", source: source)
                         }
+                    case .chosenPlaylists:
+                        chosenPlaylistsGrid
                     case .feeds:
                         grid(TVHomeLayout.feeds, title: { Texts.string($0.titleKey) }, count: { _ in nil }) {
                             TVHomeLayout.block(title: Texts.string($0.titleKey), icon: $0.icon, source: .dynamicFeed($0))
@@ -77,6 +81,92 @@ struct TVHomeSourcePicker: View {
         return grid(values, title: title, count: { $0.songCount }) {
             TVHomeLayout.block(title: title($0), icon: field.icon,
                                source: .tagValue(field: field, value: $0.value, granularity: .songs))
+        }
+    }
+
+    @ViewBuilder
+    private var chosenPlaylistsGrid: some View {
+        if store.playlists.isEmpty {
+            TVEmptyState(icon: "music.note.list", title: String(localized: "no_playlists"))
+                .frame(minHeight: 340)
+        } else {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 20) {
+                    TVPillButton(
+                        title: Texts.string("home_freeform_add_block"),
+                        systemImage: "checkmark",
+                        style: .solid
+                    ) {
+                        let style: HomeFreeformDisplayStyle = .coverCarousel
+                        let block = HomeFreeformBlock(
+                            title: String(localized: "home_section_playlists"),
+                            iconName: "music.note.list",
+                            displayStyle: style,
+                            itemLimit: HomeFreeformPolicy.clampedItemLimit(chosenPlaylists.count, style: style),
+                            rowCount: HomeFreeformPolicy.defaultRows(for: style),
+                            columnCount: HomeFreeformPolicy.defaultColumns(for: style),
+                            source: .curatedGroup(entries: chosenPlaylists)
+                        )
+                        add(block)
+                    }
+                    .disabled(chosenPlaylists.isEmpty)
+
+                    if !chosenPlaylists.isEmpty {
+                        TVPillButton(
+                            title: String(localized: "home_spotlight_clear"),
+                            systemImage: "xmark"
+                        ) {
+                            chosenPlaylists.removeAll()
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+
+                TVPagedGrid(
+                    store.playlists,
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 3),
+                    spacing: 24
+                ) { _, playlist, focusChanged in
+                    let ref = PlaylistGrouping.reference(id: playlist.id, smart: playlist.kind == .smart)
+                    let selected = HomeFreeformPlaylistGroupPolicy.contains(ref, in: chosenPlaylists)
+                    TVFocusButton(
+                        radius: 18,
+                        scale: 1.03,
+                        lift: 0,
+                        action: { toggleChosenPlaylist(playlist) },
+                        onFocusChanged: focusChanged
+                    ) { focused in
+                        HStack {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selected ? TVColor.brand : TVColor.textMuted)
+                            Text(verbatim: playlist.name).tvFont(.cardTitle).lineLimit(1)
+                            Spacer()
+                            Text(PMString("ext.tv.songsCount", playlist.count))
+                                .tvFont(.caption)
+                                .foregroundStyle(TVColor.textMuted)
+                        }
+                        .padding(26)
+                        .background(focused ? TVColor.surfaceStrong : TVColor.card)
+                    }
+                }
+                .padding(20)
+            }
+        }
+    }
+
+    private func toggleChosenPlaylist(_ playlist: TVPlaylist) {
+        let ref = PlaylistGrouping.reference(id: playlist.id, smart: playlist.kind == .smart)
+        if HomeFreeformPlaylistGroupPolicy.contains(ref, in: chosenPlaylists) {
+            chosenPlaylists = HomeFreeformPlaylistGroupPolicy.removing(references: [ref], from: chosenPlaylists)
+        } else {
+            let entry = HomeFreeformCuratedEntry(
+                id: ref,
+                kind: playlist.kind == .smart ? .smartPlaylist : .playlist,
+                targetID: playlist.id,
+                title: playlist.name,
+                symbolName: playlist.kind == .smart ? "slider.horizontal.3" : "music.note.list"
+            )
+            chosenPlaylists.append(entry)
         }
     }
 
@@ -110,6 +200,7 @@ struct TVHomeSourcePicker: View {
 }
 
 struct TVHomeBlockEditor: View {
+    @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State var block: HomeFreeformBlock
     let save: (HomeFreeformBlock?) -> Void
@@ -133,6 +224,21 @@ struct TVHomeBlockEditor: View {
                     }
                     TVTextFieldBox { TextField(Texts.string("home_freeform_section_title_tint"), text: $block.title) }
                     VStack(spacing: 16) {
+                        if case .curatedGroup(let entries) = block.source,
+                           HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(entries) {
+                            option("home_playlists_scope_chosen", "\(entries.count)") {
+                                ForEach(store.playlists) { playlist in
+                                    let ref = PlaylistGrouping.reference(id: playlist.id, smart: playlist.kind == .smart)
+                                    let selected = HomeFreeformPlaylistGroupPolicy.contains(ref, in: entries)
+                                    Button {
+                                        toggleBlockPlaylist(playlist, in: entries)
+                                    } label: {
+                                        Label(playlist.name, systemImage: selected ? "checkmark" : "plus")
+                                    }
+                                    .disabled(selected && entries.count <= 1)
+                                }
+                            }
+                        }
                         if let level = TVHomeLayout.granularity(block.source) {
                             option("home_freeform_granularity_label", Texts.string(level.titleKey)) {
                                 ForEach(HomeFreeformContentGranularity.allCases) { choice in
@@ -215,11 +321,39 @@ struct TVHomeBlockEditor: View {
 
     private func option<Choices: View>(_ key: String, _ value: String,
                                        @ViewBuilder choices: @escaping () -> Choices) -> some View {
-        HStack {
-            Text(Texts.string(key)).tvFont(.cardTitle)
+        let labelText = key == "home_playlists_scope_chosen"
+            ? String(localized: "home_playlists_scope_chosen")
+            : Texts.string(key)
+        return HStack {
+            Text(labelText).tvFont(.cardTitle)
             Spacer()
             TVHomeMenu(title: value, icon: "slider.horizontal.3", content: choices)
         }
+    }
+
+    private func toggleBlockPlaylist(_ playlist: TVPlaylist, in entries: [HomeFreeformCuratedEntry]) {
+        let ref = PlaylistGrouping.reference(id: playlist.id, smart: playlist.kind == .smart)
+        var next = entries
+        let prevCount = next.count
+        if HomeFreeformPlaylistGroupPolicy.contains(ref, in: next) {
+            guard next.count > 1 else { return }
+            next = HomeFreeformPlaylistGroupPolicy.removing(references: [ref], from: next)
+        } else {
+            next.append(HomeFreeformCuratedEntry(
+                id: ref,
+                kind: playlist.kind == .smart ? .smartPlaylist : .playlist,
+                targetID: playlist.id,
+                title: playlist.name,
+                symbolName: playlist.kind == .smart ? "slider.horizontal.3" : "music.note.list"
+            ))
+        }
+        block.source = .curatedGroup(entries: next)
+        block.itemLimit = HomeFreeformPlaylistGroupPolicy.adjustedItemLimit(
+            afterSelecting: next.count,
+            previousCount: prevCount,
+            currentLimit: block.itemLimit,
+            style: block.displayStyle
+        )
     }
 
     private func number(_ label: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {

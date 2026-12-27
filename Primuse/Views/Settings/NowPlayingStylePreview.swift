@@ -749,10 +749,10 @@ struct MusicPortraitPreviewScreen: View {
                         }
                         GeometryReader { region in
                             let side = NowPlayingArtworkCardSize.fittedSide(preferred: mediaWidth, in: region.size, scale: scale)
-                            artwork(side: CGFloat(duoStyle.jacketSide(in: Double(side))), cornerRadius: duoStyle == .vinyl ? 6 : 12)
-                                .modifier(DuoRecordSleeve(style: duoStyle, width: side))
-                                .modifier(ArtworkCardStaticLook(subject: ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision), side: side, cornerRadius: 12, classicShadow: .init(opacity: 0.3, radius: 20, y: 8)))
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            NowPlayingInsetArtworkPreview(side: side, artworkStyleRawValue: artworkStyleRawValue, duoStyle: duoStyle,
+                                song: song, coverRevision: player.coverRevision, accentColor: theme.artworkAccentColor,
+                                secondaryColor: theme.artworkSecondaryAccent, isLight: appearance.isLight, isPlaying: player.isPlaying,
+                                cover: { artwork(side: $0, cornerRadius: $1) })
                         }
                         .frame(maxHeight: NowPlayingArtworkCardSize.regionHeight(preferred: mediaWidth, scale: scale))
                         .layoutPriority(1)

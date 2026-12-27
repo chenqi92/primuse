@@ -9441,6 +9441,23 @@
 "settings_precondition_default_home_layout" = "이 설정을 변경하려면 홈 레이아웃을 기본 홈으로 전환하세요.";
 "recently_deleted_delete_item_confirm_format" = "“%@” 항목을 영구 삭제할까요? 이 작업은 되돌릴 수 없습니다.";
 
+"player_artwork_style_turntable" = "턴테이블";
+"vinyl_pressing_title" = "바이닐 마감";
+"vinyl_pressing_automatic" = "자동 배색";
+"vinyl_pressing_tri_split" = "3색 스플릿";
+"vinyl_pressing_marble" = "마블 스월";
+"vinyl_pressing_splatter" = "스플래터";
+"vinyl_pressing_crystal" = "크리스탈 투명";
+"vinyl_pressing_liquid" = "리퀴드 코어";
+"vinyl_pressing_picture" = "픽처 디스크";
+"vinyl_pressing_classic" = "클래식 블랙";
+"duo_era_evolution" = "축음기 시대 변화";
+"duo_era_antique" = "클래식 혼 축음기";
+"duo_era_vintage" = "빈티지 케이스 턴테이블";
+"duo_era_studio" = "다이렉트 드라이브";
+"duo_era_modern" = "모던 아크릴 턴테이블";
+"immersive_vinyl_stereo" = "입체 턴테이블 무대";
+
 "ai_song_tagging_title" = "AI 사용자 태그";
 "ai_song_tagging_generate" = "AI 생성";
 "ai_song_tagging_generating" = "생성 중…";

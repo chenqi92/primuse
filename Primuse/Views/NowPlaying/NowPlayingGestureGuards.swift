@@ -33,7 +33,7 @@ final class NowPlayingMinimizeDragActivity {
                 startX: start.x, containerWidth: width, layoutIsRightToLeft: isRTL
             )
             startsOnRecordRack = isOnRecordRack(start)
-            ignoresDrag = false
+            ignoresDrag = TurntableTonearmDragClaim.shared.claimsGlobalStart(start)
         }
         if ignoresDrag || axis != nil { return axis }
         if leadingDistance > Policy.leadingEdgeMaximumX,

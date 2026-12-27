@@ -1,0 +1,492 @@
+import PrimuseKit
+import SwiftUI
+import UIKit
+import XCTest
+@testable import Primuse
+
+@MainActor
+final class HomeFreeformPlaylistGroupTests: LibraryReleasedTwinTestCase {
+    override func tearDown() async throws {
+        for library in libraries {
+            await library.stopCatalogMirror()
+            library.catalogHost?.mirror.caughtUpCatalog?.close()
+        }
+        libraries = []
+        try await super.tearDown()
+    }
+
+    func testFreeformPlaylistGroupResolvesChosenOrderHidesUnavailableAndRestoresInPlace() async throws {
+        let songs = Self.fixture(prefix: "freeform-playlists")
+        let (library, _) = try makeTwin("freeform-playlists", songs: songs)
+
+        let disabledSongs = songs.filter { $0.sourceID == Self.sourceB }.map(\.id)
+        let onDisabledSource = library.createPlaylist(name: "Disabled NAS Playlist", songIDs: disabledSongs)
+        let commute = library.createPlaylist(name: "Commute", songIDs: [songs[0].id, songs[1].id])
+        let night = library.createPlaylist(name: "Late Night", songIDs: [songs[0].id])
+        let smart = SmartPlaylist(
+            id: "freeform-smart-1",
+            name: "Smart Rock",
+            ruleGroups: [SmartPlaylistRuleGroup(rules: [SmartPlaylistRule(field: .title, op: .contains, value: "Song")])],
+            limit: 25
+        )
+        library.saveSmartPlaylist(smart)
+        await library.waitForCatalogMirror()
+        _ = await library.playlistsOffTheMain()
+
+        let entries = HomeFreeformPlaylistGroupPolicy.adding(
+            [
+                .playlist(onDisabledSource),
+                .playlist(commute),
+                .smart(smart),
+                .playlist(night),
+            ],
+            to: []
+        )
+        let allRefs = HomeFreeformPlaylistGroupPolicy.references(in: entries)
+        defer { PlaylistHiddenState.shared.setHidden(false, allRefs) }
+
+        // Untitled playlist-group block defaults to "My Playlists" localized title and music.note.list icon.
+        // `.compactCards` has an itemLimitRange of 2...16 so `itemLimit: 2` tests overflow and `viewAllSlice`.
+        let block = HomeFreeformBlock(
+            title: "",
+            displayStyle: .compactCards,
+            itemLimit: 2,
+            source: .curatedGroup(entries: entries)
+        )
+        XCTAssertEqual(HomeFreeformDataResolver.defaultTitle(for: block), String(localized: "home_section_playlists"))
+        XCTAssertEqual(HomeFreeformDataResolver.defaultIcon(for: block), "music.note.list")
+
+        let radioStore = RadioStationsStore()
+
+        // `onDisabledSource` belongs to disabled sourceB, so the first 2 visible items are Commute & Smart Rock,
+        // while Late Night remains as the 3rd visible item -> `viewAllSlice` is populated.
+        var resolved = await HomeFreeformDataResolver.resolve(
+            block: block,
+            library: library,
+            snapshot: HomeFreeformSnapshotContext(),
+            books: nil,
+            radioStore: radioStore
+        )
+        XCTAssertEqual(resolved.items.map(\.title), ["Commute", "Smart Rock"])
+        XCTAssertEqual(resolved.totalCount, 3)
+        XCTAssertNotNil(resolved.viewAllSlice)
+
+        // Hide "Commute": "Smart Rock" and "Late Night" fill the 2-item limit, leaving no extra visible items.
+        PlaylistHiddenState.shared.setHidden(true, [PlaylistGrouping.reference(id: commute.id)])
+        resolved = await HomeFreeformDataResolver.resolve(
+            block: block,
+            library: library,
+            snapshot: HomeFreeformSnapshotContext(),
+            books: nil,
+            radioStore: radioStore
+        )
+        XCTAssertEqual(resolved.items.map(\.title), ["Smart Rock", "Late Night"])
+        XCTAssertEqual(resolved.totalCount, 2)
+        XCTAssertNil(resolved.viewAllSlice)
+
+        // Re-enable sourceB and unhide "Commute": all 4 playlists become visible in their original chosen order.
+        PlaylistHiddenState.shared.setHidden(false, [PlaylistGrouping.reference(id: commute.id)])
+        library.updateDisabledSourceIDs([])
+        await library.waitForCatalogMirror()
+        _ = await library.playlistsOffTheMain()
+
+        var expandedBlock = block
+        expandedBlock.itemLimit = 6
+        resolved = await HomeFreeformDataResolver.resolve(
+            block: expandedBlock,
+            library: library,
+            snapshot: HomeFreeformSnapshotContext(),
+            books: nil,
+            radioStore: radioStore
+        )
+        XCTAssertEqual(
+            resolved.items.map(\.title),
+            ["Disabled NAS Playlist", "Commute", "Smart Rock", "Late Night"]
+        )
+        XCTAssertEqual(resolved.totalCount, 4)
+        XCTAssertNil(resolved.viewAllSlice)
+
+        // Slice detail loader also skips hidden or deleted playlists instead of rendering empty 0-song shells.
+        library.deletePlaylist(id: night.id)
+        let sliceItems = await HomeFreeformSliceDetailView.curatedItems(
+            entries,
+            sortOrder: .recentlyAdded,
+            library: library
+        )
+        XCTAssertEqual(
+            sliceItems?.map(\.title),
+            ["Disabled NAS Playlist", "Commute", "Smart Rock"]
+        )
+    }
+
+    /// 真机/宿主 UI 交互闭环:挂载多选挑选器与区块编辑面板,验证勾选、清空、回填与保存产出纯歌单组合部件。
+    func testEditorSheetAndPickerInteractiveSelectionAndSave() async throws {
+        let songs = Self.fixture(prefix: "freeform-picker-ui")
+        let (library, _) = try makeTwin("freeform-picker-ui", songs: songs)
+        let focus = library.createPlaylist(name: "Focus Coding", songIDs: [songs[0].id])
+        let drive = library.createPlaylist(name: "Weekend Drive", songIDs: [songs[0].id, songs[1].id])
+        let smart = SmartPlaylist(
+            id: "freeform-ui-smart",
+            name: "AI Fresh",
+            kind: .ai,
+            aiConfiguration: AISmartPlaylistConfiguration()
+        )
+        library.saveSmartPlaylist(smart)
+        await library.waitForCatalogMirror()
+        _ = await library.playlistsOffTheMain()
+
+        let suite = "FreeformPlaylistPickerUI-\(UUID().uuidString)"
+        let isolatedDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { isolatedDefaults.removePersistentDomain(forName: suite) }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let originalWindow = scene.windows.first(where: \.isKeyWindow)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        let viewport = scene.screen.bounds.width > 0 ? scene.screen.bounds : CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.frame = viewport
+        defer {
+            AccessibilityTreeForTests.tearDown(window)
+            window.rootViewController = nil
+            originalWindow?.makeKeyAndVisible()
+        }
+
+        // 1. 交互验证挑选器:初始含 1 张跨设备不可见歌单,勾选可见普通歌单与 AI 歌单,再点清空(仅清可见项,保留跨设备不可见项)
+        final class PickerBox {
+            var entries: [HomeFreeformCuratedEntry] = [
+                HomeFreeformCuratedEntry(id: "playlist:remote-only", kind: .playlist, targetID: "remote-only", title: "Remote")
+            ]
+            var title: String = ""
+            var lastCounts: (Int, Int)?
+        }
+        let box = PickerBox()
+
+        struct PickerHarness: View {
+            let box: PickerBox
+            @State private var entries: [HomeFreeformCuratedEntry]
+            @State private var title: String = ""
+
+            init(box: PickerBox) {
+                self.box = box
+                _entries = State(initialValue: box.entries)
+            }
+
+            var body: some View {
+                NavigationStack {
+                    Form {
+                        HomeFreeformPlaylistGroupPickerSections(
+                            entries: $entries,
+                            draftTitle: $title
+                        ) { prev, next in
+                            box.lastCounts = (prev, next)
+                        }
+                    }
+                }
+                .onChange(of: entries) { _, next in box.entries = next }
+                .onChange(of: title) { _, next in box.title = next }
+            }
+        }
+
+        let pickerHost = UIHostingController(
+            rootView: PickerHarness(box: box)
+                .environment(library)
+                .environment(AppServices.shared.sourceManager)
+                .defaultAppStorage(isolatedDefaults)
+        )
+        window.rootViewController = pickerHost
+        window.makeKeyAndVisible()
+
+        let focusChoiceID = "home.freeform.playlists.choice.\(PlaylistGrouping.reference(id: focus.id))"
+        let smartChoiceID = "home.freeform.playlists.choice.\(PlaylistGrouping.reference(id: smart.id, smart: true))"
+        let focusButton = try await waitForElement(identifier: focusChoiceID, in: window)
+        XCTAssertTrue(focusButton.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(150))
+
+        let smartButton = try await waitForElement(identifier: smartChoiceID, in: window)
+        XCTAssertTrue(smartButton.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(150))
+
+        XCTAssertEqual(
+            HomeFreeformPlaylistGroupPolicy.references(in: box.entries),
+            [
+                "playlist:remote-only",
+                PlaylistGrouping.reference(id: focus.id),
+                PlaylistGrouping.reference(id: smart.id, smart: true),
+            ]
+        )
+        XCTAssertEqual(box.lastCounts?.1, 3)
+
+        let clearButton = try await waitForElement(identifier: "home.freeform.playlists.clear", in: window)
+        XCTAssertTrue(clearButton.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(
+            HomeFreeformPlaylistGroupPolicy.references(in: box.entries),
+            ["playlist:remote-only"],
+            "清空操作只能移除当前设备可见的已选歌单,跨设备暂不可见歌单必须保留"
+        )
+
+        // 2. 验证完整区块编辑面板:传入歌单组合区块时自动回填到「选中的歌单」页,点击保存产出纯歌单组合块
+        let initialEntries = HomeFreeformPlaylistGroupPolicy.adding(
+            [.playlist(focus), .playlist(drive), .smart(smart)],
+            to: []
+        )
+        let initialBlock = HomeFreeformBlock(
+            title: "通勤与专注",
+            displayStyle: .coverCarousel,
+            itemLimit: 6,
+            source: .curatedGroup(entries: initialEntries)
+        )
+        var savedBlock: HomeFreeformBlock?
+        let sheetHost = UIHostingController(
+            rootView: HomeFreeformBlockEditorSheet(initialBlock: initialBlock) { saved in
+                savedBlock = saved
+            }
+            .environment(library)
+            .environment(AppServices.shared.sourceManager)
+            .defaultAppStorage(isolatedDefaults)
+        )
+        window.rootViewController = sheetHost
+        window.makeKeyAndVisible()
+
+        let saveButton = try await waitForElement(identifier: "home.freeform.editorSheet.save", in: window)
+        XCTAssertTrue(activateToolbarConfirmation(in: sheetHost, element: saveButton))
+        try await Task.sleep(for: .milliseconds(150))
+
+        let committed = try XCTUnwrap(savedBlock)
+        XCTAssertEqual(committed.title, "通勤与专注")
+        XCTAssertTrue(HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(committed.source))
+        if case .curatedGroup(let savedEntries) = committed.source {
+            XCTAssertEqual(savedEntries.count, 3)
+        } else {
+            XCTFail("Expected curatedGroup source")
+        }
+    }
+
+    /// 真机实库(只读,不写 UserDefaults / iCloud)全 8 种展示样式 +「查看全部」切片页视口渲染与无横向溢出验收。
+    func testRealDeviceLibraryPlaylistGroupAllEightStylesAndSliceRender() async throws {
+        let services = AppServices.shared
+        let hostLibrary = services.musicLibrary
+
+        for _ in 0..<40 where hostLibrary.readableCatalogReader == nil && !hostLibrary.isReady {
+            try await Task.sleep(for: .milliseconds(150))
+        }
+
+        let targetLibrary: MusicLibrary
+        var entries: [HomeFreeformCuratedEntry] = []
+
+        let hidden = PlaylistHiddenState.shared
+        let hostPlaylists = hidden.visible(hostLibrary.playlistsForDisplay)
+        let hostSmart = hidden.visible(hostLibrary.smartPlaylists)
+        if hostPlaylists.count + hostSmart.count >= 2 {
+            targetLibrary = hostLibrary
+            let chosenItems: [HomePlaylistEntry] =
+                Array(hostPlaylists.prefix(4).map(HomePlaylistEntry.playlist))
+                + Array(hostSmart.prefix(2).map(HomePlaylistEntry.smart))
+            entries = HomeFreeformPlaylistGroupPolicy.adding(chosenItems, to: [])
+        } else {
+            let songs = Self.fixture(prefix: "real-fallback-pl")
+            let (twin, _) = try makeTwin("real-fallback-pl", songs: songs)
+            let p1 = twin.createPlaylist(name: "华语精选", songIDs: [songs[0].id, songs[1].id])
+            let p2 = twin.createPlaylist(name: "深夜爵士", songIDs: [songs[0].id])
+            let p3 = twin.createPlaylist(name: "周末兜风", songIDs: [songs[1].id])
+            let s1 = SmartPlaylist(id: "s-fallback", name: "高解析曲目")
+            twin.saveSmartPlaylist(s1)
+            await twin.waitForCatalogMirror()
+            _ = await twin.playlistsOffTheMain()
+            targetLibrary = twin
+            entries = HomeFreeformPlaylistGroupPolicy.adding(
+                [.playlist(p1), .playlist(p2), .playlist(p3), .smart(s1)],
+                to: []
+            )
+        }
+
+        let styles: [HomeFreeformDisplayStyle] = [
+            .coverCarousel, .coverGrid, .compactCards, .colorBlocks,
+            .verticalList, .horizontalList, .heroBanner, .collageCard
+        ]
+        let blocks: [HomeFreeformBlock] = styles.map { style in
+            HomeFreeformBlock(
+                id: "pl-style-\(style.rawValue)",
+                title: "歌单组 · \(style.rawValue)",
+                displayStyle: style,
+                itemLimit: HomeFreeformPolicy.clampedItemLimit(entries.count, style: style),
+                source: .curatedGroup(entries: entries)
+            )
+        }
+
+        let start = CFAbsoluteTimeGetCurrent()
+        for block in blocks {
+            let resolved = await HomeFreeformDataResolver.resolve(
+                block: block,
+                library: targetLibrary,
+                snapshot: HomeFreeformSnapshotContext(),
+                books: nil,
+                radioStore: services.radioStationsStore
+            )
+            XCTAssertFalse(resolved.items.isEmpty, "样式 \(block.displayStyle.rawValue) 必须解析出可见歌单卡片")
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        XCTAssertLessThan(elapsedMs, 2_000, "全 8 种样式歌单部件解析耗时应保持轻量: \(elapsedMs)ms")
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let originalWindow = scene.windows.first(where: \.isKeyWindow)
+        let viewport = scene.screen.bounds.width > 0 ? scene.screen.bounds : CGRect(x: 0, y: 0, width: 393, height: 852)
+        let isWide = viewport.width >= 700
+        let window = UIWindow(windowScene: scene)
+        window.frame = viewport
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            originalWindow?.makeKeyAndVisible()
+        }
+
+        let scheme = HomeFreeformScheme(id: "pl-verify", name: "自选歌单全样式", blocks: blocks)
+        try await mountCheckOverflowAndAttach(
+            in: window,
+            library: targetLibrary,
+            services: services,
+            name: "playlist-group-all-8-styles"
+        ) {
+            NavigationStack {
+                ScrollView {
+                    HomeFreeformCanvasView(
+                        scheme: scheme,
+                        snapshot: HomeFreeformSnapshotContext(),
+                        editorMode: false,
+                        usesWideMetrics: isWide,
+                        allowsWideArrangement: isWide,
+                        cardSurface: Color(uiColor: .secondarySystemGroupedBackground),
+                        onOpenSlice: { _ in }
+                    )
+                    .padding(.vertical, 12)
+                }
+            }
+        }
+
+        var overflowBlock = blocks[2]
+        overflowBlock.itemLimit = 2
+        try await mountCheckOverflowAndAttach(
+            in: window,
+            library: targetLibrary,
+            services: services,
+            name: "playlist-group-slice-detail"
+        ) {
+            NavigationStack {
+                HomeFreeformSliceDetailView(destination: .blockAll(overflowBlock))
+            }
+        }
+    }
+
+    private func waitForElement(identifier: String, in root: UIWindow) async throws -> NSObject {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            root.layoutIfNeeded()
+            if let hit = AccessibilityTreeForTests.first(in: root, matching: {
+                $0.responds(to: NSSelectorFromString("accessibilityIdentifier"))
+                    && ($0.value(forKey: "accessibilityIdentifier") as? String) == identifier
+            }) {
+                return hit
+            }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        XCTFail("Timed out waiting for accessibility identifier: \(identifier)")
+        throw CancellationError()
+    }
+
+    private func activateToolbarConfirmation(in rootController: UIViewController, element: NSObject) -> Bool {
+        if element.accessibilityActivate() { return true }
+        func findNav(_ vc: UIViewController) -> UINavigationController? {
+            if let nav = vc as? UINavigationController { return nav }
+            return vc.children.lazy.compactMap(findNav).first
+        }
+        func allControls(in view: UIView) -> [UIControl] {
+            var list: [UIControl] = []
+            if let control = view as? UIControl { list.append(control) }
+            for sub in view.subviews { list.append(contentsOf: allControls(in: sub)) }
+            return list
+        }
+        if let top = findNav(rootController)?.topViewController {
+            let barItems = (top.navigationItem.rightBarButtonItems ?? [])
+                + top.navigationItem.trailingItemGroups.flatMap(\.barButtonItems)
+            for item in barItems where item.isEnabled {
+                if let primary = item.primaryAction {
+                    primary.performWithSender(item, target: nil)
+                    return true
+                }
+                if let action = item.action,
+                   UIApplication.shared.sendAction(action, to: item.target, from: item, for: nil) {
+                    return true
+                }
+                if let custom = item.customView,
+                   let control = allControls(in: custom).first(where: \.isEnabled) {
+                    control.sendActions(for: .touchUpInside)
+                    return true
+                }
+            }
+        }
+        if let view = rootController.view,
+           let navBar = findNav(rootController)?.navigationBar,
+           let control = allControls(in: navBar).last(where: \.isEnabled) ?? allControls(in: view).first(where: {
+               $0.accessibilityIdentifier == "home.freeform.editorSheet.save" && $0.isEnabled
+           }) {
+            control.sendActions(for: .touchUpInside)
+            return true
+        }
+        return false
+    }
+
+    private func mountCheckOverflowAndAttach<V: View>(
+        in window: UIWindow,
+        library: MusicLibrary,
+        services: AppServices,
+        name: String,
+        @ViewBuilder content: () -> V
+    ) async throws {
+        let wrapped = content()
+            .environment(services.themeService)
+            .environment(services.playerService)
+            .environment(services.playerService.audioEngine)
+            .environment(services.playerService.equalizerService)
+            .environment(services.playerService.audioEffectsService)
+            .environment(library)
+            .environment(services.sourcesStore)
+            .environment(services.radioStationsStore)
+            .environment(services.sourceManager)
+            .environment(services.scraperSettingsStore)
+            .environment(services.scraperService)
+            .environment(services.playbackSettingsStore)
+            .environment(services.scanService)
+            .environment(services.cloudSync)
+            .environment(services.metadataBackfill)
+            .environment(services.coverTintProvider)
+            .environment(services.appleMusic)
+            .environment(services.appleMusicLibrary)
+            .environment(services.audioCacheSync)
+
+        let host = UIHostingController(rootView: wrapped)
+        window.rootViewController = host
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(650))
+        host.view.layoutIfNeeded()
+
+        let fittedWidth = host.sizeThatFits(
+            in: CGSize(width: window.bounds.width, height: window.bounds.height)
+        ).width
+        XCTAssertLessThanOrEqual(
+            fittedWidth,
+            window.bounds.width + 1.0,
+            "\(name) 横向溢出视口: fitted=\(fittedWidth), viewport=\(window.bounds.width)"
+        )
+
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = window.screen.scale
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

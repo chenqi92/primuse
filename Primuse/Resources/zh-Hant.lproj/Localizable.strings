@@ -604,7 +604,7 @@
 "apple_music_notice_notDetermined_in_sources" = "Apple Music 尚未授權，在「音樂來源管理」的 Apple Music 上連接後，這裡會顯示曲庫搜尋結果。";
 "apple_music_notice_denied" = "Apple Music 權限被拒絕，去系統 設定 → 隱私權 → 媒體與 Apple Music 重新開啟。";
 "apple_music_notice_no_results" = "Apple Music 沒有相符的結果（可能是地區曲庫沒有這首歌）。";
-"apple_music_open_in_app" = "在 Apple Music 中開啟";
+"apple_music_open_in_app" = "開啟 Apple Music";
 "apple_music_now_playing_hint" = "Apple Music 在系統側播放，音量、等化器等 Primuse 的播放功能不適用。";
 "apple_music_library_section" = "Apple Music 資料庫";
 "apple_music_source_needs_authorization_title" = "需要 Apple Music 權限";
@@ -871,7 +871,7 @@
 "sleep_timer" = "睡眠定時器";
 "sleep_timer_active" = "定時器已開啟";
 "cancel_timer" = "取消定時器";
-"sleep_at_track_end" = "目前曲目結束後停止";
+"sleep_at_track_end" = "播完本首後停止";
 "minutes" = "分鐘";
 "song_info" = "歌曲資訊";
 "share" = "分享";
@@ -1739,8 +1739,8 @@
 "shuffle_link_menu_header" = "隨機播放時，和專輯裡相鄰的那首連著放";
 "shuffle_link_next" = "接著放下一首";
 "shuffle_link_previous" = "先放上一首";
-"shuffle_link_next_long" = "隨機時接著放下一首";
-"shuffle_link_previous_long" = "隨機時先放上一首";
+"shuffle_link_next_long" = "隨機連播下一首";
+"shuffle_link_previous_long" = "隨機先播上一首";
 "shuffle_link_joined_a11y" = "隨機時與下一首連著放";
 "playlist_shuffle_link_next_name" = "隨機連播：接著放下一首";
 "playlist_shuffle_link_previous_name" = "隨機連播：先放上一首";
@@ -5598,7 +5598,7 @@
 "karaoke_vocal_assist_detail" = "唱不上來時原唱自動接上，一開口就退回伴奏";
 "karaoke_vocal_assist_active" = "原唱帶唱中";
 "karaoke_vocal_assist_paused" = "麥克風收到了外放的聲音，原唱帶唱已暫停；戴耳機效果更好。";
-"karaoke_ai_cooling" = "裝置較熱，降溫後繼續";
+"karaoke_ai_cooling" = "裝置降溫後繼續";
 "karaoke_speed" = "速度";
 "karaoke_speed_normal" = "原速";
 "karaoke_speed_down" = "放慢";
@@ -6532,7 +6532,7 @@
 
 "eq_menu_off" = "關閉";
 "eq_menu_adjust" = "調整等化器…";
-"eq_menu_high_fidelity_unavailable" = "高傳真直通時無法使用";
+"eq_menu_high_fidelity_unavailable" = "高傳真下無法使用";
 "eq_high_fidelity_alert_title" = "高傳真直通時等化器不會生效";
 "eq_high_fidelity_alert_message" = "高傳真直通會把音訊原樣送到輸出裝置，不經過等化器。切換到音效輸出後就能使用等化器。";
 "eq_dop_bypass_title" = "DSD 直通（DoP）時等化器不會生效";
@@ -7284,14 +7284,14 @@
 "cast_dlna_required_hint_mac" = "裝置需支援 UPnP/DLNA 渲染器協定，並與這台 Mac 在同一網路下。";
 
 /* 歌词自带译文的显示开关 */
-"lyrics_bundled_translation_shown" = "顯示歌詞自帶的譯文";
+"lyrics_bundled_translation_shown" = "顯示自帶譯文";
 "lyrics_bundled_translation_shown_footer" = "歌詞檔案裡原本就帶的譯文，例如雙語歌詞裡同一時間的那行譯文。關閉後只顯示原文，羅馬拼音和拼音照常顯示；開著歌詞翻譯時，整首改由系統翻譯或智慧翻譯來譯。";
 
 /* 歌词换句过渡在原生全屏下不起作用 */
-"immersive_lyrics_motion_native_note" = "原生全螢幕不使用這項";
+"immersive_lyrics_motion_native_note" = "原生全螢幕不生效";
 
 /* 与其他 App 同时播放 */
-"playback_mix_with_others" = "與其他 App 同時播放";
+"playback_mix_with_others" = "與其他應用同播";
 "playback_mix_with_others_desc" = "播放時不打斷其他 App 的聲音，其他 App 出聲時這裡也不暫停，例如邊聽歌邊玩遊戲、看影片。開啟後系統不再把 Primuse 當作正在播放的 App：鎖定畫面、控制中心和動態島可能看不到 Primuse 在播放，也控制不了它，耳機按鍵同樣不起作用。連上 CarPlay 時自動恢復原本的方式。";
 
 /* 原生全屏的封面 / 歌词两面 */
@@ -7414,7 +7414,7 @@
 "sleep_timer_hours_unit" = "小時";
 "sleep_timer_length_format" = "%@後";
 "sleep_timer_start" = "開始定時";
-"sleep_timer_finish_track" = "計時結束時播完目前這首";
+"sleep_timer_finish_track" = "到點先播完本首";
 "sleep_timer_finish_track_footer" = "到點時這首歌還剩不到 20 分鐘，就播完再停，不再漸弱。";
 "sleep_timer_finish_track_note" = "到點後會先播完目前這首";
 "sleep_timer_fade_footer" = "到點前最後 30 秒音量會慢慢降低。";
@@ -7920,7 +7920,7 @@
 "player_carousel_effect_hint" = "以這種效果進入全螢幕，不改變已選的全螢幕效果";
 
 "mini_player_show_lyrics" = "迷你歌詞";
-"mini_player_show_artist_in_gaps" = "歌詞間隙顯示歌手";
+"mini_player_show_artist_in_gaps" = "間奏顯示歌手";
 
 "player_vivid_mesh" = "鮮明 Mesh";
 
@@ -8077,7 +8077,7 @@
 "sing_along_unavailable_system" = "伴唱要用 AI 人聲分離，這台裝置目前無法使用：需要 26.4 或更新的系統，並從 App Store 或 TestFlight 安裝。";
 "sing_along_device_unsupported_short" = "這台裝置不支援";
 "sing_along_activity_preparing" = "伴唱準備中";
-"sing_along_spatial_audio_short" = "空間音訊開啟時無法使用";
+"sing_along_spatial_audio_short" = "需先關閉空間音訊";
 "sing_along_unavailable_spatial_audio" = "空間音訊會重新渲染整首歌，人聲減不乾淨。關掉播放設定裡的空間音訊後伴唱才會生效，現在播放原唱。";
 "sing_along_long_press_hint" = "長按可選擇原唱音量";
 "karaoke_sing_along_handoff" = "只聽伴奏";
@@ -8127,7 +8127,7 @@
 "player_backdrop_cache_clear" = "清除快取";
 "player_backdrop_cache_refresh_all" = "重新整理所有圖集";
 "player_backdrop_cache_empty" = "尚無已快取的背景圖片";
-"lock_screen_hidden_by_mixing" = "「與其他 App 同時播放」已開啟，鎖定畫面、控制中心和動態島可能看不到 Primuse，下面這些設定也不起作用。";
+"lock_screen_hidden_by_mixing" = "「與其他應用同播」已開啟，鎖定畫面、控制中心和動態島可能看不到 Primuse，下面這些設定也不起作用。";
 "lock_screen_hidden_by_mixing_action" = "關閉";
 
 "scraper_legacy_update_required" = "此刮削來源需要更新，請匯入 JSON 規則版。";
@@ -8538,7 +8538,7 @@
 "tv_settings_context_not_connected" = "未連接";
 "player_hides_grabber" = "隱藏頂部把手";
 "player_hides_grabber_description" = "播放頁最上面那根小橫條不再顯示，往下拉照樣能收起播放頁。";
-"player_bar_tool_column" = "按鈕放在側邊直欄";
+"player_bar_tool_column" = "側邊直欄按鈕";
 "player_bar_tool_column_description" = "播放頁的收起、歌詞、佇列、喜歡、投放等按鈕排進系統的側邊直欄。關掉後這些按鈕回到播放頁裡，和一般 iPhone 一樣，往下拉照樣能收起播放頁；搜尋、設定這兩個捷徑不再顯示。";
 "player_controls_tool_column_title_setting" = "側邊直欄時歌名旁的按鈕";
 "player_controls_slot_tool_column_title_primary" = "歌名旁第一格";
@@ -8722,7 +8722,7 @@
 "song_radio_no_matches" = "目前找不到更多相似歌曲";
 "song_radio_waiting_server" = "伺服器正在找相似歌曲…";
 "song_radio_server_no_answer" = "伺服器沒有及時回應，請稍後再試。";
-"song_radio_cancel" = "取消建立歌曲電台";
+"song_radio_cancel" = "取消歌曲電台";
 "song_radio_source" = "歌曲電台來源";
 "song_radio_source_automatic" = "自動";
 "song_radio_source_server_only" = "僅伺服器";
@@ -8782,7 +8782,7 @@
 "varispeed_semitone_unit" = "半音";
 "song_speed_pitch_only_this_song" = "只用於這首歌";
 "song_speed_pitch_only_this_song_note" = "開啟後，這裡的速度和音調只跟著這首歌，其他歌還用原來的。";
-"song_speed_pitch_only_this_song_menu_note" = "其他歌還用原來的速度和音調";
+"song_speed_pitch_only_this_song_menu_note" = "不影響其他歌曲";
 "song_speed_pitch_badge" = "僅這首";
 "song_speed_pitch_transition_note" = "前後兩首歌的速度或音調不同時，換歌不用淡入淡出，中間會停一下。";
 "song_speed_pitch_unavailable_casting" = "投放到其他裝置時由對方裝置出聲，速度和音調不起作用。單獨的設定會留著，回到本機播放時再用。";
@@ -9417,6 +9417,23 @@
 "settings_precondition_enable_audio_cache" = "開啟播放快取後即可調整此設定。";
 "settings_precondition_default_home_layout" = "將首頁版面配置切換為預設首頁後即可調整此設定。";
 "recently_deleted_delete_item_confirm_format" = "要永久刪除「%@」嗎？此操作無法復原。";
+
+"player_artwork_style_turntable" = "唱盤";
+"vinyl_pressing_title" = "膠片樣式";
+"vinyl_pressing_automatic" = "自動配膠";
+"vinyl_pressing_tri_split" = "三色拼膠";
+"vinyl_pressing_marble" = "雲紋大理石";
+"vinyl_pressing_splatter" = "潑墨彩膠";
+"vinyl_pressing_crystal" = "水晶透明膠";
+"vinyl_pressing_liquid" = "液態流光膠";
+"vinyl_pressing_picture" = "全盤畫膠";
+"vinyl_pressing_classic" = "經典黑膠";
+"duo_era_evolution" = "留聲機形態演變";
+"duo_era_antique" = "古典號角留聲機";
+"duo_era_vintage" = "復古箱式唱機";
+"duo_era_studio" = "經典金屬直驅";
+"duo_era_modern" = "現代懸浮唱機";
+"immersive_vinyl_stereo" = "立體唱台";
 
 "ai_song_tagging_title" = "AI 自訂標籤";
 "ai_song_tagging_generate" = "AI 產生";

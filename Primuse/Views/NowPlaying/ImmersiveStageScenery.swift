@@ -2174,20 +2174,3 @@ struct ImmersiveDiscPositionActions: View {
         }
     }
 }
-
-struct ImmersiveDiscMenu: View {
-    @Binding var style: ImmersiveDiscStyle
-    var position: ImmersiveDiscPosition
-
-    var body: some View {
-        Picker("immersive_disc_style", selection: $style) {
-            ForEach(ImmersiveDiscStyle.allCases) { style in
-                Label(LocalizedStringKey(style.titleKey), systemImage: style.symbol).tag(style)
-            }
-        }
-        .pickerStyle(.inline)
-        Section("immersive_disc_position") {
-            ImmersiveDiscPositionActions(position: position)
-        }
-    }
-}

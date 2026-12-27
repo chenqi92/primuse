@@ -452,6 +452,11 @@ private struct TVHomeSlice: View {
         case .playlist, .smartPlaylist, .dynamicFeed(.allPlaylists):
             playlists = "\(store.library.playlistCollectionRevision).\(store.library.libraryReviewRevision)"
             if case .smartPlaylist = block.source { history = store.playHistoryRevision }
+        case .curatedGroup(let entries) where entries.contains(where: HomeFreeformPlaylistGroupPolicy.isPlaylistEntry):
+            playlists = "\(store.library.playlistCollectionRevision).\(store.library.libraryReviewRevision)"
+            if entries.contains(where: { $0.kind == .smartPlaylist }) {
+                history = store.playHistoryRevision
+            }
         default: break
         }
         return Request(block: block, library: store.libraryBrowseRevision, readable: store.readableCatalogReader != nil,
@@ -469,6 +474,23 @@ private struct TVHomeSlice: View {
         }
     }
 
+    private var resolvedTitle: String {
+        let trimmed = block.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return block.title }
+        if HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(block.source) {
+            return String(localized: "home_section_playlists")
+        }
+        return block.title
+    }
+
+    private var resolvedIcon: String {
+        if let icon = block.iconName, !icon.isEmpty { return icon }
+        if HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(block.source) {
+            return "music.note.list"
+        }
+        return "music.note"
+    }
+
     var body: some View {
         // 最近添加与默认首页共用目录修订缓存，切换方案不重复扫描专辑。
         let items = block.source == .dynamicFeed(.recentlyAddedAlbums)
@@ -478,8 +500,8 @@ private struct TVHomeSlice: View {
         VStack(alignment: .leading, spacing: 16) {
             if block.showsHeader {
                 HStack(spacing: 18) {
-                    Image(systemName: block.iconName ?? "music.note").foregroundStyle(TVColor.textMuted)
-                    Text(verbatim: block.title).tvFont(.sectionTitle).lineLimit(1)
+                    Image(systemName: resolvedIcon).foregroundStyle(TVColor.textMuted)
+                    Text(verbatim: resolvedTitle).tvFont(.sectionTitle).lineLimit(1)
                     Spacer(minLength: 8)
                     if let detail, TVHomeLayout.granularity(block.source) != .summaryCard {
                         let id = block.id + ".all"

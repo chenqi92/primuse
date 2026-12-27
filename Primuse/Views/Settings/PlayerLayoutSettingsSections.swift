@@ -104,7 +104,7 @@ struct DuoMusicStyleSection: View {
                 Toggle("duo_gramophone", isOn: $tabletop)
                     .accessibilityIdentifier("player.duo.tabletop.gramophone")
                 if tabletop {
-                    GramophoneDiscPicker().pickerStyle(.segmented)
+                    GramophoneDiscPicker()
                 }
             }
         }

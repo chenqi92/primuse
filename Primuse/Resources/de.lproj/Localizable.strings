@@ -9441,6 +9441,23 @@
 "settings_precondition_default_home_layout" = "Wechsle das Startseiten-Layout zu „Standard-Startseite“, um diese Einstellung anzupassen.";
 "recently_deleted_delete_item_confirm_format" = "„%@“ dauerhaft löschen? Dies kann nicht rückgängig gemacht werden.";
 
+"player_artwork_style_turntable" = "Plattenspieler";
+"vinyl_pressing_title" = "Plattenstil";
+"vinyl_pressing_automatic" = "Automatisch";
+"vinyl_pressing_tri_split" = "Dreifarbig geteilt";
+"vinyl_pressing_marble" = "Marmorwirbel";
+"vinyl_pressing_splatter" = "Farbspritzer";
+"vinyl_pressing_crystal" = "Kristallklar";
+"vinyl_pressing_liquid" = "Flüssigkern";
+"vinyl_pressing_picture" = "Picture Disc";
+"vinyl_pressing_classic" = "Klassisches Schwarz";
+"duo_era_evolution" = "Grammophon-Epoche";
+"duo_era_antique" = "Antikes Trichtergrammophon";
+"duo_era_vintage" = "Retro-Kofferplattenspieler";
+"duo_era_studio" = "Direktantrieb-Plattenspieler";
+"duo_era_modern" = "Moderner Acryl-Plattenspieler";
+"immersive_vinyl_stereo" = "3D-Plattenspielerbühne";
+
 "ai_song_tagging_title" = "KI-Eigene Tags";
 "ai_song_tagging_generate" = "Mit KI erstellen";
 "ai_song_tagging_generating" = "Wird erstellt…";

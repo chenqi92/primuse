@@ -9442,6 +9442,23 @@
 "settings_precondition_default_home_layout" = "この設定を変更するにはホームのレイアウトをデフォルトホームに切り替えてください。";
 "recently_deleted_delete_item_confirm_format" = "「%@」を完全に削除しますか？この操作は取り消せません。";
 
+"player_artwork_style_turntable" = "ターンテーブル";
+"vinyl_pressing_title" = "レコード盤面";
+"vinyl_pressing_automatic" = "自動配色";
+"vinyl_pressing_tri_split" = "3色スプリット";
+"vinyl_pressing_marble" = "マーブル";
+"vinyl_pressing_splatter" = "スプラッター";
+"vinyl_pressing_crystal" = "クリアレコード";
+"vinyl_pressing_liquid" = "リキッドコア";
+"vinyl_pressing_picture" = "ピクチャー盤";
+"vinyl_pressing_classic" = "クラシックブラック";
+"duo_era_evolution" = "蓄音機の変遷";
+"duo_era_antique" = "ホーン蓄音機";
+"duo_era_vintage" = "レトロポータブル";
+"duo_era_studio" = "ダイレクトドライブ";
+"duo_era_modern" = "モダンアクリル";
+"immersive_vinyl_stereo" = "立体ターンテーブル";
+
 "ai_song_tagging_title" = "AIカスタムタグ";
 "ai_song_tagging_generate" = "AIで生成";
 "ai_song_tagging_generating" = "生成中…";

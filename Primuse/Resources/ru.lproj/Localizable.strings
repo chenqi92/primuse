@@ -9347,6 +9347,23 @@
 "settings_precondition_default_home_layout" = "Переключите схему главной страницы на стандартную, чтобы изменить эту настройку.";
 "recently_deleted_delete_item_confirm_format" = "Удалить «%@» навсегда? Это действие нельзя отменить.";
 
+"player_artwork_style_turntable" = "Проигрыватель";
+"vinyl_pressing_title" = "Оформление пластинки";
+"vinyl_pressing_automatic" = "Автоподбор";
+"vinyl_pressing_tri_split" = "Трёхцветный винил";
+"vinyl_pressing_marble" = "Мраморный вихрь";
+"vinyl_pressing_splatter" = "Брызги цвета";
+"vinyl_pressing_crystal" = "Прозрачный кристалл";
+"vinyl_pressing_liquid" = "Жидкое ядро";
+"vinyl_pressing_picture" = "Пикчер-диск";
+"vinyl_pressing_classic" = "Классический чёрный";
+"duo_era_evolution" = "Эволюция граммофона";
+"duo_era_antique" = "Рупорный граммофон";
+"duo_era_vintage" = "Винтажный чемоданчик";
+"duo_era_studio" = "Прямой привод";
+"duo_era_modern" = "Современный акрил";
+"immersive_vinyl_stereo" = "Объёмная сцена 3D";
+
 "ai_song_tagging_title" = "Пользовательские теги ИИ";
 "ai_song_tagging_generate" = "Создать с ИИ";
 "ai_song_tagging_generating" = "Создание…";

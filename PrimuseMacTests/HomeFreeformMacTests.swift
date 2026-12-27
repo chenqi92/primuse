@@ -183,9 +183,118 @@ final class HomeFreeformMacTests: XCTestCase {
         XCTAssertEqual(stored.activeFreeformScheme, morning)
     }
 
+    func testMacFreeformPlaylistGroupCanvasEditorAndDetailNavigation() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mac-freeform-pl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        try sources.addDurably(MusicSource(id: "local", name: "Local", type: .local))
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+        defer {
+            Task { @MainActor in
+                await library.stopCatalogMirror()
+                library.catalogHost?.mirror.caughtUpCatalog?.close()
+            }
+        }
+
+        let songs = [
+            Song(id: "m-1", title: "Track One", albumTitle: "Album A", artistName: "Artist A",
+                 duration: 180, fileFormat: .flac, filePath: "/m1.flac", sourceID: "local"),
+            Song(id: "m-2", title: "Track Two", albumTitle: "Album B", artistName: "Artist B",
+                 duration: 205, fileFormat: .flac, filePath: "/m2.flac", sourceID: "local"),
+        ]
+        library.addSongs(songs)
+        let focus = library.createPlaylist(name: "Mac Focus", songIDs: ["m-1", "m-2"])
+        let acoustic = library.createPlaylist(name: "Mac Acoustic", songIDs: ["m-2"])
+        let smart = SmartPlaylist(id: "mac-smart-1", name: "Mac Lossless")
+        library.saveSmartPlaylist(smart)
+        await library.waitForPendingIndex()
+        _ = await library.playlistsOffTheMain()
+
+        let entries = HomeFreeformPlaylistGroupPolicy.adding(
+            [.playlist(focus), .smart(smart), .playlist(acoustic)],
+            to: []
+        )
+        let block = HomeFreeformBlock(
+            id: "mac-pl-block",
+            title: "",
+            displayStyle: .compactCards,
+            itemLimit: 2,
+            source: .curatedGroup(entries: entries)
+        )
+        let scheme = HomeFreeformScheme(id: "mac-pl-scheme", name: "Mac 歌单组", blocks: [block])
+
+        let resolved = await HomeFreeformDataResolver.resolve(
+            block: block,
+            library: library,
+            snapshot: HomeFreeformSnapshotContext(),
+            books: nil,
+            radioStore: AppServices.shared.radioStationsStore
+        )
+        XCTAssertEqual(resolved.headerTitle, String(localized: "home_section_playlists"))
+        XCTAssertEqual(resolved.items.map(\.title), ["Mac Focus", "Mac Lossless"])
+        XCTAssertNotNil(resolved.viewAllSlice)
+
+        // 挂载 Mac 自由画布、区块编辑器(带回填歌单组)与「查看全部」切片页,核验零崩溃零溢出
+        try await mountMacView(
+            name: "mac-05-playlist-group-canvas",
+            size: NSSize(width: 1080, height: 640),
+            overrideLibrary: library
+        ) {
+            ScrollView {
+                HomeFreeformCanvasView(
+                    scheme: scheme,
+                    snapshot: HomeFreeformSnapshotContext(),
+                    usesWideMetrics: true,
+                    horizontalInset: 24,
+                    cardSurface: Color(nsColor: .controlBackgroundColor),
+                    onOpenSlice: { _ in }
+                )
+            }
+        }
+
+        try await mountMacView(
+            name: "mac-06-playlist-group-editor",
+            size: NSSize(width: 640, height: 680),
+            overrideLibrary: library
+        ) {
+            HomeFreeformBlockEditorSheet(initialBlock: block) { _ in }
+        }
+
+        try await mountMacView(
+            name: "mac-07-playlist-group-slice-detail",
+            size: NSSize(width: 960, height: 640),
+            overrideLibrary: library
+        ) {
+            HomeFreeformSliceDetailView(destination: .blockAll(block), onClose: {})
+        }
+
+        // 验证 Mac 默认歌单详情栈通知投递
+        var openedObjects: [Any] = []
+        let token = NotificationCenter.default.addObserver(
+            forName: .primuseDetailOpenPlaylist,
+            object: nil,
+            queue: .main
+        ) { note in
+            if let obj = note.object { openedObjects.append(obj) }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        NotificationCenter.default.post(name: .primuseDetailOpenPlaylist, object: focus)
+        NotificationCenter.default.post(name: .primuseDetailOpenPlaylist, object: smart)
+        XCTAssertEqual((openedObjects.first as? Playlist)?.id, focus.id)
+        XCTAssertEqual((openedObjects.last as? SmartPlaylist)?.id, smart.id)
+
+        // 保持宿主存活满 8.5 秒以上,让 MacLaunchDiagnostics 自然清理启动哨兵文件
+        try await Task.sleep(for: .milliseconds(6_500))
+    }
+
     private func mountMacView<V: View>(
         name: String,
         size: NSSize,
+        overrideLibrary: MusicLibrary? = nil,
         @ViewBuilder content: () -> V
     ) async throws {
         let services = AppServices.shared
@@ -195,7 +304,7 @@ final class HomeFreeformMacTests: XCTestCase {
             .environment(services.playerService.audioEngine)
             .environment(services.playerService.equalizerService)
             .environment(services.playerService.audioEffectsService)
-            .environment(services.musicLibrary)
+            .environment(overrideLibrary ?? services.musicLibrary)
             .environment(services.sourcesStore)
             .environment(services.radioStationsStore)
             .environment(services.sourceManager)

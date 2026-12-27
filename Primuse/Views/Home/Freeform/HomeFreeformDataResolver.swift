@@ -20,7 +20,11 @@ enum HomeFreeformDataResolver {
         case .smartPlaylist(_, let name, _): return name
         case .folder(_, let title, _): return title
         case .artist(_, let name, _): return name
-        case .curatedGroup: return HomeFreeformText.string("home_freeform_default_curated_title")
+        case .curatedGroup(let entries):
+            if HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(entries) {
+                return String(localized: "home_section_playlists")
+            }
+            return HomeFreeformText.string("home_freeform_default_curated_title")
         case .dynamicFeed(let feed): return HomeFreeformText.string(feed.titleKey)
         case .classicWidget(let widget): return HomeFreeformText.string(widget.titleKey)
         }
@@ -38,7 +42,8 @@ enum HomeFreeformDataResolver {
         case .smartPlaylist: return "gearshape.2"
         case .folder: return "folder.fill"
         case .artist: return "music.mic"
-        case .curatedGroup: return "square.grid.2x2.fill"
+        case .curatedGroup(let entries):
+            return HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(entries) ? "music.note.list" : "square.grid.2x2.fill"
         case .dynamicFeed(let feed): return feed.icon
         case .classicWidget(let widget): return widget.icon
         }
@@ -406,169 +411,7 @@ enum HomeFreeformDataResolver {
         )
     }
 
-    private static func resolveCuratedGroup(
-        block: HomeFreeformBlock, title: String, icon: String,
-        entries: [HomeFreeformCuratedEntry], limit: Int, library: MusicLibrary
-    ) async -> HomeFreeformResolvedBlock {
-        var items: [HomeFreeformCardItem] = []
-        var firstPlayableIDs: [String] = []
-        for entry in entries.prefix(limit) {
-            if let item = await resolveCuratedEntry(entry, sortOrder: block.sortOrder, library: library) {
-                if firstPlayableIDs.isEmpty, case .slice(_, let ids) = item.payload {
-                    firstPlayableIDs = ids
-                }
-                items.append(item)
-            }
-        }
-        let showMore = entries.count > limit ? HomeFreeformSliceDestination.blockAll(block) : nil
-        return HomeFreeformResolvedBlock(
-            headerTitle: title, headerSubtitle: block.subtitle, iconName: icon, tintHex: block.tintHex,
-            items: items, playableSongIDs: firstPlayableIDs, totalCount: entries.count,
-            builtinDestination: nil, viewAllSlice: showMore
-        )
-    }
-
-    static func resolveCuratedEntry(
-        _ entry: HomeFreeformCuratedEntry,
-        sortOrder: HomeFreeformSortOrder,
-        library: MusicLibrary
-    ) async -> HomeFreeformCardItem? {
-        switch entry.kind {
-        case .presetRule, .customRule:
-            let group = entry.ruleGroup
-                ?? HomeFreeformPreset(rawValue: entry.targetID)?.ruleGroup
-                ?? SmartPlaylistRuleGroup(rules: [], combinator: .and)
-            let isLarge = (LibraryCountsModel.musicSongCount(in: library) ?? 0) > 50_000
-            let sampleCap = isLarge ? 64 : maxPlayableQueueIDs
-            let match = await evaluateRuleMatch(
-                id: "freeform.entry.\(entry.id)", title: entry.title, group: group,
-                sortOrder: sortOrder, limit: sampleCap, includeExactTotal: !isLarge, library: library
-            )
-            let covers = await representativeCoverSongs(from: match.songIDs, limit: 4, library: library)
-            let slice = HomeFreeformSliceDestination.ruleSlice(
-                title: entry.title, group: group, sortOrder: sortOrder, granularity: .songs, tintHex: entry.tintHex
-            )
-            let exactKnown = !isLarge || match.totalCount < sampleCap
-            let countText = exactKnown ? LibraryCountText.songs(match.totalCount) : ""
-            return HomeFreeformCardItem(
-                id: entry.id, title: entry.title, subtitle: entry.subtitle ?? countText,
-                badge: exactKnown ? countText : nil,
-                tintHex: entry.tintHex, symbolName: entry.symbolName ?? entry.kind.icon, coverSongs: covers,
-                payload: .slice(slice, songIDs: Array(match.songIDs.prefix(maxPlayableQueueIDs)))
-            )
-
-        case .genre:
-            let slice = HomeFreeformSliceDestination.genreSlice(
-                genreID: entry.targetID, genreName: entry.title, sortOrder: sortOrder, granularity: .songs
-            )
-            var ids: [String] = []
-            var total = 0
-            if let reader = PlaybackCatalogAccess.reader(for: library),
-               let fetched = try? await reader.read({ catalog -> ([String], Int) in
-                   let rows = try catalog.genreSongRowList(genreID: entry.targetID).rowids
-                   return (try catalog.songs(rowids: Array(rows.prefix(maxPlayableQueueIDs))).map(\.id), rows.count)
-               }) {
-                ids = fetched.0
-                total = fetched.1
-            }
-            let covers = await representativeCoverSongs(from: ids, limit: 4, library: library)
-            let countText = LibraryCountText.songs(total)
-            return HomeFreeformCardItem(
-                id: entry.id, title: entry.title, subtitle: countText, badge: countText,
-                tintHex: entry.tintHex, symbolName: entry.symbolName ?? "guitars", coverSongs: covers,
-                payload: .slice(slice, songIDs: ids)
-            )
-
-        case .language, .mood, .decade:
-            let field: HomeFreeformTagField = switch entry.kind {
-            case .language: .language
-            case .mood: .mood
-            default: .decade
-            }
-            let group = ruleGroup(for: field, value: entry.targetID)
-            let isLarge = (LibraryCountsModel.musicSongCount(in: library) ?? 0) > 50_000
-            let sampleCap = isLarge ? 64 : maxPlayableQueueIDs
-            let match = await evaluateRuleMatch(
-                id: "freeform.tag.\(entry.id)", title: entry.title, group: group,
-                sortOrder: sortOrder, limit: sampleCap, includeExactTotal: !isLarge, library: library
-            )
-            let covers = await representativeCoverSongs(from: match.songIDs, limit: 4, library: library)
-            let slice = HomeFreeformSliceDestination.ruleSlice(
-                title: entry.title, group: group, sortOrder: sortOrder, granularity: .songs, tintHex: entry.tintHex
-            )
-            let exactKnown = !isLarge || match.totalCount < sampleCap
-            let countText = exactKnown ? LibraryCountText.songs(match.totalCount) : ""
-            return HomeFreeformCardItem(
-                id: entry.id, title: entry.title, subtitle: countText, badge: exactKnown ? countText : nil,
-                tintHex: entry.tintHex, symbolName: entry.symbolName ?? field.icon, coverSongs: covers,
-                payload: .slice(slice, songIDs: Array(match.songIDs.prefix(maxPlayableQueueIDs)))
-            )
-
-        case .playlist:
-            let playlist = library.playlist(id: entry.targetID)
-                ?? (entry.targetID == MusicLibrary.likedSongsPlaylistID
-                    ? Playlist(id: MusicLibrary.likedSongsPlaylistID, name: String(localized: "playlist_liked_name"))
-                    : Playlist(id: entry.targetID, name: entry.title))
-            let ids = library.songIDs(forPlaylist: playlist.id)
-            let covers = await representativeCoverSongs(from: ids, limit: 4, library: library)
-            let countText = LibraryCountText.songs(ids.count)
-            return HomeFreeformCardItem(
-                id: entry.id, title: playlist.name, subtitle: countText, badge: countText,
-                tintHex: entry.tintHex, symbolName: "music.note.list", coverSongs: covers,
-                payload: .playlist(playlist, songCount: ids.count)
-            )
-
-        case .smartPlaylist:
-            guard let smart = library.smartPlaylists.first(where: { $0.id == entry.targetID }) else { return nil }
-            let ids = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: PlayHistoryStore.shared)
-            let covers = await representativeCoverSongs(from: ids, limit: 4, library: library)
-            let countText = LibraryCountText.songs(ids.count)
-            return HomeFreeformCardItem(
-                id: entry.id, title: smart.name, subtitle: countText, badge: countText,
-                tintHex: entry.tintHex, symbolName: "gearshape.2", coverSongs: covers,
-                payload: .smartPlaylist(smart, songCount: ids.count)
-            )
-
-        case .folder:
-            let slice = HomeFreeformSliceDestination.folderSlice(
-                encodedFolderID: entry.targetID, folderTitle: entry.title, sortOrder: sortOrder, granularity: .songs
-            )
-            var ids: [String] = []
-            if let nodeID = HomeFolderPinStorage.decode(entry.targetID).first {
-                var rules = [SmartPlaylistRule(field: .sourceID, op: .equals, value: nodeID.sourceID)]
-                if !nodeID.normalizedRelativePath.isEmpty {
-                    rules.append(SmartPlaylistRule(field: .directory, op: .contains, value: nodeID.normalizedRelativePath))
-                }
-                let group = SmartPlaylistRuleGroup(rules: rules, combinator: .and)
-                ids = await evaluateSongIDs(
-                    id: "freeform.folder.\(entry.id)", title: entry.title, group: group,
-                    sortOrder: sortOrder, library: library
-                )
-            }
-            let covers = await representativeCoverSongs(from: ids, limit: 4, library: library)
-            let countText = LibraryCountText.songs(ids.count)
-            return HomeFreeformCardItem(
-                id: entry.id, title: entry.title, subtitle: countText, badge: countText,
-                tintHex: entry.tintHex, symbolName: "folder.fill", coverSongs: covers,
-                payload: .slice(slice, songIDs: Array(ids.prefix(maxPlayableQueueIDs)))
-            )
-
-        case .artist:
-            guard let artist = await fetchArtist(id: entry.targetID, library: library) else { return nil }
-            let countText = LibraryCountText.songs(artist.songCount)
-            return HomeFreeformCardItem(
-                id: entry.id, title: artist.name, subtitle: countText, badge: countText,
-                tintHex: entry.tintHex, symbolName: "music.mic", coverSongs: [],
-                payload: .artist(artist)
-            )
-
-        case .album:
-            guard let album = await fetchAlbum(id: entry.targetID, library: library) else { return nil }
-            return albumCard(album, artworkSong: nil, tintHex: entry.tintHex)
-        }
-    }
-
-    private static func resolveDynamicFeed(
+    static func resolveDynamicFeed(
         block: HomeFreeformBlock, feed: HomeFreeformDynamicFeedKind, title: String, icon: String,
         limit: Int, library: MusicLibrary, snapshot: HomeFreeformSnapshotContext,
         books: SpokenWordLibrarySnapshot?, radioStore: RadioStationsStore
@@ -662,24 +505,24 @@ enum HomeFreeformDataResolver {
             if !snapshot.playlists.isEmpty {
                 playlistTiles = snapshot.playlists
             } else {
-                playlistTiles = library.playlists.filter { !$0.isDeleted }.prefix(30).map { p in
+                let visible = PlaylistHiddenState.shared.visible(
+                    library.playlistsForDisplay.filter { $0.id != MusicLibrary.likedSongsPlaylistID }
+                )
+                playlistTiles = visible.prefix(30).map { p in
                     HomeFreeformSnapshotContext.PlaylistTile(
-                        playlist: p, songCount: library.songIDs(forPlaylist: p.id).count
+                        playlist: p, songCount: library.playlistCountForDisplay(p.id)
                     )
                 }
             }
             #endif
-            var items: [HomeFreeformCardItem] = []
-            for tile in playlistTiles.prefix(limit) {
-                let ids = library.songIDs(forPlaylist: tile.playlist.id)
-                let covers = await representativeCoverSongs(from: ids, limit: 4, library: library)
+            let items: [HomeFreeformCardItem] = playlistTiles.prefix(limit).map { tile in
                 let countText = LibraryCountText.songs(tile.songCount)
-                items.append(HomeFreeformCardItem(
+                return HomeFreeformCardItem(
                     id: "playlist:\(tile.playlist.id)", title: tile.playlist.name,
                     subtitle: countText, badge: countText, tintHex: block.tintHex,
-                    symbolName: "music.note.list", coverSongs: covers,
+                    symbolName: "music.note.list", coverSongs: [],
                     payload: .playlist(tile.playlist, songCount: tile.songCount)
-                ))
+                )
             }
             return HomeFreeformResolvedBlock(
                 headerTitle: title, headerSubtitle: block.subtitle, iconName: icon, tintHex: block.tintHex,
@@ -931,7 +774,7 @@ enum HomeFreeformDataResolver {
         return bounded.compactMap { library.visibleAlbum(id: $0) }
     }
 
-    private static func fetchArtist(id: String, library: MusicLibrary) async -> Artist? {
+    static func fetchArtist(id: String, library: MusicLibrary) async -> Artist? {
         if let reader = PlaybackCatalogAccess.reader(for: library) {
             do {
                 return try await reader.read { try $0.visibleArtist(id: id) }
@@ -940,7 +783,7 @@ enum HomeFreeformDataResolver {
         return library.visibleArtist(id: id)
     }
 
-    private static func fetchAlbum(id: String, library: MusicLibrary) async -> Album? {
+    static func fetchAlbum(id: String, library: MusicLibrary) async -> Album? {
         if let reader = PlaybackCatalogAccess.reader(for: library) {
             do {
                 return try await reader.read { try $0.visibleAlbum(id: id) }

@@ -9347,6 +9347,23 @@
 "settings_precondition_default_home_layout" = "เปลี่ยนรูปแบบหน้าแรกเป็นหน้าแรกเริ่มต้นเพื่อปรับการตั้งค่านี้";
 "recently_deleted_delete_item_confirm_format" = "ต้องการลบ “%@” อย่างถาวรหรือไม่ การดำเนินการนี้ไม่สามารถเลิกทำได้";
 
+"player_artwork_style_turntable" = "เครื่องเล่นแผ่นเสียง";
+"vinyl_pressing_title" = "ลายแผ่นเสียง";
+"vinyl_pressing_automatic" = "จับคู่อัตโนมัติ";
+"vinyl_pressing_tri_split" = "สามสีผสาน";
+"vinyl_pressing_marble" = "ลายหินอ่อน";
+"vinyl_pressing_splatter" = "ลายสาดสี";
+"vinyl_pressing_crystal" = "คริสตัลใส";
+"vinyl_pressing_liquid" = "แกนของเหลว";
+"vinyl_pressing_picture" = "แผ่นภาพเต็มแผ่น";
+"vinyl_pressing_classic" = "ดำคลาสสิก";
+"duo_era_evolution" = "วิวัฒนาการเครื่องเล่นแผ่นเสียง";
+"duo_era_antique" = "หีบเสียงปากแตรโบราณ";
+"duo_era_vintage" = "เครื่องเล่นกระเป๋าวินเทจ";
+"duo_era_studio" = "ไดเรกต์ไดรฟ์โลหะ";
+"duo_era_modern" = "อะคริลิกลอยตัวสมัยใหม่";
+"immersive_vinyl_stereo" = "เวทีแผ่นเสียง 3 มิติ";
+
 "ai_song_tagging_title" = "แท็กกำหนดเองด้วย AI";
 "ai_song_tagging_generate" = "สร้างด้วย AI";
 "ai_song_tagging_generating" = "กำลังสร้าง…";

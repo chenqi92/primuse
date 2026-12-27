@@ -154,11 +154,28 @@ struct LandscapeSkeletonPreviewScreen: View {
             HStack(alignment: .center, spacing: CGFloat(metrics.columnSpacing)) {
                 ZStack {
                     if !usesFullBleedArtwork {
-                        let side = CGFloat(duoStyle.jacketSide(in: metrics.artworkSize))
-                        LandscapePreviewArtwork(surface: surface, cornerRadius: duoStyle == .vinyl ? 6 : 18)
-                            .frame(width: side, height: side)
-                            .modifier(DuoRecordSleeve(style: duoStyle, width: CGFloat(metrics.artworkSize)))
-                            .shadow(color: .black.opacity(0.28), radius: 20, y: 10)
+                        if surface.isMusic && duoStyle != .vinyl
+                            && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .turntable {
+                            NowPlayingTurntablePreviewCard(
+                                side: CGFloat(metrics.artworkSize),
+                                seed: NowPlayingTurntableDeckView.pressingSeed(for: player.currentSong),
+                                song: player.currentSong,
+                                coverRevision: player.coverRevision,
+                                accentColor: theme.artworkAccentColor,
+                                secondaryColor: theme.artworkSecondaryAccent,
+                                isLight: appearance.isLight,
+                                isPlaying: player.isPlaying
+                            ) { labelSide in
+                                LandscapePreviewArtwork(surface: surface, cornerRadius: 0)
+                                    .frame(width: labelSide, height: labelSide)
+                            }
+                        } else {
+                            let side = CGFloat(duoStyle.jacketSide(in: metrics.artworkSize))
+                            LandscapePreviewArtwork(surface: surface, cornerRadius: duoStyle == .vinyl ? 6 : 18)
+                                .frame(width: side, height: side)
+                                .modifier(DuoRecordSleeve(style: duoStyle, width: CGFloat(metrics.artworkSize)))
+                                .shadow(color: .black.opacity(0.28), radius: 20, y: 10)
+                        }
                     }
                 }
                 .frame(width: CGFloat(metrics.artworkColumnWidth))

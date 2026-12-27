@@ -8,6 +8,8 @@ import Foundation
 public enum NowPlayingArtworkStyle: String, CaseIterable, Sendable {
     /// 一直以来的圆角方图,带阴影,暂停时缩小一点。
     case card
+    /// 非铺满拟物唱盘：圆角唱机底座、多变彩胶/动态胶片与唱臂，带起播落针与切歌换盘动效。
+    case turntable
     /// 从屏幕顶端铺满整宽,直角,下沿渐隐进播放页背景。
     case fullBleed
     /// 封面等比铺满整个屏幕(从状态栏到屏底),歌名、进度条和按钮叠在封面上,下半部垫一道渐变遮罩。
@@ -26,11 +28,10 @@ public enum NowPlayingArtworkStyle: String, CaseIterable, Sendable {
         self = NowPlayingArtworkStyle(rawValue: storedValue) ?? .card
     }
 
-    /// 某一页存的值在这一页按哪一档画、设置里显示成哪一档:这一页不给的档(更新的版本或别的设备存进来的全屏)
-    /// 按铺满,和全屏在别处退回铺满一致。
+    /// 某一页存的值在这一页按哪一档画、设置里显示成哪一档:这一页不给的档按铺满属性退回铺满或卡片。
     public init(storedValue: String, on page: Page) {
         let style = NowPlayingArtworkStyle(storedValue: storedValue)
-        self = Self.offered(on: page).contains(style) ? style : .fullBleed
+        self = Self.offered(on: page).contains(style) ? style : (style.bleeds ? .fullBleed : .card)
     }
 
     /// 这一页可选的几档。播客单集封面、电台台标大多是带字的节目标志,竖着铺满整屏要裁掉一半多的宽度,
@@ -44,12 +45,18 @@ public enum NowPlayingArtworkStyle: String, CaseIterable, Sendable {
 
     /// 封面贴着屏幕边画(铺满或全屏)。全屏不生效的地方(横屏、iPad、分栏……)按铺满画,
     /// 「封面播放」小组件也按铺满。
-    public var bleeds: Bool { self != .card }
+    public var bleeds: Bool {
+        switch self {
+        case .card, .turntable: false
+        case .fullBleed, .fullScreen: true
+        }
+    }
 
     /// 设置里这一档的名字(本地化键)。
     public var titleKey: String {
         switch self {
         case .card: "player_artwork_style_card"
+        case .turntable: "player_artwork_style_turntable"
         case .fullBleed: "player_artwork_style_full_bleed"
         case .fullScreen: "player_artwork_style_full_screen"
         }

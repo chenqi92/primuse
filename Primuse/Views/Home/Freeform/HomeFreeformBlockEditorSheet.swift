@@ -13,12 +13,20 @@ struct HomeFreeformBlockEditorSheet: View {
     private enum SourceTab: String, CaseIterable, Identifiable {
         case suggestions
         case categories
+        case playlistGroup
         case customRules
         case curated
         case feeds
 
         var id: String { rawValue }
-        var titleKey: String { "home_freeform_tab_" + rawValue }
+        var displayTitle: String {
+            switch self {
+            case .playlistGroup:
+                String(localized: "home_playlists_scope_chosen")
+            default:
+                HomeFreeformText.string("home_freeform_tab_" + rawValue)
+            }
+        }
     }
 
     @State private var sourceTab: SourceTab = .suggestions
@@ -76,6 +84,7 @@ struct HomeFreeformBlockEditorSheet: View {
                 Button(String(localized: "save")) { commitSave() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
+                    .disabled(!canSave)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
@@ -106,6 +115,7 @@ struct HomeFreeformBlockEditorSheet: View {
                             commitSave()
                         }
                         .fontWeight(.semibold)
+                        .disabled(!canSave)
                         .accessibilityIdentifier("home.freeform.editorSheet.save")
                     }
                 }
@@ -184,14 +194,16 @@ struct HomeFreeformBlockEditorSheet: View {
         Section {
             Picker(HomeFreeformText.string("home_freeform_section_data"), selection: $sourceTab) {
                 ForEach(SourceTab.allCases) { tab in
-                    Text(HomeFreeformText.string(tab.titleKey)).tag(tab)
+                    Text(tab.displayTitle).tag(tab)
                 }
             }
             #if os(iOS)
             .pickerStyle(.menu)
             #endif
-            .onChange(of: sourceTab) { _, newTab in
+            .onChange(of: sourceTab) { oldTab, newTab in
                 switch newTab {
+                case .playlistGroup:
+                    activatePlaylistGroupTab(comingFrom: oldTab)
                 case .customRules:
                     syncCustomRuleSource()
                 case .curated:
@@ -214,6 +226,8 @@ struct HomeFreeformBlockEditorSheet: View {
             suggestionsSection
         case .categories:
             categoriesSection
+        case .playlistGroup:
+            playlistGroupSection
         case .customRules:
             customRulesSection
         case .curated:
@@ -303,7 +317,8 @@ struct HomeFreeformBlockEditorSheet: View {
             }
         }
 
-        let activePlaylists = library.playlists.filter { !$0.isDeleted }
+        let hidden = PlaylistHiddenState.shared
+        let activePlaylists = hidden.visible(library.playlistsForDisplay)
         if !activePlaylists.isEmpty {
             Section(String(localized: "tab_playlists")) {
                 ForEach(activePlaylists.prefix(40)) { playlist in
@@ -328,7 +343,7 @@ struct HomeFreeformBlockEditorSheet: View {
             }
         }
 
-        let smartList = library.smartPlaylists.filter { !$0.isDeleted }
+        let smartList = hidden.visible(library.smartPlaylists)
         if !smartList.isEmpty {
             Section(HomeFreeformText.string("home_freeform_entry_kind_smartPlaylist")) {
                 ForEach(smartList.prefix(30)) { smart in
@@ -505,129 +520,53 @@ struct HomeFreeformBlockEditorSheet: View {
         }
     }
 
-    // MARK: - 2d. 组合磁贴块
+    // MARK: - 2d. 选中的歌单与组合磁贴块
+
+    private var playlistGroupSection: some View {
+        HomeFreeformPlaylistGroupPickerSections(
+            entries: $curatedEntries,
+            draftTitle: $draftTitle
+        ) { previousCount, newCount in
+            selectedSource = .curatedGroup(entries: curatedEntries)
+            itemLimit = HomeFreeformPlaylistGroupPolicy.adjustedItemLimit(
+                afterSelecting: newCount,
+                previousCount: previousCount,
+                currentLimit: itemLimit,
+                style: displayStyle
+            )
+        }
+    }
 
     private var curatedGroupSection: some View {
-        Section(HomeFreeformText.string("home_freeform_default_curated_title")) {
-            ForEach(curatedEntries) { entry in
-                HStack {
-                    Image(systemName: entry.symbolName ?? entry.kind.icon)
-                        .foregroundStyle(Color(freeformHex: entry.tintHex) ?? .accentColor)
-                    Text(entry.title)
-                    Spacer()
-                    Button(role: .destructive) {
-                        curatedEntries.removeAll { $0.id == entry.id }
-                        selectedSource = .curatedGroup(entries: curatedEntries)
-                    } label: {
-                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            Menu {
-                Section(HomeFreeformText.string("home_freeform_tab_suggestions")) {
-                    ForEach(suggestions.filter { $0.kind != .genre }) { suggestion in
-                        Button(suggestion.title) {
-                            curatedEntries.append(suggestion.curatedEntry())
-                            selectedSource = .curatedGroup(entries: curatedEntries)
-                        }
-                    }
-                    ForEach(Self.commonPresets) { preset in
-                        Button {
-                            curatedEntries.append(HomeFreeformCuratedEntry(
-                                kind: .presetRule,
-                                targetID: preset.rawValue,
-                                title: HomeFreeformText.presetTitle(preset),
-                                tintHex: preset.tintHex,
-                                symbolName: preset.icon,
-                                ruleGroup: preset.ruleGroup
-                            ))
-                            selectedSource = .curatedGroup(entries: curatedEntries)
-                        } label: {
-                            Label(HomeFreeformText.presetTitle(preset), systemImage: preset.icon)
-                        }
-                    }
-                }
-                if !genres.isEmpty {
-                    Section(String(localized: "tab_genres")) {
-                        ForEach(genres.prefix(20)) { genre in
-                            Button(genre.name) {
-                                curatedEntries.append(HomeFreeformCuratedEntry(
-                                    kind: .genre, targetID: genre.id, title: genre.name, symbolName: "guitars"
-                                ))
-                                selectedSource = .curatedGroup(entries: curatedEntries)
-                            }
-                        }
-                    }
-                }
-                let activePlaylists = library.playlists.filter { !$0.isDeleted }
-                if !activePlaylists.isEmpty {
-                    Section(String(localized: "tab_playlists")) {
-                        ForEach(activePlaylists.prefix(20)) { pl in
-                            Button(pl.name) {
-                                curatedEntries.append(HomeFreeformCuratedEntry(
-                                    kind: .playlist, targetID: pl.id, title: pl.name, symbolName: "music.note.list"
-                                ))
-                                selectedSource = .curatedGroup(entries: curatedEntries)
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Label(HomeFreeformText.string("home_freeform_add_curated_entry"), systemImage: "plus.circle")
-            }
+        HomeFreeformCuratedGroupSectionView(
+            curatedEntries: $curatedEntries,
+            suggestions: suggestions,
+            commonPresets: Self.commonPresets,
+            genres: genres
+        ) { updated in
+            selectedSource = .curatedGroup(entries: updated)
         }
     }
 
     // MARK: - 2e. 动态数据源与原生组件
 
-    @ViewBuilder
     private var feedsAndWidgetsSection: some View {
-        Section(HomeFreeformText.string("home_freeform_feeds_header")) {
-            ForEach(HomeFreeformDynamicFeedKind.allCases) { feed in
-                let selected: Bool = {
-                    if case .dynamicFeed(let f) = selectedSource { return f == feed }
-                    return false
-                }()
-                Button {
-                    selectedSource = .dynamicFeed(feed)
-                    draftTitle = ""
-                    ensureSupportedStyle(for: selectedSource)
-                } label: {
-                    HStack {
-                        Label(HomeFreeformText.string(feed.titleKey), systemImage: feed.icon)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if selected {
-                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                        }
-                    }
-                }
+        HomeFreeformFeedsAndWidgetsSectionView(
+            selectedSource: selectedSource,
+            onSelectFeed: { feed in
+                selectedSource = .dynamicFeed(feed)
+                draftTitle = ""
+                ensureSupportedStyle(for: selectedSource)
+            },
+            onChoosePlaylists: {
+                draftTitle = ""
+                sourceTab = .playlistGroup
+            },
+            onSelectWidget: { widget in
+                selectedSource = .classicWidget(widget)
+                draftTitle = ""
             }
-        }
-
-        Section(HomeFreeformText.string("home_freeform_widgets_header")) {
-            ForEach(HomeFreeformClassicWidgetKind.allCases) { widget in
-                let selected: Bool = {
-                    if case .classicWidget(let w) = selectedSource { return w == widget }
-                    return false
-                }()
-                Button {
-                    selectedSource = .classicWidget(widget)
-                    draftTitle = ""
-                } label: {
-                    HStack {
-                        Label(HomeFreeformText.string(widget.titleKey), systemImage: widget.icon)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if selected {
-                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                        }
-                    }
-                }
-            }
-        }
+        )
     }
 
     // MARK: - 3. 排版与行为参数
@@ -752,8 +691,20 @@ struct HomeFreeformBlockEditorSheet: View {
 
     // MARK: - Helpers
 
+    private var canSave: Bool {
+        if sourceTab == .playlistGroup {
+            return !HomeFreeformPlaylistGroupPolicy.references(in: curatedEntries).isEmpty
+        }
+        if sourceTab == .curated {
+            return !curatedEntries.isEmpty
+        }
+        return true
+    }
+
     private var effectiveSource: HomeFreeformBlockSource {
         switch sourceTab {
+        case .playlistGroup:
+            return .curatedGroup(entries: HomeFreeformPlaylistGroupPolicy.sanitizedPlaylistEntries(curatedEntries))
         case .customRules:
             let validRules = customRules.filter { !$0.isEffectivelyEmpty }
             return .customRule(
@@ -765,6 +716,37 @@ struct HomeFreeformBlockEditorSheet: View {
             return .curatedGroup(entries: curatedEntries)
         default:
             return applyingGranularity(granularity, to: selectedSource)
+        }
+    }
+
+    private func activatePlaylistGroupTab(comingFrom oldTab: SourceTab) {
+        var playlistEntries = HomeFreeformPlaylistGroupPolicy.sanitizedPlaylistEntries(curatedEntries)
+        if playlistEntries.isEmpty {
+            switch selectedSource {
+            case .playlist(let id, let name):
+                let resolved = library.playlist(id: id) ?? Playlist(id: id, name: name)
+                playlistEntries = [HomeFreeformPlaylistGroupPolicy.curatedEntry(for: .playlist(resolved))]
+            case .smartPlaylist(let id, let name, _):
+                let resolved = library.smartPlaylists.first(where: { $0.id == id }) ?? SmartPlaylist(id: id, name: name)
+                playlistEntries = [HomeFreeformPlaylistGroupPolicy.curatedEntry(for: .smart(resolved))]
+            default:
+                break
+            }
+        }
+        curatedEntries = playlistEntries
+        selectedSource = .curatedGroup(entries: playlistEntries)
+        if initialBlock == nil, oldTab != .playlistGroup, oldTab != .curated {
+            selectStyle(.coverCarousel)
+            if !playlistEntries.isEmpty {
+                itemLimit = HomeFreeformPlaylistGroupPolicy.adjustedItemLimit(
+                    afterSelecting: playlistEntries.count,
+                    previousCount: 0,
+                    currentLimit: itemLimit,
+                    style: displayStyle
+                )
+            }
+        } else {
+            ensureSupportedStyle(for: selectedSource)
         }
     }
 
@@ -915,7 +897,7 @@ struct HomeFreeformBlockEditorSheet: View {
             sourceTab = .categories
         case .curatedGroup(let entries):
             curatedEntries = entries
-            sourceTab = .curated
+            sourceTab = HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(entries) ? .playlistGroup : .curated
         case .dynamicFeed, .classicWidget:
             sourceTab = .feeds
         }

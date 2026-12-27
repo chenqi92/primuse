@@ -9347,6 +9347,23 @@
 "settings_precondition_default_home_layout" = "Перемкніть схему головної сторінки на стандартну, щоб змінити це налаштування.";
 "recently_deleted_delete_item_confirm_format" = "Видалити «%@» назавжди? Цю дію неможливо скасувати.";
 
+"player_artwork_style_turntable" = "Програвач";
+"vinyl_pressing_title" = "Оформлення платівки";
+"vinyl_pressing_automatic" = "Автопідбір";
+"vinyl_pressing_tri_split" = "Триколірний вініл";
+"vinyl_pressing_marble" = "Мармуровий вихор";
+"vinyl_pressing_splatter" = "Кольорові бризки";
+"vinyl_pressing_crystal" = "Прозорий кришталь";
+"vinyl_pressing_liquid" = "Рідке ядро";
+"vinyl_pressing_picture" = "Пікчер-диск";
+"vinyl_pressing_classic" = "Класичний чорний";
+"duo_era_evolution" = "Еволюція грамофона";
+"duo_era_antique" = "Рупорний грамофон";
+"duo_era_vintage" = "Вінтажна валізка";
+"duo_era_studio" = "Прямий привід";
+"duo_era_modern" = "Сучасний акрил";
+"immersive_vinyl_stereo" = "Об’ємна сцена 3D";
+
 "ai_song_tagging_title" = "Власні теги ШІ";
 "ai_song_tagging_generate" = "Згенерувати з ШІ";
 "ai_song_tagging_generating" = "Генерація…";

@@ -9347,6 +9347,23 @@
 "settings_precondition_default_home_layout" = "Mude o esquema da tela inicial para Início padrão para ajustar esta configuração.";
 "recently_deleted_delete_item_confirm_format" = "Excluir “%@” permanentemente? Esta ação não pode ser desfeita.";
 
+"player_artwork_style_turntable" = "Vitrola";
+"vinyl_pressing_title" = "Estilo do vinil";
+"vinyl_pressing_automatic" = "Automático";
+"vinyl_pressing_tri_split" = "Tricolor";
+"vinyl_pressing_marble" = "Marmorizado";
+"vinyl_pressing_splatter" = "Respingado";
+"vinyl_pressing_crystal" = "Cristal";
+"vinyl_pressing_liquid" = "Núcleo líquido";
+"vinyl_pressing_picture" = "Picture Disc";
+"vinyl_pressing_classic" = "Preto clássico";
+"duo_era_evolution" = "Era da vitrola";
+"duo_era_antique" = "Gramofone clássico";
+"duo_era_vintage" = "Vitrola maleta retrô";
+"duo_era_studio" = "Toca-discos direto";
+"duo_era_modern" = "Toca-discos acrílico";
+"immersive_vinyl_stereo" = "Palco 3D";
+
 "ai_song_tagging_title" = "Tags personalizadas com IA";
 "ai_song_tagging_generate" = "Gerar com IA";
 "ai_song_tagging_generating" = "Gerando…";

@@ -527,7 +527,7 @@ enum PlayerAppearancePreferences {
     }
 
     static func artworkCardScale(_ scale: Double, style: String) -> Double {
-        artworkStyle(rawValue: style) == .card ? NowPlayingArtworkCardSize.scale(scale) : 1
+        !artworkStyle(rawValue: style).bleeds ? NowPlayingArtworkCardSize.scale(scale) : 1
     }
 
     /// 播放页播放 / 暂停键与上一首 / 下一首的图标样式(「播放页样式与按钮」里挑)。这两个键是音乐的;
@@ -1534,7 +1534,7 @@ enum FullscreenPlayerEffect: CaseIterable, Identifiable, Sendable {
     /// 字头；「水彩绘本」的封面跟着鼓点弹，读不到时只轻轻呼吸；「水彩小剧场」的角色按频谱判断怎么演，读不到时
     /// 跟着歌词唱、按固定拍子摇。所以都不提示「读不到频谱」——那个提示只看 `usesRealtimeSpectrum`。
     var readsRealtimeSpectrum: Bool {
-        usesRealtimeSpectrum || self == .kineticLyrics || self == .watercolorStorybook || self == .watercolorTheater
+        usesRealtimeSpectrum || self == .vinylDeck || self == .kineticLyrics || self == .watercolorStorybook || self == .watercolorTheater
     }
     var usesShowcaseChrome: Bool { !isNative }
 

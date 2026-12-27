@@ -1715,6 +1715,7 @@ struct NowPlayingView: View {
     private var artworkStyleRawValue: String { duoStyle.artwork(configuredArtworkStyle) }
     @AppStorage(PlayerAppearancePreferences.tapArtworkOpensLyricsKey)
     private var tapArtworkOpensLyrics = PlayerAppearancePreferences.tapArtworkOpensLyricsByDefault
+    @State private var turntableTonearmInteraction = TurntableTonearmInteraction()
     @AppStorage(PlayerAppearancePreferences.podcastArtworkStyleKey)
     private var podcastArtworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
     @AppStorage(PlayerAppearancePreferences.radioArtworkStyleKey)
@@ -4118,6 +4119,15 @@ struct NowPlayingView: View {
     private func playerArtworkOverlays(anchors: LyricsArtworkAnchorKey.Value, drawsArtwork: Bool) -> some View {
         ZStack {
             lyricsArtworkOverlay(anchors: drawsArtwork ? anchors : [:])
+            #if !os(tvOS)
+            NowPlayingTurntableTonearmOverlay(
+                coverBounds: anchors[.cover]?.bounds,
+                isActive: drawsArtwork && !isCompactLandscapeLocked && !usesSpokenWordTransport && !player.isMusicVideoPlaybackActive
+                    && !player.isLiveRadio && duoStyle != .vinyl && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .turntable
+                    && lyricsArtworkPlacement == .cover && !showQueue,
+                interaction: turntableTonearmInteraction, onDiscPassthroughTap: openTextFromArtwork
+            )
+            #endif
             if currentItemIsPodcast, player.offersSpokenWordVideoToggle,
                !player.isMusicVideoPlaybackActive, !showLyrics {
                 GeometryReader { geometry in
@@ -4205,6 +4215,7 @@ struct NowPlayingView: View {
         let maximumY = min(geo.size.height * 0.66, topSafeArea + 21 + mediaHeight + 24 + 64)
         let isRightToLeft = layoutDirection == .rightToLeft
         return { point in
+            if TurntableTonearmDragClaim.shared.claimsGlobalStart(point) { return false }
             let edgeDistance = NowPlayingDismissGesturePolicy.distanceFromLeadingEdge(
                 startX: point.x, containerWidth: width, layoutIsRightToLeft: isRightToLeft
             )
@@ -9532,11 +9543,17 @@ struct NowPlayingView: View {
                 let rect = fitted ?? (anchor.fillsPage ? CGRect(origin: .zero, size: geometry.size) : geometry[anchor.bounds])
                 let fullScreenContentTop = anchors[.cover].flatMap { $0.fillsPage && fitted == nil ? geometry[$0.bounds].maxY : nil }
                 let renderSize = Self.artworkRenderSize
+                let resolvedArtworkStyle = PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue)
+                let usesTurntableDeck = !usesSpokenWordTransport
+                    && !player.isMusicVideoPlaybackActive
+                    && !player.isLiveRadio
+                    && duoStyle != .vinyl
+                    && resolvedArtworkStyle == .turntable
                 let usesCompositorTransform = isPhoneCanvas
                     && !usesSpokenWordTransport
                     && !player.isMusicVideoPlaybackActive
                     && geometry.size.height > geometry.size.width
-                    && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .card
+                    && resolvedArtworkStyle == .card
                 let usesNativeCardCompositor: Bool = {
                     #if os(iOS)
                     return usesCompositorTransform
@@ -9554,7 +9571,7 @@ struct NowPlayingView: View {
                 let shadowCornerRadius = (shadowCornerRatio * renderSize * 4).rounded() / 4
                 // 柔光卡片：音乐、播客的常驻封面在柔光样式下一直走这一支(歌词小封面位上画 0)，飞行途中只改程度不改结构。
                 let cardLook = NowPlayingArtworkCardLook(storedValue: artworkCardLookRawValue)
-                let usesSoftCard = cardLook == .soft && !player.isMusicVideoPlaybackActive
+                let usesSoftCard = !usesTurntableDeck && cardLook == .soft && !player.isMusicVideoPlaybackActive
                     && (currentItemIsPodcast || !usesSpokenWordTransport)
                 let cardEmphasis = CGFloat(ArtworkCardLookPolicy.emphasis(
                     look: cardLook, isCardSlot: anchor.isCardSlot, fillsSlot: anchor.fillsSlot,
@@ -9565,94 +9582,111 @@ struct NowPlayingView: View {
                     isSurfaceAwake: isAnimVisible && isVisualSceneActive, reduceMotion: reduceMotion
                 )
                 // 换歌时按方向换(下一首从右边进、上一首从左边进,自己播完的更柔):只在大封面位、
-                // 封面⇄歌词没在飞、播放页露着时;其余时候(包括全铺封面、歌词页的小封面)两层原地交叉淡入。
+                // 封面⇄歌词没在飞、播放页露着时;唱盘样式由唱盘内部抬针换盘，底座与唱臂保持静止。
                 NowPlayingArtworkSwapHost(
                     subject: NowPlayingArtworkSwapSubject(
                         song: player.currentSong,
                         coverRevision: player.coverRevision
                     ),
-                    allowsDirectionalSwap: placement == .cover
+                    allowsDirectionalSwap: !usesTurntableDeck
+                        && placement == .cover
                         && settledLyricsArtworkPlacement == .cover
                         && !anchor.coversTopChrome
                         && !player.isMusicVideoPlaybackActive
                         && isNowPlayingSurfaceExposed,
-                    allowsCrossfadeSwap: placement == settledLyricsArtworkPlacement
+                    allowsCrossfadeSwap: !usesTurntableDeck
+                        && placement == settledLyricsArtworkPlacement
                         && !player.isMusicVideoPlaybackActive
                         && isNowPlayingSurfaceExposed,
                     artworkRect: rect,
                     containerSize: geometry.size
                 ) { subject in
-                    #if os(iOS)
-                    if usesCompositorTransform {
-                        NowPlayingCardArtworkCompositor(
-                            key: .init(
-                                songID: subject.song?.id ?? "",
-                                coverRef: subject.song?.coverArtFileName,
-                                sourceID: subject.song?.sourceID,
-                                filePath: subject.song?.filePath,
-                                fileFormat: subject.song?.fileFormat,
-                                placeholderIcon: placeholderIcon,
-                                presentationRole: presentationRole,
-                                isPlaying: isArtworkPlaying,
-                                isAnimationVisible: isAnimVisible,
-                                loadsHighResolution: isPresentationSettled,
-                                revisionToken: subject.coverRevision,
-                                renderSize: renderSize
-                            ),
-                            rect: rect,
-                            cornerRadius: anchor.cornerRadius,
-                            shadow: anchor.shadow,
-                            placement: placement,
-                            artworkAppearsPlaying: artworkAppearsPlaying,
-                            containerSize: geometry.size,
-                            softCard: usesSoftCard ? ArtworkCardSoftStageInput(
-                                subject: ArtworkCardGlowSubject(song: subject.song, coverRevision: subject.coverRevision),
-                                motion: cardMotion, sourceManager: sourceManager
-                            ) : nil,
-                            cardEmphasis: cardEmphasis
-                        ) {
+                    if usesTurntableDeck {
+                        NowPlayingTurntableFlightView(
+                            subject: subject, rect: rect, cornerRadius: anchor.cornerRadius, shadow: anchor.shadow,
+                            shadowCornerRadius: shadowCornerRadius, renderSize: renderSize,
+                            isCoverPlacement: placement == .cover, isPlaying: isArtworkPlaying,
+                            isSurfaceAwake: isAnimVisible && isVisualSceneActive,
+                            loadsHighResolution: isPresentationSettled, isLightAppearance: appearance.isLight,
+                            tonearmInteraction: turntableTonearmInteraction
+                        )
+                    } else {
+                        #if os(iOS)
+                        if usesCompositorTransform {
+                            NowPlayingCardArtworkCompositor(
+                                key: .init(
+                                    songID: subject.song?.id ?? "", coverRef: subject.song?.coverArtFileName,
+                                    sourceID: subject.song?.sourceID, filePath: subject.song?.filePath,
+                                    fileFormat: subject.song?.fileFormat, placeholderIcon: placeholderIcon,
+                                    presentationRole: presentationRole, isPlaying: isArtworkPlaying,
+                                    isAnimationVisible: isAnimVisible, loadsHighResolution: isPresentationSettled,
+                                    revisionToken: subject.coverRevision, renderSize: renderSize
+                                ),
+                                rect: rect, cornerRadius: anchor.cornerRadius, shadow: anchor.shadow,
+                                placement: placement, artworkAppearsPlaying: artworkAppearsPlaying,
+                                containerSize: geometry.size,
+                                softCard: usesSoftCard ? ArtworkCardSoftStageInput(
+                                    subject: ArtworkCardGlowSubject(song: subject.song, coverRevision: subject.coverRevision),
+                                    motion: cardMotion, sourceManager: sourceManager
+                                ) : nil,
+                                cardEmphasis: cardEmphasis
+                            ) {
+                                CachedArtworkView(
+                                    coverRef: subject.song?.coverArtFileName, songID: subject.song?.id ?? "",
+                                    size: renderSize, cornerRadius: 0, sourceID: subject.song?.sourceID,
+                                    filePath: subject.song?.filePath, fileFormat: subject.song?.fileFormat,
+                                    placeholderIcon: placeholderIcon, presentationRole: presentationRole,
+                                    animationRequiresPlayback: true, isPlaying: isArtworkPlaying,
+                                    isAnimationVisible: isAnimVisible, loadsHighResolution: isPresentationSettled,
+                                    revisionToken: subject.coverRevision
+                                )
+                                .artworkCrossfade()
+                            }
+                        } else {
+                            let flight = LyricsArtworkFlight(
+                                rect: rect, cornerRadius: anchor.cornerRadius, shadow: anchor.shadow,
+                                bottomFade: fullBleedMiddleSoftening ? anchor.bottomFade : 0,
+                                trailingFade: fullBleedMiddleSoftening ? anchor.trailingFade : 0,
+                                renderSize: renderSize, usesShadowSprite: currentItemIsPodcast || !usesSpokenWordTransport,
+                                shadowCornerRadius: shadowCornerRadius,
+                                topContentInset: anchor.coversTopChrome ? FullBleedArtworkTopSoftening.height(topSafeArea: topSafeArea) : 0,
+                                contentFill: anchor.fillsSlot ? 1 : 0,
+                                softCard: usesSoftCard ? ArtworkCardSoftFlight(
+                                    subject: ArtworkCardGlowSubject(song: subject.song, coverRevision: subject.coverRevision),
+                                    motion: cardMotion, isLight: appearance.isLight
+                                ) : nil,
+                                cardEmphasis: cardEmphasis
+                            )
                             CachedArtworkView(
-                                coverRef: subject.song?.coverArtFileName,
-                                songID: subject.song?.id ?? "",
-                                size: renderSize, cornerRadius: 0,
-                                sourceID: subject.song?.sourceID,
-                                filePath: subject.song?.filePath,
-                                fileFormat: subject.song?.fileFormat,
-                                placeholderIcon: placeholderIcon,
-                                presentationRole: presentationRole,
-                                animationRequiresPlayback: true,
-                                isPlaying: isArtworkPlaying,
-                                isAnimationVisible: isAnimVisible,
-                                loadsHighResolution: isPresentationSettled,
+                                coverRef: subject.song?.coverArtFileName, songID: subject.song?.id ?? "",
+                                size: renderSize, cornerRadius: 0, sourceID: subject.song?.sourceID,
+                                filePath: subject.song?.filePath, fileFormat: subject.song?.fileFormat,
+                                placeholderIcon: placeholderIcon, presentationRole: presentationRole,
+                                animationRequiresPlayback: true, isPlaying: isArtworkPlaying,
+                                isAnimationVisible: isAnimVisible, loadsHighResolution: isPresentationSettled,
                                 revisionToken: subject.coverRevision
                             )
                             .artworkCrossfade()
+                            .modifier(LyricsArtworkMotion(flight: flight, usesCompositorTransform: false, fullScreen: fullScreenFlightInput(
+                                subject, contentTop: fullScreenContentTop, fillsPage: anchor.fillsPage, pageSize: geometry.size
+                            )))
                         }
-                    } else {
+                        #else
                         CachedArtworkView(
-                            coverRef: subject.song?.coverArtFileName,
-                            songID: subject.song?.id ?? "",
-                            size: renderSize, cornerRadius: 0,
-                            sourceID: subject.song?.sourceID,
-                            filePath: subject.song?.filePath,
-                            fileFormat: subject.song?.fileFormat,
-                            placeholderIcon: placeholderIcon,
-                            presentationRole: presentationRole,
-                            animationRequiresPlayback: true,
-                            isPlaying: isArtworkPlaying,
-                            isAnimationVisible: isAnimVisible,
-                            loadsHighResolution: isPresentationSettled,
+                            coverRef: subject.song?.coverArtFileName, songID: subject.song?.id ?? "",
+                            size: renderSize, cornerRadius: 0, sourceID: subject.song?.sourceID,
+                            filePath: subject.song?.filePath, fileFormat: subject.song?.fileFormat,
+                            placeholderIcon: placeholderIcon, presentationRole: presentationRole,
+                            animationRequiresPlayback: true, isPlaying: isArtworkPlaying,
+                            isAnimationVisible: isAnimVisible, loadsHighResolution: isPresentationSettled,
                             revisionToken: subject.coverRevision
                         )
                         .artworkCrossfade()
                         .modifier(LyricsArtworkMotion(flight: LyricsArtworkFlight(
-                            rect: rect,
-                            cornerRadius: anchor.cornerRadius,
-                            shadow: anchor.shadow,
+                            rect: rect, cornerRadius: anchor.cornerRadius, shadow: anchor.shadow,
                             bottomFade: fullBleedMiddleSoftening ? anchor.bottomFade : 0,
                             trailingFade: fullBleedMiddleSoftening ? anchor.trailingFade : 0,
-                            renderSize: renderSize,
-                            usesShadowSprite: currentItemIsPodcast || !usesSpokenWordTransport,
+                            renderSize: renderSize, usesShadowSprite: currentItemIsPodcast || !usesSpokenWordTransport,
                             shadowCornerRadius: shadowCornerRadius,
                             topContentInset: anchor.coversTopChrome ? FullBleedArtworkTopSoftening.height(topSafeArea: topSafeArea) : 0,
                             contentFill: anchor.fillsSlot ? 1 : 0,
@@ -9661,45 +9695,9 @@ struct NowPlayingView: View {
                                 motion: cardMotion, isLight: appearance.isLight
                             ) : nil,
                             cardEmphasis: cardEmphasis
-                        ), usesCompositorTransform: false, fullScreen: fullScreenFlightInput(
-                            subject, contentTop: fullScreenContentTop, fillsPage: anchor.fillsPage, pageSize: geometry.size
-                        )))
+                        ), usesCompositorTransform: usesCompositorTransform))
+                        #endif
                     }
-                    #else
-                    CachedArtworkView(
-                        coverRef: subject.song?.coverArtFileName,
-                        songID: subject.song?.id ?? "",
-                        size: renderSize, cornerRadius: 0,
-                        sourceID: subject.song?.sourceID,
-                        filePath: subject.song?.filePath,
-                        fileFormat: subject.song?.fileFormat,
-                        placeholderIcon: placeholderIcon,
-                        presentationRole: presentationRole,
-                        animationRequiresPlayback: true,
-                        isPlaying: isArtworkPlaying,
-                        isAnimationVisible: isAnimVisible,
-                        loadsHighResolution: isPresentationSettled,
-                        revisionToken: subject.coverRevision
-                    )
-                    .artworkCrossfade()
-                    .modifier(LyricsArtworkMotion(flight: LyricsArtworkFlight(
-                        rect: rect,
-                        cornerRadius: anchor.cornerRadius,
-                        shadow: anchor.shadow,
-                        bottomFade: fullBleedMiddleSoftening ? anchor.bottomFade : 0,
-                        trailingFade: fullBleedMiddleSoftening ? anchor.trailingFade : 0,
-                        renderSize: renderSize,
-                        usesShadowSprite: currentItemIsPodcast || !usesSpokenWordTransport,
-                        shadowCornerRadius: shadowCornerRadius,
-                        topContentInset: anchor.coversTopChrome ? FullBleedArtworkTopSoftening.height(topSafeArea: topSafeArea) : 0,
-                        contentFill: anchor.fillsSlot ? 1 : 0,
-                        softCard: usesSoftCard ? ArtworkCardSoftFlight(
-                            subject: ArtworkCardGlowSubject(song: subject.song, coverRevision: subject.coverRevision),
-                            motion: cardMotion, isLight: appearance.isLight
-                        ) : nil,
-                        cardEmphasis: cardEmphasis
-                    ), usesCompositorTransform: usesCompositorTransform))
-                    #endif
                 }
                 .if(!usesNativeCardCompositor) { view in
                     view
@@ -9790,8 +9788,10 @@ struct NowPlayingView: View {
         shadow: LyricsArtworkShadow = .init(opacity: 0.3, radius: 20, y: 8),
         drawsCoverShadow: Bool = false
     ) -> some View {
-        let displayedSize = size * playbackScale
-        let displayedCornerRadius = cornerRadius * playbackScale
+        let keepsTurntableScale = !usesSpokenWordTransport && duoStyle != .vinyl
+            && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .turntable
+        let displayedSize = size * (keepsTurntableScale ? 1 : playbackScale)
+        let displayedCornerRadius = cornerRadius * (keepsTurntableScale ? 1 : playbackScale)
         if player.isMusicVideoPlaybackActive, let videoPlayer = player.musicVideoPlayer {
             ZStack(alignment: .topTrailing) {
                 MusicVideoSurface(player: videoPlayer)

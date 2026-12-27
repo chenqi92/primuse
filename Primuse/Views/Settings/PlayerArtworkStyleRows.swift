@@ -188,6 +188,9 @@ struct MusicArtworkStyleSections: View {
                 if style == .fullBleed {
                     FullBleedMiddleSofteningToggle()
                 }
+            } else if style == .turntable {
+                ArtworkCardSizeSlider(key: NowPlayingArtworkCardSize.musicKey)
+                VinylPressingStyleSettingsRow()
             } else {
                 ArtworkCardSizeSlider(key: NowPlayingArtworkCardSize.musicKey)
                 ArtworkCardLookRows()

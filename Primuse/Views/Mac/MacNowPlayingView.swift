@@ -137,6 +137,7 @@ struct MacNowPlayingView: View {
     @AppStorage(FullscreenPlayerEffect.storageKey)
     private var fullscreenPlayerEffectRawValue = FullscreenPlayerEffect.defaultValue.rawValue
     @AppStorage(NowPlayingArtworkCardLook.storageKey) private var artworkCardLookRawValue = NowPlayingArtworkCardLook.defaultValue.rawValue
+    @AppStorage(PlayerAppearancePreferences.artworkStyleKey) private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
     @AppStorage(PlayerAppearancePreferences.showsVolumeBarKey)
     var showsPlayerVolumeBar = PlayerAppearancePreferences.showsVolumeBarByDefault
     @AppStorage(PlayerAppearancePreferences.audioInfoModeKey)
@@ -949,28 +950,9 @@ struct MacNowPlayingView: View {
                         if let bookID = player.currentBookID { NotificationCenter.default.post(name: .primuseDetailOpenSpokenWordBook, object: bookID) }
                     }) { revealContents(.text) })
                 } else if let song = player.currentSong {
-                    CachedArtworkView(
-                        coverRef: song.coverArtFileName,
-                        songID: song.id,
-                        size: nil,
-                        cornerRadius: coverRadius,
-                        sourceID: song.sourceID,
-                        filePath: song.filePath,
-                        fileFormat: song.fileFormat,
-                        presentationRole: .animatedHero,
-                        animationRequiresPlayback: true,
-                        isPlaying: player.isPlaying,
-                        isAnimationVisible: !showsImmersiveStage
-                            && scenePhase == .active
-                            && controlActiveState != .inactive
+                    MacNowPlayingMusicArtworkStage(
+                        song: song, coverSize: coverSize, coverRadius: coverRadius, showsImmersiveStage: showsImmersiveStage
                     )
-                    .artworkCrossfade()
-                    .aspectRatio(1, contentMode: .fit)
-                    .frame(width: coverSize, height: coverSize)
-                    .modifier(ArtworkCardStaticLook(subject: ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision), side: coverSize, cornerRadius: coverRadius, isAwake: player.isPlaying && !showsImmersiveStage && scenePhase == .active && controlActiveState != .inactive))
-                    .overlay(alignment: .bottom) {
-                        MusicVideoPreparationBadge(songID: song.id)
-                    }
                 } else {
                     CoverArtView(data: nil, size: coverSize, cornerRadius: coverRadius)
                 }
@@ -978,6 +960,7 @@ struct MacNowPlayingView: View {
             .frame(width: coverSize, height: mediaHeight)
             .scaleEffect(
                 isShowingMusicVideo || reduceMotion || player.currentSong == nil
+                    || PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .turntable
                     ? 1
                     : (player.isPlaying ? 1 : 0.975)
             )
@@ -987,8 +970,8 @@ struct MacNowPlayingView: View {
                     : .spring(response: 0.38, dampingFraction: 0.88),
                 value: player.isPlaying
             )
-            // 柔光样式下音乐封面的黑色投影换成封面色光晕(`ArtworkCardStaticLook`);MV、书封照旧。
-            .shadow(color: .black.opacity(ArtworkCardLookPolicy.classicShadowOpacity(0.18, emphasis: ArtworkCardLookPolicy.emphasis(look: NowPlayingArtworkCardLook(storedValue: artworkCardLookRawValue), isCardSlot: !isSpokenWord && player.currentSong != nil, fillsSlot: false, isMusicVideo: isShowingMusicVideo))), radius: 20, y: 8)
+            // 唱盘样式无方形底座，不叠方形卡片黑影；柔光卡片把黑色投影让给封面色光晕。
+            .shadow(color: .black.opacity(!isSpokenWord && !isShowingMusicVideo && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .turntable ? 0 : ArtworkCardLookPolicy.classicShadowOpacity(0.18, emphasis: ArtworkCardLookPolicy.emphasis(look: NowPlayingArtworkCardLook(storedValue: artworkCardLookRawValue), isCardSlot: !isSpokenWord && player.currentSong != nil, fillsSlot: false, isMusicVideo: isShowingMusicVideo))), radius: 20, y: 8)
             .frame(width: columnWidth, height: mediaHeight, alignment: frameAlignment)
 
             if isSpokenWord {

@@ -9210,6 +9210,23 @@
 "settings_precondition_default_home_layout" = "Switch Home Layout Scheme to Default Home to adjust this setting.";
 "recently_deleted_delete_item_confirm_format" = "Permanently delete “%@”? This cannot be undone.";
 
+"player_artwork_style_turntable" = "Turntable";
+"vinyl_pressing_title" = "Vinyl Finish";
+"vinyl_pressing_automatic" = "Auto Match";
+"vinyl_pressing_tri_split" = "Tri-Color Split";
+"vinyl_pressing_marble" = "Marble Swirl";
+"vinyl_pressing_splatter" = "Color Splatter";
+"vinyl_pressing_crystal" = "Crystal Clear";
+"vinyl_pressing_liquid" = "Liquid Core";
+"vinyl_pressing_picture" = "Picture Disc";
+"vinyl_pressing_classic" = "Classic Black";
+"duo_era_evolution" = "Turntable Era";
+"duo_era_antique" = "Antique Horn Gramophone";
+"duo_era_vintage" = "Vintage Suitcase Player";
+"duo_era_studio" = "Direct-Drive Turntable";
+"duo_era_modern" = "Modern Acrylic Turntable";
+"immersive_vinyl_stereo" = "3D Turntable Stage";
+
 "ai_song_tagging_title" = "AI Custom Tags";
 "ai_song_tagging_generate" = "Generate with AI";
 "ai_song_tagging_generating" = "Generating…";

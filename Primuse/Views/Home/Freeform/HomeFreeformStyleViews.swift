@@ -180,6 +180,10 @@ struct HomeFreeformArtworkThumb: View {
         Group {
             if case .radio(let station) = item.payload {
                 RadioStationArtworkView(station: station, size: size, cornerRadius: cornerRadius)
+            } else if case .playlist(let playlist, _) = item.payload {
+                playlistEntryArtwork(.playlist(playlist))
+            } else if case .smartPlaylist(let smart, _) = item.payload {
+                playlistEntryArtwork(.smart(smart))
             } else if prefersCollage, item.coverSongs.count >= 4 {
                 collageGrid
             } else if let first = item.coverSongs.first {
@@ -214,6 +218,18 @@ struct HomeFreeformArtworkThumb: View {
         .overlay {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5)
+        }
+    }
+
+    @ViewBuilder
+    private func playlistEntryArtwork(_ entry: HomePlaylistEntry) -> some View {
+        if fillsProposedSize {
+            GeometryReader { proxy in
+                let side = max(1, min(proxy.size.width, proxy.size.height))
+                HomePlaylistEntryArtwork(entry: entry, size: side, cornerRadius: 0)
+            }
+        } else {
+            HomePlaylistEntryArtwork(entry: entry, size: size, cornerRadius: cornerRadius)
         }
     }
 
@@ -352,7 +368,7 @@ struct HomeFreeformSectionStyleRenderer: View {
 
             // 右下角微倾封面或符号徽章(无 GeometryReader 开销,兼容 RTL)
             Group {
-                if !item.coverSongs.isEmpty || item.remoteArtworkURL != nil {
+                if hasArtworkThumb(item) {
                     HomeFreeformArtworkThumb(
                         item: item,
                         size: 56,
@@ -801,15 +817,17 @@ struct HomeFreeformSectionStyleRenderer: View {
             }
             return collected
         }()
+        let singleItem = !usesSingleSummaryCollage && resolved.items.count == 1 ? resolved.items.first : nil
+        let fallbackSubtitle = resolved.headerSubtitle.isEmpty
+            ? LibraryCountText.songs(resolved.totalCount)
+            : resolved.headerSubtitle
         let synthetic = HomeFreeformCardItem(
-            id: "collage:\(block.id)",
-            title: resolved.headerTitle,
-            subtitle: resolved.headerSubtitle.isEmpty
-                ? LibraryCountText.songs(resolved.totalCount)
-                : resolved.headerSubtitle,
-            badge: LibraryCountText.songs(resolved.totalCount),
-            tintHex: resolved.tintHex ?? block.tintHex,
-            symbolName: resolved.iconName,
+            id: singleItem?.id ?? "collage:\(block.id)",
+            title: singleItem?.title ?? resolved.headerTitle,
+            subtitle: singleItem?.subtitle ?? fallbackSubtitle,
+            badge: singleItem?.badge ?? LibraryCountText.songs(resolved.totalCount),
+            tintHex: singleItem?.tintHex ?? resolved.tintHex ?? block.tintHex,
+            symbolName: singleItem?.symbolName ?? resolved.iconName,
             coverSongs: representativeSongs,
             payload: resolved.items.first?.payload ?? .slice(.blockAll(block), songIDs: resolved.playableSongIDs)
         )
@@ -958,6 +976,14 @@ struct HomeFreeformSectionStyleRenderer: View {
         switch item.payload {
         case .radio, .podcastShow, .libraryPodcastShow: true
         default: false
+        }
+    }
+
+    private func hasArtworkThumb(_ item: HomeFreeformCardItem) -> Bool {
+        if !item.coverSongs.isEmpty || item.remoteArtworkURL != nil { return true }
+        switch item.payload {
+        case .playlist, .smartPlaylist, .radio: return true
+        default: return false
         }
     }
 }

@@ -133,7 +133,7 @@ struct HomeFreeformSliceDetailView: View {
             }
         }
         #endif
-        .task(id: "\(destination.id)-\(library.searchRevision)-\(library.readableCatalogReader != nil)") {
+        .task(id: "\(destination.id)-\(library.searchRevision)-\(library.playlistCollectionRevision)-\(PlaylistHiddenState.shared.revision)-\(library.readableCatalogReader != nil)") {
             await loadContent()
         }
     }
@@ -294,35 +294,115 @@ struct HomeFreeformSliceDetailView: View {
         .padding(.horizontal, 20)
     }
 
+    private var curatedTapBehavior: HomeFreeformTapBehavior {
+        if case .blockAll(let block) = destination {
+            return block.tapBehavior
+        }
+        return .automatic
+    }
+
     private var curatedGrid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 156), spacing: 12)], spacing: 12) {
             ForEach(curatedItems) { item in
+                curatedGridCell(item)
+                    .contextMenu {
+                        Button {
+                            HomeFreeformPlaybackCoordinator.playItem(
+                                item, within: [], shuffled: false, library: library, player: player, radioStore: radioStore
+                            )
+                        } label: {
+                            Label(String(localized: "play"), systemImage: "play.fill")
+                        }
+                        Button {
+                            HomeFreeformPlaybackCoordinator.playItem(
+                                item, within: [], shuffled: true, library: library, player: player, radioStore: radioStore
+                            )
+                        } label: {
+                            Label(String(localized: "shuffle"), systemImage: "shuffle")
+                        }
+                    }
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    @ViewBuilder
+    private func curatedGridCell(_ item: HomeFreeformCardItem) -> some View {
+        if curatedTapBehavior == .playImmediately {
+            Button {
+                HomeFreeformPlaybackCoordinator.playItem(
+                    item, within: [], shuffled: false, library: library, player: player, radioStore: radioStore
+                )
+            } label: {
+                curatedCardBody(item)
+            }
+            .buttonStyle(.plain)
+        } else {
+            #if os(iOS)
+            switch item.payload {
+            case .playlist(let playlist, _):
+                NavigationLink(value: playlist) { curatedCardBody(item) }
+                    .buttonStyle(.plain)
+            case .smartPlaylist(let smart, _):
+                NavigationLink(value: smart) { curatedCardBody(item) }
+                    .buttonStyle(.plain)
+            case .album(let album):
+                NavigationLink(value: album) { curatedCardBody(item) }
+                    .buttonStyle(.plain)
+            case .artist(let artist):
+                NavigationLink(value: artist) { curatedCardBody(item) }
+                    .buttonStyle(.plain)
+            default:
                 Button {
                     HomeFreeformPlaybackCoordinator.playItem(
                         item, within: [], shuffled: false, library: library, player: player, radioStore: radioStore
                     )
                 } label: {
-                    HStack(spacing: 10) {
-                        HomeFreeformArtworkThumb(item: item, size: 46, cornerRadius: 9, prefersCollage: true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text(item.subtitle)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(8)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    curatedCardBody(item)
                 }
                 .buttonStyle(.plain)
             }
+            #else
+            Button {
+                switch item.payload {
+                case .playlist(let playlist, _):
+                    NotificationCenter.default.post(name: .primuseDetailOpenPlaylist, object: playlist)
+                case .smartPlaylist(let smart, _):
+                    NotificationCenter.default.post(name: .primuseDetailOpenPlaylist, object: smart)
+                case .album(let album):
+                    NotificationCenter.default.post(name: .primuseDetailOpenAlbum, object: album)
+                case .artist(let artist):
+                    NotificationCenter.default.post(name: .primuseDetailOpenArtist, object: artist)
+                default:
+                    HomeFreeformPlaybackCoordinator.playItem(
+                        item, within: [], shuffled: false, library: library, player: player, radioStore: radioStore
+                    )
+                }
+            } label: {
+                curatedCardBody(item)
+            }
+            .buttonStyle(.plain)
+            #endif
         }
-        .padding(.horizontal, 20)
+    }
+
+    private func curatedCardBody(_ item: HomeFreeformCardItem) -> some View {
+        HStack(spacing: 10) {
+            HomeFreeformArtworkThumb(item: item, size: 46, cornerRadius: 9, prefersCollage: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(item.subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     /// 任务取消(离开了页面、曲库又变了)时为 nil:只算了一半的几张卡不当成整组。

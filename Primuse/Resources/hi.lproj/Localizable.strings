@@ -9347,6 +9347,23 @@
 "settings_precondition_default_home_layout" = "इस सेटिंग को बदलने के लिए होम लेआउट को डिफ़ॉल्ट होम पर स्विच करें।";
 "recently_deleted_delete_item_confirm_format" = "क्या “%@” को हमेशा के लिए हटाना चाहते हैं? इसे पूर्ववत नहीं किया जा सकता।";
 
+"player_artwork_style_turntable" = "टर्नटेबल";
+"vinyl_pressing_title" = "विनाइल शैली";
+"vinyl_pressing_automatic" = "स्वतः मिलान";
+"vinyl_pressing_tri_split" = "तीन-रंग विभाजन";
+"vinyl_pressing_marble" = "मार्बल स्वर्ल";
+"vinyl_pressing_splatter" = "कलर स्प्लैटर";
+"vinyl_pressing_crystal" = "क्रिस्टल पारदर्शी";
+"vinyl_pressing_liquid" = "लिक्विड कोर";
+"vinyl_pressing_picture" = "पिक्चर डिस्क";
+"vinyl_pressing_classic" = "क्लासिक ब्लैक";
+"duo_era_evolution" = "ग्रामोफ़ोन युग विकास";
+"duo_era_antique" = "क्लासिक हॉर्न ग्रामोफ़ोन";
+"duo_era_vintage" = "विंटेज सूटकेस प्लेयर";
+"duo_era_studio" = "डायरेक्ट-ड्राइव टर्नटेबल";
+"duo_era_modern" = "मॉडर्न ऐक्रेलिक टर्नटेबल";
+"immersive_vinyl_stereo" = "3D टर्नटेबल मंच";
+
 "ai_song_tagging_title" = "AI कस्टम टैग";
 "ai_song_tagging_generate" = "AI से बनाएँ";
 "ai_song_tagging_generating" = "बनाया जा रहा है…";

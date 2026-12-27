@@ -837,7 +837,7 @@ struct NowPlayingArtworkPrewarmer: View {
         guard #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone,
               placement.artwork.width > 1 else { return false }
         let style = UserDefaults.standard.string(forKey: PlayerAppearancePreferences.artworkStyleKey)
-        return PlayerAppearancePreferences.artworkStyle(rawValue: style ?? NowPlayingArtworkStyle.card.rawValue) == .card
+        return !PlayerAppearancePreferences.artworkStyle(rawValue: style ?? NowPlayingArtworkStyle.card.rawValue).bleeds
     }
 
     var body: some View {

@@ -9347,6 +9347,23 @@
 "settings_precondition_default_home_layout" = "Cambia el diseño de inicio a Inicio predeterminado para ajustar esta configuración.";
 "recently_deleted_delete_item_confirm_format" = "¿Eliminar «%@» permanentemente? Esta acción no se puede deshacer.";
 
+"player_artwork_style_turntable" = "Tocadiscos";
+"vinyl_pressing_title" = "Estilo de vinilo";
+"vinyl_pressing_automatic" = "Automático";
+"vinyl_pressing_tri_split" = "Tricolor";
+"vinyl_pressing_marble" = "Mármol";
+"vinyl_pressing_splatter" = "Salpicado";
+"vinyl_pressing_crystal" = "Cristal";
+"vinyl_pressing_liquid" = "Núcleo líquido";
+"vinyl_pressing_picture" = "Disco ilustrado";
+"vinyl_pressing_classic" = "Negro clásico";
+"duo_era_evolution" = "Época del gramófono";
+"duo_era_antique" = "Gramófono clásico";
+"duo_era_vintage" = "Tocadiscos de maleta";
+"duo_era_studio" = "Tracción directa";
+"duo_era_modern" = "Acrílico moderno";
+"immersive_vinyl_stereo" = "Escenario 3D";
+
 "ai_song_tagging_title" = "Etiquetas personalizadas con IA";
 "ai_song_tagging_generate" = "Generar con IA";
 "ai_song_tagging_generating" = "Generando…";

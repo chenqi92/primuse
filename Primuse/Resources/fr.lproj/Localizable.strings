@@ -9441,6 +9441,23 @@
 "settings_precondition_default_home_layout" = "Basculez la disposition de l’accueil sur Accueil par défaut pour modifier ce réglage.";
 "recently_deleted_delete_item_confirm_format" = "Supprimer définitivement « %@ » ? Cette action est irréversible.";
 
+"player_artwork_style_turntable" = "Platine";
+"vinyl_pressing_title" = "Finition du vinyle";
+"vinyl_pressing_automatic" = "Accord auto";
+"vinyl_pressing_tri_split" = "Tricolore";
+"vinyl_pressing_marble" = "Marbré";
+"vinyl_pressing_splatter" = "Éclaboussures";
+"vinyl_pressing_crystal" = "Cristal";
+"vinyl_pressing_liquid" = "Cœur liquide";
+"vinyl_pressing_picture" = "Vinyle illustré";
+"vinyl_pressing_classic" = "Noir classique";
+"duo_era_evolution" = "Époque de la platine";
+"duo_era_antique" = "Gramophone à pavillon";
+"duo_era_vintage" = "Électrophone valise";
+"duo_era_studio" = "Platine à entraînement direct";
+"duo_era_modern" = "Platine acrylique moderne";
+"immersive_vinyl_stereo" = "Scène vinyle 3D";
+
 "ai_song_tagging_title" = "Tags personnalisés IA";
 "ai_song_tagging_generate" = "Générer par IA";
 "ai_song_tagging_generating" = "Génération…";
