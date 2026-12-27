@@ -13,6 +13,7 @@ struct NowPlayingPreviewComposition: View {
 
     @AppStorage(NowPlayingBarToolColumnPolicy.storageKey)
     private var toolColumnEnabled = NowPlayingBarToolColumnPolicy.enabledByDefault
+    @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsStorage = ""
     @AppStorage(DuoMusicStyle.storageKey) private var storedStyle = DuoMusicStyle.defaultStyle.rawValue
     @Environment(\.colorScheme) private var scheme
 
@@ -23,20 +24,28 @@ struct NowPlayingPreviewComposition: View {
         } else {
             let style = DuoMusicStyle.resolve(storedStyle, isDuo: canvas.policy.shape == .foldable,
                                               isMusic: surface == .cover || surface == .lyrics)
+            let prefersMinimalLyrics = NowPlayingLyricsPageControls.decode(lyricsStorage).minimal
             let layout = NowPlayingPreviewCanvasPolicy.layout(
                 for: canvas.policy,
                 surface: surface.policySurface,
-                toolColumnEnabled: toolColumnEnabled
+                toolColumnEnabled: toolColumnEnabled,
+                prefersCollapsedMinimalLyrics: prefersMinimalLyrics
             )
             ZStack(alignment: .topLeading) {
                 content(layout)
                 if let side = layout.toolColumn {
+                    let splitAvailable = canvas.policy.shape == .foldable && canvas.policy.arrangementAvailable
+                        && canvas.policy.isRegularWidth && !canvas.policy.isCompactHeight && canvas.policy.isLandscape
+                        && !canvas.policy.hasHorizontalFold
                     PreviewToolColumn(
                         context: context,
                         surface: surface,
                         side: side,
                         singleColumn: layout.composition == .single,
-                        offersPaneToggle: layout.composition == .split && !canvas.policy.hasVerticalFold,
+                        isExpandedCanvas: layout.isExpandedCanvas,
+                        offersPaneToggle: (layout.composition == .split || (layout.composition == .landscapeSkeleton && splitAvailable))
+                            && !canvas.policy.hasVerticalFold,
+                        sidePaneShowing: layout.composition == .split,
                         offersLock: layout.composition == .landscapeSkeleton,
                         drawsTitleRow: layout.composition != .landscapeSkeleton
                     )
@@ -232,7 +241,9 @@ private struct PreviewToolColumn: View {
     let surface: NowPlayingPreviewSurface
     let side: NowPlayingBarToolColumnPolicy.Side
     let singleColumn: Bool
+    var isExpandedCanvas = false
     let offersPaneToggle: Bool
+    var sidePaneShowing = true
     /// 手机横屏骨架的锁也排在这一列。
     let offersLock: Bool
     /// 歌名那一行画着「侧边竖栏时歌名旁」那两格(竖版播放器;手机横屏骨架没有),那几颗不进这一列。
@@ -270,10 +281,11 @@ private struct PreviewToolColumn: View {
             bottomInset: Double(canvas.bottomSafeArea)
         )
         let segment = columnFrame.segment
-        let minimal = surface == .lyrics && singleColumn && NowPlayingLyricsPageControls.decode(lyricsStorage).minimal
+        let lyrics = NowPlayingLyricsPageControls.decode(lyricsStorage)
+        let wideLyrics = offersLock && isExpandedCanvas && surface == .lyrics && lyrics.minimal
+        let minimal = wideLyrics || (surface == .lyrics && singleColumn && lyrics.minimal)
         let groups: [[PreviewToolColumnItem]] = minimal
-            ? [[.init(kind: .symbol("chevron.down")), .init(kind: .action(.share))],
-               [.init(kind: .action(.singAlong)), .init(kind: .symbol("text.bubble"))]]
+            ? minimalGroups(lyrics: lyrics, wideLyrics: wideLyrics)
             : surface.isMusic ? musicGroups(segmentLength: segment.length) : spokenGroups
         let fit = OcclusionAvoidancePolicy.columnFit(
             length: segment.length,
@@ -389,12 +401,43 @@ private struct PreviewToolColumn: View {
         return nil
     }
 
+    private func minimalGroups(lyrics: NowPlayingLyricsPageControls, wideLyrics: Bool) -> [[PreviewToolColumnItem]] {
+        let cover = NowPlayingControlLayout.decode(storage)
+        let actions = lyrics.minimalActions(header: cover.action(in: .header))
+        func slotItem(_ slot: NowPlayingMinimalLyricsSlot) -> PreviewToolColumnItem? {
+            let target = NowPlayingPreviewSlot.minimalLyrics(slot)
+            if let action = actions[slot] {
+                return PreviewToolColumnItem(kind: .action(action), target: target, isEditable: true)
+            }
+            guard context.showsPlaceholder(for: target) else { return nil }
+            return PreviewToolColumnItem(kind: .placeholder, target: target, isEditable: true)
+        }
+        var top: [PreviewToolColumnItem] = [.init(kind: .symbol("chevron.down"))]
+        if offersPaneToggle { top.append(.init(kind: .pane)) }
+        if wideLyrics { top.append(.init(kind: .selectedSymbol("quote.bubble"))) }
+        if let topSecondary = slotItem(.topSecondary) { top.append(topSecondary) }
+
+        let bottomSlots: [NowPlayingMinimalLyricsSlot] = wideLyrics
+            ? [.topPrimary, .bottomPrimary, .bottomSecondary]
+            : [.bottomPrimary, .bottomSecondary]
+        var bottom: [PreviewToolColumnItem] = wideLyrics ? [.init(kind: .play)] : []
+        bottom.append(contentsOf: bottomSlots.compactMap(slotItem))
+        bottom.append(.init(kind: .symbol("text.bubble")))
+        return [top, bottom]
+    }
+
     @ViewBuilder
     private func cell(_ item: PreviewToolColumnItem, itemSize: CGFloat) -> some View {
-        let face = NowPlayingBarColumnIcon(symbol: item.symbol, appearance: appearance, size: itemSize)
+        let isSelected: Bool = {
+            if case .selectedSymbol = item.kind { return true }
+            return false
+        }()
+        let face = NowPlayingBarColumnIcon(symbol: item.symbol, appearance: appearance, size: itemSize, isSelected: isSelected)
             .opacity(item.kind == .placeholder ? 0.6 : 1)
         if item.kind == .pane {
-            PlayerPaneToggle.glyph(isShowing: true, appearance: appearance, size: itemSize, inToolColumn: true)
+            PlayerPaneToggle.glyph(isShowing: sidePaneShowing, appearance: appearance, size: itemSize, inToolColumn: true)
+        } else if item.kind == .play {
+            NowPlayingBarColumnPlayIcon(action: .pause, isLoading: false, appearance: appearance, size: itemSize)
         } else if let target = item.target {
             PreviewSlotCell(target: target, context: context, isEditable: item.isEditable, cornerRadius: itemSize / 2) {
                 face
@@ -406,14 +449,33 @@ private struct PreviewToolColumn: View {
 }
 
 struct PreviewMinimalLyricsFooter: View {
+    let context: NowPlayingPreviewContext
     let appearance: NowPlayingAppearance
     let canvas: NowPlayingPreviewCanvas
 
+    @AppStorage(NowPlayingControlLayout.musicStorageKey) private var storage = ""
+    @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsStorage = ""
+
     var body: some View {
+        let cover = NowPlayingControlLayout.decode(storage)
+        let actions = NowPlayingLyricsPageControls.decode(lyricsStorage).minimalActions(header: cover.action(in: .header))
+        let slots = [NowPlayingMinimalLyricsSlot.bottomPrimary, .bottomSecondary].filter {
+            actions[$0] != nil || context.showsPlaceholder(for: .minimalLyrics($0))
+        }
         NowPlayingMinimalLyricsFooter(bottom: canvas.bottomSafeArea, usesToolColumn: canvas.usesToolColumn) {
             PreviewPlayGlyph(tint: appearance.primary, diameter: 44)
         } tools: {
-            NowPlayingBarColumnIcon(symbol: NowPlayingControlAction.singAlong.editorSymbol, appearance: appearance, size: 44)
+            ForEach(slots) { slot in
+                let target = NowPlayingPreviewSlot.minimalLyrics(slot)
+                let action = actions[slot]
+                PreviewSlotCell(target: target, context: context, cornerRadius: 22) {
+                    NowPlayingBarColumnIcon(
+                        symbol: action.map { $0 == .airPlay ? "airplayaudio" : $0.editorSymbol } ?? "plus",
+                        appearance: appearance, size: 44
+                    )
+                    .opacity(action == nil ? 0.6 : 1)
+                }
+            }
             NowPlayingBarColumnIcon(symbol: "text.bubble", appearance: appearance, size: 44)
         }
     }
@@ -424,6 +486,8 @@ private struct PreviewToolColumnItem: Identifiable {
     enum Kind: Equatable {
         case action(NowPlayingControlAction)
         case symbol(String)
+        case selectedSymbol(String)
+        case play
         case pane
         case effect
         case lock
@@ -439,6 +503,8 @@ private struct PreviewToolColumnItem: Identifiable {
         switch kind {
         case .action(let action): "action.\(action.rawValue)"
         case .symbol(let symbol): "symbol.\(symbol)"
+        case .selectedSymbol(let symbol): "selected.\(symbol)"
+        case .play: "play"
         case .pane: "pane"
         case .effect: "effect"
         case .lock: "lock"
@@ -449,7 +515,8 @@ private struct PreviewToolColumnItem: Identifiable {
     var symbol: String {
         switch kind {
         case .action(let action): action == .airPlay ? "airplayaudio" : action.editorSymbol
-        case .symbol(let symbol): symbol
+        case .symbol(let symbol), .selectedSymbol(let symbol): symbol
+        case .play: "pause.fill"
         case .pane: "sidebar.trailing"
         case .effect: "viewfinder.rectangular"
         case .lock: "lock"
@@ -743,6 +810,52 @@ private struct TabletopPreviewControls: View {
                     showsPlaceholder: context.showsPlaceholder(for: slotTarget),
                     appearance: appearance
                 )
+            }
+        }
+    }
+}
+
+struct PreviewArtworkLyricRows: View {
+    let lines: NowPlayingArtworkLyricsLines
+    let appearance: NowPlayingAppearance
+
+    @AppStorage(PlayerAppearancePreferences.artworkLyricsFontScaleKey)
+    private var fontScale = PlayerAppearancePreferences.artworkLyricsFontScaleByDefault
+    @ScaledMetric(relativeTo: .callout) private var baseFontSize: CGFloat = 16
+    @Environment(\.lyricsTypeface) private var lyricsTypeface
+
+    var body: some View {
+        let fontSize = NowPlayingView.artworkLyricFontSize(base: baseFontSize, scale: fontScale)
+        let lineHeight = NowPlayingView.artworkLyricLineHeight(fontSize: fontSize)
+        if let count = lines.fixedCount {
+            rows(count: count, fontSize: fontSize, lineHeight: lineHeight)
+        } else {
+            GeometryReader { proxy in
+                let height = proxy.size.height + lineHeight
+                rows(
+                    count: NowPlayingView.artworkLyricRowCount(fitting: height, lineHeight: lineHeight),
+                    fontSize: fontSize,
+                    lineHeight: lineHeight
+                )
+                .frame(width: proxy.size.width, height: height, alignment: .bottom)
+                .offset(y: NowPlayingView.artworkLyricHeadingGap)
+            }
+        }
+    }
+
+    private func rows(count: Int, fontSize: CGFloat, lineHeight: CGFloat) -> some View {
+        let demo = NowPlayingPreviewDemo.lyrics
+        let anchor = NowPlayingLyricPreviewPolicy.anchorRow(rowCount: count)
+        let first = max(1, anchor) - anchor
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(0..<count, id: \.self) { row in
+                let index = first + row
+                lyricsTypeface.text(demo.indices.contains(index) ? demo[index] : "", size: fontSize, weight: .semibold)
+                    .foregroundStyle(appearance.primary)
+                    .opacity(row == anchor ? 1 : (row < anchor ? appearance.pastLyricOpacity : appearance.futureLyricOpacity))
+                    .lineLimit(1)
+                    .frame(height: lineHeight, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

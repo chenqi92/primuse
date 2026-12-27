@@ -3413,7 +3413,7 @@ private struct NowPlayingTransitionEvidenceHost: View {
             if let fixturePlayer, let fixtureLibrary {
                 Group {
                     if ProcessInfo.processInfo.environment["PRIMUSE_EVIDENCE_MINI_PLAYER"] == "1" { IOSAppRootContent() }
-                    else { NowPlayingView().ignoresSafeArea() }
+                    else { NowPlayingView().ignoresSafeArea().modifier(DebugEvidenceViewportModifier()) }
                 }
                 .environment(fixturePlayer).environment(fixtureLibrary)
             } else { Color.black }

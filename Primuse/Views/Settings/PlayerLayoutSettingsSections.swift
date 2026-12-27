@@ -136,4 +136,131 @@ struct LyricsVisibilitySections: View {
         }
     }
 }
+
+extension NowPlayingMinimalLyricsSlot {
+    var editorTitleKey: LocalizedStringKey {
+        switch self {
+        case .topPrimary: "player_controls_slot_immersive_top_primary"
+        case .topSecondary: "player_controls_slot_immersive_top_secondary"
+        case .bottomPrimary: NowPlayingControlPosition.bar(0).editorTitleKey
+        case .bottomSecondary: NowPlayingControlPosition.bar(1).editorTitleKey
+        }
+    }
+}
+
+/// 歌词页打开「精简播放控件」时的按钮位置列表:顶上两格与底部工具两格,与全屏歌词同一套交互。
+struct MinimalLyricsSlotsSection: View {
+    let controls: NowPlayingLyricsPageControls
+    let coverHeader: NowPlayingControlAction?
+    let onSelect: (NowPlayingMinimalLyricsSlot) -> Void
+
+    var body: some View {
+        Section {
+            ForEach(NowPlayingMinimalLyricsSlot.allCases) { slot in
+                row(slot)
+            }
+        } header: {
+            SettingsInfoHeader("player_controls_slots_title") {
+                Text("player_controls_slots_info")
+            }
+        }
+    }
+
+    private func row(_ slot: NowPlayingMinimalLyricsSlot) -> some View {
+        let choice = controls.minimalChoice(in: slot)
+        let shown: NowPlayingControlAction? = switch choice {
+        case .followHeader: NowPlayingLyricsPageControls.followedMinimalHeaderAction(coverHeader)
+        case .action(let action): action
+        case .empty: nil
+        }
+        return SlotChoiceRow(
+            title: slot.editorTitleKey,
+            symbol: shown?.editorSymbol,
+            value: choice == .followHeader
+                ? "player_controls_follow_header"
+                : (shown?.editorTitleKey ?? "player_controls_empty"),
+            badge: choice == .followHeader ? "link" : nil
+        ) { onSelect(slot) }
+    }
+}
+/// 「播放页样式与按钮 › 音乐 › 歌词」的表单分区:开关精简播放控件,并切换对应的按钮槽位设置。
+struct NowPlayingLyricsControlsSections: View {
+    let coverLayout: NowPlayingControlLayout
+    let previewCanvas: NowPlayingPreviewCanvas
+    @Binding var lyricsStorage: String
+    @Binding var editing: NowPlayingPreviewSlot?
+
+    private var controls: NowPlayingLyricsPageControls { .decode(lyricsStorage) }
+    private var lyricsLayout: NowPlayingControlLayout { controls.resolvedLayout(cover: coverLayout) }
+
+    var body: some View {
+        let controls = self.controls
+        let composition = NowPlayingPreviewCanvasPolicy.layout(
+            for: previewCanvas.policy, surface: .lyrics, toolColumnEnabled: true,
+            prefersCollapsedMinimalLyrics: controls.minimal
+        ).composition
+        let minimal = controls.minimal && composition != .wideColumns && composition != .tabletop
+        Section {
+            Toggle("carplay_minimal_controls", isOn: Binding(
+                get: { controls.minimal },
+                set: { lyricsStorage = controls.settingMinimal($0).encoded() }
+            ))
+            .accessibilityIdentifier(SettingsCatalogData.minimalLyricsControlsID)
+            .settingsAnchor(SettingsCatalogData.minimalLyricsControlsID)
+            if !minimal {
+                Toggle(isOn: Binding(
+                    get: { controls.usesOwnButtons },
+                    set: { lyricsStorage = controls.settingUsesOwnButtons($0, cover: coverLayout).encoded() }
+                )) {
+                    SettingsInfoLabel("player_controls_lyrics_own_buttons") { Text("player_controls_lyrics_own_buttons_footer") }
+                }
+            }
+        }
+
+        if minimal {
+            MinimalLyricsSlotsSection(controls: controls, coverHeader: coverLayout.action(in: .header)) {
+                editing = .minimalLyrics($0)
+            }
+        } else {
+            Section {
+                SlotChoiceRow(
+                    title: "player_controls_slot_lyrics_extra",
+                    symbol: controls.headerExtra?.editorSymbol,
+                    value: controls.headerExtra?.editorTitleKey ?? "player_controls_empty"
+                ) { editing = .lyricsExtra }
+                ForEach(NowPlayingControlSlot.single) { slot in
+                    SlotChoiceRow(
+                        title: slot.editorTitleKey,
+                        symbol: lyricsLayout.action(in: slot)?.editorSymbol,
+                        value: lyricsLayout.action(in: slot)?.editorTitleKey ?? "player_controls_empty",
+                        isEnabled: controls.usesOwnButtons
+                    ) { editing = .lyrics(.slot(slot)) }
+                }
+            } header: {
+                SettingsInfoHeader("player_controls_slots_title") {
+                    Text(controls.usesOwnButtons
+                        ? LocalizedStringKey("player_controls_lyrics_preview_footer_own")
+                        : LocalizedStringKey("player_controls_lyrics_preview_footer_follow"))
+                }
+            }
+
+            NowPlayingBarSection(
+                bar: lyricsLayout.bar,
+                capacity: previewCanvas.barCapacity,
+                isEnabled: controls.usesOwnButtons,
+                select: { editing = .lyrics($0) },
+                move: { lyricsStorage = controls.movingOwnBar(fromOffsets: $0, toOffset: $1).encoded() },
+                remove: { lyricsStorage = controls.placingOwnButton(nil, at: .bar($0)).encoded() }
+            )
+            LyricsVisibilitySections(storage: $lyricsStorage)
+        }
+
+        Section {
+            Button("player_controls_reset") {
+                lyricsStorage = minimal ? controls.resettingMinimalSlots().encoded() : ""
+            }
+            .disabled(minimal ? controls.minimalSlotsAreDefault : controls.isDefault)
+        }
+    }
+}
 #endif

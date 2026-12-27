@@ -56,6 +56,7 @@ enum NowPlayingPreviewSlot: Hashable, Identifiable {
     case cover(NowPlayingControlPosition)
     case lyrics(NowPlayingControlPosition)
     case lyricsExtra
+    case minimalLyrics(NowPlayingMinimalLyricsSlot)
     case immersive(NowPlayingImmersiveLyricsSlot)
     case effect(NowPlayingEffectPlayerSlot)
     case spoken(SpokenWordPlayerKind, SpokenWordControlSlot)
@@ -67,6 +68,7 @@ enum NowPlayingPreviewSlot: Hashable, Identifiable {
         case .cover(let position): "cover.\(position.previewID)"
         case .lyrics(let position): "lyrics.\(position.previewID)"
         case .lyricsExtra: "lyrics.extra"
+        case .minimalLyrics(let slot): "lyrics.minimal.\(slot.rawValue)"
         case .immersive(let slot): "immersive.\(slot.rawValue)"
         case .effect(let slot): "effect.\(slot.rawValue)"
         case .spoken(let kind, let slot): "\(kind.rawValue).\(slot.rawValue)"
@@ -78,6 +80,7 @@ enum NowPlayingPreviewSlot: Hashable, Identifiable {
         switch self {
         case .cover(let position), .lyrics(let position): position.editorTitleKey
         case .lyricsExtra: "player_controls_slot_lyrics_extra"
+        case .minimalLyrics(let slot): slot.editorTitleKey
         case .immersive(let slot): slot.editorTitleKey
         case .effect(let slot): slot.editorTitleKey
         case .spoken(_, let slot): slot.editorTitleKey
@@ -799,7 +802,7 @@ struct MusicPortraitPreviewScreen: View {
                 }
 
                 if drawsLyrics && lyricsControls.minimal {
-                    PreviewMinimalLyricsFooter(appearance: appearance, canvas: canvas)
+                    PreviewMinimalLyricsFooter(context: context, appearance: appearance, canvas: canvas)
                 } else {
                     PreviewProgressBar(fillTint: accent, timeTint: appearance.tertiary)
                         .padding(.horizontal, 26).padding(.top, 8)
@@ -944,7 +947,13 @@ struct MusicPortraitPreviewScreen: View {
             }
             Spacer(minLength: 0)
             if lyricsControls.minimal {
-                actionFace(.like, style: .header, target: .lyrics(.slot(.header)))
+                let minimalActions = lyricsControls.minimalActions(header: coverLayout.action(in: .header))
+                let slots: [NowPlayingMinimalLyricsSlot] = context.canvas.usesToolColumn ? [.topPrimary] : [.topSecondary, .topPrimary]
+                ForEach(slots.filter { minimalActions[$0] != nil || context.showsPlaceholder(for: .minimalLyrics($0)) }) { slot in
+                    PreviewSlotCell(target: .minimalLyrics(slot), context: context) {
+                        actionFace(minimalActions[slot], style: .header, target: .minimalLyrics(slot))
+                    }
+                }
             } else if context.canvas.usesToolColumn {
                 titleToolGroup(lyrics: lyricsControls)
             } else {
@@ -1135,55 +1144,6 @@ struct PreviewLyricLines: View {
             }
         }
         .accessibilityHidden(true)
-    }
-}
-
-/// 封面下的那几行歌词:行数、字号照设置,「自动」时铺在歌名下那段空白上、从下面那一格往上排满;尺寸与
-/// 播放页 `NowPlayingArtworkLyricPreview` 同一套。正在唱的那句停在 `anchorRow` 那一格,唱过的、接下来的调淡。
-private struct PreviewArtworkLyricRows: View {
-    let lines: NowPlayingArtworkLyricsLines
-    let appearance: NowPlayingAppearance
-
-    @AppStorage(PlayerAppearancePreferences.artworkLyricsFontScaleKey)
-    private var fontScale = PlayerAppearancePreferences.artworkLyricsFontScaleByDefault
-    @ScaledMetric(relativeTo: .callout) private var baseFontSize: CGFloat = 16
-    @Environment(\.lyricsTypeface) private var lyricsTypeface
-
-    var body: some View {
-        let fontSize = NowPlayingView.artworkLyricFontSize(base: baseFontSize, scale: fontScale)
-        let lineHeight = NowPlayingView.artworkLyricLineHeight(fontSize: fontSize)
-        if let count = lines.fixedCount {
-            rows(count: count, fontSize: fontSize, lineHeight: lineHeight)
-        } else {
-            GeometryReader { proxy in
-                let height = proxy.size.height + lineHeight
-                rows(
-                    count: NowPlayingView.artworkLyricRowCount(fitting: height, lineHeight: lineHeight),
-                    fontSize: fontSize,
-                    lineHeight: lineHeight
-                )
-                .frame(width: proxy.size.width, height: height, alignment: .bottom)
-                .offset(y: NowPlayingView.artworkLyricHeadingGap)
-            }
-        }
-    }
-
-    private func rows(count: Int, fontSize: CGFloat, lineHeight: CGFloat) -> some View {
-        let demo = NowPlayingPreviewDemo.lyrics
-        let anchor = NowPlayingLyricPreviewPolicy.anchorRow(rowCount: count)
-        // 一行时和原来一样放第二句;上面要留唱过的几句时从第一句排起。
-        let first = max(1, anchor) - anchor
-        return VStack(alignment: .leading, spacing: 0) {
-            ForEach(0..<count, id: \.self) { row in
-                let index = first + row
-                lyricsTypeface.text(demo.indices.contains(index) ? demo[index] : "", size: fontSize, weight: .semibold)
-                    .foregroundStyle(appearance.primary)
-                    .opacity(row == anchor ? 1 : (row < anchor ? appearance.pastLyricOpacity : appearance.futureLyricOpacity))
-                    .lineLimit(1)
-                    .frame(height: lineHeight, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
     }
 }
 

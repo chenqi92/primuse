@@ -781,4 +781,33 @@ private struct ProgressScrubGestureEvidence: View {
         }
     }
 }
+
+/// `PRIMUSE_EVIDENCE_VIEWPORT=duoInner` 在折叠态 iPhone Duo 模拟器的横握窗口上提供展开态内屏尺寸等级，
+/// 保持同一棵视图身份与 1:1 真实窗口坐标，验证分栏、收起右栏精简歌词与竖握转屏往返。
+struct DebugEvidenceViewportModifier: ViewModifier {
+    private let enabled = ProcessInfo.processInfo.environment["PRIMUSE_EVIDENCE_VIEWPORT"] == "duoInner"
+
+    func body(content: Content) -> some View {
+        if enabled {
+            GeometryReader { geometry in
+                let isLandscape = geometry.size.width > geometry.size.height
+                ZStack(alignment: .bottomLeading) {
+                    content
+                        .environment(\.horizontalSizeClass, isLandscape ? .regular : .compact)
+                        .environment(\.verticalSizeClass, .regular)
+                    Button {
+                        InterfaceOrientationLock.debugRequest(landscape: !isLandscape)
+                    } label: {
+                        Color.black.opacity(0.02).frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("debug.viewport.rotate")
+                }
+            }
+            .ignoresSafeArea()
+        } else {
+            content
+        }
+    }
+}
 #endif

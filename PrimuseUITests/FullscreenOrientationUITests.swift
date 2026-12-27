@@ -624,6 +624,233 @@ final class FullscreenOrientationUITests: XCTestCase {
         }
     }
 
+    func testDuoMinimalLyricsRoundTripsAndCustomSlots() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4",
+                          "Requires an unfolded iPhone Duo")
+        let app = orientationApp()
+        restoreHomeAfterTest(app)
+
+        // 1. 设置 › 播放器 › 播放页样式与按钮 › 音乐 › 歌词：开启精简控件并验证四格动态换键、两格对调与仅重置槽位。
+        // 注意：不在 launchArguments 中传 lyrics.v1，否则 NSArgumentDomain 会压过 @AppStorage 写入。
+        XCUIDevice.shared.orientation = .portrait
+        app.launchEnvironment.removeValue(forKey: "PRIMUSE_VISUAL_EVIDENCE")
+        app.launchEnvironment.removeValue(forKey: "PRIMUSE_DEBUG_PLAYER_MODE")
+        app.launchEnvironment.removeValue(forKey: "PRIMUSE_EVIDENCE_VIEWPORT")
+        app.launchEnvironment.removeValue(forKey: "PRIMUSE_ORIENTATION")
+        app.launchEnvironment["PRIMUSE_OPEN_SETTINGS"] = "player.lyrics.minimalControls"
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-primuse.hasSeenOnboarding", "YES", "-primuse.iCloudSyncEnabled", "NO",
+            "-primuse.launch.consecutiveAborts", "0", "-primuse.launch.safeModeLatched", "NO",
+            "-primuse.navigation.mode.v1", "standard",
+        ]
+        app.launch()
+        let launchAlert = app.alerts["上次启动没有完成"]
+        if launchAlert.waitForExistence(timeout: 2) { launchAlert.buttons["关闭"].tap() }
+
+        let minimalToggle = app.switches["player.lyrics.minimalControls"].firstMatch
+        XCTAssertTrue(minimalToggle.waitForExistence(timeout: 20))
+        func tapFormSwitch(_ toggle: XCUIElement) {
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: toggle.frame.maxX - 25, dy: toggle.frame.midY))
+                .tap()
+        }
+        if (minimalToggle.value as? String) != "1" {
+            tapFormSwitch(minimalToggle)
+        }
+        let toggledOn = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in (minimalToggle.value as? String) == "1" },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [toggledOn], timeout: 5), .completed)
+
+        let resetButton = app.buttons["恢复默认按钮"].firstMatch
+        if resetButton.exists && resetButton.isEnabled {
+            if !resetButton.isHittable { app.swipeUp() }
+            resetButton.tap()
+        }
+
+        let topPrimaryRow = app.buttons.matching(NSPredicate(format: "label CONTAINS '顶部第一格'")).firstMatch
+        let topSecondaryRow = app.buttons.matching(NSPredicate(format: "label CONTAINS '顶部第二格'")).firstMatch
+        let bottomPrimaryRow = app.buttons.matching(NSPredicate(format: "label CONTAINS '最下面那一排第 1 个'")).firstMatch
+        let bottomSecondaryRow = app.buttons.matching(NSPredicate(format: "label CONTAINS '最下面那一排第 2 个'")).firstMatch
+        XCTAssertTrue(topPrimaryRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(topSecondaryRow.exists)
+        XCTAssertTrue(bottomPrimaryRow.exists)
+        XCTAssertTrue(bottomSecondaryRow.exists)
+
+        func pickSheetOption(_ title: String) {
+            let grabber = app.buttons["表单控制柄"].firstMatch
+            XCTAssertTrue(grabber.waitForExistence(timeout: 5))
+            let option = app.buttons.matching(
+                NSPredicate(format: "label == %@ OR label BEGINSWITH %@", title, title + "、")
+            ).firstMatch
+            XCTAssertTrue(option.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            option.tap()
+            XCTAssertTrue(grabber.waitForNonExistence(timeout: 5))
+        }
+
+        // 给空着的第四格选「不喜欢」，再在第三格选已占第四格的「不喜欢」验证两格自动对调（第三格→不喜欢，第四格→伴唱）。
+        if !bottomSecondaryRow.isHittable { app.swipeUp() }
+        bottomSecondaryRow.tap()
+        pickSheetOption("不喜欢")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(
+            format: "label CONTAINS '最下面那一排第 2 个' AND label CONTAINS '不喜欢'"
+        )).firstMatch.waitForExistence(timeout: 5))
+
+        bottomPrimaryRow.tap()
+        pickSheetOption("不喜欢")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(
+            format: "label CONTAINS '最下面那一排第 1 个' AND label CONTAINS '不喜欢'"
+        )).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(
+            format: "label CONTAINS '最下面那一排第 2 个' AND label CONTAINS '伴唱'"
+        )).firstMatch.exists)
+
+        let postureMenu = app.buttons["当前形态"].firstMatch
+        if postureMenu.exists && postureMenu.isHittable {
+            postureMenu.tap()
+            let innerPostureChip = app.buttons["内屏横握"].firstMatch
+            if innerPostureChip.waitForExistence(timeout: 3) { innerPostureChip.tap() }
+        }
+
+        let editorAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        editorAttachment.name = "duo-settings-minimal-lyrics-slots"
+        editorAttachment.lifetime = .keepAlways
+        add(editorAttachment)
+
+        if !resetButton.isHittable { app.swipeUp() }
+        XCTAssertTrue(resetButton.waitForExistence(timeout: 5))
+        resetButton.tap()
+        // 重置只还原槽位，不把「精简播放控件」开关本身关掉。
+        XCTAssertEqual(minimalToggle.value as? String, "1")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(
+            format: "label CONTAINS '最下面那一排第 1 个' AND label CONTAINS '伴唱'"
+        )).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(
+            format: "label CONTAINS '最下面那一排第 2 个' AND label CONTAINS '空着'"
+        )).firstMatch.exists)
+        if !minimalToggle.isHittable { app.swipeDown() }
+        if (minimalToggle.value as? String) == "1" {
+            tapFormSwitch(minimalToggle)
+        }
+        app.terminate()
+
+        // 2. 展开横屏播放页：故意从底栏移除歌词键，验证 A(单栏大控件) ⇄ B(双栏分屏) ⇄ C(精简歌词沉浸页) 全路径可逆及四格自定义按钮生效。
+        app.launchEnvironment.removeValue(forKey: "PRIMUSE_OPEN_SETTINGS")
+        app.launchEnvironment["PRIMUSE_VISUAL_EVIDENCE"] = "nowPlayingTransition"
+        app.launchEnvironment["PRIMUSE_EVIDENCE_VIEWPORT"] = "duoInner"
+        app.launchEnvironment["PRIMUSE_ORIENTATION"] = "landscape"
+        app.launchEnvironment["PRIMUSE_DEBUG_PLAYER_MODE"] = "collapsed"
+        app.launchEnvironment["PRIMUSE_EVIDENCE_LYRIC_LINES"] = "24"
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-primuse.hasSeenOnboarding", "YES", "-primuse.iCloudSyncEnabled", "NO",
+            "-primuse.launch.consecutiveAborts", "0", "-primuse.launch.safeModeLatched", "NO",
+            "-primuse.interface.orientation", "automatic",
+            "-primuse.player.followsDeviceOrientation", "YES",
+            "-primuse.player.entersFullscreenInLandscape", "NO",
+            "-primuse.player.artworkStyle", "fullBleed",
+            "-playerBarToolColumn", "YES",
+            "-primuse.player.controls.music.v1", quotedArgument(#"{"bar":["airPlay"]}"#),
+            "-primuse.player.controls.music.lyrics.v1",
+            quotedArgument(#"{"minimal":true,"minimalSlots":{"bottomSecondary":"equalizer","topSecondary":"sleepTimer"}}"#),
+        ]
+        XCUIDevice.shared.orientation = .landscapeRight
+        app.launch()
+
+        let paneToggle = app.buttons["player.pane.toggle"].firstMatch
+        let openLyrics = app.buttons["显示歌词"].firstMatch
+        let closeLyrics = app.buttons["隐藏歌词"].firstMatch
+        let lyricsDisplayMenu = app.buttons["nowPlaying.lyrics.display"].firstMatch
+        let lyricsTab = app.buttons["歌词"].firstMatch
+        let upNextTab = app.buttons["接下来播放"].firstMatch
+
+        XCTAssertTrue(paneToggle.waitForExistence(timeout: 20))
+        // 底栏虽未配置歌词键，单栏大控件(A)竖栏仍兜底保留「显示歌词」入口。
+        XCTAssertTrue(openLyrics.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertFalse(lyricsDisplayMenu.exists)
+
+        // A → B → A：从单栏大控件展开右栏（默认落在歌词页签），再点收起右栏必须原路退回 A，不能误跳进 C。
+        paneToggle.tap()
+        XCTAssertTrue(lyricsTab.waitForExistence(timeout: 6))
+        XCTAssertTrue(lyricsTab.isSelected)
+        paneToggle.tap()
+        XCTAssertTrue(lyricsTab.waitForNonExistence(timeout: 6))
+        XCTAssertFalse(lyricsDisplayMenu.exists)
+        XCTAssertTrue(openLyrics.wait(for: \.isHittable, toEqual: true, timeout: 6))
+
+        // A → C：点歌词气泡进入精简歌词沉浸页，验证四格动态按钮与高亮歌词开关均到位。
+        openLyrics.tap()
+        XCTAssertNotNil(app.buttons.matching(identifier: "nowPlaying.lyrics.display").soleHittableButton(timeout: 6))
+        XCTAssertTrue(closeLyrics.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(closeLyrics.isSelected)
+        XCTAssertNotNil(app.buttons.matching(NSPredicate(format: "label == '添加到我喜欢'")).soleHittableButton(timeout: 5))
+        XCTAssertNotNil(app.buttons.matching(NSPredicate(format: "label == '睡眠定时器'")).soleHittableButton(timeout: 5))
+        XCTAssertNotNil(app.buttons.matching(NSPredicate(format: "label == '伴唱'")).soleHittableButton(timeout: 5))
+        XCTAssertNotNil(app.buttons.matching(NSPredicate(format: "label == '均衡器'")).soleHittableButton(timeout: 5))
+
+        let minimalLandscapeAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        minimalLandscapeAttachment.name = "duo-landscape-minimal-lyrics-custom-slots"
+        minimalLandscapeAttachment.lifetime = .keepAlways
+        add(minimalLandscapeAttachment)
+
+        // C → A → C：点高亮歌词气泡退回单栏大控件 A，再点原气泡重新回到 C。
+        closeLyrics.tap()
+        XCTAssertTrue(lyricsDisplayMenu.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(openLyrics.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        openLyrics.tap()
+        XCTAssertTrue(lyricsDisplayMenu.wait(for: \.isHittable, toEqual: true, timeout: 6))
+
+        // C → B(切去接下来播放页签) → C：从精简歌词展开右栏看队列，再点收起右栏必须原路退回 C。
+        paneToggle.tap()
+        XCTAssertTrue(upNextTab.waitForExistence(timeout: 6))
+        upNextTab.tap()
+        XCTAssertTrue(upNextTab.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        paneToggle.tap()
+        XCTAssertTrue(upNextTab.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(lyricsDisplayMenu.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(closeLyrics.isSelected)
+
+        // 3. 转回竖屏：精简歌词轮播页承接歌词可见态，并渲染自定义槽位。
+        let viewportRotate = app.buttons["debug.viewport.rotate"].firstMatch
+        XCTAssertTrue(viewportRotate.waitForExistence(timeout: 5))
+        viewportRotate.tap()
+        let minimalPage = app.descendants(matching: .any)["nowPlaying.minimalLyrics"].firstMatch
+        XCTAssertTrue(minimalPage.waitForExistence(timeout: 8))
+        let portraitRotated = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                let frame = app.windows.firstMatch.frame
+                return frame.height > frame.width
+            },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [portraitRotated], timeout: 8), .completed)
+        XCTAssertNotNil(app.buttons.matching(NSPredicate(format: "label == '添加到我喜欢'")).soleHittableButton(timeout: 5))
+        XCTAssertNotNil(app.buttons.matching(NSPredicate(format: "label == '睡眠定时器'")).soleHittableButton(timeout: 5))
+        XCTAssertNotNil(app.buttons.matching(NSPredicate(format: "label == '伴唱'")).soleHittableButton(timeout: 5))
+        XCTAssertNotNil(app.buttons.matching(NSPredicate(format: "label == '均衡器'")).soleHittableButton(timeout: 5))
+
+        let minimalPortraitAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        minimalPortraitAttachment.name = "duo-portrait-minimal-lyrics-custom-slots"
+        minimalPortraitAttachment.lifetime = .keepAlways
+        add(minimalPortraitAttachment)
+
+        // 4. 再从竖屏精简歌词页转回展开横屏：歌词可见态平稳交回单栏精简歌词 C，不误退回单栏封面 A。
+        viewportRotate.tap()
+        let landscapeRotated = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                let frame = app.windows.firstMatch.frame
+                return frame.width > frame.height
+            },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [landscapeRotated], timeout: 8), .completed)
+        XCTAssertNotNil(app.buttons.matching(identifier: "nowPlaying.lyrics.display").soleHittableButton(timeout: 8))
+        XCTAssertTrue(closeLyrics.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(closeLyrics.isSelected)
+    }
+
     private func orientationApp() -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -674,12 +901,20 @@ final class FullscreenOrientationUITests: XCTestCase {
         addTeardownBlock { @MainActor in
             app.terminate()
             app.launchEnvironment = [:]
-            app.launchArguments = []
+            app.launchArguments = [
+                "-primuse.launch.consecutiveAborts", "0",
+                "-primuse.launch.safeModeLatched", "NO",
+            ]
             XCUIDevice.shared.orientation = .portrait
             app.launch()
-            let home = app.tabBars.buttons.matching(NSPredicate(format: "label IN %@", ["首页", "Home"])).firstMatch
+            let launchAlert = app.alerts.firstMatch
+            if launchAlert.waitForExistence(timeout: 2), launchAlert.buttons["关闭"].exists {
+                launchAlert.buttons["关闭"].tap()
+            }
+            let home = app.buttons.matching(NSPredicate(format: "label IN %@", ["首页", "Home"])).firstMatch
             if home.waitForExistence(timeout: 10), !home.isSelected { home.tap() }
             XCTAssertTrue(app.buttons["home.spaceFilter.music"].waitForExistence(timeout: 30))
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 9))
         }
     }
 }

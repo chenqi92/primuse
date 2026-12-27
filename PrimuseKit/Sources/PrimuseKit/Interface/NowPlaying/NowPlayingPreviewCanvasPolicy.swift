@@ -355,7 +355,12 @@ public enum NowPlayingPreviewCanvasPolicy {
     }
 
     /// 这一种播放页在这块画布上排成哪一副构图。`toolColumnEnabled` 是「按钮放在侧边竖栏」那个开关。
-    public static func layout(for canvas: Canvas, surface: Surface, toolColumnEnabled: Bool) -> Layout {
+    public static func layout(
+        for canvas: Canvas,
+        surface: Surface,
+        toolColumnEnabled: Bool,
+        prefersCollapsedMinimalLyrics: Bool = false
+    ) -> Layout {
         let width = canvas.width
         let height = canvas.height
         let safe = canvas.safeArea
@@ -392,7 +397,9 @@ public enum NowPlayingPreviewCanvasPolicy {
             areLyricsImmersive: surface == .immersiveLyrics
         )
         let isRadio = surface == .radio
-        let arrangement = isRadio ? nil : innerArrangement(in: canvas, landscapeMode: landscapeMode)
+        let collapsesSplitForMinimalLyrics = prefersCollapsedMinimalLyrics && surface == .lyrics
+            && canvas.isLandscape && !canvas.hasVerticalFold && !canvas.hasHorizontalFold
+        let arrangement = isRadio || collapsesSplitForMinimalLyrics ? nil : innerArrangement(in: canvas, landscapeMode: landscapeMode)
         let usesSkeleton = NowPlayingPlayerLayoutPolicy.usesLandscapeSkeleton(
             layoutMode: layoutMode,
             landscapeMode: landscapeMode

@@ -533,68 +533,10 @@ struct NowPlayingControlsEditorView: View {
 
     // MARK: 歌词
 
-    @ViewBuilder
     private var lyricsSections: some View {
-        let controls = lyricsControls
-        let minimal = controls.minimal && NowPlayingPreviewCanvasPolicy.layout(
-            for: previewCanvas.policy, surface: .lyrics, toolColumnEnabled: true
-        ).composition == .single
-        Section {
-            Toggle("carplay_minimal_controls", isOn: Binding(
-                get: { controls.minimal },
-                set: { lyricsStorage = controls.settingMinimal($0).encoded() }
-            ))
-            .accessibilityIdentifier(SettingsCatalogData.minimalLyricsControlsID)
-            .settingsAnchor(SettingsCatalogData.minimalLyricsControlsID)
-            if !minimal {
-                Toggle(isOn: Binding(
-                    get: { controls.usesOwnButtons },
-                    set: { lyricsStorage = controls.settingUsesOwnButtons($0, cover: layout).encoded() }
-                )) {
-                    SettingsInfoLabel("player_controls_lyrics_own_buttons") { Text("player_controls_lyrics_own_buttons_footer") }
-                }
-            }
-        }
-
-        if !minimal {
-            Section {
-                SlotChoiceRow(
-                    title: "player_controls_slot_lyrics_extra",
-                    symbol: controls.headerExtra?.editorSymbol,
-                    value: controls.headerExtra?.editorTitleKey ?? "player_controls_empty"
-                ) { editing = .lyricsExtra }
-                // 没单独设置时按钮位置与最下面那一排跟封面界面一样,只列出来、不让点。
-                ForEach(NowPlayingControlSlot.single) { slot in
-                    SlotChoiceRow(
-                        title: slot.editorTitleKey,
-                        symbol: lyricsLayout.action(in: slot)?.editorSymbol,
-                        value: lyricsLayout.action(in: slot)?.editorTitleKey ?? "player_controls_empty",
-                        isEnabled: controls.usesOwnButtons
-                    ) { editing = .lyrics(.slot(slot)) }
-                }
-            } header: {
-                SettingsInfoHeader("player_controls_slots_title") {
-                    Text(controls.usesOwnButtons
-                        ? LocalizedStringKey("player_controls_lyrics_preview_footer_own")
-                        : LocalizedStringKey("player_controls_lyrics_preview_footer_follow"))
-                }
-            }
-
-            NowPlayingBarSection(
-                bar: lyricsLayout.bar,
-                capacity: previewCanvas.barCapacity,
-                isEnabled: controls.usesOwnButtons,
-                select: { editing = .lyrics($0) },
-                move: { lyricsStorage = controls.movingOwnBar(fromOffsets: $0, toOffset: $1).encoded() },
-                remove: { lyricsStorage = controls.placingOwnButton(nil, at: .bar($0)).encoded() }
-            )
-            LyricsVisibilitySections(storage: $lyricsStorage)
-        }
-
-        Section {
-            Button("player_controls_reset") { lyricsStorage = "" }
-                .disabled(controls.isDefault)
-        }
+        NowPlayingLyricsControlsSections(
+            coverLayout: layout, previewCanvas: previewCanvas, lyricsStorage: $lyricsStorage, editing: $editing
+        )
     }
 
     // MARK: 全屏歌词
@@ -1063,6 +1005,27 @@ private struct NowPlayingSlotPickerSheet: View {
                 lyricsStorage = controls.settingHeaderExtra(choice.pickedAction).encoded()
                 onDone()
             }
+        case .minimalLyrics(let slot):
+            let controls = lyricsControls
+            let followed = NowPlayingLyricsPageControls.followedMinimalHeaderAction(layout.action(in: .header))
+            NowPlayingSlotChoicePicker(
+                title: slot.editorTitleKey,
+                choices: NowPlayingControlsEditorView.choices(
+                    allowing: NowPlayingLyricsPageControls.allowsMinimalAction,
+                    followsHeader: NowPlayingLyricsPageControls.allowsFollowingHeader(in: slot)
+                ),
+                current: controls.minimalChoice(in: slot),
+                followedHeader: followed,
+                swapTitle: { choice in
+                    guard case .action = choice else { return nil }
+                    return NowPlayingMinimalLyricsSlot.allCases
+                        .first { $0 != slot && controls.minimalChoice(in: $0) == choice }?.editorTitleKey
+                },
+                footer: "player_controls_picker_footer"
+            ) { choice in
+                lyricsStorage = controls.placingMinimal(choice, in: slot).encoded()
+                onDone()
+            }
         case .immersive(let slot):
             let controls = immersiveControls
             let followed = NowPlayingImmersiveLyricsControls.followedHeaderAction(lyricsLayout.action(in: .header))
@@ -1185,7 +1148,7 @@ struct SlotChoiceRow: View {
 
 /// 音乐播放页最下面那一排:一颗一行,点了换按钮,按住拖动换顺序,左滑拿掉;最后一行添加,加满这台设备
 /// 一排放得下的颗数就不能再加。AirPlay 也能拿掉(拿掉后在控制中心切换输出)。封面界面与歌词界面(单独摆按钮时)共用。
-private struct NowPlayingBarSection: View {
+struct NowPlayingBarSection: View {
     let bar: [NowPlayingControlAction]
     let capacity: Int
     var isEnabled = true

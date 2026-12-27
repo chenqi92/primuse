@@ -1627,7 +1627,7 @@ struct NowPlayingView: View {
     var isPresentationActive = true
     /// 外壳（PlayerOverlay）开始收起时在这里记一笔；没有外壳时用自己那份。
     var surfaceMotionFromHost: NowPlayingSurfaceMotion? = nil
-    @State private var showChapterList = false
+    @State var showChapterList = false
     /// 正在给哪一集 / 哪一章打开「生成文字稿」(#314)。
     @State private var transcriptGenerationSong: Song?
     /// 「更多」里点的「导出歌词 / 文字稿」(#362)。
@@ -1651,29 +1651,29 @@ struct NowPlayingView: View {
     #if DEBUG
     @Environment(\.pmDebugFoldAxis) private var debugFoldAxis
     #endif
-    @AppStorage(TabletopPanePolicy.splitHiddenStorageKey) private var sidePaneHidden = false
+    @AppStorage(TabletopPanePolicy.splitHiddenStorageKey) var sidePaneHidden = false
     @AppStorage(TabletopPanePolicy.hiddenStorageKey) private var paneHidden = false
     @AppStorage(DuoMusicStyle.cinemaPaneHiddenKey) private var cinemaPaneHidden = true
-    private var tabletopPaneHidden: Bool {
+    var tabletopPaneHidden: Bool {
         get { duoStyle == .cinema ? cinemaPaneHidden : paneHidden }
         nonmutating set {
             if duoStyle == .cinema { cinemaPaneHidden = newValue }
             else { paneHidden = newValue }
         }
     }
-    @State private var lastSidePaneTab = NowPlayingSidePaneTab.lyrics
+    @State var collapsedPaneMemory = NowPlayingCollapsedPaneLyricsMemory()
     /// 这块画布能左右分栏(内屏横握):队列键与歌词键改为开合右栏,右栏收着也一样。
-    @State private var isPlayerSplit = false
+    @State var isPlayerSplit = false
     /// 内屏的折叠姿态;桌面半折时副栏开合键在不在、没有内容时硬打开了没有;铰链动效(`NowPlayingFoldMotion`)。
-    @State private var foldPosture = NowPlayingFoldPosture.flat
-    @State private var tabletopPaneOffered = false
-    @State private var tabletopPaneOpensEmpty = false
+    @State var foldPosture = NowPlayingFoldPosture.flat
+    @State var tabletopPaneOffered = false
+    @State var tabletopPaneOpensEmpty = false
     @State private var foldMotion = NowPlayingFoldMotion()
     /// 「按钮放在侧边竖栏」(iPhone Duo);这副构图本来能排那一列时记下竖栏在哪侧,「更多」里才给那个快捷开关。
     @AppStorage(NowPlayingBarToolColumnPolicy.storageKey) private var barToolColumnEnabled = NowPlayingBarToolColumnPolicy.enabledByDefault
     @State private var barToolColumnOfferedSide: HorizontalEdge?
     /// 分栏右栏选着「评论」页;实际显示哪一页看 `sidePaneTab`(换到没有评论的内容时退回接下来播放)。
-    @State private var sidePaneShowsComments = false
+    @State var sidePaneShowsComments = false
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -1681,6 +1681,7 @@ struct NowPlayingView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.isRenderingSceneActive) private var isRenderingSceneActive
+    @Environment(\.isLyricsSceneForeground) private var isLyricsSceneForeground
     @AppStorage(PlayerAppearancePreferences.showsVolumeBarKey)
     private var showsPlayerVolumeBar = PlayerAppearancePreferences.showsVolumeBarByDefault
     @AppStorage(PlayerAppearancePreferences.showsArtworkLyricsKey)
@@ -1780,7 +1781,7 @@ struct NowPlayingView: View {
     @State var isLyricsImmersive = false
     /// 竖屏歌词里拖动歌词后收起了底部控件（歌词铺满，顶上的小封面与歌名还在）。
     /// 与全屏歌词互斥：那一套会重建歌词视图，拖到一半切过去会打断滚动。
-    @State private var isLyricsChromeCollapsed = false
+    @State var isLyricsChromeCollapsed = false
     /// 歌词页自动收起控件用的操作记录(见 `NowPlayingLyricsChromeAutoHider`)。普通引用:拖动时每一帧都写。
     @State private var lyricsChromeIdleClock = NowPlayingLyricsChromeIdleClock()
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
@@ -1815,14 +1816,14 @@ struct NowPlayingView: View {
     /// 由布局函数在 `onChange` 里写入，`body` 里不做这类赋值。
     @State private var compactLandscapeHidesModeToggles = false
     /// 音乐播放页上几个位置放哪些按钮、底部状态行显示哪几项(设置 › 播放器 › 播放页按钮)。
-    @AppStorage(NowPlayingControlLayout.musicStorageKey) private var controlLayoutStorage = ""
+    @AppStorage(NowPlayingControlLayout.musicStorageKey) var controlLayoutStorage = ""
     /// 播放页控件跟主题色还是单色(设置 › 播放器 › 控件颜色)。
     @AppStorage(PlayerAppearancePreferences.controlTintKey)
     private var controlTintRawValue = NowPlayingControlTint.theme.rawValue
     /// 有声书与播客播放页各自的那排功能块、喜欢 / 文字稿键与章节键。
     @AppStorage(SpokenWordControlLayout.storageKey(for: .audiobook)) private var audiobookControlStorage = ""
     @AppStorage(SpokenWordControlLayout.storageKey(for: .podcast)) private var podcastControlStorage = ""
-    @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsPageControlStorage = ""
+    @AppStorage(NowPlayingLyricsPageControls.storageKey) var lyricsPageControlStorage = ""
     @AppStorage(NowPlayingImmersiveLyricsControls.storageKey) private var immersiveLyricsControlStorage = ""
     @AppStorage(NowPlayingEffectPlayerControls.storageKey) private var effectPlayerControlStorage = ""
     @AppStorage(NowPlayingToolColumnTitleControls.storageKey) private var toolColumnTitleControlStorage = ""
@@ -1833,8 +1834,8 @@ struct NowPlayingView: View {
     private var podcastTextCollapses = NowPlayingTextScrollPreference.collapsesByDefault
     /// 页面上那颗按钮此刻用不了时点出来的说明。
     @State private var controlNotice: NowPlayingControlNotice?
-    @State private var showQueue = false
-    @State private var rackSheet = QueueRackSheetFrame()
+    @State var showQueue = false
+    @State var rackSheet = QueueRackSheetFrame()
     @State private var commentServerStore = CommentAPIServerStore.shared
     /// 「评分与评论」开着时,评论页最上面是自己的评论;没配评论服务也照样有评论入口。
     @AppStorage(LibraryReviewPreferences.enabledKey) private var ownCommentsEnabled = false
@@ -1953,13 +1954,21 @@ struct NowPlayingView: View {
     @AppStorage(AppThemePreferences.ambientStrengthKey)
     private var ambientStrength = AppThemePreferences.defaultAmbientStrength
 
-    private var appearance: NowPlayingAppearance {
+    var appearance: NowPlayingAppearance {
         NowPlayingAppearance(colorScheme: duoStyle.scheme(colorScheme), contrast: colorSchemeContrast)
     }
 
     private var isVisualSceneActive: Bool {
         #if os(iOS)
         isRenderingSceneActive && !isPlayerDormant
+        #else
+        true
+        #endif
+    }
+
+    private var isLyricsVisualSceneActive: Bool {
+        #if os(iOS)
+        NowPlayingLyricsBackgroundSyncPolicy.isSceneActiveForLyrics(isSceneForeground: isLyricsSceneForeground, isPlayerDormant: isPlayerDormant)
         #else
         true
         #endif
@@ -2274,7 +2283,7 @@ struct NowPlayingView: View {
         showLyrics && !isLyricsImmersive
     }
 
-    private var standardLyricsAnimation: Animation {
+    var standardLyricsAnimation: Animation {
         // 不回弹：封面缩到小封面位、放回大封面位都是一次到位（#167）。
         let animation: Animation = reduceMotion
             ? .easeInOut(duration: 0.16)
@@ -2690,6 +2699,9 @@ struct NowPlayingView: View {
             selectSidePane(.lyrics)
             return
         }
+        if usesCollapsedPaneLyrics {
+            collapsedPaneMemory.clearCollapsedOrigin()
+        }
         if isVisible, hostsTabletopPane, player.isMusicVideoPlaybackActive {
             selectTabletopPane(.lyrics)
             return
@@ -2714,7 +2726,7 @@ struct NowPlayingView: View {
     }
 
     private func toggleStandardLyrics() {
-        setStandardLyricsVisible(!showLyrics)
+        setStandardLyricsVisible(!isStandardLyricsVisible)
     }
 
     private func returnToArtworkFromLyricsHeader() {
@@ -3239,22 +3251,12 @@ struct NowPlayingView: View {
         }
     }
 
-    private func selectSidePane(_ tab: NowPlayingSidePaneTab) {
-        withAnimation(standardLyricsAnimation) {
-            if foldPosture != .book { sidePaneHidden = false }
-            showLyrics = tab == .lyrics
-            sidePaneShowsComments = tab == .comments
-            isLyricsImmersive = false
-            isLyricsChromeCollapsed = false
-        }
-    }
-
     /// 分栏右栏这一刻在不在:书本半折沿折痕强制分栏,存着的收起状态不算数。
-    private var sidePaneVisible: Bool {
+    var sidePaneVisible: Bool {
         !sidePaneHidden || foldPosture == .book
     }
 
-    private var sidePaneTab: NowPlayingSidePaneTab {
+    var sidePaneTab: NowPlayingSidePaneTab {
         .selected(showsLyrics: showLyrics, showsComments: sidePaneShowsComments, offersComments: commentControlAvailable)
     }
 
@@ -3267,24 +3269,6 @@ struct NowPlayingView: View {
             else { selectTabletopPane(.comments) }
         } else {
             commentsTargetSong = song ?? player.currentSong
-        }
-    }
-
-    private func toggleSidePane() {
-        if sidePaneVisible { closeSidePane(keepingLyrics: prefersMinimalLyrics && showLyrics); return }
-        selectSidePane(usesSpokenWordTransport ? .queue : lastSidePaneTab.restored(offersComments: commentControlAvailable))
-    }
-
-    private func closeSidePane(keepingLyrics: Bool = false) {
-        guard foldPosture != .book else { return }
-        withAnimation(standardLyricsAnimation) {
-            // 记住原页签。只有收起精简歌词所在的右栏时才继续看歌词，点「回到封面」总是退出。
-            if !usesSpokenWordTransport { lastSidePaneTab = sidePaneTab }
-            sidePaneHidden = true
-            sidePaneShowsComments = false
-            showLyrics = keepingLyrics
-            isLyricsImmersive = false
-            isLyricsChromeCollapsed = false
         }
     }
 
@@ -3331,7 +3315,7 @@ struct NowPlayingView: View {
 
     /// 打开「歌词时间」(有声内容是「文字稿时间」):歌词、文字稿没在显示就先翻过去,挪的时候看得到效果。
     private func openLyricsTimingRuler() {
-        let lyricsVisible = showLyrics && (!isPlayerSplit || sidePaneVisible || usesCollapsedPaneLyrics)
+        let lyricsVisible = isStandardLyricsVisible && (!isPlayerSplit || sidePaneVisible || usesCollapsedPaneLyrics)
         if !lyricsVisible { toggleLyricsForLayout() }
         showsLyricsTimingRuler = true
     }
@@ -3346,7 +3330,7 @@ struct NowPlayingView: View {
         if usesSpokenWordTransport {
             showSpokenWordTextPane()
         } else if sidePaneVisible, showLyrics {
-            closeSidePane()
+            closeSidePane(explicitlyClosingLyrics: true)
         } else {
             selectSidePane(.lyrics)
         }
@@ -3456,16 +3440,23 @@ struct NowPlayingView: View {
             : Int.max
         // 留在歌名旁的那几颗(「侧边竖栏时歌名旁的按钮」)不进这一列。
         let columnGroups = musicControlLayout.toolColumnGroups(middleLimit: middleLimit, excluding: titleActions)
-        let middleCount = music ? columnGroups.middle.count : (showsTextToggle ? 2 : 1)
-        // 下面一组里歌名旁那一格:音乐按配置(默认心形),有声内容跟「喜欢」开关。
         let headerAction: NowPlayingControlAction? = music
             ? columnGroups.header
             : (offersLikeAction && spokenWordControlLayout.showsLike ? .like : nil)
+        let guaranteesLyricsInColumn = music && usesCollapsedPaneLyrics && !showLyrics
+            && !columnGroups.middle.contains(.lyrics) && headerAction != .lyrics && !titleActions.contains(.lyrics)
+        let middleActions: [NowPlayingControlAction] = guaranteesLyricsInColumn
+            ? [.lyrics] + Array(columnGroups.middle.prefix(max(0, middleLimit - 1)))
+            : columnGroups.middle
+        let middleCount = music ? middleActions.count : (showsTextToggle ? 2 : 1)
+        let minimalTopSecondary = minimal ? minimalLyricsActions[.topSecondary] : nil
+        let minimalTopCount = (offersPaneToggle ? 2 : 1) + (wideLyrics ? 1 : 0) + (minimalTopSecondary != nil ? 1 : 0)
+        let minimalBottomCount = (wideLyrics ? 1 : 0) + minimalLyricsToolActions(includesTopPrimary: wideLyrics).count + 1
         // 放不下时依次收进「更多」的:锁、全屏效果、歌名旁那一格。
         let droppable = (offersLock ? 1 : 0) + (music ? 1 : 0) + (headerAction != nil ? 1 : 0)
         let fit = OcclusionAvoidancePolicy.columnFit(
             length: segment.length,
-            groups: minimal ? (wideLyrics ? [3, 3] : [2, 2]) : [navigationCount]
+            groups: minimal ? [minimalTopCount, minimalBottomCount] : [navigationCount]
                 + (middleCount > 0 ? [middleCount] : [])
                 + [(music ? 1 : 0) + (headerAction != nil ? 1 : 0) + (showsColumnAirPlay ? 2 : 1) + (offersLock ? 1 : 0)],
             droppable: minimal ? 0 : droppable,
@@ -3503,15 +3494,16 @@ struct NowPlayingView: View {
             } else {
                 barColumnGroup {
                     navigation
-                    if minimal { controlButton(wideLyrics ? .lyrics : .share, style: .column(itemSize)) }
+                    if wideLyrics { controlButton(.lyrics, style: .column(itemSize)) }
+                    if let minimalTopSecondary { controlButton(minimalTopSecondary, style: .column(itemSize)) }
                 }
 
                 if minimal {
                     Spacer(minLength: 0)
                 } else if music {
-                    if !columnGroups.middle.isEmpty {
+                    if !middleActions.isEmpty {
                         barColumnGroup {
-                            ForEach(columnGroups.middle, id: \.self) { action in
+                            ForEach(middleActions, id: \.self) { action in
                                 controlButton(action, style: .column(itemSize))
                             }
                         }
@@ -3526,7 +3518,7 @@ struct NowPlayingView: View {
                 }
 
                 if minimal {
-                    barColumnGroup { minimalLyricsTools(size: itemSize, includesPlay: wideLyrics) }
+                    barColumnGroup { minimalLyricsTools(size: itemSize, includesPlay: wideLyrics, includesTopPrimary: wideLyrics) }
                 } else {
                     barColumnGroup {
                         if let headerAction, !headerOverflows {
@@ -3634,7 +3626,7 @@ struct NowPlayingView: View {
             appearance: appearance,
             motion: foldMotion,
             onTogglePane: { toggleTabletopPane(isShowing: bottom.showsPane) },
-            onPaneOfferChange: { tabletopPaneOffered = $0 },
+            onPaneOfferChange: { updateTabletopPaneOffered($0) },
             style: duoStyle, dock: dock, gallery: gallery
         ) {
             if duoStyle == .cinema {
@@ -3784,7 +3776,7 @@ struct NowPlayingView: View {
     }
 
     /// 桌面半折而且下半屏放得下副栏:队列键、评论键、目录键开合副栏,不弹面板。
-    private var hostsTabletopPane: Bool {
+    var hostsTabletopPane: Bool {
         foldPosture == .tabletop && tabletopPaneOffered
     }
 
@@ -4312,7 +4304,8 @@ struct NowPlayingView: View {
             if usesMinimalLyricsControls {
                 return AnyView(NowPlayingMinimalLyricsPage(
                     appearance: appearance, safeInsets: safeInsets, onReturn: returnToPlayer,
-                    like: controlButton(.like, style: .header), lyrics: content,
+                    headerActions: { minimalLyricsHeaderButtons(usesToolColumn: toolColumn != nil) },
+                    lyrics: content,
                     footer: { minimalLyricsFooter(usesToolColumn: toolColumn != nil, bottom: safeInsets.bottom) }
                 ).overlay {
                     if let toolColumn {
@@ -4514,10 +4507,7 @@ struct NowPlayingView: View {
                         && !isPlayerDormant && isVisualSceneActive && !isFullscreenPlayerPresented,
                     canvasSize: geo.size,
                     posture: NowPlayingFoldPosture(arrangement: arrangement, hasVerticalFold: activeFolds(in: geo).contains { $0.height > $0.width })
-                ) { posture in
-                    foldPosture = posture
-                    if posture != .tabletop { tabletopPaneOpensEmpty = false }
-                }
+                ) { updateFoldPosture($0) }
                 #if os(iOS)
                 WindowSafeAreaInsetsReader { insets in
                     var insets = insets
@@ -4748,8 +4738,16 @@ struct NowPlayingView: View {
                     .environment(\.colorScheme, appearance.colorScheme)
                     .onChange(of: canSplit, initial: true) { _, split in
                         isPlayerSplit = split
+                        if split { handoffSheetsToInlinePane(.split) }
                         #if os(iOS)
                         if split, arrangement == nil, prefersMinimalLyrics, !entersFullscreenInLandscape {
+                            carouselState.suspend(transferringLyricsTo: lyricsPresentation)
+                        }
+                        #endif
+                    }
+                    .onChange(of: playerLayoutMode) { previous, mode in
+                        #if os(iOS)
+                        if previous == .portrait, mode != .portrait, prefersMinimalLyrics, !entersFullscreenInLandscape {
                             carouselState.suspend(transferringLyricsTo: lyricsPresentation)
                         }
                         #endif
@@ -5596,7 +5594,7 @@ struct NowPlayingView: View {
             appearance: appearance,
             motion: foldMotion,
             onTogglePane: {},
-            onPaneOfferChange: { tabletopPaneOffered = $0 }
+            onPaneOfferChange: { updateTabletopPaneOffered($0) }
         ) {
             NowPlayingRadioArtworkCard(maximumSide: side, scale: 1) { side in
                 if let station = player.currentRadioStation {
@@ -6821,7 +6819,7 @@ struct NowPlayingView: View {
             player: player,
             songID: player.currentSong?.id,
             lyricsRevision: lyricsRevision,
-            isSceneActive: isVisualSceneActive,
+            isSceneActive: isLyricsVisualSceneActive,
             tint: appearance.tertiary,
             statusTint: appearance.tertiary,
             lineHeight: CGFloat(metrics.lyricLineHeight),
@@ -6841,7 +6839,7 @@ struct NowPlayingView: View {
         NowPlayingArtworkLyricPreview(
             lyrics: lyricPreviewLines, player: player, songID: player.currentSong?.id,
             lyricsRevision: lyricsRevision,
-            isSceneActive: isVisualSceneActive,
+            isSceneActive: isLyricsVisualSceneActive,
             lyricsPresentation: lyricsPresentation, surfaceMotion: surfaceMotion,
             appearance: appearance,
             lineCount: fillsHeight
@@ -7174,7 +7172,7 @@ struct NowPlayingView: View {
     }
 
     /// 这块画布上能不能手动横竖屏：手机，不是平板或展开的折叠屏内屏(见 `PlayerOrientationControl`)。
-    private var orientationControlAvailable: Bool {
+    var orientationControlAvailable: Bool {
         #if os(iOS)
         PlayerOrientationControl.isAvailable(
             horizontal: sizeClass,
@@ -7186,7 +7184,7 @@ struct NowPlayingView: View {
     }
 
     /// 是否可展示歌曲评论入口：配了评论 API 服务或开着「评分与评论」，且当前为音乐（非有声/电台）时可用。
-    private var commentControlAvailable: Bool {
+    var commentControlAvailable: Bool {
         SongCommentsPresentationPolicy.isAvailable(
             hasEnabledServers: commentServerStore.hasEnabledServers, ownCommentsEnabled: ownCommentsEnabled,
             isSpokenWord: usesSpokenWordTransport, isLiveRadio: player.isLiveRadio)
@@ -7241,7 +7239,7 @@ struct NowPlayingView: View {
     /// 左边一组从后往前让掉几颗(AirPlay 不让),让掉的照「播放页按钮」的兜底进「更多」。
     @ViewBuilder
     private func compactLandscapeChromeActions(width: CGFloat, diameter: CGFloat) -> some View {
-        let offersLyrics = usesCollapsedPaneLyrics && musicControlLayout.bar.contains(.lyrics)
+        let offersLyrics = usesCollapsedPaneLyrics
         // 一排里固定的:锁、全屏效果、歌名旁那一格(有时)、更多、收起;圆钮之间隔 10。
         let fixedCount = (isPlayerSplit ? 5 : 4) + (offersLyrics ? 1 : 0)
             + (musicControlLayout.compactLandscapeChrome().trailing != nil ? 1 : 0)
@@ -7254,8 +7252,11 @@ struct NowPlayingView: View {
         ))
         if usesCollapsedPaneLyrics && showLyrics {
             controlButton(.lyrics, style: .glass)
+            if let topSecondary = minimalLyricsActions[.topSecondary] {
+                controlButton(topSecondary, style: .glass)
+            }
             Spacer(minLength: 0)
-            HStack(spacing: 0) { minimalLyricsTools(size: diameter, includesPlay: true) }
+            HStack(spacing: 0) { minimalLyricsTools(size: diameter, includesPlay: true, includesTopPrimary: true) }
                 .modifier(NowPlayingToolCapsule(appearance: appearance))
         } else {
             NowPlayingGlassActionButton(
@@ -8098,7 +8099,7 @@ struct NowPlayingView: View {
 
             HStack(spacing: 10) {
                 if minimal {
-                    controlButton(.like, style: .header)
+                    minimalLyricsHeaderButtons(usesToolColumn: usesToolColumn)
                 } else if usesToolColumn {
                     titleToolGroup([headerExtra].compactMap { $0 } + titleActions)
                         .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
@@ -8993,7 +8994,7 @@ struct NowPlayingView: View {
         .modifier(transportHoldScrubGesture(forward: forward))
     }
 
-    private func transportPlayButton(diameter: CGFloat, minimumTarget: CGFloat? = nil) -> some View {
+    func transportPlayButton(diameter: CGFloat, minimumTarget: CGFloat? = nil) -> some View {
         Button {
             guard !player.isLoading else { return }
             PMHaptics.transportTapped()
@@ -10218,7 +10219,7 @@ struct NowPlayingView: View {
     }
 
     /// 返回类型写明整份套着 `StableMenuContent`:少了它,后台每写回一首歌,开着的菜单就重建、弹回顶部(REQ-451)。
-    private func buildMoreMenu(
+    func buildMoreMenu(
         columnOverflow: NowPlayingBarColumnOverflow,
         controlSurface: NowPlayingControlSurface?,
         offersImmersiveArtworkToggle: Bool, lyricsOnly: Bool = false
@@ -10665,7 +10666,7 @@ struct NowPlayingView: View {
         onBackgroundTap backgroundTapOverride: (() -> Void)? = nil
     ) -> some View {
         // 常驻列表的休眠只切换跟随任务和正在唱的行，不把休眠状态当成整份歌词的输入。
-        let activeScene = presentation == nil ? isVisualSceneActive : isRenderingSceneActive
+        let activeScene = presentation == nil ? isLyricsVisualSceneActive : isLyricsSceneForeground
         return LyricsScrollView(
             document: romanizedLyricsDocument,
             showsSimulatedWordTiming: usesSimulatedWordTiming,
@@ -10725,7 +10726,7 @@ struct NowPlayingView: View {
         .nowPlayingLyricsTransition(
             songID: player.currentSong?.id, loadedSongID: lyricsSongID,
             hasLyrics: !romanizedLyricsDocument.lines.isEmpty, isResolving: isResolvingLyrics,
-            isSceneActive: isVisualSceneActive && isVisible, presentation: presentation
+            isSceneActive: isLyricsVisualSceneActive && isVisible, presentation: presentation
         )
         .overlay(alignment: .topTrailing) {
             if showsReaderButton {
@@ -11617,12 +11618,12 @@ struct NowPlayingView: View {
             ? layout.removing(.comments) : layout
     }
 
-    private var usesMinimalLyricsControls: Bool { !isPlayerSplit && prefersMinimalLyrics }
-    private var usesCollapsedPaneLyrics: Bool {
+    var usesMinimalLyricsControls: Bool { !isPlayerSplit && prefersMinimalLyrics }
+    var usesCollapsedPaneLyrics: Bool {
         isPlayerSplit && usesExpandedLandscapeCanvas && sidePaneHidden && foldPosture == .flat && prefersMinimalLyrics
     }
 
-    private var prefersMinimalLyrics: Bool {
+    var prefersMinimalLyrics: Bool {
         #if os(iOS)
         lyricsPageControls.minimal && !usesSpokenWordTransport && !isLyricsImmersive
             && !player.isLiveRadio && !player.isMusicVideoPlaybackActive && !player.currentItemIsAmbient
@@ -11631,29 +11632,7 @@ struct NowPlayingView: View {
         #endif
     }
 
-    private func minimalLyricsFooter(usesToolColumn: Bool, bottom: CGFloat) -> some View {
-        NowPlayingMinimalLyricsFooter(bottom: bottom, usesToolColumn: usesToolColumn) {
-            transportPlayButton(diameter: 44).buttonStyle(.plain)
-        } tools: {
-            minimalLyricsTools(size: 44)
-        }
-    }
-
-    @ViewBuilder private func minimalLyricsTools(size: CGFloat, includesPlay: Bool = false) -> some View {
-        if includesPlay {
-            NowPlayingBarColumnPlayButton(appearance: appearance, size: size)
-        }
-        controlButton(.singAlong, style: .column(size))
-        NowPlayingLazyMenu {
-            buildMoreMenu(columnOverflow: .init(), controlSurface: nil, offersImmersiveArtworkToggle: false, lyricsOnly: true)
-        } label: {
-            NowPlayingBarColumnIcon(symbol: "text.bubble", appearance: appearance, size: size)
-        }
-        .accessibilityLabel(Text("lyrics_settings_title"))
-        .accessibilityIdentifier("nowPlaying.lyrics.display")
-    }
-
-    private var lyricsPageControls: NowPlayingLyricsPageControls {
+    var lyricsPageControls: NowPlayingLyricsPageControls {
         NowPlayingControlLayoutCache.lyricsPageControls(for: lyricsPageControlStorage)
     }
 
@@ -11757,9 +11736,9 @@ struct NowPlayingView: View {
         )
     }
 
-    /// 竖栏那一列里的歌词(有声内容是文字稿)键:分栏时选中的是右栏的歌词页。
+    /// 竖栏那一列里的歌词(有声内容是文字稿)键:分栏时选中的是右栏的歌词页,收起右栏的展开横屏精简歌词同样按开启高亮。
     private func barColumnLyricsButton(symbol: String, itemSize: CGFloat) -> some View {
-        let isSelected = isPlayerSplit ? (sidePaneVisible && showLyrics) : showLyrics
+        let isSelected = (isPlayerSplit && !usesCollapsedPaneLyrics) ? (sidePaneVisible && showLyrics) : isStandardLyricsVisible
         return Button { toggleLyricsForLayout() } label: {
             NowPlayingBarColumnIcon(symbol: symbol, appearance: appearance, size: itemSize,
                                     tint: themedControlAccent, isSelected: isSelected)
@@ -11793,14 +11772,14 @@ struct NowPlayingView: View {
         }
     }
 
-    private func controlButton(_ action: NowPlayingControlAction, style: NowPlayingControlStyle) -> AnyView {
+    func controlButton(_ action: NowPlayingControlAction, style: NowPlayingControlStyle) -> AnyView {
         AnyView(resolvedControlButton(action, style: style).modifier(NowPlayingControlDragCancellation()))
     }
 
     private func resolvedControlButton(_ action: NowPlayingControlAction, style: NowPlayingControlStyle) -> AnyView {
         if action == .airPlay {
             return AnyView(airPlayControl(style: style))
-        } else if case .column(let itemSize) = style, action == .lyrics, !usesCollapsedPaneLyrics {
+        } else if case .column(let itemSize) = style, action == .lyrics {
             return AnyView(NowPlayingDeferredContent {
                 barColumnLyricsButton(symbol: "quote.bubble", itemSize: itemSize)
             })
@@ -12289,6 +12268,13 @@ struct NowPlayingView: View {
                 requiresSong: true
             )
         case .lyrics:
+            if usesCollapsedPaneLyrics {
+                return NowPlayingControlFace(
+                    symbol: "quote.bubble",
+                    label: showLyrics ? String(localized: "a11y_close_lyrics") : String(localized: "a11y_open_lyrics"),
+                    isActive: showLyrics, isToggle: true
+                )
+            }
             // 看歌词时换成「回到封面」。图标已经说明了去向,亮度跟旁边的按钮一样,
             // 不再当成选中提亮——否则切到歌词页这一个键比 AirPlay、队列亮一截。
             return NowPlayingControlFace(

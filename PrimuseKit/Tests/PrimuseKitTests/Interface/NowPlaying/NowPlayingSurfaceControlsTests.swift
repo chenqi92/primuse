@@ -159,6 +159,55 @@ import Testing
         #expect(visible?.leading == saved.leading)
         #expect(visible?.trailing == [.lyrics, .comments])
     }
+
+    @Test func minimalLyricsSlotsDefaultToHeaderShareAndSingAlongAndRoundTrip() {
+        let controls = Controls.default.settingMinimal(true)
+        #expect(controls.minimalSlotsAreDefault)
+        #expect(controls.minimalChoice(in: .topPrimary) == .followHeader)
+        #expect(controls.minimalChoice(in: .topSecondary) == .action(.share))
+        #expect(controls.minimalChoice(in: .bottomPrimary) == .action(.singAlong))
+        #expect(controls.minimalChoice(in: .bottomSecondary) == .empty)
+        #expect(controls.minimalActions(header: .like) == [
+            .topPrimary: .like,
+            .topSecondary: .share,
+            .bottomPrimary: .singAlong,
+        ])
+        // 封面歌名旁摆的是歌词键时,精简歌词上第一格空着;隔空播放与全屏效果均可放入精简槽位。
+        #expect(controls.minimalActions(header: .lyrics)[.topPrimary] == nil)
+        #expect(controls.minimalActions(header: .airPlay)[.topPrimary] == .airPlay)
+        #expect(controls.minimalActions(header: .fullScreen)[.topPrimary] == .fullScreen)
+    }
+
+    @Test func minimalLyricsSlotsSwapDeduplicateAndResetWithoutTurningMinimalOff() {
+        let base = Controls.default.settingMinimal(true)
+            .placingMinimal(.action(.queue), in: .bottomSecondary)
+        #expect(!base.minimalSlotsAreDefault)
+        #expect(base.minimalActions(header: .like)[.bottomSecondary] == .queue)
+        #expect(Controls.decode(base.encoded()) == base)
+
+        // 把已经在底部第一格的伴唱选到顶部第二格:两格自动对调(分享挪到底部第一格)。
+        let swapped = base.placingMinimal(.action(.singAlong), in: .topSecondary)
+        #expect(swapped.minimalChoice(in: .topSecondary) == .action(.singAlong))
+        #expect(swapped.minimalChoice(in: .bottomPrimary) == .action(.share))
+
+        // 「跟歌名旁」只能放顶部两格,不能挪到底部;歌词键不放进精简歌词页。
+        #expect(!Controls.allowsFollowingHeader(in: .bottomPrimary))
+        #expect(!swapped.canPlaceMinimal(.followHeader, in: .bottomSecondary))
+        #expect(swapped.placingMinimal(.followHeader, in: .bottomSecondary) == swapped)
+        #expect(!swapped.canPlaceMinimal(.action(.lyrics), in: .topPrimary))
+        #expect(swapped.placingMinimal(.action(.lyrics), in: .topPrimary) == swapped)
+
+        // 封面歌名旁也改成分享时,同一颗按钮只保留靠前的一格,不重复出现。
+        let deduped = Controls.default.settingMinimal(true).minimalActions(header: .share)
+        #expect(deduped[.topPrimary] == .share)
+        #expect(deduped[.topSecondary] == nil)
+
+        // 恢复默认按钮只还原精简槽位,不把「精简播放控件」开关本身关掉。
+        let reset = swapped.resettingMinimalSlots()
+        #expect(reset.minimal)
+        #expect(reset.minimalSlotsAreDefault)
+        #expect(reset == Controls.default.settingMinimal(true))
+    }
 }
 
 @Suite struct NowPlayingImmersiveLyricsControlsTests {

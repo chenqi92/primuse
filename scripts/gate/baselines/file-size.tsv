@@ -116,8 +116,8 @@ Primuse/Views/Radio/RadioSubscriptionsView.swift	1136
 Primuse/Views/Search/SearchView.swift	5312
 Primuse/Views/Settings/AISettingsView.swift	2568
 Primuse/Views/Settings/DuplicateSongsView.swift	1778
-Primuse/Views/Settings/NowPlayingControlsEditorView.swift	2447
-Primuse/Views/Settings/NowPlayingStylePreview.swift	1198
+Primuse/Views/Settings/NowPlayingControlsEditorView.swift	2410
+Primuse/Views/Settings/NowPlayingStylePreview.swift	1158
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1192
 Primuse/Views/Settings/PlaylistImportView.swift	3811
 Primuse/Views/Settings/ScrobbleSettingsView.swift	1032

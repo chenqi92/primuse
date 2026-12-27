@@ -6,13 +6,42 @@ import Foundation
 
 // MARK: - 歌词界面
 
+/// 歌词页打开「精简播放控件」时能换按钮的四个位置。rawValue 写进配置并经 iCloud 同步,新增位置往后加。
+public enum NowPlayingMinimalLyricsSlot: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    /// 顶部第一格(竖屏歌名旁;展开横屏无歌名行时排进精简工具组)。默认跟封面歌名旁那一格。
+    case topPrimary
+    /// 顶部第二格(侧边竖栏收起键下那一格,默认分享;无侧边竖栏时排在歌名旁第一格左侧)。
+    case topSecondary
+    /// 底部工具第一格(歌词显示设置键前第一格,默认伴唱)。
+    case bottomPrimary
+    /// 底部工具第二格(歌词显示设置键前第二格,默认空着)。
+    case bottomSecondary
+
+    public var id: String { rawValue }
+
+    public var isBottom: Bool {
+        switch self {
+        case .bottomPrimary, .bottomSecondary: true
+        case .topPrimary, .topSecondary: false
+        }
+    }
+}
+
 /// 竖屏看歌词时(歌词顶替封面)的按钮:默认和封面界面同一组,也可以单独摆;歌词页顶上歌名旁多一格
 /// (原来自动出现的卡拉OK键);上滑歌词时要不要收起播放控件;停一会儿要不要自动收起(默认不收)。
-/// 精简时只收起歌词这一面的控件，原有的按钮排布与封面界面不变。
+/// 精简时只收起歌词这一面的控件，原有的按钮排布与封面界面不变，并可单独调整精简界面的按钮槽位。
 public struct NowPlayingLyricsPageControls: Equatable, Sendable {
+    public typealias MinimalSlot = NowPlayingMinimalLyricsSlot
+
     public static let storageKey = "primuse.player.controls.music.lyrics.v1"
     /// 歌词页顶上多出来那一格默认放卡拉OK,和这个功能出现之前一样。
     public static let defaultHeaderExtra: NowPlayingControlAction = .karaoke
+    private static let followHeaderToken = "@header"
+    private static let defaultMinimalChoices: [MinimalSlot: NowPlayingSlotChoice] = [
+        .topPrimary: .followHeader,
+        .topSecondary: .action(.share),
+        .bottomPrimary: .action(.singAlong),
+    ]
 
     public static let `default` = NowPlayingLyricsPageControls(
         usesOwnButtons: false,
@@ -20,7 +49,8 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
         headerExtraRaw: nil,
         collapsesControlsOnScroll: true,
         autoHidesControls: false,
-        minimal: false
+        minimal: false,
+        minimalSlots: [:]
     )
 
     public private(set) var usesOwnButtons: Bool
@@ -32,6 +62,8 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
     /// 停在歌词页几秒不操作就收起播放控件。和上滑收起各管各的,只开这一个也收。
     public private(set) var autoHidesControls: Bool
     public private(set) var minimal: Bool
+    /// 精简播放控件下改过的格子:「@header」是跟歌名旁,空串是故意空着,其余是按钮名。只记和默认不同的格。
+    private var minimalSlots: [String: String]
 
     private init(
         usesOwnButtons: Bool,
@@ -39,7 +71,8 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
         headerExtraRaw: String?,
         collapsesControlsOnScroll: Bool,
         autoHidesControls: Bool,
-        minimal: Bool
+        minimal: Bool,
+        minimalSlots: [String: String]
     ) {
         self.usesOwnButtons = usesOwnButtons
         self.ownStorage = ownStorage
@@ -47,6 +80,7 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
         self.collapsesControlsOnScroll = collapsesControlsOnScroll
         self.autoHidesControls = autoHidesControls
         self.minimal = minimal
+        self.minimalSlots = minimalSlots
     }
 
     private struct Stored: Codable {
@@ -57,6 +91,7 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
         /// 没有这个字段的旧配置按关着读。
         var autohide: Bool?
         var minimal: Bool?
+        var minimalSlots: [String: String]?
     }
 
     public static func decode(_ rawValue: String) -> NowPlayingLyricsPageControls {
@@ -71,7 +106,8 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
             headerExtraRaw: stored.extra,
             collapsesControlsOnScroll: stored.collapses ?? true,
             autoHidesControls: stored.autohide ?? false,
-            minimal: stored.minimal ?? false
+            minimal: stored.minimal ?? false,
+            minimalSlots: stored.minimalSlots ?? [:]
         )
     }
 
@@ -83,7 +119,8 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
             extra: headerExtraRaw,
             collapses: collapsesControlsOnScroll ? nil : false,
             autohide: autoHidesControls ? true : nil,
-            minimal: minimal ? true : nil
+            minimal: minimal ? true : nil,
+            minimalSlots: minimalSlots.isEmpty ? nil : minimalSlots
         )
         return NowPlayingSurfaceStorage.encode(stored)
     }
@@ -160,6 +197,86 @@ public struct NowPlayingLyricsPageControls: Equatable, Sendable {
         var copy = self
         copy.minimal = minimal
         return copy
+    }
+
+    public var minimalSlotsAreDefault: Bool { minimalSlots.isEmpty }
+
+    public func resettingMinimalSlots() -> Self {
+        var copy = self
+        copy.minimalSlots = [:]
+        return copy
+    }
+
+    /// 精简歌词页上不放歌词键:歌词就在眼前,竖屏点歌名或横滑返回,展开横屏由导航胶囊的固定歌词开关切回控件。
+    public static func allowsMinimalAction(_ action: NowPlayingControlAction) -> Bool {
+        action != .lyrics
+    }
+
+    public static func allowsFollowingHeader(in slot: MinimalSlot) -> Bool {
+        !slot.isBottom
+    }
+
+    public static func followedMinimalHeaderAction(_ header: NowPlayingControlAction?) -> NowPlayingControlAction? {
+        header.flatMap { allowsMinimalAction($0) ? $0 : nil }
+    }
+
+    public func minimalChoice(in slot: MinimalSlot) -> NowPlayingSlotChoice {
+        guard let raw = minimalSlots[slot.rawValue] else { return Self.defaultMinimalChoices[slot] ?? .empty }
+        if raw == Self.followHeaderToken { return .followHeader }
+        return NowPlayingControlAction(rawValue: raw).map(NowPlayingSlotChoice.action) ?? .empty
+    }
+
+    public func canPlaceMinimal(_ choice: NowPlayingSlotChoice, in slot: MinimalSlot) -> Bool {
+        switch choice {
+        case .followHeader: Self.allowsFollowingHeader(in: slot)
+        case .action(let action): Self.allowsMinimalAction(action)
+        case .empty: true
+        }
+    }
+
+    /// 各格此刻实际摆的按钮。同一个按钮出现两次只留前面那格(顶部先于底部)。
+    public func minimalActions(header: NowPlayingControlAction?) -> [MinimalSlot: NowPlayingControlAction] {
+        var result: [MinimalSlot: NowPlayingControlAction] = [:]
+        var seen = Set<NowPlayingControlAction>()
+        for slot in MinimalSlot.allCases {
+            let action: NowPlayingControlAction? = switch minimalChoice(in: slot) {
+            case .followHeader: Self.followedMinimalHeaderAction(header)
+            case .action(let picked): Self.allowsMinimalAction(picked) ? picked : nil
+            case .empty: nil
+            }
+            guard let action, !seen.contains(action) else { continue }
+            seen.insert(action)
+            result[slot] = action
+        }
+        return result
+    }
+
+    /// 放不进去时原样返回。按钮原来在别的格(明确放的,不算「跟歌名旁」)时两格对调。
+    public func placingMinimal(_ choice: NowPlayingSlotChoice, in slot: MinimalSlot) -> Self {
+        guard canPlaceMinimal(choice, in: slot) else { return self }
+        var stored = minimalSlots
+        if case .action = choice,
+           let from = MinimalSlot.allCases.first(where: { $0 != slot && minimalChoice(in: $0) == choice }) {
+            let displaced = minimalChoice(in: slot)
+            let moved = displaced == .followHeader && !Self.allowsFollowingHeader(in: from) ? .empty : displaced
+            Self.storeMinimal(moved, in: from, into: &stored)
+        }
+        Self.storeMinimal(choice, in: slot, into: &stored)
+        var copy = self
+        copy.minimalSlots = stored
+        return copy
+    }
+
+    private static func storeMinimal(_ choice: NowPlayingSlotChoice, in slot: MinimalSlot, into stored: inout [String: String]) {
+        guard choice != (defaultMinimalChoices[slot] ?? .empty) else {
+            stored.removeValue(forKey: slot.rawValue)
+            return
+        }
+        switch choice {
+        case .followHeader: stored[slot.rawValue] = followHeaderToken
+        case .action(let action): stored[slot.rawValue] = action.rawValue
+        case .empty: stored[slot.rawValue] = ""
+        }
     }
 }
 

@@ -29,16 +29,20 @@ struct LandscapeSkeletonPreviewScreen: View {
     @AppStorage(PlayerAppearancePreferences.radioArtworkStyleKey)
     private var radioArtworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
     @AppStorage(NowPlayingArtworkCardSize.musicKey) private var cardScale = NowPlayingArtworkCardSize.defaultScale
+    @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsStorage = ""
 
     private var appearance: NowPlayingAppearance {
         NowPlayingAppearance(colorScheme: colorScheme, contrast: colorSchemeContrast)
     }
 
     private var showsLyrics: Bool { surface == .lyrics }
+    private var minimalWideLyrics: Bool {
+        showsLyrics && layout.isExpandedCanvas && NowPlayingLyricsPageControls.decode(lyricsStorage).minimal
+    }
 
     /// 「封面样式」选了铺满时横屏的封面(台标)也铺满(同 `usesFullBleedArtwork` / `liveRadioLandscapeUsesFullBleedLogo`)。
     private var usesFullBleedArtwork: Bool {
-        guard !showsLyrics else { return false }
+        guard !showsLyrics || minimalWideLyrics else { return false }
         let raw = switch surface {
         case .podcast: podcastArtworkStyleRawValue
         case .audiobook: NowPlayingArtworkStyle.card.rawValue
@@ -71,7 +75,8 @@ struct LandscapeSkeletonPreviewScreen: View {
             safeAreaTrailing: layout.contentTrailing,
             prefersVolumeBar: showsVolumeBar,
             isExpandedCanvas: layout.isExpandedCanvas,
-            reservesChromeRow: !usesToolColumn
+            reservesChromeRow: !usesToolColumn,
+            retainedArtworkWidth: minimalWideLyrics ? metrics.artworkColumnWidth : nil
         )
         let chromeBand = usesToolColumn ? 0 : CGFloat(metrics.chromeRowHeight + metrics.chromeBottomSpacing)
         let accent = nowPlayingPreviewAccent(appearance: appearance, theme: theme, controlTintRawValue: controlTintRawValue)
@@ -112,8 +117,10 @@ struct LandscapeSkeletonPreviewScreen: View {
             .padding(.bottom, CGFloat(metrics.bottomInset))
 
             if !usesToolColumn {
-                LandscapePreviewChromeRow(context: context, surface: surface, width: canvas.size.width
-                    - CGFloat(metrics.leadingInset + metrics.trailingInset))
+                LandscapePreviewChromeRow(
+                    context: context, surface: surface, minimalWideLyrics: minimalWideLyrics,
+                    width: canvas.size.width - CGFloat(metrics.leadingInset + metrics.trailingInset)
+                )
                     .padding(.leading, CGFloat(metrics.leadingInset))
                     .padding(.trailing, CGFloat(metrics.trailingInset))
                     .padding(.top, CGFloat(metrics.topInset))
@@ -123,12 +130,57 @@ struct LandscapeSkeletonPreviewScreen: View {
     }
 
     @ViewBuilder
+    private func artworkColumn(metrics: NowPlayingCompactLandscapeLayoutPolicy.Metrics) -> some View {
+        ZStack {
+            if !usesFullBleedArtwork {
+                if surface.isMusic && duoStyle != .vinyl
+                    && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .turntable {
+                    NowPlayingTurntablePreviewCard(
+                        side: CGFloat(metrics.artworkSize),
+                        seed: NowPlayingTurntableDeckView.pressingSeed(for: player.currentSong),
+                        song: player.currentSong,
+                        coverRevision: player.coverRevision,
+                        accentColor: theme.artworkAccentColor,
+                        secondaryColor: theme.artworkSecondaryAccent,
+                        isLight: appearance.isLight,
+                        isPlaying: player.isPlaying
+                    ) { labelSide in
+                        LandscapePreviewArtwork(surface: surface, cornerRadius: 0)
+                            .frame(width: labelSide, height: labelSide)
+                    }
+                } else {
+                    let side = CGFloat(duoStyle.jacketSide(in: metrics.artworkSize))
+                    LandscapePreviewArtwork(surface: surface, cornerRadius: duoStyle == .vinyl ? 6 : 18)
+                        .frame(width: side, height: side)
+                        .modifier(DuoRecordSleeve(style: duoStyle, width: CGFloat(metrics.artworkSize)))
+                        .shadow(color: .black.opacity(0.28), radius: 20, y: 10)
+                }
+            }
+        }
+        .frame(width: CGFloat(metrics.artworkColumnWidth))
+        .frame(maxHeight: .infinity)
+    }
+
+    @ViewBuilder
     private func columns(
         metrics: NowPlayingCompactLandscapeLayoutPolicy.Metrics,
         lyricsMetrics: NowPlayingCompactLandscapeLayoutPolicy.LyricsMetrics,
         accent: Color
     ) -> some View {
-        if showsLyrics {
+        if minimalWideLyrics {
+            HStack(alignment: .center, spacing: CGFloat(metrics.columnSpacing)) {
+                artworkColumn(metrics: metrics)
+                PreviewLyricLines(
+                    tint: appearance.primary,
+                    pastOpacity: appearance.pastLyricOpacity,
+                    futureOpacity: appearance.futureLyricOpacity,
+                    anchor: 0.3,
+                    baseSize: 22
+                )
+                .frame(width: CGFloat(lyricsMetrics.lyricsPaneWidth))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if showsLyrics {
             HStack(alignment: .center, spacing: CGFloat(metrics.columnSpacing)) {
                 LandscapePreviewDetailColumn(
                     context: context,
@@ -152,34 +204,7 @@ struct LandscapeSkeletonPreviewScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             HStack(alignment: .center, spacing: CGFloat(metrics.columnSpacing)) {
-                ZStack {
-                    if !usesFullBleedArtwork {
-                        if surface.isMusic && duoStyle != .vinyl
-                            && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .turntable {
-                            NowPlayingTurntablePreviewCard(
-                                side: CGFloat(metrics.artworkSize),
-                                seed: NowPlayingTurntableDeckView.pressingSeed(for: player.currentSong),
-                                song: player.currentSong,
-                                coverRevision: player.coverRevision,
-                                accentColor: theme.artworkAccentColor,
-                                secondaryColor: theme.artworkSecondaryAccent,
-                                isLight: appearance.isLight,
-                                isPlaying: player.isPlaying
-                            ) { labelSide in
-                                LandscapePreviewArtwork(surface: surface, cornerRadius: 0)
-                                    .frame(width: labelSide, height: labelSide)
-                            }
-                        } else {
-                            let side = CGFloat(duoStyle.jacketSide(in: metrics.artworkSize))
-                            LandscapePreviewArtwork(surface: surface, cornerRadius: duoStyle == .vinyl ? 6 : 18)
-                                .frame(width: side, height: side)
-                                .modifier(DuoRecordSleeve(style: duoStyle, width: CGFloat(metrics.artworkSize)))
-                                .shadow(color: .black.opacity(0.28), radius: 20, y: 10)
-                        }
-                    }
-                }
-                .frame(width: CGFloat(metrics.artworkColumnWidth))
-                .frame(maxHeight: .infinity)
+                artworkColumn(metrics: metrics)
                 LandscapePreviewDetailColumn(
                     context: context,
                     surface: surface,
@@ -383,29 +408,74 @@ struct PreviewActionGlyph: View {
 private struct LandscapePreviewChromeRow: View {
     let context: NowPlayingPreviewContext
     let surface: NowPlayingPreviewSurface
+    var minimalWideLyrics = false
     let width: CGFloat
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @AppStorage(NowPlayingControlLayout.musicStorageKey) private var storage = ""
     @AppStorage(NowPlayingLyricsPageControls.storageKey) private var lyricsStorage = ""
+
+    private var appearance: NowPlayingAppearance {
+        NowPlayingAppearance(colorScheme: colorScheme, contrast: colorSchemeContrast)
+    }
 
     var body: some View {
         let diameter = CGFloat(NowPlayingCompactLandscapeLayoutPolicy.chromeButtonDiameter)
         HStack(spacing: 10) {
-            PreviewGlassCircle(symbol: "lock")
-            if surface.isMusic {
-                musicActions(diameter: diameter)
-            } else if surface == .radio {
-                Spacer(minLength: 0)
+            if minimalWideLyrics {
+                minimalActions(diameter: diameter)
             } else {
-                PreviewGlassCircle(symbol: "list.bullet")
-                Spacer(minLength: 0)
-                PreviewGlassCircle(symbol: "bookmark")
-                PreviewGlassCircle(symbol: "ellipsis")
+                PreviewGlassCircle(symbol: "lock")
+                if surface.isMusic {
+                    musicActions(diameter: diameter)
+                } else if surface == .radio {
+                    Spacer(minLength: 0)
+                } else {
+                    PreviewGlassCircle(symbol: "list.bullet")
+                    Spacer(minLength: 0)
+                    PreviewGlassCircle(symbol: "bookmark")
+                    PreviewGlassCircle(symbol: "ellipsis")
+                }
+                PreviewGlassCircle(symbol: "arrow.down.right.and.arrow.up.left")
             }
-            PreviewGlassCircle(symbol: "arrow.down.right.and.arrow.up.left")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: diameter)
+    }
+
+    @ViewBuilder
+    private func minimalActions(diameter: CGFloat) -> some View {
+        let cover = NowPlayingControlLayout.decode(storage)
+        let actions = NowPlayingLyricsPageControls.decode(lyricsStorage).minimalActions(header: cover.action(in: .header))
+        PreviewGlassCircle(symbol: "quote.bubble", diameter: diameter, isSelected: true)
+        if actions[.topSecondary] != nil || context.showsPlaceholder(for: .minimalLyrics(.topSecondary)) {
+            PreviewSlotCell(target: .minimalLyrics(.topSecondary), context: context, cornerRadius: diameter / 2) {
+                PreviewGlassCircle(
+                    symbol: actions[.topSecondary].map { $0 == .airPlay ? "airplayaudio" : $0.editorSymbol } ?? "plus",
+                    diameter: diameter
+                )
+            }
+        }
+        Spacer(minLength: 0)
+        let toolSlots = [NowPlayingMinimalLyricsSlot.topPrimary, .bottomPrimary, .bottomSecondary].filter {
+            actions[$0] != nil || context.showsPlaceholder(for: .minimalLyrics($0))
+        }
+        HStack(spacing: 0) {
+            NowPlayingBarColumnPlayIcon(action: .pause, isLoading: false, appearance: appearance, size: diameter)
+            ForEach(toolSlots) { slot in
+                let action = actions[slot]
+                PreviewSlotCell(target: .minimalLyrics(slot), context: context, cornerRadius: diameter / 2) {
+                    NowPlayingBarColumnIcon(
+                        symbol: action.map { $0 == .airPlay ? "airplayaudio" : $0.editorSymbol } ?? "plus",
+                        appearance: appearance, size: diameter
+                    )
+                    .opacity(action == nil ? 0.6 : 1)
+                }
+            }
+            NowPlayingBarColumnIcon(symbol: "text.bubble", appearance: appearance, size: diameter)
+        }
+        .modifier(NowPlayingToolCapsule(appearance: appearance, isInteractive: false))
     }
 
     @ViewBuilder

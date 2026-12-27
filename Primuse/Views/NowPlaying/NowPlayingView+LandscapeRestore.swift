@@ -168,6 +168,165 @@ struct NowPlayingLandscapeFullscreenObserver: View {
 #endif
 
 extension NowPlayingView {
+    var isStandardLyricsVisible: Bool {
+        #if os(iOS)
+        if carouselState.canOpenLyricsPage, usesMinimalLyricsControls, !showLyrics {
+            return carouselState.settledPage == .panel(.lyrics)
+        }
+        #endif
+        return showLyrics
+    }
+
+    func selectSidePane(_ tab: NowPlayingSidePaneTab) {
+        applySidePaneTransition(collapsedPaneMemory.openSidePane(
+            tab: tab, wasSidePaneHidden: sidePaneHidden, prefersMinimalLyrics: prefersMinimalLyrics,
+            currentlyShowingLyrics: showLyrics, canHideSidePane: foldPosture != .book
+        ))
+    }
+
+    func toggleSidePane() {
+        if sidePaneVisible, foldPosture == .book { return }
+        applySidePaneTransition(collapsedPaneMemory.toggleSidePane(
+            isSidePaneVisible: sidePaneVisible, currentTab: sidePaneTab, prefersMinimalLyrics: prefersMinimalLyrics,
+            currentlyShowingLyrics: showLyrics, offersComments: commentControlAvailable, isSpokenWord: usesSpokenWordTransport
+        ))
+    }
+
+    func closeSidePane(explicitlyClosingLyrics: Bool = false) {
+        guard foldPosture != .book else { return }
+        applySidePaneTransition(collapsedPaneMemory.closeSidePane(
+            currentTab: sidePaneTab, prefersMinimalLyrics: prefersMinimalLyrics, currentlyShowingLyrics: showLyrics,
+            isSpokenWord: usesSpokenWordTransport, explicitlyClosingLyrics: explicitlyClosingLyrics
+        ))
+    }
+
+    private func applySidePaneTransition(_ transition: NowPlayingCollapsedPaneLyricsMemory.Transition) {
+        withAnimation(standardLyricsAnimation) {
+            sidePaneHidden = transition.sidePaneHidden
+            sidePaneShowsComments = transition.showsComments
+            showLyrics = transition.showsLyrics
+            isLyricsImmersive = false
+            isLyricsChromeCollapsed = false
+        }
+    }
+
+    var minimalLyricsActions: [NowPlayingMinimalLyricsSlot: NowPlayingControlAction] {
+        guard !usesSpokenWordTransport else { return [:] }
+        let coverHeader = NowPlayingControlLayoutCache.layout(
+            for: controlLayoutStorage, hidesOrientation: !orientationControlAvailable
+        ).action(in: .header)
+        var actions = lyricsPageControls.minimalActions(header: coverHeader)
+        if !orientationControlAvailable { actions = actions.filter { $0.value != .orientation } }
+        if !commentControlAvailable { actions = actions.filter { $0.value != .comments } }
+        return actions
+    }
+
+    func minimalLyricsHeaderActions(usesToolColumn: Bool) -> [NowPlayingControlAction] {
+        let slots: [NowPlayingMinimalLyricsSlot] = usesToolColumn ? [.topPrimary] : [.topSecondary, .topPrimary]
+        let actions = minimalLyricsActions
+        return slots.compactMap { actions[$0] }
+    }
+
+    func minimalLyricsToolActions(includesTopPrimary: Bool) -> [NowPlayingControlAction] {
+        let slots: [NowPlayingMinimalLyricsSlot] = includesTopPrimary
+            ? [.topPrimary, .bottomPrimary, .bottomSecondary]
+            : [.bottomPrimary, .bottomSecondary]
+        let actions = minimalLyricsActions
+        return slots.compactMap { actions[$0] }
+    }
+
+    @ViewBuilder func minimalLyricsHeaderButtons(usesToolColumn: Bool) -> some View {
+        ForEach(minimalLyricsHeaderActions(usesToolColumn: usesToolColumn), id: \.self) { action in
+            controlButton(action, style: .header)
+        }
+    }
+
+    func minimalLyricsFooter(usesToolColumn: Bool, bottom: CGFloat) -> some View {
+        NowPlayingMinimalLyricsFooter(bottom: bottom, usesToolColumn: usesToolColumn) {
+            transportPlayButton(diameter: 44).buttonStyle(.plain)
+        } tools: {
+            minimalLyricsTools(size: 44)
+        }
+    }
+
+    @ViewBuilder func minimalLyricsTools(
+        size: CGFloat, includesPlay: Bool = false, includesTopPrimary: Bool = false
+    ) -> some View {
+        if includesPlay {
+            NowPlayingBarColumnPlayButton(appearance: appearance, size: size)
+        }
+        ForEach(minimalLyricsToolActions(includesTopPrimary: includesTopPrimary), id: \.self) { action in
+            controlButton(action, style: .column(size))
+        }
+        NowPlayingLazyMenu {
+            buildMoreMenu(columnOverflow: .init(), controlSurface: nil, offersImmersiveArtworkToggle: false, lyricsOnly: true)
+        } label: {
+            NowPlayingBarColumnIcon(symbol: "text.bubble", appearance: appearance, size: size)
+        }
+        .accessibilityLabel(Text("lyrics_settings_title"))
+        .accessibilityIdentifier("nowPlaying.lyrics.display")
+    }
+
+    func updateFoldPosture(_ posture: NowPlayingFoldPosture) {
+        let wasHostingTabletop = hostsTabletopPane
+        foldPosture = posture
+        if posture != .tabletop { tabletopPaneOpensEmpty = false }
+        if !wasHostingTabletop, hostsTabletopPane {
+            handoffSheetsToInlinePane(.tabletop)
+        }
+    }
+
+    func updateTabletopPaneOffered(_ offered: Bool) {
+        let wasHostingTabletop = hostsTabletopPane
+        tabletopPaneOffered = offered
+        if !wasHostingTabletop, hostsTabletopPane {
+            handoffSheetsToInlinePane(.tabletop)
+        }
+    }
+
+    func handoffSheetsToInlinePane(_ destination: NowPlayingInlinePaneDestination) {
+        guard let handoff = NowPlayingInlinePaneHandoff.resolve(
+            destination: destination,
+            isQueueSheetPresented: showQueue,
+            isChapterSheetPresented: showChapterList,
+            isSpokenWord: usesSpokenWordTransport,
+            isMusicVideo: player.isMusicVideoPlaybackActive,
+            isFullscreenPlayerPresented: isFullscreenPlayerPresented
+        ) else { return }
+
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if handoff.dismissesQueueSheet {
+                showQueue = false
+                rackSheet.size = .zero
+            }
+            if handoff.dismissesChapterSheet {
+                showChapterList = false
+            }
+            if handoff.opensSplitPane {
+                collapsedPaneMemory.clearCollapsedOrigin()
+                sidePaneHidden = false
+            }
+            if handoff.opensTabletopPane {
+                tabletopPaneHidden = false
+                if handoff.opensEmptyTabletopPane {
+                    tabletopPaneOpensEmpty = true
+                }
+            }
+            if let showsLyrics = handoff.showsLyrics {
+                showLyrics = showsLyrics
+            }
+            if let showsComments = handoff.showsComments {
+                sidePaneShowsComments = showsComments
+            }
+            if handoff.resetsLyricsPresentation {
+                isLyricsImmersive = false
+                isLyricsChromeCollapsed = false
+            }
+        }
+    }
+
     func applyLandscapeFullscreenAction(_ action: NowPlayingLandscapeFullscreenAction) {
         guard isPhoneCanvas else { return }
         switch action {

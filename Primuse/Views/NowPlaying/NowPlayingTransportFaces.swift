@@ -22,11 +22,11 @@ struct NowPlayingMinimalLyricsFooter<Play: View, Tools: View>: View {
 }
 
 #if os(iOS)
-struct NowPlayingMinimalLyricsPage<Lyrics: View, Footer: View>: View {
+struct NowPlayingMinimalLyricsPage<HeaderActions: View, Lyrics: View, Footer: View>: View {
     let appearance: NowPlayingAppearance
     let safeInsets: EdgeInsets
     let onReturn: () -> Void
-    let like: AnyView
+    @ViewBuilder let headerActions: () -> HeaderActions
     @ViewBuilder let lyrics: () -> Lyrics
     @ViewBuilder let footer: () -> Footer
 
@@ -45,7 +45,7 @@ struct NowPlayingMinimalLyricsPage<Lyrics: View, Footer: View>: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint(Text("player_carousel_back"))
-                    like
+                    HStack(spacing: 4) { headerActions() }.fixedSize()
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 6)
