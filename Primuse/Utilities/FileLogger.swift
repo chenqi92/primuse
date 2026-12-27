@@ -648,41 +648,36 @@ extension Notification.Name {
 
 #if DEBUG
 #if os(iOS) || os(tvOS)
-/// 掉帧记录：1 秒级的主线程探测看不见滚动时几十毫秒的卡顿。显示链接每帧回调一次，
-/// 两帧间隔超过预期的 1.5 倍且不短于 50ms 就算一次掉帧，当场记一行（每 10 秒最多
-/// 20 行，免得刷屏），带上时间戳好和同一时刻的其它日志对上。只在诊断模式里跑。
+/// 掉帧记录：iOS 旁听 `UIUpdateLink`（不挂常驻显示链接免得锁 60Hz），tvOS 用显示链接；不短于门槛（默认 50ms）记一行。
 @MainActor
 final class FrameHitchMonitor: NSObject {
     static let shared = FrameHitchMonitor()
-
+    private(set) var isRunning = false
+    #if os(tvOS)
     private var link: CADisplayLink?
     private var lastTimestamp: CFTimeInterval?
+    #endif
     private var windowStart: CFTimeInterval = 0
     private var loggedInWindow = 0
-    /// 开诊断时带了 `PRIMUSE_DIAGNOSTIC_STACK_MS`,掉帧也按同一个门槛记(最低 20ms,即 60Hz 下丢一帧),
-    /// 看得出动画途中零星丢的那几帧;每 10 秒的行数上限跟着放宽。
     private static let minimumGap: CFTimeInterval = RuntimeDiagnosticsSampler.configuredStackThreshold
         .map { min(0.05, max(0.02, $0)) } ?? 0.05
     private static let maximumLinesPerWindow = RuntimeDiagnosticsSampler.configuredStackThreshold == nil ? 20 : 120
 
-    /// 诊断模式开着时才在跑；别处据此决定要不要记帧率。
-    var isRunning: Bool { link != nil }
-
     func start() {
-        guard link == nil else { return }
+        guard !isRunning else { return }
+        isRunning = true
+        #if os(iOS)
+        FrameHitchUpdateObserver.shared.start(minimumGap: Self.minimumGap) { [weak self] gap, now in self?.emitHitch(gap: gap, now: now) }
+        #else
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(resetTimestamp),
-            name: UIApplication.willEnterForegroundNotification, object: nil
-        )
+        NotificationCenter.default.addObserver(self, selector: #selector(resetTimestamp), name: UIApplication.willEnterForegroundNotification, object: nil)
+        #endif
     }
 
-    /// 回到前台前的那段间隔是挂起，不是掉帧。
-    @objc private func resetTimestamp() {
-        lastTimestamp = nil
-    }
+    #if os(tvOS)
+    @objc private func resetTimestamp() { lastTimestamp = nil }
 
     @objc private func tick(_ link: CADisplayLink) {
         defer { lastTimestamp = link.timestamp }
@@ -690,11 +685,13 @@ final class FrameHitchMonitor: NSObject {
         let gap = link.timestamp - lastTimestamp
         let expected = max(link.targetTimestamp - link.timestamp, 1.0 / 120)
         guard gap >= Self.minimumGap, gap > expected * 1.5, gap < 5 else { return }
+        emitHitch(gap: gap, now: link.timestamp)
+    }
+    #endif
+
+    private func emitHitch(gap: CFTimeInterval, now: CFTimeInterval) {
         RuntimeDiagnosticsSampler.shared.recordHitch(gap)
-        if link.timestamp - windowStart >= 10 {
-            windowStart = link.timestamp
-            loggedInWindow = 0
-        }
+        if now - windowStart >= 10 { windowStart = now; loggedInWindow = 0 }
         guard loggedInWindow < Self.maximumLinesPerWindow else { return }
         loggedInWindow += 1
         plog(String(format: "🩺 frame hitch %.0fms", gap * 1000))

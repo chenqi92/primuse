@@ -156,31 +156,125 @@ public struct FrameDeliverySummary: Equatable, Sendable {
 /// 再和上一帧比中间空了几次。
 public struct UIUpdateCadence: Sendable {
     public private(set) var lastShown: Double?
+    /// 当前识别到的有效刷新间隔（秒）；例如 120Hz 屏幕按 60Hz 稳态按时排期时为 `2 * interval`。
+    public private(set) var effectiveInterval: Double?
     public static let longestGap = 5.0
+    /// 可识别为 ProMotion / 动画主动整分频的最低稳态帧率（覆盖 120/80/60/40/30/24Hz；20Hz 及以下按掉帧计）。
+    public static let minimumPacedRefreshRate = 23.5
+
+    private var activeDivisor: Int?
+    private var unconfirmedInitialDivisor: Int?
+    private var candidateDivisor = 0
+    private var candidateStreak = 0
 
     public init() {}
 
-    /// 记一次界面更新，返回它之前有几次刷新没有新画面。
+    /// 记一次界面更新，返回它相对当前有效刷新节奏错过了几次刷新。
     public mutating func record(presentation: Double, deadline: Double, committed: Double, interval: Double) -> Int {
         guard interval.isFinite, interval > 0, presentation.isFinite, presentation > 0,
               deadline.isFinite, deadline > 0, committed.isFinite else { return 0 }
-        var shown = presentation
-        if committed > deadline {
-            shown += ((committed - deadline) / interval).rounded(.up) * interval
-        }
+        let lateSteps = committed > deadline
+            ? max(1, Int(((committed - deadline) / interval).rounded(.up)))
+            : 0
+        let shown = presentation + Double(lateSteps) * interval
+        let wasLate = lateSteps > 0
+
         guard let last = lastShown else {
             lastShown = shown
-            return 0
+            effectiveInterval = interval
+            return lateSteps
         }
         guard shown > last + interval / 2 else { return 0 }
         lastShown = shown
         let gap = shown - last
-        guard gap <= Self.longestGap else { return 0 }
-        return max(0, Int((gap / interval).rounded()) - 1)
+        guard gap <= Self.longestGap else {
+            clearPacing()
+            effectiveInterval = interval
+            return 0
+        }
+
+        let steps = max(1, Int((gap / interval).rounded()))
+        let isValidPacedStep = !wasLate && (1.0 / (Double(steps) * interval)) >= Self.minimumPacedRefreshRate
+
+        if let initial = unconfirmedInitialDivisor {
+            unconfirmedInitialDivisor = nil
+            if isValidPacedStep {
+                if steps == initial {
+                    activeDivisor = initial
+                    effectiveInterval = Double(initial) * interval
+                    return 0
+                }
+                if steps < initial {
+                    activeDivisor = steps
+                    let effective = Double(steps) * interval
+                    effectiveInterval = effective
+                    return max(0, Int((Double(initial) * interval / effective).rounded()) - 1)
+                }
+            }
+            // 首拍分频未获第二拍确认（第二拍提速失败、超时或继续掉帧）：退回基础周期并补记首拍缺口。
+            activeDivisor = 1
+            effectiveInterval = interval
+            return (initial - 1) + max(wasLate ? 1 : 0, steps - 1)
+        }
+
+        if isValidPacedStep {
+            guard let current = activeDivisor else {
+                activeDivisor = steps
+                unconfirmedInitialDivisor = steps > 1 ? steps : nil
+                effectiveInterval = Double(steps) * interval
+                return 0
+            }
+            if steps <= current {
+                activeDivisor = steps
+                candidateDivisor = 0
+                candidateStreak = 0
+                effectiveInterval = Double(steps) * interval
+                return 0
+            }
+            if candidateDivisor == steps {
+                candidateStreak += 1
+            } else {
+                candidateDivisor = steps
+                candidateStreak = 1
+            }
+            if candidateStreak >= 2 {
+                activeDivisor = steps
+                candidateDivisor = 0
+                candidateStreak = 0
+                effectiveInterval = Double(steps) * interval
+                return 0
+            }
+        } else {
+            candidateDivisor = 0
+            candidateStreak = 0
+            if activeDivisor == nil {
+                activeDivisor = 1
+            }
+        }
+
+        let divisor = activeDivisor ?? 1
+        let effective = Double(divisor) * interval
+        effectiveInterval = effective
+        return max(wasLate ? 1 : 0, Int((gap / effective).rounded()) - 1)
+    }
+
+    /// 外部高刷探针（如 `FrameRateGlassProbe` 短租期 120Hz 时钟）停下时调用：
+    /// 保留 `lastShown` 连续性，同时允许下一拍重新识别页面自身的自然分频节奏。
+    public mutating func releaseExternalRateDriver() {
+        clearPacing()
     }
 
     public mutating func reset() {
         lastShown = nil
+        effectiveInterval = nil
+        clearPacing()
+    }
+
+    private mutating func clearPacing() {
+        activeDivisor = nil
+        unconfirmedInitialDivisor = nil
+        candidateDivisor = 0
+        candidateStreak = 0
     }
 }
 

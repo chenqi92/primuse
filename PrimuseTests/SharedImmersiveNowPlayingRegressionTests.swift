@@ -40,6 +40,39 @@ final class SharedImmersiveNowPlayingRegressionTests: XCTestCase {
             XCTAssertEqual(scene.session.role, .windowApplication)
         }
     }
+
+    func testFrameRateHUDWindowClampsOutOfDynamicIslandAndCornerSafeAreas() {
+        let bounds = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let portraitInsets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+        let topRightOrigin = FrameRateHUDWindow.clampedOrigin(
+            proposed: CGPoint(x: 390, y: 0),
+            size: FrameRateHUDWindow.size,
+            bounds: bounds,
+            safeAreaInsets: portraitInsets
+        )
+        XCTAssertGreaterThanOrEqual(topRightOrigin.y, 63)
+        XCTAssertLessThanOrEqual(topRightOrigin.x + FrameRateHUDWindow.size.width, bounds.maxX - 8)
+
+        let bottomOrigin = FrameRateHUDWindow.clampedOrigin(
+            proposed: CGPoint(x: -20, y: 850),
+            size: FrameRateHUDWindow.size,
+            bounds: bounds,
+            safeAreaInsets: portraitInsets
+        )
+        XCTAssertGreaterThanOrEqual(bottomOrigin.x, 8)
+        XCTAssertLessThanOrEqual(bottomOrigin.y + FrameRateHUDWindow.size.height, bounds.maxY - 42)
+
+        let landscapeBounds = CGRect(x: 0, y: 0, width: 852, height: 393)
+        let landscapeInsets = UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59)
+        let landscapeOrigin = FrameRateHUDWindow.clampedOrigin(
+            proposed: CGPoint(x: 840, y: 0),
+            size: FrameRateHUDWindow.size,
+            bounds: landscapeBounds,
+            safeAreaInsets: landscapeInsets
+        )
+        XCTAssertLessThanOrEqual(landscapeOrigin.x + FrameRateHUDWindow.size.width, landscapeBounds.maxX - 67)
+        XCTAssertGreaterThanOrEqual(landscapeOrigin.y, 12)
+    }
     #endif
 
     // MARK: - SU-07: ImmersiveKineticShaderSource

@@ -394,6 +394,13 @@ extension FrameRateMonitor {
         }
     }
 
+    private var currentBaseInterval: Double {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            return max(interval, 1.0 / 60.0)
+        }
+        return interval
+    }
+
     private func scheduleProbeLeaseExpiry(after duration: CFTimeInterval) {
         probeLeaseWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
@@ -404,6 +411,10 @@ extension FrameRateMonitor {
                 if self.isProbeLeased {
                     self.isProbeLeased = false
                     self.probe?.setPaused(true)
+                    self.cadence.releaseExternalRateDriver()
+                    #if DEBUG
+                    FrameHitchUpdateObserver.shared.releaseExternalRateDriver()
+                    #endif
                 }
                 self.scheduleIdleCheck()
             }
@@ -477,14 +488,15 @@ extension FrameRateMonitor {
             decision = activityGate.recordCommit(at: committed, forcedActive: forcedActive)
         }
 
+        let baseInterval = currentBaseInterval
         if activityGate.isIdlePaused {
-            if !decision.isOwnCommit, committed > pending.deadline + interval * 0.5 {
-                let lateMissed = max(0, Int(((committed - pending.deadline) / interval).rounded(.up)))
+            if !decision.isOwnCommit, committed > pending.deadline + baseInterval * 0.5 {
+                let lateMissed = max(0, Int(((committed - pending.deadline) / baseInterval).rounded(.up)))
                 if lateMissed > 0 {
                     record(.init(
-                        time: pending.presentation + Double(lateMissed) * interval,
+                        time: pending.presentation + Double(lateMissed) * baseInterval,
                         missed: lateMissed,
-                        interval: interval,
+                        interval: baseInterval,
                         cause: .mainThread
                     ))
                     sampleProcessHealth(minimumElapsed: 0.2)
@@ -513,11 +525,12 @@ extension FrameRateMonitor {
             presentation: pending.presentation,
             deadline: pending.deadline,
             committed: committed,
-            interval: interval
+            interval: baseInterval
         )
         // 和 Metal 探针按同一上屏时刻对齐。同一次刷新前补交的更新不能再算一帧。
         if let shown = cadence.lastShown, shown != previous {
-            record(.init(time: shown, missed: missed, interval: interval, cause: .mainThread))
+            let effective = cadence.effectiveInterval ?? baseInterval
+            record(.init(time: shown, missed: missed, interval: effective, cause: .mainThread))
         }
         if committed - lastPublish >= Self.publishInterval {
             lastPublish = committed
@@ -538,10 +551,12 @@ extension FrameRateMonitor {
     private func publish(now: CFTimeInterval, isIdle: Bool) {
         let second = ledger.summary(over: 1, now: now)
         let tenSeconds = ledger.summary(over: Self.logInterval, now: now)
+        let refreshRate = second.refreshRate > 0 ? second.refreshRate : snapshot.refreshRate
+        let expected = refreshRate > 0 ? 1.0 / Double(refreshRate) : currentBaseInterval
         let next = FrameRateSnapshot(
             framesPerSecond: isIdle ? 0 : second.framesPerSecond,
-            refreshRate: second.refreshRate > 0 ? second.refreshRate : snapshot.refreshRate,
-            expectedInterval: interval,
+            refreshRate: refreshRate,
+            expectedInterval: expected,
             worstMilliseconds: second.worstFrame * 1000,
             mainThreadMissed: tenSeconds.mainThreadMissed,
             renderMissed: renderMeasured ? tenSeconds.renderMissed : snapshot.renderMissed,
@@ -576,16 +591,30 @@ extension FrameRateMonitor {
         guard !isSceneSuspended, UIApplication.shared.applicationState == .active else { return }
         sampleProcessHealth(minimumElapsed: 0.5)
         guard activityGate.isIdlePaused else { return }
+        let now = CACurrentMediaTime()
+        let second = ledger.summary(over: 1, now: now)
+        let tenSeconds = ledger.summary(over: Self.logInterval, now: now)
+        let nextMainMissed = tenSeconds.mainThreadMissed
+        let nextRenderMissed = renderMeasured ? tenSeconds.renderMissed : snapshot.renderMissed
+        let nextWorst = second.worstFrame * 1000
         let cpuChanged = abs(latestCPUPercent - snapshot.processCPUPercent) >= 2
             || (latestCPUPercent == 0 && snapshot.processCPUPercent > 0)
             || (latestCPUPercent >= 35 && latestCPUPercent != snapshot.processCPUPercent)
         let thermalChanged = latestThermalLevel != snapshot.thermalLevel
-        guard cpuChanged || thermalChanged else { return }
-        let now = CACurrentMediaTime()
+        let ledgerAgedOut = nextMainMissed != snapshot.mainThreadMissed
+            || nextRenderMissed != snapshot.renderMissed
+            || Int(nextWorst.rounded()) != Int(snapshot.worstMilliseconds.rounded())
+        guard cpuChanged || thermalChanged || ledgerAgedOut else { return }
         var next = snapshot
         next.isIdle = true
         next.processCPUPercent = latestCPUPercent
         next.thermalLevel = latestThermalLevel
+        next.mainThreadMissed = nextMainMissed
+        next.renderMissed = nextRenderMissed
+        next.worstMilliseconds = nextWorst
+        if nextMainMissed == 0, (nextRenderMissed ?? 0) == 0, nextWorst == 0, !snapshot.recent.isEmpty {
+            next.recent = []
+        }
         activityGate.markOwnPublish(at: now)
         snapshot = next
     }
@@ -691,6 +720,92 @@ private final class FrameRateLinkTarget: NSObject {
         monitor?.tick(link)
     }
 }
+
+#if DEBUG
+/// iOS 诊断模式的被动掉帧观察器：只旁听 `UIUpdateLink`（不设 `requiresContinuousUpdates`，不挂常驻 60Hz `CADisplayLink`），
+/// 避免静止页面空转唤醒主线程并把 `FrameRateMonitor` 拖入 60Hz 假丢帧。
+@MainActor
+final class FrameHitchUpdateObserver {
+    static let shared = FrameHitchUpdateObserver()
+
+    private var updateLink: UIUpdateLink?
+    private weak var attachedScene: UIWindowScene?
+    private var pending: (presentation: Double, deadline: Double)?
+    private var cadence = UIUpdateCadence()
+    private var observers: [NSObjectProtocol] = []
+    private var onHitch: ((CFTimeInterval, CFTimeInterval) -> Void)?
+
+    func start(minimumGap: CFTimeInterval, onHitch: @escaping (CFTimeInterval, CFTimeInterval) -> Void) {
+        self.onHitch = { gap, now in
+            if gap >= minimumGap, gap < 5 { onHitch(gap, now) }
+        }
+        attachIfNeeded()
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.attachIfNeeded() }
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reset() }
+            },
+        ]
+    }
+
+    func releaseExternalRateDriver() {
+        cadence.releaseExternalRateDriver()
+    }
+
+    private func reset() {
+        pending = nil
+        cadence.reset()
+    }
+
+    private func attachIfNeeded() {
+        guard let scene = FrameRateMonitor.activeScene, attachedScene !== scene else { return }
+        updateLink?.isEnabled = false
+        let updates = UIUpdateLink(windowScene: scene)
+        updates.addAction(to: .beforeEventDispatch) { [weak self] _, info in
+            MainActor.assumeIsolated {
+                self?.pending = (info.estimatedPresentationTime, info.completionDeadlineTime)
+            }
+        }
+        updates.addAction(to: .afterCATransactionCommit) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.handleCommit() }
+        }
+        updates.isEnabled = true
+        updateLink = updates
+        attachedScene = scene
+        cadence.reset()
+    }
+
+    private func handleCommit() {
+        let committed = CACurrentMediaTime()
+        guard let pending, UIApplication.shared.applicationState == .active else {
+            self.pending = nil
+            return
+        }
+        self.pending = nil
+        if RunLoop.main.currentMode != .tracking,
+           let last = cadence.lastShown,
+           pending.presentation - last > 0.20 {
+            cadence.reset()
+        }
+        let screenMax = max(attachedScene?.screen.maximumFramesPerSecond ?? 60, 60)
+        let maxHz = ProcessInfo.processInfo.isLowPowerModeEnabled ? min(screenMax, 60) : screenMax
+        let base = 1.0 / Double(maxHz)
+        let missed = cadence.record(
+            presentation: pending.presentation,
+            deadline: pending.deadline,
+            committed: committed,
+            interval: base
+        )
+        guard missed > 0 else { return }
+        let effective = cadence.effectiveInterval ?? base
+        onHitch?(Double(missed + 1) * effective, committed)
+    }
+}
+#endif
 #elseif os(macOS)
 import AppKit
 import QuartzCore

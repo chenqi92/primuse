@@ -59,7 +59,7 @@ Primuse/Services/Sources/SynologyScanner.swift	1339
 Primuse/Services/Sources/UPnPSource.swift	1845
 Primuse/Services/Sources/WebDAVSource.swift	1939
 Primuse/Services/ThemeService.swift	1134
-Primuse/Utilities/FileLogger.swift	1096
+Primuse/Utilities/FileLogger.swift	1093
 Primuse/Views/Components/BatchSelection/BatchTagEditorView.swift	1468
 Primuse/Views/Components/BatchSelection/SongBatchActionBar.swift	1022
 Primuse/Views/Components/CachedArtworkView.swift	2807

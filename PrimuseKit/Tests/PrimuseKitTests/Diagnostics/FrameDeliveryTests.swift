@@ -298,4 +298,93 @@ struct FrameDeliveryTests {
         #expect(scrollWake.shouldWakeSampling)
         #expect(!gate.isIdlePaused)
     }
+
+    @Test("Steady 60Hz and 30Hz on-time updates on a 120Hz display report zero missed refreshes")
+    func steadyProMotionDivisorsMissNothing() {
+        for divisor in [2, 4] {
+            var cadence = UIUpdateCadence()
+            var ledger = FrameDeliveryLedger(span: 10)
+            let step = Double(divisor) * frame120
+            let totalFrames = 10 * (120 / divisor)
+            for index in 0..<totalFrames {
+                let presentation = 1.0 + Double(index) * step
+                let deadline = presentation - frame120
+                let committed = deadline - 0.002
+                let missed = cadence.record(
+                    presentation: presentation,
+                    deadline: deadline,
+                    committed: committed,
+                    interval: frame120
+                )
+                #expect(missed == 0)
+                if let shown = cadence.lastShown {
+                    ledger.record(.init(
+                        time: shown,
+                        missed: missed,
+                        interval: cadence.effectiveInterval ?? frame120,
+                        cause: .mainThread
+                    ))
+                }
+            }
+            let summary = ledger.summary(over: 10, now: 1.0 + Double(totalFrames - 1) * step)
+            #expect(summary.mainThreadMissed == 0)
+            #expect(summary.refreshRate == 120 / divisor)
+            #expect(abs(summary.framesPerSecond - Double(120 / divisor)) < 0.5)
+        }
+    }
+
+    @Test("Late 120Hz commits dropping to 60fps still count every missed refresh")
+    func lateCommitsAtHalfRateAreCountedAsHitches() {
+        var cadence = UIUpdateCadence()
+        var totalMissed = 0
+        for index in 0..<120 {
+            let presentation = 1.0 + Double(index * 2) * frame120
+            let deadline = presentation - frame120
+            // Every update misses its completion deadline by 3ms.
+            let committed = deadline + 0.003
+            totalMissed += cadence.record(
+                presentation: presentation,
+                deadline: deadline,
+                committed: committed,
+                interval: frame120
+            )
+        }
+        #expect(totalMissed >= 120)
+    }
+
+    @Test("A single dropped refresh right after wake is recovered when 120Hz resumes, and probe release adapts cleanly")
+    func wakeDropRecoveryAndProbeRelease() {
+        var cadence = UIUpdateCadence()
+        // Frame 0 -> Frame 1 drops one 120Hz refresh (2 * frame120), then Frame 2 resumes 120Hz (1 * frame120).
+        #expect(cadence.record(presentation: 1.0, deadline: 0.99, committed: 0.985, interval: frame120) == 0)
+        let firstGap = cadence.record(
+            presentation: 1.0 + 2 * frame120,
+            deadline: 0.99 + 2 * frame120,
+            committed: 0.985 + 2 * frame120,
+            interval: frame120
+        )
+        let secondGap = cadence.record(
+            presentation: 1.0 + 3 * frame120,
+            deadline: 0.99 + 3 * frame120,
+            committed: 0.985 + 3 * frame120,
+            interval: frame120
+        )
+        #expect(firstGap + secondGap == 1)
+        #expect(abs((cadence.effectiveInterval ?? 0) - frame120) < 1e-9)
+
+        // When the 120Hz Metal probe lease ends, transitioning immediately to on-time 60Hz reports 0 missed frames.
+        cadence.releaseExternalRateDriver()
+        let base = 1.0 + 3 * frame120
+        for step in 1...10 {
+            let presentation = base + Double(step * 2) * frame120
+            let missed = cadence.record(
+                presentation: presentation,
+                deadline: presentation - frame120,
+                committed: presentation - 1.5 * frame120,
+                interval: frame120
+            )
+            #expect(missed == 0)
+        }
+        #expect(abs((cadence.effectiveInterval ?? 0) - 2 * frame120) < 1e-9)
+    }
 }

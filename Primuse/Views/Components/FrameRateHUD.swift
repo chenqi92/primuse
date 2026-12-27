@@ -9,7 +9,7 @@ import UIKit
 enum FrameRateHUDWindow {
     private static var window: UIWindow?
     private static var observers: [NSObjectProtocol] = []
-    static let size = CGSize(width: 188, height: 92)
+    static let size = CGSize(width: 204, height: 92)
 
     /// 启动时叫一次：场景每次进入前台都按设置挂上或摘掉浮层，场景断开时及时清理失活窗口。
     static func install() {
@@ -60,7 +60,11 @@ enum FrameRateHUDWindow {
            existing.windowScene == nil || existing.windowScene?.activationState == .unattached {
             detach()
         }
-        guard window == nil, let scene = activeScene else { return }
+        if window != nil {
+            clampIntoScene()
+            return
+        }
+        guard let scene = activeScene else { return }
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert - 1
         window.backgroundColor = .clear
@@ -68,13 +72,13 @@ enum FrameRateHUDWindow {
         controller.view.backgroundColor = .clear
         window.rootViewController = controller
         let bounds = scene.coordinateSpace.bounds
-        let insets = scene.keyWindow?.safeAreaInsets ?? .zero
-        window.frame = CGRect(
+        let insets = hostSafeAreaInsets(in: scene)
+        let proposed = CGPoint(
             x: bounds.maxX - size.width - 12,
-            y: bounds.maxY - insets.bottom - size.height - 84,
-            width: size.width,
-            height: size.height
+            y: bounds.maxY - insets.bottom - size.height - 140
         )
+        let origin = clampedOrigin(proposed: proposed, size: size, bounds: bounds, safeAreaInsets: insets)
+        window.frame = CGRect(origin: origin, size: size)
         window.isHidden = false
         self.window = window
     }
@@ -97,6 +101,33 @@ enum FrameRateHUDWindow {
         #endif
     }
 
+    static func clampedOrigin(
+        proposed: CGPoint,
+        size: CGSize,
+        bounds: CGRect,
+        safeAreaInsets: UIEdgeInsets
+    ) -> CGPoint {
+        let horizontalPad: CGFloat = 8
+        let leftPad = max(safeAreaInsets.left + horizontalPad, horizontalPad)
+        let rightPad = max(safeAreaInsets.right + horizontalPad, horizontalPad)
+        let topPad = max(safeAreaInsets.top + 4, 12)
+        let bottomPad = max(safeAreaInsets.bottom + 8, 12)
+        let minX = bounds.minX + leftPad
+        let maxX = max(minX, bounds.maxX - rightPad - size.width)
+        let minY = bounds.minY + topPad
+        let maxY = max(minY, bounds.maxY - bottomPad - size.height)
+        return CGPoint(
+            x: min(max(minX, proposed.x), maxX),
+            y: min(max(minY, proposed.y), maxY)
+        )
+    }
+
+    private static func hostSafeAreaInsets(in scene: UIWindowScene) -> UIEdgeInsets {
+        let hostWindow = scene.windows.first { $0 !== window && !$0.isHidden && $0.windowLevel == .normal }
+            ?? scene.windows.first { $0 !== window && !$0.isHidden }
+        return hostWindow?.safeAreaInsets ?? .zero
+    }
+
     fileprivate static func drag(_ gesture: UIPanGestureRecognizer, grab: inout CGPoint) {
         guard let window = gesture.view?.window, let scene = window.windowScene else { return }
         let point = window.convert(gesture.location(in: window), to: scene.coordinateSpace)
@@ -104,10 +135,13 @@ enum FrameRateHUDWindow {
         case .began:
             grab = CGPoint(x: point.x - window.frame.minX, y: point.y - window.frame.minY)
         case .changed:
-            let bounds = scene.coordinateSpace.bounds
-            let x = min(max(bounds.minX, point.x - grab.x), bounds.maxX - window.frame.width)
-            let y = min(max(bounds.minY, point.y - grab.y), bounds.maxY - window.frame.height)
-            window.frame.origin = CGPoint(x: x, y: y)
+            let proposed = CGPoint(x: point.x - grab.x, y: point.y - grab.y)
+            window.frame.origin = clampedOrigin(
+                proposed: proposed,
+                size: window.frame.size,
+                bounds: scene.coordinateSpace.bounds,
+                safeAreaInsets: hostSafeAreaInsets(in: scene)
+            )
         default:
             break
         }
@@ -115,10 +149,11 @@ enum FrameRateHUDWindow {
 
     fileprivate static func clampIntoScene() {
         guard let window, let scene = window.windowScene else { return }
-        let bounds = scene.coordinateSpace.bounds
-        window.frame.origin = CGPoint(
-            x: min(max(bounds.minX, window.frame.minX), bounds.maxX - window.frame.width),
-            y: min(max(bounds.minY, window.frame.minY), bounds.maxY - window.frame.height)
+        window.frame.origin = clampedOrigin(
+            proposed: window.frame.origin,
+            size: window.frame.size,
+            bounds: scene.coordinateSpace.bounds,
+            safeAreaInsets: hostSafeAreaInsets(in: scene)
         )
     }
 }
@@ -180,22 +215,34 @@ struct FrameRateHUDView: View {
     var body: some View {
         let snapshot = monitor.snapshot
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(verbatim: snapshot.isIdle ? "–" : "\(Int(snapshot.framesPerSecond.rounded()))")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                    .foregroundStyle(Self.rateColor(snapshot))
-                Text(verbatim: "fps")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(snapshot.isIdle ? .white.opacity(0.55) : .white)
-                Spacer(minLength: 4)
-                Text(verbatim: "CPU \(snapshot.processCPUPercent)%")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Self.cpuColor(snapshot))
-                if !snapshot.isIdle, snapshot.refreshRate > 0 {
-                    Text(verbatim: "· \(snapshot.refreshRate) Hz")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.7))
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 2.5) {
+                    Text(verbatim: snapshot.isIdle ? "–" : "\(Int(snapshot.framesPerSecond.rounded()))")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .foregroundStyle(Self.rateColor(snapshot))
+                    Text(verbatim: "fps")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(snapshot.isIdle ? .white.opacity(0.55) : .white)
                 }
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(2)
+
+                Spacer(minLength: 6)
+
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(verbatim: "CPU \(snapshot.processCPUPercent)%")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Self.cpuColor(snapshot))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(3)
+                    if !snapshot.isIdle, snapshot.refreshRate > 0 {
+                        Text(verbatim: "· \(snapshot.refreshRate)Hz")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.7))
+                            .layoutPriority(1)
+                    }
+                }
+                .minimumScaleFactor(0.8)
             }
             FrameTimeGraph(events: snapshot.recent, end: snapshot.recentEnd, expected: snapshot.expectedInterval)
                 .frame(height: 26)
