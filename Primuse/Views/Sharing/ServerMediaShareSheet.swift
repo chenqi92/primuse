@@ -144,7 +144,7 @@ struct SongShareSheet: View {
             songSection
             lyricPosterSection
             informationSection
-            // 原文件存到「文件」、发给微信等应用(#605)。
+            SongStreamingLinksShareSection(song: song)
             SongAudioFileShareSection(song: song, sourceType: source?.type)
             playableLinkSection
         }

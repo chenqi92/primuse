@@ -9502,3 +9502,8 @@
 "content_type_keep_overrides" = "個別の分類を残す";
 "source_read_only_mode" = "読み取り専用モード";
 "source_read_only_mode_info" = "オンにすると、Primuseはこのソース上のファイルやメタデータを変更・削除しません。タグ、カバー、歌詞の編集はPrimuse内にのみ保存され、リモートファイルの削除・名前変更・移動は無効になります。音楽サーバーの好きな曲、評価、再生履歴、プレイリストはこれまでどおり同期されます。";
+"share_streaming_links_section" = "音楽プラットフォーム";
+"share_streaming_links_action" = "音楽プラットフォームのリンク";
+"share_platform_youtube_music" = "YouTube Music";
+"share_copy_link" = "リンクをコピー";
+"share_link_copied" = "コピーしました";

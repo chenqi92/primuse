@@ -9501,3 +9501,8 @@
 "content_type_keep_overrides" = "Einzelne Zuordnungen behalten";
 "source_read_only_mode" = "Schreibgeschützter Modus";
 "source_read_only_mode_info" = "Wenn aktiviert, ändert oder löscht Primuse keine Dateien oder Metadaten auf dieser Quelle. Änderungen an Tags, Covern und Liedtexten bleiben in Primuse, und das Löschen, Umbenennen und Verschieben entfernter Dateien ist deaktiviert. Likes, Bewertungen, Wiedergabeverlauf und Wiedergabelisten auf Musikservern werden weiterhin synchronisiert.";
+"share_streaming_links_section" = "Musikplattformen";
+"share_streaming_links_action" = "Links zu Musikplattformen";
+"share_platform_youtube_music" = "YouTube Music";
+"share_copy_link" = "Link kopieren";
+"share_link_copied" = "Kopiert";

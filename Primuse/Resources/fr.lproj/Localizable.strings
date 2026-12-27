@@ -9501,3 +9501,8 @@
 "content_type_keep_overrides" = "Conserver les classements individuels";
 "source_read_only_mode" = "Mode lecture seule";
 "source_read_only_mode_info" = "Lorsqu'il est activé, Primuse ne modifie ni ne supprime aucun fichier ou métadonnée sur cette source. Les modifications des tags, pochettes et paroles restent dans Primuse, et la suppression, le renommage et le déplacement à distance sont désactivés. Les j’aime, les notes, l’historique de lecture et les listes des serveurs musicaux restent synchronisés.";
+"share_streaming_links_section" = "Plateformes musicales";
+"share_streaming_links_action" = "Liens des plateformes musicales";
+"share_platform_youtube_music" = "YouTube Music";
+"share_copy_link" = "Copier le lien";
+"share_link_copied" = "Copié";

@@ -9407,3 +9407,8 @@
 "content_type_keep_overrides" = "คงการจัดหมวดหมู่แยกไว้";
 "source_read_only_mode" = "โหมดอ่านอย่างเดียว";
 "source_read_only_mode_info" = "เมื่อเปิดใช้งาน Primuse จะไม่แก้ไขหรือลบไฟล์หรือเมตาดาต้าบนแหล่งเพลงนี้ การแก้ไขแท็ก ปก และเนื้อเพลงจะบันทึกไว้ใน Primuse เท่านั้น และปิดการลบ เปลี่ยนชื่อ หรือย้ายไฟล์ระยะไกล เพลงที่ชอบ คะแนน ประวัติการฟัง และเพลย์ลิสต์บนเซิร์ฟเวอร์เพลงยังซิงค์ตามปกติ";
+"share_streaming_links_section" = "แพลตฟอร์มเพลง";
+"share_streaming_links_action" = "ลิงก์แพลตฟอร์มเพลง";
+"share_platform_youtube_music" = "YouTube Music";
+"share_copy_link" = "คัดลอกลิงก์";
+"share_link_copied" = "คัดลอกแล้ว";

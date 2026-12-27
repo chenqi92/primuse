@@ -9407,3 +9407,8 @@
 "content_type_keep_overrides" = "व्यक्तिगत वर्गीकरण बनाए रखें";
 "source_read_only_mode" = "केवल-पठन मोड";
 "source_read_only_mode_info" = "चालू होने पर, Primuse इस स्रोत पर फ़ाइलों या मेटाडेटा को कभी नहीं बदलता या हटाता। टैग, कवर और लिरिक्स के बदलाव केवल Primuse में सहेजे जाते हैं, और दूरस्थ फ़ाइलें हटाना, नाम बदलना और स्थानांतरित करना अक्षम रहता है। संगीत सर्वर पर पसंद, रेटिंग, सुनने का इतिहास और प्लेलिस्ट पहले की तरह सिंक होते रहेंगे।";
+"share_streaming_links_section" = "संगीत प्लेटफ़ॉर्म";
+"share_streaming_links_action" = "संगीत प्लेटफ़ॉर्म लिंक";
+"share_platform_youtube_music" = "YouTube Music";
+"share_copy_link" = "लिंक कॉपी करें";
+"share_link_copied" = "कॉपी किया गया";

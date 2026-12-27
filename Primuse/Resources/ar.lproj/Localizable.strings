@@ -9407,3 +9407,8 @@
 "content_type_keep_overrides" = "الاحتفاظ بالتصنيفات الفردية";
 "source_read_only_mode" = "وضع القراءة فقط";
 "source_read_only_mode_info" = "عند التفعيل، لن يقوم Primuse بتعديل أو حذف أي ملفات أو بيانات وصفية على هذا المصدر. تبقى تعديلات الوسوم والأغلفة وكلمات الأغاني في Primuse، ويُعطَّل حذف الملفات البعيدة وإعادة تسميتها ونقلها. تستمر مزامنة الإعجابات والتقييمات وسجل الاستماع وقوائم التشغيل على خوادم الموسيقى كالمعتاد.";
+"share_streaming_links_section" = "منصات الموسيقى";
+"share_streaming_links_action" = "روابط منصات الموسيقى";
+"share_platform_youtube_music" = "YouTube Music";
+"share_copy_link" = "نسخ الرابط";
+"share_link_copied" = "تم النسخ";

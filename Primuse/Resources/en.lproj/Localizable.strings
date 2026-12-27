@@ -9270,3 +9270,8 @@
 "content_type_keep_overrides" = "Keep Individual Overrides";
 "source_read_only_mode" = "Read-Only Mode";
 "source_read_only_mode_info" = "When on, Primuse never modifies or deletes files or metadata on this source. Tag, cover, and lyrics edits stay in Primuse, and remote file deletion, rename, and move are disabled. Likes, ratings, play history and playlists on music servers still sync as usual.";
+"share_streaming_links_section" = "Music Platforms";
+"share_streaming_links_action" = "Music Platform Links";
+"share_platform_youtube_music" = "YouTube Music";
+"share_copy_link" = "Copy Link";
+"share_link_copied" = "Copied";

@@ -9594,3 +9594,8 @@
 "content_type_keep_overrides" = "保留单独归类";
 "source_read_only_mode" = "只读模式";
 "source_read_only_mode_info" = "开启后，Primuse 不会修改或删除这个音乐源上的文件或元数据。标签、封面和歌词修改仅保存在 Primuse，并禁止删除、重命名或移动远端文件。音乐服务器上的「我喜欢」、评分、播放记录和歌单照常同步。";
+"share_streaming_links_section" = "音乐平台";
+"share_streaming_links_action" = "音乐平台链接";
+"share_platform_youtube_music" = "YouTube Music";
+"share_copy_link" = "复制链接";
+"share_link_copied" = "已复制";

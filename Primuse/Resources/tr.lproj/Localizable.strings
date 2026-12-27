@@ -9407,3 +9407,8 @@
 "content_type_keep_overrides" = "Tekil Sınıflandırmaları Koru";
 "source_read_only_mode" = "Salt Okunur Mod";
 "source_read_only_mode_info" = "Açık olduğunda Primuse bu kaynaktaki dosyaları veya üst verileri değiştirmez ya da silmez. Etiket, kapak ve şarkı sözü düzenlemeleri yalnızca Primuse'de saklanır; uzak dosya silme, yeniden adlandırma ve taşıma devre dışı bırakılır. Müzik sunucularındaki beğeniler, puanlar, dinleme geçmişi ve çalma listeleri eşitlenmeye devam eder.";
+"share_streaming_links_section" = "Müzik Platformları";
+"share_streaming_links_action" = "Müzik Platformu Bağlantıları";
+"share_platform_youtube_music" = "YouTube Music";
+"share_copy_link" = "Bağlantıyı Kopyala";
+"share_link_copied" = "Kopyalandı";

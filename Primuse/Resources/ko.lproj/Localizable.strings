@@ -9501,3 +9501,8 @@
 "content_type_keep_overrides" = "개별 분류 유지";
 "source_read_only_mode" = "읽기 전용 모드";
 "source_read_only_mode_info" = "켜면 Primuse가 이 소스의 파일이나 메타데이터를 수정하거나 삭제하지 않습니다. 태그, 커버 및 가사 편집은 Primuse에만 저장되며 원격 파일 삭제, 이름 변경 및 이동이 비활성화됩니다. 음악 서버의 좋아요, 평점, 재생 기록, 재생 목록은 평소처럼 동기화됩니다.";
+"share_streaming_links_section" = "음악 플랫폼";
+"share_streaming_links_action" = "음악 플랫폼 링크";
+"share_platform_youtube_music" = "YouTube Music";
+"share_copy_link" = "링크 복사";
+"share_link_copied" = "복사됨";
