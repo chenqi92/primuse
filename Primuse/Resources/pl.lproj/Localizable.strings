@@ -9379,3 +9379,9 @@
 "ai_song_tagging_error_rate_limited" = "Limit zapytań; wstrzymano z zapisanym postępem";
 "ai_song_tagging_error_auth" = "Błąd klucza API lub autoryzacji";
 "ai_song_tagging_error_batch_failed" = "Powtarzające się błędy; wstrzymano z zapisanym postępem";
+
+"ambient_selected_count_format" = "Zaznaczono: %lld";
+"content_type_reset_overrides_format" = "Zresetuj indywidualne przypisania (%lld)";
+"content_type_reset_overrides_pending_format" = "Po zapisaniu zresetuje indywidualne przypisania (%lld)";
+"content_type_apply_to_overrides_format" = "Zresetuj też indywidualne przypisania (%lld)";
+"content_type_keep_overrides" = "Zachowaj indywidualne przypisania";

@@ -40,6 +40,186 @@ public enum SourceContentTypePolicy {
     public static func listsLibraryRows(libraryCount: Int, hasExcludedLibrary: Bool) -> Bool {
         libraryCount != 1 || hasExcludedLibrary
     }
+
+    /// 编辑音乐源时,判断某条拥有单曲手动归类的曲目在当前表单选择下是否与所选的源 / 资料库类型冲突。
+    /// - 当目标为具体类型(如 `.podcast`)时,单曲手动归类与该类型不同即视为冲突;
+    /// - 当目标为「自动识别」(`nil`)时,任何残留的单曲手动归类都属于可还原的单独归类;
+    /// - 已选「不同步」(`.excluded`)的资料库不参与重置。
+    public static func conflictsWithCurrentChoice(
+        location: LibrarySongOverrideLocation,
+        overrideKind: ListeningContentKind,
+        sourceType: MusicSourceType,
+        wholeChoice: ListeningContentKind?,
+        mergesSingleLibrary: Bool,
+        libraryChoices: [String: ServerLibraryChoice]
+    ) -> Bool {
+        guard !overrideKind.isPlacementOnly else { return false }
+        let targetKind: ListeningContentKind?
+        if !mergesSingleLibrary,
+           let libraryID = location.serverLibraryID,
+           let choice = libraryChoices[libraryID] {
+            switch choice {
+            case .excluded:
+                return false
+            case .followSource:
+                targetKind = wholeChoice ?? sourceType.declaredListeningContentKind
+            case .music, .spokenWord, .podcast, .ambient:
+                targetKind = choice.storedLibraryKind
+            }
+        } else {
+            targetKind = wholeChoice ?? sourceType.declaredListeningContentKind
+        }
+        guard let targetKind else { return true }
+        return overrideKind != targetKind
+    }
+
+    /// 整个音乐源范围内与当前表单选择不一致的单曲手动归类 ID(保持传入顺序)。
+    public static func conflictingOverrideSongIDs(
+        in locations: [LibrarySongOverrideLocation],
+        perSongOverrides: [String: ListeningContentKind],
+        sourceType: MusicSourceType,
+        wholeChoice: ListeningContentKind?,
+        mergesSingleLibrary: Bool,
+        libraryChoices: [String: ServerLibraryChoice]
+    ) -> [String] {
+        locations.compactMap { location in
+            guard let kind = perSongOverrides[location.id],
+                  conflictsWithCurrentChoice(
+                      location: location,
+                      overrideKind: kind,
+                      sourceType: sourceType,
+                      wholeChoice: wholeChoice,
+                      mergesSingleLibrary: mergesSingleLibrary,
+                      libraryChoices: libraryChoices
+                  ) else { return nil }
+            return location.id
+        }
+    }
+
+    /// 单个服务端资料库行内与所选 `choice` 不一致的单曲手动归类 ID。
+    public static func conflictingOverrideSongIDs(
+        forLibraryID libraryID: String,
+        choice: ServerLibraryChoice,
+        in locations: [LibrarySongOverrideLocation],
+        perSongOverrides: [String: ListeningContentKind],
+        sourceType: MusicSourceType,
+        wholeChoice: ListeningContentKind?
+    ) -> [String] {
+        guard choice != .excluded else { return [] }
+        let choices = [libraryID: choice]
+        return locations.compactMap { location in
+            guard location.serverLibraryID == libraryID,
+                  let kind = perSongOverrides[location.id],
+                  conflictsWithCurrentChoice(
+                      location: location,
+                      overrideKind: kind,
+                      sourceType: sourceType,
+                      wholeChoice: wholeChoice,
+                      mergesSingleLibrary: false,
+                      libraryChoices: choices
+                  ) else { return nil }
+            return location.id
+        }
+    }
+
+    /// 目录标签改为 `chosenKind` 时,直接归该目录管辖(未被更内层已打标签的子目录接管)且与 `chosenKind` 冲突的单曲手动归类 ID。
+    public static func conflictingDirectoryOverrideSongIDs(
+        folderPath: String,
+        chosenKind: ListeningContentKind,
+        descriptor: LibraryFolderSourceDescriptor,
+        existingFolderTags: [String: ListeningContentKind],
+        topology: SpokenWordFolderTopology? = nil,
+        in locations: [LibrarySongOverrideLocation],
+        perSongOverrides: [String: ListeningContentKind]
+    ) -> [String] {
+        guard !chosenKind.isPlacementOnly, !locations.isEmpty else { return [] }
+        if descriptor.pathSemantics == .opaque {
+            if SourceDirectorySelectionPolicy.isRootPath(folderPath) {
+                let subtags = existingFolderTags.filter { !SpokenWordFolderTag.isReservedPath($0.key) }
+                let claimedByChild = topology?.fileKinds(in: subtags) ?? [:]
+                return locations.compactMap { location in
+                    guard claimedByChild[location.filePath] == nil,
+                          let kind = perSongOverrides[location.id],
+                          !kind.isPlacementOnly,
+                          kind != chosenKind else { return nil }
+                    return location.id
+                }
+            }
+            guard let topology, !topology.isEmpty else { return [] }
+            let insideTarget = topology.files(inside: [folderPath])
+            guard !insideTarget.isEmpty else { return [] }
+            var childTags: [String: ListeningContentKind] = [:]
+            for (tagPath, tagKind) in existingFolderTags
+            where !SpokenWordFolderTag.isReservedPath(tagPath) && !SourceDirectorySelectionPolicy.isSamePath(tagPath, folderPath) {
+                if SourceDirectorySelectionPolicy.nearestEnclosing(
+                    of: tagPath,
+                    among: [folderPath],
+                    ancestors: [],
+                    for: nil
+                ) != nil || isOpaqueDescendant(tagPath, of: folderPath, parents: topology.directoryParents) {
+                    childTags[tagPath] = tagKind
+                }
+            }
+            let claimedByChild = childTags.isEmpty ? [:] : topology.fileKinds(in: childTags)
+            return locations.compactMap { location in
+                guard insideTarget.contains(location.filePath),
+                      claimedByChild[location.filePath] == nil,
+                      let kind = perSongOverrides[location.id],
+                      !kind.isPlacementOnly,
+                      kind != chosenKind else { return nil }
+                return location.id
+            }
+        }
+
+        var effectiveTags = existingFolderTags.filter { !SpokenWordFolderTag.isReservedPath($0.key) }
+        if SourceDirectorySelectionPolicy.isRootPath(folderPath) {
+            let childPaths = effectiveTags.keys.filter { !SourceDirectorySelectionPolicy.isRootPath($0) }.sorted()
+            let childPolicy = childPaths.isEmpty
+                ? nil
+                : LibraryFolderPathPolicy(scanRoots: childPaths, semantics: descriptor.pathSemantics, encoding: descriptor.pathEncoding)
+            return locations.compactMap { location in
+                if let childPolicy, childPolicy.placement(for: location.filePath).category == .folder {
+                    return nil
+                }
+                guard let kind = perSongOverrides[location.id],
+                      !kind.isPlacementOnly,
+                      kind != chosenKind else { return nil }
+                return location.id
+            }
+        }
+
+        let targetIdentity = LibraryFolderPathPolicy(
+            scanRoots: [folderPath],
+            semantics: descriptor.pathSemantics,
+            encoding: descriptor.pathEncoding
+        ).scanRoots.first?.identityPath
+        guard let targetIdentity else { return [] }
+        effectiveTags[folderPath] = chosenKind
+        let policy = LibraryFolderPathPolicy(
+            scanRoots: effectiveTags.keys.sorted(),
+            semantics: descriptor.pathSemantics,
+            encoding: descriptor.pathEncoding
+        )
+        return locations.compactMap { location in
+            let placement = policy.placement(for: location.filePath)
+            guard placement.category == .folder,
+                  placement.scanRoot?.identityPath == targetIdentity,
+                  let kind = perSongOverrides[location.id],
+                  !kind.isPlacementOnly,
+                  kind != chosenKind else { return nil }
+            return location.id
+        }
+    }
+
+    private static func isOpaqueDescendant(_ folder: String, of ancestor: String, parents: [String: String]) -> Bool {
+        var current = parents[folder]
+        var visited = Set<String>()
+        while let id = current, visited.insert(id).inserted {
+            if id == ancestor { return true }
+            current = parents[id]
+        }
+        return false
+    }
 }
 
 /// 源设置里一个服务端资料库的去向。

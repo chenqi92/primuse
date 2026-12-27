@@ -53,6 +53,8 @@ struct AmbientSoundBoard: View {
     @State private var unlistedCount = 0
     @State private var showsRules = false
     @State private var showsMixer = false
+    @State private var isSelecting = false
+    @State private var selectedSongIDs: Set<String> = [] // crash-pattern: allow song-id-collection-property bounded selected visible ambient sound IDs on AmbientSoundBoard
 
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 230), spacing: 14)]
 
@@ -84,12 +86,20 @@ struct AmbientSoundBoard: View {
                 )
             }
             #endif
+            if isSelecting, !songs.isEmpty {
+                selectionToolbar(songs: songs, songsByID: songsByID)
+            } else if groups.count == 1, let onlyGroup = groups.first, onlyGroup.title == nil, songs.count > 1 {
+                looseGroupActionsRow(group: onlyGroup, songsByID: songsByID)
+            }
             ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: 10) {
                     if groups.count > 1 || group.title != nil {
-                        Text(verbatim: group.title ?? String(localized: "ambient_loose_group"))
-                            .font(.title3.weight(.semibold))
-                            .lineLimit(1)
+                        groupHeader(
+                            group,
+                            isFirstGroup: group.id == groups.first?.id,
+                            totalVisibleCount: songs.count,
+                            songsByID: songsByID
+                        )
                     }
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                         ForEach(group.songIDs, id: \.self) { songID in
@@ -198,6 +208,11 @@ struct AmbientSoundBoard: View {
             guard !Task.isCancelled else { return }
             catalogSongs = page.songs
             unlistedCount = max(0, page.total - page.songs.count)
+            let visibleIDs = Set(page.songs.map(\.id))
+            selectedSongIDs.formIntersection(visibleIDs)
+            if page.songs.isEmpty {
+                isSelecting = false
+            }
         } catch {
             plog("📚 catalog ambient songs failed: \(error)")
             guard !Task.isCancelled else { return }
@@ -218,12 +233,210 @@ struct AmbientSoundBoard: View {
         try await catalogAmbientPage(reader).songs
     }
 
+    // MARK: 分组与批量归类
+
+    private func groupHeader(
+        _ group: AmbientSoundGroup,
+        isFirstGroup: Bool,
+        totalVisibleCount: Int,
+        songsByID: [String: Song]
+    ) -> some View {
+        let title = group.title ?? String(localized: "ambient_loose_group")
+        let allGroupSelected = !group.songIDs.isEmpty && group.songIDs.allSatisfy { selectedSongIDs.contains($0) }
+        return HStack(spacing: 10) {
+            Text(verbatim: title)
+                .font(.title3.weight(.semibold))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if isSelecting {
+                Button(allGroupSelected ? "batch_deselect_all" : "batch_select_all") {
+                    toggleGroupSelection(group)
+                }
+                .font(.subheadline.weight(.medium))
+                .buttonStyle(.plain)
+                .foregroundStyle(ListeningSpace.ambient.tint)
+            } else {
+                if isFirstGroup, totalVisibleCount > 1 {
+                    selectModeButton
+                }
+                groupMoveMenu(for: group, songsByID: songsByID)
+            }
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            if !isSelecting {
+                ListeningKindMoveButtons(current: .ambient) { kind in
+                    moveGroup(group, songsByID: songsByID, to: kind)
+                }
+            }
+        }
+    }
+
+    private func looseGroupActionsRow(group: AmbientSoundGroup, songsByID: [String: Song]) -> some View {
+        HStack(spacing: 12) {
+            Spacer(minLength: 0)
+            selectModeButton
+            groupMoveMenu(for: group, songsByID: songsByID)
+        }
+    }
+
+    private var selectModeButton: some View {
+        Button {
+            selectedSongIDs.removeAll()
+            isSelecting = true
+        } label: {
+            Label("batch_select", systemImage: "checkmark.circle")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("ambient.select")
+    }
+
+    private func groupMoveMenu(for group: AmbientSoundGroup, songsByID: [String: Song]) -> some View {
+        Menu {
+            ListeningKindMoveButtons(current: .ambient) { kind in
+                moveGroup(group, songsByID: songsByID, to: kind)
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel(Text("carplay_content_type"))
+        .accessibilityIdentifier("ambient.groupMenu.\(group.id)")
+    }
+
+    private func selectionToolbar(songs: [Song], songsByID: [String: Song]) -> some View {
+        let tint = ListeningSpace.ambient.tint
+        let allSelected = !songs.isEmpty && songs.allSatisfy { selectedSongIDs.contains($0.id) }
+        let selectedCount = selectedSongIDs.count
+        return HStack(spacing: 12) {
+            Text(verbatim: String(format: String(localized: "ambient_selected_count_format"), Int64(selectedCount)))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Button(allSelected ? "batch_deselect_all" : "batch_select_all") {
+                if allSelected {
+                    selectedSongIDs.removeAll()
+                } else {
+                    selectedSongIDs = Set(songs.map(\.id))
+                }
+            }
+            .font(.subheadline.weight(.medium))
+            .buttonStyle(.plain)
+            .foregroundStyle(tint)
+            Spacer(minLength: 4)
+            Menu {
+                ListeningKindMoveButtons(current: .ambient) { kind in
+                    moveSelected(songsByID: songsByID, to: kind)
+                }
+            } label: {
+                Label("carplay_content_type", systemImage: "arrow.turn.up.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(selectedCount > 0 ? Color.white : .secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule().fill(selectedCount > 0 ? AnyShapeStyle(tint) : AnyShapeStyle(Color.secondary.opacity(0.16)))
+                    )
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .disabled(selectedCount == 0)
+            .accessibilityIdentifier("ambient.batchMove")
+            Button("done") {
+                exitSelection()
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .accessibilityIdentifier("ambient.selectionDone")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func exitSelection() {
+        isSelecting = false
+        selectedSongIDs.removeAll()
+    }
+
+    private func toggleSelection(_ songID: String) {
+        if selectedSongIDs.contains(songID) {
+            selectedSongIDs.remove(songID)
+        } else {
+            selectedSongIDs.insert(songID)
+        }
+    }
+
+    private func toggleGroupSelection(_ group: AmbientSoundGroup) {
+        let allSelected = !group.songIDs.isEmpty && group.songIDs.allSatisfy { selectedSongIDs.contains($0) }
+        if allSelected {
+            selectedSongIDs.subtract(group.songIDs)
+        } else {
+            selectedSongIDs.formUnion(group.songIDs)
+        }
+    }
+
+    private func moveSelected(songsByID: [String: Song], to kind: ListeningContentKind) {
+        let chosen = selectedSongIDs.compactMap { songsByID[$0] }
+        guard !chosen.isEmpty else { return }
+        SpokenWordStore.shared.move(chosen, to: kind)
+        exitSelection()
+        library.refreshContentClassification()
+    }
+
+    private func moveGroup(_ group: AmbientSoundGroup, songsByID: [String: Song], to kind: ListeningContentKind) {
+        if unlistedCount > 0, let reader = library.catalogHost?.reader {
+            let groupID = group.id
+            Task {
+                await Self.moveAllCatalogAmbientSongs(inGroup: groupID, using: reader, to: kind)
+                library.refreshContentClassification()
+            }
+            return
+        }
+        let groupSongs = group.songIDs.compactMap { songsByID[$0] }
+        guard !groupSongs.isEmpty else { return }
+        SpokenWordStore.shared.move(groupSongs, to: kind)
+        library.refreshContentClassification()
+    }
+
+    private static func moveAllCatalogAmbientSongs(
+        inGroup groupID: String,
+        using reader: LibraryCatalogReader,
+        to kind: ListeningContentKind
+    ) async {
+        guard let rowids = try? await reader.read({ try $0.rowList(LibrarySongScope(kinds: [.ambient])).rowids }),
+              !rowids.isEmpty else { return }
+        let batchSize = 512
+        var start = 0
+        while start < rowids.count {
+            let end = min(start + batchSize, rowids.count)
+            let slice = Array(rowids[start..<end])
+            start = end
+            guard let matched = try? await reader.read({ catalog in
+                try catalog.songs(rowids: slice).filter { AmbientSoundGrouping.groupID(for: $0) == groupID }
+            }), !matched.isEmpty else { continue }
+            SpokenWordStore.shared.move(matched, to: kind)
+        }
+    }
+
     // MARK: 声音卡
 
     private func card(_ song: Song, queue: [Song]) -> some View {
         let isCurrent = player.currentSong?.id == song.id
+        let isSelected = selectedSongIDs.contains(song.id)
         return Button {
-            if isCurrent {
+            if isSelecting {
+                toggleSelection(song.id)
+            } else if isCurrent {
                 player.togglePlayPause()
             } else {
                 AmbientSoundPlayback.play(
@@ -234,36 +447,44 @@ struct AmbientSoundBoard: View {
                 )
             }
         } label: {
-            AmbientSoundCard(song: song, isCurrent: isCurrent, isPlaying: isCurrent && player.isPlaying)
+            AmbientSoundCard(
+                song: song,
+                isCurrent: isCurrent,
+                isPlaying: isCurrent && player.isPlaying,
+                isSelecting: isSelecting,
+                isSelected: isSelected
+            )
         }
         .buttonStyle(.plain)
         .loadsOfflineAudioSnapshot(for: song)
         .contextMenu {
-            Button {
-                if isCurrent {
-                    player.togglePlayPause()
-                } else {
-                    AmbientSoundPlayback.play(song, among: queue, player: player, timerMinutes: nil)
+            if !isSelecting {
+                Button {
+                    if isCurrent {
+                        player.togglePlayPause()
+                    } else {
+                        AmbientSoundPlayback.play(song, among: queue, player: player, timerMinutes: nil)
+                    }
+                } label: {
+                    if isCurrent && player.isPlaying {
+                        Label("pause", systemImage: "pause.fill")
+                    } else {
+                        Label("play", systemImage: "play.fill")
+                    }
                 }
-            } label: {
-                if isCurrent && player.isPlaying {
-                    Label("pause", systemImage: "pause.fill")
-                } else {
-                    Label("play", systemImage: "play.fill")
+                Button {
+                    playlistSong = song
+                } label: {
+                    Label("add_to_playlist", systemImage: "text.badge.plus")
                 }
-            }
-            Button {
-                playlistSong = song
-            } label: {
-                Label("add_to_playlist", systemImage: "text.badge.plus")
-            }
-            Section {
-                ListeningKindMoveButtons(current: .ambient) { kind in
-                    SpokenWordStore.shared.move([song], to: kind)
-                    library.refreshContentClassification()
+                Section {
+                    ListeningKindMoveButtons(current: .ambient) { kind in
+                        SpokenWordStore.shared.move([song], to: kind)
+                        library.refreshContentClassification()
+                    }
                 }
+                SongOfflineMenuSection(song: song)
             }
-            SongOfflineMenuSection(song: song)
         }
     }
 }
@@ -362,6 +583,8 @@ struct AmbientSoundCard: View {
     let song: Song
     let isCurrent: Bool
     let isPlaying: Bool
+    var isSelecting = false
+    var isSelected = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -407,7 +630,17 @@ struct AmbientSoundCard: View {
                     .padding(12)
             }
             .overlay(alignment: .topTrailing) {
-                if isCurrent {
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3.weight(.semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(
+                            isSelected ? Color.white : Color.white.opacity(0.92),
+                            isSelected ? tint : Color.black.opacity(0.32)
+                        )
+                        .padding(10)
+                        .accessibilityHidden(true)
+                } else if isCurrent {
                     // 整张卡点了就是播放 / 暂停,画点下去的动作;在不在响看外面那一圈。
                     Image(systemName: PlaybackGlyph.button(isPlaying: isPlaying))
                         .font(.caption.weight(.bold))
@@ -420,7 +653,11 @@ struct AmbientSoundCard: View {
             }
             .clipShape(shape)
             .overlay {
-                if isCurrent {
+                if isSelecting, isSelected {
+                    shape
+                        .strokeBorder(tint, lineWidth: 2.5)
+                        .allowsHitTesting(false)
+                } else if isCurrent {
                     AmbientBreathingOutline(
                         shape: shape,
                         tint: tint,
@@ -432,7 +669,7 @@ struct AmbientSoundCard: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: song.title))
             .accessibilityValue(accessibilityState)
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(isSelecting && isSelected ? [.isButton, .isSelected] : [.isButton])
     }
 }
 

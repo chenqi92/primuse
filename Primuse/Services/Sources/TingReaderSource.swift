@@ -82,7 +82,10 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
             transport: transport ?? TingReaderRequestTransport(
                 data: { request in
                     if isMedia(request) {
-                        return try await TrustedHTTPTransport.mediaData(for: request, session: mediaSession)
+                        let maxBytes = request.value(forHTTPHeaderField: "Range") == "bytes=0-1"
+                            ? 4096
+                            : PlainHTTPClient.defaultMaxBytes
+                        return try await TrustedHTTPTransport.mediaData(for: request, session: mediaSession, maxBytes: maxBytes)
                     }
                     return try await TrustedHTTPTransport.data(for: request, session: apiSession)
                 },

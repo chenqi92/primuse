@@ -127,6 +127,7 @@ extension CloudDriveManagePage {
                     }
                     if showsContentType, contentType.showsWholeRow {
                         SourceWholeContentPicker(model: contentType)
+                        SourceOverrideResetRow(model: contentType)
                     }
                     if showsICloudSync {
                         SourceICloudSyncToggle(isOn: $syncsViaICloud)

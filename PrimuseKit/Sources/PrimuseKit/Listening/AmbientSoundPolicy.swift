@@ -117,6 +117,10 @@ public enum AmbientSoundGrouping {
         }
     }
 
+    public static func groupID(for song: Song) -> String {
+        key(for: song).id
+    }
+
     /// 专辑(有专辑 ID 和专辑名)优先;没有时按所在目录;路径里看不出目录的(按条目 ID 寻址的源)归到最后一组。
     static func key(for song: Song) -> (id: String, title: String?) {
         if let albumID = song.albumID, !albumID.isEmpty,

@@ -9473,3 +9473,9 @@
 "ai_song_tagging_error_rate_limited" = "요청이 너무 많아 진행 상태를 저장하고 일시정지했습니다";
 "ai_song_tagging_error_auth" = "API 키 또는 인증에 실패했습니다";
 "ai_song_tagging_error_batch_failed" = "연속 요청 실패로 진행 상태를 저장하고 일시정지했습니다";
+
+"ambient_selected_count_format" = "%lld개 선택됨";
+"content_type_reset_overrides_format" = "개별 분류된 %lld개 항목 복원";
+"content_type_reset_overrides_pending_format" = "저장 시 개별 분류된 %lld개 항목 복원";
+"content_type_apply_to_overrides_format" = "개별 분류된 %lld개 항목도 함께 복원";
+"content_type_keep_overrides" = "개별 분류 유지";

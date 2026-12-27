@@ -9379,3 +9379,9 @@
 "ai_song_tagging_error_rate_limited" = "अनुरोध सीमा; प्रगति सहेजकर रोका गया";
 "ai_song_tagging_error_auth" = "API कुंजी या अनुमति विफल";
 "ai_song_tagging_error_batch_failed" = "लगातार अनुरोध विफल; प्रगति सहेजकर रोका गया";
+
+"ambient_selected_count_format" = "%lld चयनित";
+"content_type_reset_overrides_format" = "%lld व्यक्तिगत वर्गीकरण रीसेट करें";
+"content_type_reset_overrides_pending_format" = "सहेजने पर %lld व्यक्तिगत वर्गीकरण रीसेट होंगे";
+"content_type_apply_to_overrides_format" = "%lld व्यक्तिगत वर्गीकरण भी रीसेट करें";
+"content_type_keep_overrides" = "व्यक्तिगत वर्गीकरण बनाए रखें";

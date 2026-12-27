@@ -9450,3 +9450,9 @@
 "ai_song_tagging_error_rate_limited" = "請求過於頻繁，已暫停並保留進度";
 "ai_song_tagging_error_auth" = "API 金鑰或權限驗證失敗";
 "ai_song_tagging_error_batch_failed" = "連續請求失敗，已暫停並保留進度";
+
+"ambient_selected_count_format" = "已選 %lld 項";
+"content_type_reset_overrides_format" = "還原 %lld 項單獨歸類";
+"content_type_reset_overrides_pending_format" = "儲存時還原 %lld 項單獨歸類";
+"content_type_apply_to_overrides_format" = "一併還原 %lld 項單獨歸類";
+"content_type_keep_overrides" = "保留單獨歸類";

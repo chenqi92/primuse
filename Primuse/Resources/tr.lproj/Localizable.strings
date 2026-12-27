@@ -9379,3 +9379,9 @@
 "ai_song_tagging_error_rate_limited" = "İstek sınırına ulaşıldı; ilerleme kaydedilerek duraklatıldı";
 "ai_song_tagging_error_auth" = "API anahtarı veya yetkilendirme başarısız";
 "ai_song_tagging_error_batch_failed" = "Ardışık istek hataları; ilerleme kaydedilerek duraklatıldı";
+
+"ambient_selected_count_format" = "%lld öğe seçildi";
+"content_type_reset_overrides_format" = "%lld Tekil Sınıflandırmayı Sıfırla";
+"content_type_reset_overrides_pending_format" = "Kaydedildiğinde %lld Tekil Sınıflandırma Sıfırlanacak";
+"content_type_apply_to_overrides_format" = "%lld Tekil Sınıflandırmayı da Sıfırla";
+"content_type_keep_overrides" = "Tekil Sınıflandırmaları Koru";

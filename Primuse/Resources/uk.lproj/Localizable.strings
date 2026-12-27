@@ -9379,3 +9379,9 @@
 "ai_song_tagging_error_rate_limited" = "Перевищено частоту запитів; призупинено зі збереженням прогресу";
 "ai_song_tagging_error_auth" = "Помилка ключа API або авторизації";
 "ai_song_tagging_error_batch_failed" = "Повторні збої запитів; призупинено зі збереженням прогресу";
+
+"ambient_selected_count_format" = "Вибрано: %lld";
+"content_type_reset_overrides_format" = "Скинути індивідуальні категорії (%lld)";
+"content_type_reset_overrides_pending_format" = "Під час збереження скинути індивідуальні категорії (%lld)";
+"content_type_apply_to_overrides_format" = "Також скинути індивідуальні категорії (%lld)";
+"content_type_keep_overrides" = "Залишити індивідуальні категорії";

@@ -60,6 +60,8 @@ struct DirectoryFolderTag {
     /// 按文件编号寻址的网盘,一首歌在哪个文件夹里只有扫描走完才知道:新扫到的歌那时才从资料库隐藏,选的时候就说明。
     let hidesAfterScan: Bool
     let set: (ListeningContentKind) -> Void
+    var source: MusicSource? = nil
+    var folderPath: String? = nil
 
     var kind: ListeningContentKind { state.kind }
     var space: ListeningSpace { kind.directorySpace }
@@ -121,7 +123,9 @@ struct DirectoryFolderTag {
             parentTitle: title,
             isWholeSource: SourceDirectorySelectionPolicy.isRootPath(path),
             hidesAfterScan: source.type.usesOpaqueDirectoryIdentifiers,
-            set: { store.setFolderKind($0, sourceID: sourceID, path: path, following: state) }
+            set: { store.setFolderKind($0, sourceID: sourceID, path: path, following: state) },
+            source: source,
+            folderPath: path
         )
     }
 }
@@ -129,6 +133,8 @@ struct DirectoryFolderTag {
 /// The capsule on a selected folder row; tapping it picks what is inside.
 struct DirectoryFolderTagMenu: View {
     let tag: DirectoryFolderTag
+    @State private var showsOverrideResetDialog = false
+    @State private var pendingOverrideResetIDs: [String] = [] // crash-pattern: allow song-id-collection-property bounded conflicting per-song override IDs for the selected folder
 
     var body: some View {
         let style = tag.style
@@ -173,6 +179,21 @@ struct DirectoryFolderTagMenu: View {
         .fixedSize()
         .accessibilityLabel(Text("directory_tag_menu_title"))
         .accessibilityValue(Text(verbatim: spokenValue))
+        .confirmationDialog("", isPresented: $showsOverrideResetDialog, titleVisibility: .hidden) {
+            Button(
+                String(
+                    format: String(localized: "content_type_apply_to_overrides_format"),
+                    Int64(pendingOverrideResetIDs.count)
+                )
+            ) {
+                let ids = pendingOverrideResetIDs
+                pendingOverrideResetIDs = []
+                SpokenWordStore.shared.clearSongOverrides(ids, in: AppServices.shared.musicLibrary)
+            }
+            Button("content_type_keep_overrides", role: .cancel) {
+                pendingOverrideResetIDs = []
+            }
+        }
     }
 
     /// 读屏念的值:跟着上级时连同跟着谁一起念。
@@ -186,7 +207,7 @@ struct DirectoryFolderTagMenu: View {
         let style = DirectoryFolderTagStyle(kind, hidesAfterScan: tag.hidesAfterScan)
         let symbol = tag.kind == kind ? "checkmark" : style.systemImage
         return Button {
-            tag.set(kind)
+            select(kind)
         } label: {
             if let caption = style.caption {
                 Text(verbatim: style.title)
@@ -195,6 +216,24 @@ struct DirectoryFolderTagMenu: View {
             } else {
                 Label(style.title, systemImage: symbol)
             }
+        }
+    }
+
+    private func select(_ kind: ListeningContentKind) {
+        tag.set(kind)
+        guard !kind.isPlacementOnly,
+              let source = tag.source,
+              let folderPath = tag.folderPath else { return }
+        Task {
+            let conflicts = await SpokenWordStore.shared.conflictingFolderOverrideSongIDs(
+                for: source,
+                folderPath: folderPath,
+                chosenKind: kind,
+                in: AppServices.shared.musicLibrary
+            )
+            guard !conflicts.isEmpty else { return }
+            pendingOverrideResetIDs = conflicts
+            showsOverrideResetDialog = true
         }
     }
 }

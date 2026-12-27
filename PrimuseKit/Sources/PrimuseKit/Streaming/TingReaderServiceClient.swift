@@ -297,6 +297,9 @@ public actor TingReaderServiceClient {
     private var didAttemptPersistenceLoad = false
     private var token: String?
     private var authTask: Task<String, Error>?
+    private var libraryTypesByID: [String: String] = [:]
+    private var proxyVerdictsByBookID: [String: Bool] = [:]
+    private static let maxProxyVerdictEntries = 512
 
     private var persistenceAccount: SourceLoginSessionStore.Account? {
         guard let password, !password.isEmpty else { return nil }
@@ -338,6 +341,8 @@ public actor TingReaderServiceClient {
     public func invalidateSession(purgePersisted: Bool = false) {
         token = nil
         didAttemptPersistenceLoad = false
+        libraryTypesByID.removeAll()
+        proxyVerdictsByBookID.removeAll()
         if purgePersisted, let account = persistenceAccount { sessionPersistence.clearRecord(for: account) }
         authTask?.cancel()
         authTask = nil
@@ -352,14 +357,18 @@ public actor TingReaderServiceClient {
 
     /// 管理员看到全部,普通账号只看到分给它的。
     public func libraries() async throws -> [TingReaderLibrary] {
-        try Self.list(try await authorizedJSON(path: "/api/libraries"), key: "libraries")
+        let list = try Self.list(try await authorizedJSON(path: "/api/libraries"), key: "libraries")
             .compactMap(TingReaderLibrary.init(json:))
+        libraryTypesByID = Dictionary(list.map { ($0.id, $0.libraryType) }, uniquingKeysWith: { first, _ in first })
+        return list
     }
 
     /// 账号看得到的全部书。服务端不分页,一次给全。
     public func books() async throws -> [TingReaderBook] {
-        try Self.list(try await authorizedJSON(path: "/api/books"), key: "books")
+        let list = try Self.list(try await authorizedJSON(path: "/api/books"), key: "books")
             .compactMap(TingReaderBook.init(json:))
+        recordProxyVerdicts(from: list)
+        return list
     }
 
     public static func isInaccessibleBookStatus(_ status: Int) -> Bool {
@@ -369,8 +378,12 @@ public actor TingReaderServiceClient {
     public func book(id: String) async throws -> TingReaderBook? {
         do {
             let payload = try await authorizedJSON(path: "/api/books/\(TingReaderAPIProtocol.encodedPathComponent(id))")
-            guard let dictionary = payload as? [String: Any] else { return nil }
-            return TingReaderBook(json: dictionary)
+            guard let dictionary = payload as? [String: Any],
+                  let book = TingReaderBook(json: dictionary) else { return nil }
+            if let verdict = resolvedProxyVerdict(for: book) {
+                rememberProxyVerdict(bookID: book.id, eligible: verdict)
+            }
+            return book
         } catch TingReaderServiceError.badServerResponse(let status) where Self.isInaccessibleBookStatus(status) {
             return nil
         }
@@ -494,7 +507,7 @@ public actor TingReaderServiceClient {
         do {
             return try await fetchRangeOnce(path: path, rangeValue: rangeValue, offset: offset, length: length, proxy: false)
         } catch {
-            guard Self.shouldRetryViaServerProxy(after: error, bookID: reference.bookID) else { throw error }
+            guard await shouldRetryViaServerProxy(after: error, bookID: reference.bookID) else { throw error }
             return try await fetchRangeOnce(path: path, rangeValue: rangeValue, offset: offset, length: length, proxy: true)
         }
     }
@@ -528,34 +541,80 @@ public actor TingReaderServiceClient {
         throw TingReaderServiceError.authenticationFailed
     }
 
-    private static func shouldRetryViaServerProxy(after error: Error, bookID: String) -> Bool {
-        if error is CancellationError { return false }
-        if let urlError = error as? URLError { return urlError.code != .cancelled }
-        let isSourceBook = TingReaderAPIProtocol.isSourceBook(bookID: bookID, libraryType: nil)
-        guard let serviceError = error as? TingReaderServiceError else {
-            let nsError = error as NSError
-            if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return false }
-            return isSourceBook
+    private func resolvedProxyVerdict(for book: TingReaderBook) -> Bool? {
+        if TingReaderAPIProtocol.isSourceBook(bookID: book.id, libraryType: book.libraryType) { return true }
+        guard let effectiveType = book.libraryType ?? libraryTypesByID[book.libraryID] else { return nil }
+        return TingReaderAPIProtocol.usesServerStreamProxyFallback(bookID: book.id, libraryType: effectiveType)
+    }
+
+    private func rememberProxyVerdict(bookID: String, eligible: Bool) {
+        if proxyVerdictsByBookID[bookID] == nil, proxyVerdictsByBookID.count >= Self.maxProxyVerdictEntries {
+            if let victim = proxyVerdictsByBookID.first(where: { !$0.value })?.key ?? proxyVerdictsByBookID.keys.first {
+                proxyVerdictsByBookID.removeValue(forKey: victim)
+            }
         }
-        switch serviceError {
-        case .badServerResponse(let status):
-            if status == 502 || status == 503 || status == 504 { return true }
-            return status != 404 && isSourceBook
-        case .invalidResponse:
-            return isSourceBook
-        default:
-            return false
+        proxyVerdictsByBookID[bookID] = eligible
+    }
+
+    private func recordProxyVerdicts(from books: [TingReaderBook]) {
+        proxyVerdictsByBookID.removeAll(keepingCapacity: true)
+        if books.count <= Self.maxProxyVerdictEntries {
+            for book in books {
+                if let verdict = resolvedProxyVerdict(for: book) {
+                    proxyVerdictsByBookID[book.id] = verdict
+                }
+            }
+        } else {
+            for book in books where resolvedProxyVerdict(for: book) == true {
+                rememberProxyVerdict(bookID: book.id, eligible: true)
+            }
         }
     }
 
-    /// 一章音频的字节数。目录里没有,起播分层探测与离线下载前用 HEAD 问一次;服务端不报长度时为 nil。
+    private func isProxyEligibleBook(bookID: String) async -> Bool {
+        if TingReaderAPIProtocol.isSourceBook(bookID: bookID, libraryType: nil) { return true }
+        if let cached = proxyVerdictsByBookID[bookID] { return cached }
+        if libraryTypesByID.isEmpty {
+            _ = try? await libraries()
+        }
+        guard let fetched = try? await book(id: bookID) else {
+            rememberProxyVerdict(bookID: bookID, eligible: false)
+            return false
+        }
+        let verdict = resolvedProxyVerdict(for: fetched) ?? false
+        rememberProxyVerdict(bookID: bookID, eligible: verdict)
+        return verdict
+    }
+
+    private func shouldRetryViaServerProxy(after error: Error, bookID: String) async -> Bool {
+        if error is CancellationError { return false }
+        if let urlError = error as? URLError { return urlError.code != .cancelled }
+        if let serviceError = error as? TingReaderServiceError {
+            switch serviceError {
+            case .badServerResponse(let status):
+                if status == 502 || status == 503 || status == 504 { return true }
+                guard status != 404 else { return false }
+                return await isProxyEligibleBook(bookID: bookID)
+            case .invalidResponse:
+                return await isProxyEligibleBook(bookID: bookID)
+            default:
+                return false
+            }
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return false }
+        return await isProxyEligibleBook(bookID: bookID)
+    }
+
+    /// 一章音频的字节数。目录里没有,起播分层探测与离线下载前先用 HEAD 问一次;
+    /// HEAD 未给出长度或不被支持时再用 2 字节 Range 从 `Content-Range` 取总长,服务端不报长度时为 nil。
     public func contentLength(trackPath: String, timeoutInterval: TimeInterval? = nil) async throws -> Int64? {
         guard let reference = TingReaderAPIProtocol.trackReference(from: trackPath) else { return nil }
         let path = TingReaderAPIProtocol.streamPath(chapterID: reference.chapterID)
         do {
             return try await contentLengthOnce(path: path, proxy: false, timeoutInterval: timeoutInterval)
         } catch {
-            guard Self.shouldRetryViaServerProxy(after: error, bookID: reference.bookID) else { throw error }
+            guard await shouldRetryViaServerProxy(after: error, bookID: reference.bookID) else { throw error }
             return try await contentLengthOnce(path: path, proxy: true, timeoutInterval: timeoutInterval)
         }
     }
@@ -579,10 +638,55 @@ public actor TingReaderServiceClient {
                 if attempt == 0, try await recoverSession(after: request) { continue }
                 throw TingReaderServiceError.authenticationFailed
             }
-            guard (200...299).contains(http.statusCode) else { throw TingReaderServiceError.badServerResponse(http.statusCode) }
-            return http.value(forHTTPHeaderField: "Content-Length")
-                .flatMap { Int64($0.trimmingCharacters(in: .whitespaces)) }
-                .flatMap { $0 > 0 ? $0 : nil }
+            if (200...299).contains(http.statusCode) {
+                if let length = http.value(forHTTPHeaderField: "Content-Length")
+                    .flatMap({ Int64($0.trimmingCharacters(in: .whitespaces)) })
+                    .flatMap({ $0 > 0 ? $0 : nil }) {
+                    return length
+                }
+                return try await probeTotalLengthViaRangeOnce(path: path, proxy: proxy, timeoutInterval: timeoutInterval)
+            }
+            if http.statusCode == 405 || http.statusCode == 501 {
+                return try await probeTotalLengthViaRangeOnce(path: path, proxy: proxy, timeoutInterval: timeoutInterval)
+            }
+            throw TingReaderServiceError.badServerResponse(http.statusCode)
+        }
+        throw TingReaderServiceError.authenticationFailed
+    }
+
+    private func probeTotalLengthViaRangeOnce(path: String, proxy: Bool, timeoutInterval: TimeInterval?) async throws -> Int64? {
+        for attempt in 0...1 {
+            var request = try await authenticatedRequest(
+                path: path,
+                queryItems: TingReaderAPIProtocol.streamQueryItems(proxy: proxy),
+                headers: ["Range": "bytes=0-1", "Accept-Encoding": "identity", "Accept": "*/*"]
+            )
+            if let timeoutInterval, timeoutInterval > 0 {
+                request.timeoutInterval = timeoutInterval
+            }
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await transport.data(for: request)
+            } catch let urlError as URLError where urlError.code == .dataLengthExceedsMaximum {
+                return nil
+            }
+            guard let http = response as? HTTPURLResponse else {
+                throw TingReaderServiceError.invalidResponse(PMString("error.catalog.missingHTTPResponse"))
+            }
+            if http.statusCode == 401 {
+                if attempt == 0, try await recoverSession(after: request) { continue }
+                throw TingReaderServiceError.authenticationFailed
+            }
+            if http.statusCode == 200 { return nil }
+            guard http.statusCode == 206 else { throw TingReaderServiceError.badServerResponse(http.statusCode) }
+            return HTTPByteRangeResponsePolicy.validatedTotalLength(
+                contentRange: http.value(forHTTPHeaderField: "Content-Range"),
+                contentLength: http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init),
+                bodyLength: data.count,
+                requestedOffset: 0,
+                requestedLength: Int64(max(1, min(2, data.count)))
+            )
         }
         throw TingReaderServiceError.authenticationFailed
     }
@@ -592,10 +696,19 @@ public actor TingReaderServiceClient {
             throw TingReaderServiceError.invalidResponse(PMString("error.catalog.invalidTrackReference"))
         }
         let path = TingReaderAPIProtocol.streamPath(chapterID: reference.chapterID)
+        do {
+            return try await downloadTrackOnce(path: path, proxy: false)
+        } catch {
+            guard await shouldRetryViaServerProxy(after: error, bookID: reference.bookID) else { throw error }
+            return try await downloadTrackOnce(path: path, proxy: true)
+        }
+    }
+
+    private func downloadTrackOnce(path: String, proxy: Bool) async throws -> URL {
         for attempt in 0...1 {
             let request = try await authenticatedRequest(
                 path: path,
-                queryItems: TingReaderAPIProtocol.streamQueryItems(download: true),
+                queryItems: TingReaderAPIProtocol.streamQueryItems(proxy: proxy, download: true),
                 headers: ["Accept": "*/*"]
             )
             let (temporaryURL, response) = try await transport.download(for: request)

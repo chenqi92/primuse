@@ -9379,3 +9379,9 @@
 "ai_song_tagging_error_rate_limited" = "Limite de taxa atingido; pausado com progresso salvo";
 "ai_song_tagging_error_auth" = "Falha na chave de API ou autorização";
 "ai_song_tagging_error_batch_failed" = "Falhas repetidas; pausado com progresso salvo";
+
+"ambient_selected_count_format" = "%lld selecionados";
+"content_type_reset_overrides_format" = "Redefinir %lld classificações individuais";
+"content_type_reset_overrides_pending_format" = "Redefinirá %lld classificações individuais ao salvar";
+"content_type_apply_to_overrides_format" = "Redefinir também %lld classificações individuais";
+"content_type_keep_overrides" = "Manter classificações individuais";

@@ -9379,3 +9379,9 @@
 "ai_song_tagging_error_rate_limited" = "คำขอถี่เกินไป หยุดชั่วคราวและบันทึกความคืบหน้าแล้ว";
 "ai_song_tagging_error_auth" = "คีย์ API หรือการยืนยันตัวตนล้มเหลว";
 "ai_song_tagging_error_batch_failed" = "คำขอล้มเหลวต่อเนื่อง หยุดชั่วคราวและบันทึกความคืบหน้าแล้ว";
+
+"ambient_selected_count_format" = "เลือกแล้ว %lld รายการ";
+"content_type_reset_overrides_format" = "รีเซ็ตการจัดหมวดหมู่แยก %lld รายการ";
+"content_type_reset_overrides_pending_format" = "จะรีเซ็ตการจัดหมวดหมู่แยก %lld รายการเมื่อบันทึก";
+"content_type_apply_to_overrides_format" = "รีเซ็ตการจัดหมวดหมู่แยก %lld รายการด้วย";
+"content_type_keep_overrides" = "คงการจัดหมวดหมู่แยกไว้";

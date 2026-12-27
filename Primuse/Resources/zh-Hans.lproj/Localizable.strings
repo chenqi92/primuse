@@ -9566,3 +9566,9 @@
 "ai_song_tagging_error_rate_limited" = "请求过于频繁，已暂停并保留进度";
 "ai_song_tagging_error_auth" = "API 密钥或权限校验失败";
 "ai_song_tagging_error_batch_failed" = "连续请求失败，已暂停并保留进度";
+
+"ambient_selected_count_format" = "已选 %lld 项";
+"content_type_reset_overrides_format" = "还原 %lld 项单独归类";
+"content_type_reset_overrides_pending_format" = "保存时还原 %lld 项单独归类";
+"content_type_apply_to_overrides_format" = "一并还原 %lld 项单独归类";
+"content_type_keep_overrides" = "保留单独归类";

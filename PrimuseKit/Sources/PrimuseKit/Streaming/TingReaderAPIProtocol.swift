@@ -8,6 +8,7 @@ import Foundation
 public enum TingReaderAPIProtocol {
     public static let defaultPort = 3000
     public static let sourceLibraryType = "source"
+    public static let rssLibraryType = "rss"
     /// 服务端在线书源插件分页拉章的页长上限(`sources.rs` 内按 `1...100` 换算页码,内外页长对齐才不漏章)。
     public static let sourceChapterPageSize = 100
     public static let maxSourceChapterPages = 500
@@ -15,6 +16,13 @@ public enum TingReaderAPIProtocol {
     public static func isSourceBook(bookID: String, libraryType: String?) -> Bool {
         libraryType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == sourceLibraryType
             || bookID.hasPrefix("source-")
+    }
+
+    /// 在线书源(`source`)与 RSS 播客库(`rss`)原本指向外部源站:直连遇到上游 403、网关错误或明文 HTTP 跳转拦截时,
+    /// 允许改带 `?proxy=true` 交由服务端代取;普通本地存储库(`local` / `webdav`)保持原有明文信任询问。
+    public static func usesServerStreamProxyFallback(bookID: String, libraryType: String?) -> Bool {
+        if isSourceBook(bookID: bookID, libraryType: libraryType) { return true }
+        return libraryType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == rssLibraryType
     }
 
     public static func chapterPageQueryItems(offset: Int, limit: Int = sourceChapterPageSize) -> [URLQueryItem] {

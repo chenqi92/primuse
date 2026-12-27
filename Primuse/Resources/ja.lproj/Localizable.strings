@@ -9474,3 +9474,9 @@
 "ai_song_tagging_error_rate_limited" = "リクエスト制限のため進捗を保存して一時停止しました";
 "ai_song_tagging_error_auth" = "APIキーまたは認証に失敗しました";
 "ai_song_tagging_error_batch_failed" = "エラーが続いたため進捗を保存して一時停止しました";
+
+"ambient_selected_count_format" = "%lld件を選択中";
+"content_type_reset_overrides_format" = "個別に分類した%lld件を元に戻す";
+"content_type_reset_overrides_pending_format" = "保存時に個別に分類した%lld件を元に戻す";
+"content_type_apply_to_overrides_format" = "個別に分類した%lld件も元に戻す";
+"content_type_keep_overrides" = "個別の分類を残す";

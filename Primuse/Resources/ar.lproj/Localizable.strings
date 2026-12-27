@@ -9379,3 +9379,9 @@
 "ai_song_tagging_error_rate_limited" = "تم تجاوز معدل الطلبات؛ أُوقف مؤقتاً مع حفظ التقدم";
 "ai_song_tagging_error_auth" = "فشل مفتاح API أو التفويض";
 "ai_song_tagging_error_batch_failed" = "فشل متكرر للطلبات؛ أُوقف مؤقتاً مع حفظ التقدم";
+
+"ambient_selected_count_format" = "تم تحديد %lld";
+"content_type_reset_overrides_format" = "إعادة تعيين %lld من التصنيفات الفردية";
+"content_type_reset_overrides_pending_format" = "سيتم إعادة تعيين %lld من التصنيفات الفردية عند الحفظ";
+"content_type_apply_to_overrides_format" = "إعادة تعيين %lld من التصنيفات الفردية أيضًا";
+"content_type_keep_overrides" = "الاحتفاظ بالتصنيفات الفردية";

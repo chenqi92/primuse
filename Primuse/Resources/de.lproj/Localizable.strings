@@ -9473,3 +9473,9 @@
 "ai_song_tagging_error_rate_limited" = "Ratenlimit erreicht; pausiert mit gespeichertem Fortschritt";
 "ai_song_tagging_error_auth" = "API-Schlüssel oder Autorisierung fehlgeschlagen";
 "ai_song_tagging_error_batch_failed" = "Wiederholte Fehler; pausiert mit gespeichertem Fortschritt";
+
+"ambient_selected_count_format" = "%lld ausgewählt";
+"content_type_reset_overrides_format" = "%lld einzelne Zuordnungen zurücksetzen";
+"content_type_reset_overrides_pending_format" = "Beim Sichern %lld einzelne Zuordnungen zurücksetzen";
+"content_type_apply_to_overrides_format" = "Auch %lld einzelne Zuordnungen zurücksetzen";
+"content_type_keep_overrides" = "Einzelne Zuordnungen behalten";

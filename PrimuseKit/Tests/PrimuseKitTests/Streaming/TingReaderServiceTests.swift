@@ -315,6 +315,20 @@ struct TingReaderServiceTests {
             _ = try await client.fetchRange(trackPath: localBlockedTrack, offset: 0, length: 2)
         }
 
+        // RSS 播客库(UUID bookID, library_type == "rss")冷启动直接按单章探测或播放时:
+        // HEAD 未返回 Content-Length 自动改走 2 字节 Range 取 Content-Range 总长,且遇到上游 403 / 明文跳转拦截时改走 `?proxy=true`。
+        let freshClient = fixture.client()
+        let rssPodcastTrack = TingReaderAPIProtocol.trackPath(
+            bookID: "70826b33-4044-43aa-b93a-b07b9c3aca32",
+            chapterID: "rss-ch-1",
+            fileExtension: "m4a"
+        )
+        #expect(try await freshClient.contentLength(trackPath: rssPodcastTrack, timeoutInterval: 4) == 28_940_288)
+        #expect(try await freshClient.fetchRange(trackPath: rssPodcastTrack, offset: 0, length: 2) == Data([0x00, 0x00]))
+        let rssDownloaded = try await freshClient.downloadTrack(trackPath: rssPodcastTrack)
+        defer { try? FileManager.default.removeItem(at: rssDownloaded) }
+        #expect(try Data(contentsOf: rssDownloaded) == Data([0x00, 0x00, 0x00, 0x1C]))
+
         let requests = await fixture.requests
         let localChapterRequests = requests.filter { $0.url?.path == "/ting/api/books/book-1/chapters" }
         #expect(localChapterRequests.count == 1)
@@ -491,7 +505,8 @@ private actor TingReaderFixture {
             if mode == .onlineSourceAndAccessControls {
                 return response(url, json: #"""
                 [{"id":"lib-1","name":"书库","library_type":"local","url":"/app/storage","root_path":"/"},
-                 {"id":"source-lib-1","name":"在线书架","library_type":"source","url":"plugin://demo","root_path":"/"}]
+                 {"id":"source-lib-1","name":"在线书架","library_type":"source","url":"plugin://demo","root_path":"/"},
+                 {"id":"rss-lib-1","name":"极乐鸟冥想","library_type":"rss","url":"https://feed.example.com/rss.xml","root_path":"/"}]
                 """#)
             }
             return response(url, json: #"[{"id":"lib-1","name":"书库","library_type":"local","url":"/app/storage","root_path":"/"}]"#)
@@ -507,6 +522,12 @@ private actor TingReaderFixture {
             return response(url, json: "[\(TingReaderServiceTests.bookJSON),{\"id\":\"gone\",\"library_id\":\"lib-1\",\"title\":\"Gone\"}]")
         case "/api/books/denied-book", "/api/books/denied-book/chapters":
             return response(url, status: 403, json: #"{"error":"AccessDenied"}"#)
+        case "/api/books/book-1":
+            return response(url, json: TingReaderServiceTests.bookJSON)
+        case "/api/books/70826b33-4044-43aa-b93a-b07b9c3aca32":
+            return response(url, json: #"""
+            {"id":"70826b33-4044-43aa-b93a-b07b9c3aca32","library_id":"rss-lib-1","title":"极乐鸟冥想"}
+            """#)
         case "/api/books/book-1/chapters":
             if mode == .chaptersTimeOutOnce, requests.filter({ $0.url == url }).count == 1 { throw URLError(.timedOut) }
             return response(url, json: TingReaderServiceTests.chaptersJSON)
@@ -543,6 +564,21 @@ private actor TingReaderFixture {
             ])!)
         case "/api/stream/ch-cleartext":
             throw ExternalCleartextBlockedError()
+        case "/api/stream/rss-ch-1" where request.httpMethod == "HEAD":
+            guard url.query?.contains("proxy=true") == true else { return response(url, status: 403, json: #"{"error":"CDNForbidden"}"#) }
+            return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+                "Content-Type": "audio/mp4",
+            ])!)
+        case "/api/stream/rss-ch-1":
+            guard url.query?.contains("proxy=true") == true else { throw ExternalCleartextBlockedError() }
+            if url.query?.contains("download=true") == true {
+                return (Data([0x00, 0x00, 0x00, 0x1C]), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+                    "Content-Type": "audio/mp4",
+                ])!)
+            }
+            return (Data([0x00, 0x00]), HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: [
+                "Content-Type": "audio/mp4", "Content-Length": "2", "Content-Range": "bytes 0-1/28940288",
+            ])!)
         case "/api/stream/ch-1" where request.httpMethod == "HEAD":
             return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
                 "Content-Type": "audio/mpeg", "Content-Length": "1000",

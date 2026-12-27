@@ -124,4 +124,64 @@ struct SourceContentTypePolicyTests {
             ) == expected)
         }
     }
+
+    @Test("Conflicting per-song overrides are scoped to the chosen library, source or folder without touching nested tags")
+    func conflictingOverrides() {
+        let locations = [
+            LibrarySongOverrideLocation(id: "ep-1", filePath: "/tingreader/books/b1/chapters/1.m4a", serverLibraryID: "lib-meditation"),
+            LibrarySongOverrideLocation(id: "ep-2", filePath: "/tingreader/books/b1/chapters/2.m4a", serverLibraryID: "lib-meditation"),
+            LibrarySongOverrideLocation(id: "ep-3", filePath: "/tingreader/books/b2/chapters/1.m4a", serverLibraryID: "lib-noise"),
+            LibrarySongOverrideLocation(id: "ep-4", filePath: "/tingreader/books/b3/chapters/1.m4a", serverLibraryID: "lib-skipped"),
+        ]
+        let overrides: [String: ListeningContentKind] = [
+            "ep-1": .ambient,
+            "ep-2": .podcast,
+            "ep-3": .ambient,
+            "ep-4": .ambient,
+        ]
+        let choices: [String: ServerLibraryChoice] = [
+            "lib-meditation": .podcast,
+            "lib-noise": .ambient,
+            "lib-skipped": .excluded,
+        ]
+
+        #expect(SourceContentTypePolicy.conflictingOverrideSongIDs(
+            in: locations,
+            perSongOverrides: overrides,
+            sourceType: .tingReader,
+            wholeChoice: .podcast,
+            mergesSingleLibrary: false,
+            libraryChoices: choices
+        ) == ["ep-1"])
+
+        #expect(SourceContentTypePolicy.conflictingOverrideSongIDs(
+            forLibraryID: "lib-meditation",
+            choice: .podcast,
+            in: locations,
+            perSongOverrides: overrides,
+            sourceType: .tingReader,
+            wholeChoice: .podcast
+        ) == ["ep-1"])
+
+        let folderLocations = [
+            LibrarySongOverrideLocation(id: "f1", filePath: "/Audio/Show/01.mp3"),
+            LibrarySongOverrideLocation(id: "f2", filePath: "/Audio/Show/Rain/02.mp3"),
+            LibrarySongOverrideLocation(id: "f3", filePath: "/Other/03.mp3"),
+        ]
+        let folderOverrides: [String: ListeningContentKind] = [
+            "f1": .ambient,
+            "f2": .ambient,
+            "f3": .ambient,
+        ]
+        let nas = descriptor("nas", .smb)
+        // 子文件夹 `/Audio/Show/Rain` 自己有标签时不随外层 `/Audio/Show` 被误清。
+        #expect(SourceContentTypePolicy.conflictingDirectoryOverrideSongIDs(
+            folderPath: "/Audio/Show",
+            chosenKind: .podcast,
+            descriptor: nas,
+            existingFolderTags: ["/Audio/Show": .podcast, "/Audio/Show/Rain": .ambient],
+            in: folderLocations,
+            perSongOverrides: folderOverrides
+        ) == ["f1"])
+    }
 }

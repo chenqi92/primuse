@@ -114,7 +114,7 @@ final class SpokenWordStore {
     /// 已经报给分书规则的「路径不是真实目录」的源; nil 表示还没报过(启动时那一次不必重新分类)。
     @ObservationIgnored private var reportedCatalogPathSourceIDs: Set<String>?
     /// 这些网盘的目录上下级,由宿主从扫描索引交来(手机 ScanService、电视 TVStore)。
-    @ObservationIgnored private var folderTopologies: [String: SpokenWordFolderTopology] = [:]
+    @ObservationIgnored private(set) var folderTopologies: [String: SpokenWordFolderTopology] = [:]
     /// 分书靠扫描记下的目录认书的源(网盘与 UPnP,`groupsBooksByScannedFolders`);nil 表示还没报过。
     @ObservationIgnored private var bookFolderSourceIDs: Set<String>?
     /// 报给分书规则的目录(`SpokenWordBookSourcePaths`)。暂时没交来目录的源沿用上次的,

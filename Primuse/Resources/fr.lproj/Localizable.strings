@@ -9473,3 +9473,9 @@
 "ai_song_tagging_error_rate_limited" = "Limite atteinte ; mis en pause avec progression enregistrée";
 "ai_song_tagging_error_auth" = "Échec de la clé API ou de l’autorisation";
 "ai_song_tagging_error_batch_failed" = "Échecs répétés ; mis en pause avec progression enregistrée";
+
+"ambient_selected_count_format" = "%lld sélectionné(s)";
+"content_type_reset_overrides_format" = "Réinitialiser %lld classements individuels";
+"content_type_reset_overrides_pending_format" = "Réinitialiser %lld classements individuels à l’enregistrement";
+"content_type_apply_to_overrides_format" = "Réinitialiser aussi %lld classements individuels";
+"content_type_keep_overrides" = "Conserver les classements individuels";
