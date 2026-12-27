@@ -166,4 +166,125 @@ final class LyricsSyllableWaveTests: XCTestCase {
         let bottom = try XCTUnwrap(ink.last) / image.width
         return (top, bottom - top + 1)
     }
+
+    /// 换句时只有卸任的旧句、接棒的新句及滚入视口边缘的新行需要建行，其余未变行通过 `LyricRowCellVisualState` 短路跳过重算。
+    func testLineAdvanceOnlyRebuildsAffectedRowsInsteadOfEntireViewport() async throws {
+        #if os(iOS)
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first { $0.session.role == .windowApplication }
+        )
+        let previous = scene.keyWindow
+        let suite = "LyricsLineAdvanceIsolation.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(false, forKey: PlayerAppearancePreferences.blursInactiveLyricsKey)
+        let player = AudioPlayerService(
+            playbackSettings: PlaybackSettingsStore(defaults: defaults),
+            activateAudioSession: { _ in }
+        )
+        let lines = (0..<80).map { index in
+            let start = Double(index * 6)
+            return LyricLine(
+                id: "line-\(index)",
+                timestamp: start,
+                text: "Midnight neon skyline \(index)",
+                isSynchronized: true,
+                syllables: [
+                    .init(text: "Midnight ", start: start, end: start + 2.5),
+                    .init(text: "neon skyline \(index)", start: start + 2.5, end: start + 5.2),
+                ]
+            )
+        }
+        let presentation = NowPlayingLyricsPresentation()
+        presentation.isVisible = true
+        player.currentTime = 151
+        let lyrics = LyricsScrollView(
+            document: PlayerLyricsDocument(lines),
+            lyricsWritingDirection: .leftToRight,
+            lyricsRevision: 0,
+            isResolvingLyrics: false,
+            player: player,
+            songID: "skyline",
+            isSceneActive: true,
+            presentation: presentation,
+            preparesHiddenPosition: true,
+            isScrapingCurrentSong: false,
+            canTranscribeAudio: false,
+            isScrapeActionUnavailable: true,
+            onAutomaticScrape: {},
+            onTranscribeAudio: {},
+            onBackgroundTap: {},
+            onShareLyricLine: { _ in },
+            translatedTextByLineID: [:],
+            translationActivity: .idle
+        )
+        #if DEBUG
+        let probe = LyricRowBuildProbe()
+        #endif
+        let host = UIHostingController(
+            rootView: lyrics
+                .equatable()
+                .frame(width: 390, height: 760)
+                #if DEBUG
+                .environment(\.lyricRowBuildProbe, probe)
+                #endif
+                .defaultAppStorage(defaults)
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        func findScrollView(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView { return scroll }
+            return view.subviews.lazy.compactMap { findScrollView($0) }.first
+        }
+        host.view.layoutIfNeeded()
+        for _ in 0..<40 where (findScrollView(host.view)?.contentOffset.y ?? 0) < 400 {
+            try await Task.sleep(for: .milliseconds(40))
+            host.view.layoutIfNeeded()
+        }
+        let scroll = try XCTUnwrap(findScrollView(host.view))
+        var stableSamples = 0
+        var prevSize = scroll.contentSize
+        var prevOffset = scroll.contentOffset
+        for _ in 0..<30 {
+            try await Task.sleep(for: .milliseconds(40))
+            host.view.layoutIfNeeded()
+            if scroll.contentSize == prevSize && scroll.contentOffset == prevOffset {
+                stableSamples += 1
+                if stableSamples == 4 { break }
+            } else {
+                stableSamples = 0
+                prevSize = scroll.contentSize
+                prevOffset = scroll.contentOffset
+            }
+        }
+        #if DEBUG
+        var rebuiltIndices: [Int] = []
+        let initialBuilt = probe.count
+        XCTAssertGreaterThanOrEqual(initialBuilt, 10)
+        probe.onBuild = { idx, _ in rebuiltIndices.append(idx) }
+        // 推进到下一句（第 25 句 -> 第 26 句）：不应把视口内十几到二十几行全部重算一遍。
+        player.currentTime = 157
+        for _ in 0..<6 {
+            try await Task.sleep(for: .milliseconds(40))
+            host.view.layoutIfNeeded()
+        }
+        probe.onBuild = nil
+        let rebuiltOnLineAdvance = probe.count - initialBuilt
+        XCTAssertGreaterThanOrEqual(rebuiltOnLineAdvance, 2)
+        XCTAssertLessThanOrEqual(
+            rebuiltOnLineAdvance, 6,
+            "换句仅应重算新旧激活行及少量新滚入边缘行，实际重算 \(rebuiltOnLineAdvance) 行: \(rebuiltIndices)"
+        )
+        #endif
+        #endif
+    }
 }

@@ -73,17 +73,13 @@ struct LyricsRowStack<Content: View>: View {
 }
 
 /// 卡片变换时 SwiftUI 仍可能重新生成行闭包。列表内容由 LyricsScrollView 比较，
-/// 设置与句子状态要在生成闭包时取值，不能事后从两份共享的状态里读。逐字时钟仍由活动行单独观察。
+/// 整页共享的排版与外观配置放在 `LyricRowRenderPass`，单行随换句变化的局部视觉状态放在 `LyricRowCellVisualState`，
+/// 使换句时未受影响的远端歌词行在 `VStack` 与 `LazyVStack` 下均能 O(1) 短路跳过 `body` 重算。
 @MainActor
 final class LyricRowRenderPass: @MainActor Equatable {
     struct Inputs: Equatable {
-        let line: Int
-        let concurrent: LyricActiveRows?
-        let interlude: LyricsScrollView.ActiveInterludeMarker?
         let browsing: Bool
-        let browsedLine: Int?
         let pinching: Bool
-        let restoring: Bool
         let scale: Double
         let companionScale: Double
         let typeface: LyricsTypeface
@@ -99,6 +95,7 @@ final class LyricRowRenderPass: @MainActor Equatable {
         let interludes: Bool
         let alwaysShowInterludes: Bool
         let words: Bool
+        let usesLiveWordTimeline: Bool
         let glow: Bool
         let waves: Bool
         let waveFeel: LyricSyllableWaveFeel
@@ -137,35 +134,142 @@ extension EnvironmentValues {
 }
 #endif
 
-struct DeferredLyricRowCell<Content: View>: View, @MainActor Equatable {
-    #if DEBUG
-    @Environment(\.lyricRowBuildProbe) var buildProbe
-    #endif
-    let pass: LyricRowRenderPass
-    let index: Int
-    let textWidth: CGFloat
-    let isLive: Bool
-    let placeholderHeight: CGFloat
-    @ViewBuilder let content: () -> Content
+struct LyricRowPackedVisualState: Equatable, Sendable {
+    let opacityBits: UInt64
+    let scaleBits: UInt64
+    let blurBits: UInt64
+    let activeBackgroundMask: UInt64
+    let packedFlags: UInt64
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.pass == rhs.pass && lhs.index == rhs.index && lhs.textWidth == rhs.textWidth
-            && lhs.isLive == rhs.isLive && lhs.placeholderHeight == rhs.placeholderHeight
+    init(
+        isLive: Bool,
+        isActive: Bool,
+        isPast: Bool,
+        opacity: Double,
+        scale: Double,
+        blurRadius: CGFloat,
+        isIntroActive: Bool,
+        isInterludeActive: Bool,
+        activeBackgroundMask: UInt64,
+        pulses: Bool
+    ) {
+        self.opacityBits = (opacity + 0).bitPattern
+        self.scaleBits = (scale + 0).bitPattern
+        self.blurBits = (Double(blurRadius) + 0).bitPattern
+        self.activeBackgroundMask = activeBackgroundMask
+        var flags: UInt64 = 0
+        if isLive { flags |= 1 << 0 }
+        if isActive { flags |= 1 << 1 }
+        if isPast { flags |= 1 << 2 }
+        if isIntroActive { flags |= 1 << 3 }
+        if isInterludeActive { flags |= 1 << 4 }
+        if pulses { flags |= 1 << 5 }
+        self.packedFlags = flags
+    }
+
+    var isLive: Bool { (packedFlags & (1 << 0)) != 0 }
+}
+
+/// 持有行构建闭包与当前 `LyricRowRenderPass` 的稳定引用盒：
+/// 整页共享外观与曲目未变时复用同一实例指针（仅原地刷新构建闭包），配合无填充空隙、无闭包字段的
+/// `DeferredLyricRowCell` / `EquatableLyricRowContent`，同时满足 SwiftUI `nonisolated Equatable` 与逐字节 `memcmp` 短路。
+@MainActor
+final class LyricRowCellRenderer<RowContent: View> {
+    let pass: LyricRowRenderPass
+    #if DEBUG
+    var buildProbe: LyricRowBuildProbe?
+    #endif
+    var buildRow: (Int) -> RowContent
+
+    init(pass: LyricRowRenderPass, buildRow: @escaping (Int) -> RowContent) {
+        self.pass = pass
+        self.buildRow = buildRow
+    }
+}
+
+/// 歌词滚动页的非观察运行态盒子：保存 `ScrollViewProxy`、最近一次轮询时间（避免直接观察 `@Observable player.currentTime`）、
+/// 和声活跃位摘要以及行渲染器实例缓存，支撑换句更新与 `scrollTo` 同帧同事务提交。
+@MainActor
+final class LyricScrollDriver {
+    var proxy: ScrollViewProxy?
+    var viewportSize: CGSize = .zero
+    var animatesOnlyWhilePlaying = false
+    var polledTime: TimeInterval = 0
+    var activeBackgroundSummary: UInt64 = 0
+    var cachedLazyRenderer: AnyObject?
+    var cachedEagerRenderer: AnyObject?
+
+    func bind(proxy: ScrollViewProxy, viewportSize: CGSize, animatesOnlyWhilePlaying: Bool) {
+        self.proxy = proxy
+        self.viewportSize = viewportSize
+        self.animatesOnlyWhilePlaying = animatesOnlyWhilePlaying
+    }
+
+    func resolveRenderer<RowContent: View>(
+        in slot: ReferenceWritableKeyPath<LyricScrollDriver, AnyObject?>,
+        pass: LyricRowRenderPass,
+        configure: (LyricRowCellRenderer<RowContent>) -> Void = { _ in },
+        build: @escaping (Int) -> RowContent
+    ) -> LyricRowCellRenderer<RowContent> {
+        if let existing = self[keyPath: slot] as? LyricRowCellRenderer<RowContent>,
+           existing.pass == pass {
+            existing.buildRow = build
+            configure(existing)
+            return existing
+        }
+        let created = LyricRowCellRenderer(pass: pass, buildRow: build)
+        configure(created)
+        self[keyPath: slot] = created
+        return created
+    }
+}
+
+struct DeferredLyricRowCell<Content: View>: View, Equatable {
+    let renderer: LyricRowCellRenderer<Content>
+    let visualState: LyricRowPackedVisualState
+    let index: Int
+    let textWidthBits: UInt64
+    let placeholderHeightBits: UInt64
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.renderer === rhs.renderer
+            && lhs.visualState == rhs.visualState
+            && lhs.index == rhs.index
+            && lhs.textWidthBits == rhs.textWidthBits
+            && lhs.placeholderHeightBits == rhs.placeholderHeightBits
     }
 
     var body: some View {
-        if isLive {
+        if visualState.isLive {
             #if DEBUG
             let _ = {
                 DebugLyricRowBuildCounter.count += 1
-                buildProbe?.count += 1
-                buildProbe?.onBuild?(index, ObjectIdentifier(pass))
+                renderer.buildProbe?.count += 1
+                renderer.buildProbe?.onBuild?(index, ObjectIdentifier(renderer.pass))
             }()
             #endif
-            content()
+            renderer.buildRow(index)
         } else {
-            Color.clear.frame(height: placeholderHeight)
+            Color.clear.frame(height: CGFloat(Double(bitPattern: placeholderHeightBits)))
         }
+    }
+}
+
+struct EquatableLyricRowContent<Content: View>: View, Equatable {
+    let renderer: LyricRowCellRenderer<Content>
+    let visualState: LyricRowPackedVisualState
+    let index: Int
+    let textWidthBits: UInt64
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.renderer === rhs.renderer
+            && lhs.visualState == rhs.visualState
+            && lhs.index == rhs.index
+            && lhs.textWidthBits == rhs.textWidthBits
+    }
+
+    var body: some View {
+        renderer.buildRow(index)
     }
 }
 

@@ -209,6 +209,8 @@ struct KaraokeLineView: View {
     @Environment(\.layoutDirection) private var inheritedLayoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.lyricsTypeface) private var typeface
+    @State private var isClockPaused = false
+    @State private var pausedPlaybackTime: TimeInterval?
 
     private var showsSyllableLift: Bool { !reduceMotion }
 
@@ -272,24 +274,20 @@ struct KaraokeLineView: View {
 
     @ViewBuilder
     private var layoutDrivenBody: some View {
-        Group {
-            if let fixedTime {
-                if isAnimationEnabled {
-                    renderLineRespectingDeactivation(at: fixedTime)
-                } else {
-                    renderInactiveLine()
-                }
-            } else if !isAnimationEnabled {
-                renderInactiveLine()
-            } else if !isPlaybackActive || reduceMotion {
-                renderLineRespectingDeactivation(at: timeAt(Date()))
-            } else {
-                TimelineView(
-                    .animation(minimumInterval: 1.0 / 60.0, paused: false)
-                ) { ctx in
-                    renderLineRespectingDeactivation(at: timeAt(ctx.date))
-                }
-            }
+        let plan = KaraokeTimelineUpdatePolicy.plan(
+            isLineActive: isAnimationEnabled,
+            isPlaybackActive: isPlaybackActive,
+            hasFixedPlaybackTime: fixedTime != nil,
+            reduceMotion: reduceMotion
+        )
+        if plan.rendersSyllableProgress,
+           let syllables = layoutSyllables,
+           !syllables.isEmpty {
+            canvasDrivenSyllableLine(syllables, plan: plan, raisesDefaultSyllables: true)
+        } else if isAnimationEnabled, !isPlaybackActive || reduceMotion || fixedTime != nil {
+            renderFallbackTextLine()
+        } else {
+            renderInactiveLine()
         }
     }
 
@@ -305,51 +303,21 @@ struct KaraokeLineView: View {
         if plan.rendersSyllableProgress,
            let syllables = layoutSyllables,
            !syllables.isEmpty {
-            layoutIsolatedSyllableLine(syllables, plan: plan)
+            if showsSyllableWave {
+                canvasDrivenSyllableLine(syllables, plan: plan, raisesDefaultSyllables: false)
+            } else {
+                layoutIsolatedStaticInactiveLine(syllables, plan: plan)
+            }
         } else {
             renderInactiveLine()
         }
     }
 
-    @ViewBuilder
-    private func renderLineRespectingDeactivation(at now: TimeInterval) -> some View {
-        if let deactivationTime, now >= deactivationTime {
-            if holdsCompletedFillOnDeactivation {
-                renderLine(at: deactivationTime)
-            } else {
-                renderInactiveLine()
-            }
-        } else {
-            renderLine(at: now)
-        }
-    }
-
-    @ViewBuilder
-    private func renderLine(at now: TimeInterval) -> some View {
-        if let syllables = layoutSyllables, !syllables.isEmpty {
-            let hold = showsSyllableLift
-                ? LyricSyllableEmphasisPolicy.lineHold(
-                    syllables: syllables,
-                    deactivationTime: deactivationTime,
-                    at: now
-                )
-                : 0
-            inactiveSyllableLayer(syllables, lineHold: hold, at: now)
-                .overlay {
-                    Rectangle()
-                        .fill(activeStyle)
-                        .mask {
-                            activeSyllableMask(syllables, lineHold: hold, at: now)
-                                .padding(activeLayerOverhang)
-                        }
-                        .padding(-activeLayerOverhang)
-                }
-        } else {
-            lyricText(line.text)
-                .foregroundStyle(inactiveColor)
-                .multilineTextAlignment(textAlignment)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+    private func renderFallbackTextLine() -> some View {
+        lyricText(line.text)
+            .foregroundStyle(inactiveColor)
+            .multilineTextAlignment(textAlignment)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -369,28 +337,95 @@ struct KaraokeLineView: View {
             }
             .environment(\.layoutDirection, .leftToRight)
         } else {
-            lyricText(line.text)
-                .foregroundStyle(inactiveColor)
-                .multilineTextAlignment(textAlignment)
-                .fixedSize(horizontal: false, vertical: true)
+            renderFallbackTextLine()
         }
     }
 
-    private func layoutIsolatedSyllableLine(
+    private struct MotionActivityTaskID: Equatable {
+        let lineID: String
+        let runsTimeline: Bool
+        let deactivationTime: TimeInterval?
+        let holdsCompletedFill: Bool
+        let showsLift: Bool
+        let showsGlow: Bool
+        let showsWave: Bool
+    }
+
+    private func motionActivityTaskID(runsTimeline: Bool, raisesDefaultSyllables: Bool) -> MotionActivityTaskID {
+        MotionActivityTaskID(
+            lineID: line.id,
+            runsTimeline: runsTimeline,
+            deactivationTime: deactivationTime,
+            holdsCompletedFill: holdsCompletedFillOnDeactivation,
+            showsLift: raisesDefaultSyllables && showsSyllableLift,
+            showsGlow: raisesDefaultSyllables && showsSyllableGlow,
+            showsWave: showsSyllableWave
+        )
+    }
+
+    /// 静态 `LyricsFlowLayout` 留在 `TimelineView` 之外一次性完成字形测量与折行占位；
+    /// 单一时钟在有字扫光/上浮/波浪/柔光变化时驱动双层 `Canvas` 绘制，整句落稳后自动暂停时钟避免 60Hz 空转。
+    private func canvasDrivenSyllableLine(
+        _ syllables: [LyricSyllable],
+        plan: KaraokeTimelineUpdatePlan,
+        raisesDefaultSyllables: Bool
+    ) -> some View {
+        let overhang = raisesDefaultSyllables ? activeLayerOverhang : glyphMaskBleed
+        return isolatedInactiveSyllableLayer(syllables)
+            .opacity(0)
+            .overlay {
+                managedClock(plan, syllables: syllables, raisesDefaultSyllables: raisesDefaultSyllables) { now in
+                    ZStack {
+                        animatedInactiveCanvas(
+                            syllables,
+                            bleed: overhang,
+                            raisesDefaultSyllables: raisesDefaultSyllables,
+                            at: now
+                        )
+                        .padding(-overhang)
+
+                        Rectangle()
+                            .fill(activeStyle)
+                            .mask {
+                                animatedActiveMaskCanvas(
+                                    syllables,
+                                    bleed: overhang,
+                                    raisesDefaultSyllables: raisesDefaultSyllables,
+                                    at: now
+                                )
+                            }
+                            .padding(-overhang)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(line.text))
+    }
+
+    private func layoutIsolatedStaticInactiveLine(
         _ syllables: [LyricSyllable],
         plan: KaraokeTimelineUpdatePlan
     ) -> some View {
-        let waves = showsSyllableWave
+        let bleed = glyphMaskBleed
         return isolatedInactiveSyllableLayer(syllables)
-            // 逐字波浪时暗字也要跟着浮起:静态这层只留着占版面,字改由跟着时钟画的那层画。
-            .opacity(waves ? 0 : 1)
             .overlay {
-                if waves {
-                    isolatedWaveInactiveLayer(syllables, plan: plan)
-                }
-            }
-            .overlay {
-                isolatedActiveSyllableLayer(syllables, plan: plan)
+                Rectangle()
+                    .fill(activeStyle)
+                    .mask {
+                        managedClock(plan, syllables: syllables, raisesDefaultSyllables: false) { now in
+                            animatedActiveMaskCanvas(
+                                syllables,
+                                bleed: bleed,
+                                raisesDefaultSyllables: false,
+                                at: now
+                            )
+                        }
+                    }
+                    .padding(-bleed)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(line.text))
@@ -414,63 +449,50 @@ struct KaraokeLineView: View {
         .environment(\.layoutDirection, .leftToRight)
     }
 
-    private func isolatedActiveSyllableLayer(
-        _ syllables: [LyricSyllable],
-        plan: KaraokeTimelineUpdatePlan
-    ) -> some View {
-        let bleed = glyphMaskBleed
-        return Rectangle()
-            .fill(activeStyle)
-            .mask {
-                isolatedClock(plan) { now in
-                    isolatedProgressMask(syllables, bleed: bleed, at: now)
-                }
-            }
-            .padding(-bleed)
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
-    }
-
-    /// 逐字波浪时的暗字那层:和扫光遮罩同一套排位、同样的浪高,两层一起浮起、一起落回。
-    private func isolatedWaveInactiveLayer(
-        _ syllables: [LyricSyllable],
-        plan: KaraokeTimelineUpdatePlan
-    ) -> some View {
-        let bleed = glyphMaskBleed
-        return isolatedClock(plan) { now in
-            Canvas { context, size in
-                let symbols = syllables.indices.map { context.resolveSymbol(id: $0) }
-                let lifts = isolatedWaveLifts(syllables, at: now)
-                for placement in isolatedPlacements(symbols, size: size, bleed: bleed) {
-                    guard let symbol = symbols[placement.itemIndex] else { continue }
-                    let origin = CGPoint(x: CGFloat(placement.x), y: CGFloat(placement.y) - lifts[placement.itemIndex])
-                    context.draw(symbol, at: origin, anchor: .topLeading)
-                }
-            } symbols: {
-                ForEach(syllables.indices, id: \.self) { index in
-                    lyricText(syllables[index].text)
-                        .foregroundStyle(inactiveColor)
-                        .fixedSize()
-                        .padding(bleed)
-                        .environment(\.layoutDirection, lyricLayoutDirection)
-                        .tag(index)
-                }
-            }
-        }
-        .padding(-bleed)
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
-    }
-
-    /// 布局隔离时只有这里跟着播放时钟走:走时间表就按计划的间隔重画,否则停在固定时刻。
     @ViewBuilder
-    private func isolatedClock<Content: View>(
+    private func managedClock<Content: View>(
         _ plan: KaraokeTimelineUpdatePlan,
+        syllables: [LyricSyllable],
+        raisesDefaultSyllables: Bool,
         @ViewBuilder content: @escaping (TimeInterval) -> Content
     ) -> some View {
         if plan.runsTimeline {
-            TimelineView(.animation(minimumInterval: progressInterval(plan))) { context in
-                content(timeAt(context.date))
+            TimelineView(.animation(minimumInterval: progressInterval(plan), paused: isClockPaused)) { context in
+                let liveTime = isClockPaused ? (pausedPlaybackTime ?? timeAt(context.date)) : timeAt(context.date)
+                content(liveTime)
+            }
+            .task(id: motionActivityTaskID(runsTimeline: true, raisesDefaultSyllables: raisesDefaultSyllables)) {
+                isClockPaused = false
+                pausedPlaybackTime = nil
+                while !Task.isCancelled {
+                    let now = timeAt(Date())
+                    let state = KaraokeLineMotionActivityPolicy.evaluate(
+                        syllables: syllables,
+                        at: now,
+                        deactivationTime: deactivationTime,
+                        holdsCompletedFillOnDeactivation: holdsCompletedFillOnDeactivation,
+                        showsLift: raisesDefaultSyllables && showsSyllableLift,
+                        showsGlow: raisesDefaultSyllables && showsSyllableGlow,
+                        showsWave: showsSyllableWave
+                    )
+                    if state.isAnimating {
+                        if isClockPaused {
+                            pausedPlaybackTime = nil
+                            isClockPaused = false
+                        }
+                    } else {
+                        pausedPlaybackTime = now
+                        if !isClockPaused {
+                            isClockPaused = true
+                        }
+                    }
+                    guard let wait = state.nextWakeDelay else { return }
+                    do {
+                        try await Task.sleep(for: .seconds(wait))
+                    } catch {
+                        return
+                    }
+                }
             }
         } else {
             content(fixedTime ?? timeAt(Date()))
@@ -498,30 +520,139 @@ struct KaraokeLineView: View {
         )
     }
 
-    /// 逐字波浪下各字此刻往上挪多少点;没开波浪、过了让位时刻都是 0。布局隔离时只挪不放大
-    /// (放大只有 2%,画出来看不出)。
-    private func isolatedWaveLifts(_ syllables: [LyricSyllable], at now: TimeInterval) -> [CGFloat] {
-        guard showsSyllableWave, deactivationTime.map({ now < $0 }) ?? true else {
-            return Array(repeating: 0, count: syllables.count)
-        }
-        let hold = LyricSyllableEmphasisPolicy.lineHold(
-            syllables: syllables,
-            deactivationTime: deactivationTime,
-            at: now
-        )
-        return LyricSyllableWavePolicy.crests(for: syllables, feel: waveFeel, at: now).map { crest in
-            fontSize * CGFloat(LyricSyllableWavePolicy.liftRatio * crest * hold)
-        }
-    }
-
     /// 减弱动态效果的下限和调用方给的上限取慢的那个。
     private func progressInterval(_ plan: KaraokeTimelineUpdatePlan) -> TimeInterval? {
         [plan.minimumInterval, minimumProgressInterval].compactMap { $0 }.max()
     }
 
-    private func isolatedProgressMask(
+    private func applySyllableTransform(
+        to context: inout GraphicsContext,
+        origin: CGPoint,
+        symbolSize: CGSize,
+        bleed: CGFloat,
+        raise: Double,
+        sustained: Double
+    ) {
+        guard raise > 0 || sustained > 0 else { return }
+        let textWidth = max(0, symbolSize.width - bleed * 2)
+        let textHeight = max(0, symbolSize.height - bleed * 2)
+        let sx = CGFloat(1 + LyricSyllableEmphasisPolicy.raisedScale * raise)
+        let sy = CGFloat(
+            1 + LyricSyllableEmphasisPolicy.raisedScale * raise
+                + LyricSyllableEmphasisPolicy.sustainedStretch * sustained
+        )
+        let dy = -fontSize * CGFloat(
+            LyricSyllableEmphasisPolicy.raisedLiftRatio * raise
+                + LyricSyllableEmphasisPolicy.sustainedLiftRatio * sustained
+        )
+        let anchorX = origin.x + bleed + textWidth * 0.5
+        let anchorY = origin.y + bleed + textHeight
+        context.translateBy(x: anchorX, y: anchorY + dy)
+        context.scaleBy(x: sx, y: sy)
+        context.translateBy(x: -anchorX, y: -anchorY)
+    }
+
+    private func syllableMotionAmounts(
+        syllables: [LyricSyllable],
+        index: Int,
+        lineHold: Double,
+        raisesDefaultSyllables: Bool,
+        at now: TimeInterval
+    ) -> (raise: Double, sustained: Double) {
+        let prevStart = index > 0 ? syllables[index - 1].start : nil
+        let nextStart = syllables.indices.contains(index + 1) ? syllables[index + 1].start : nil
+        if showsSyllableWave {
+            guard lineHold > 0 else { return (0, 0) }
+            let crest = LyricSyllableWavePolicy.crest(
+                for: syllables[index],
+                previousSyllableStart: prevStart,
+                nextSyllableStart: nextStart,
+                feel: waveFeel,
+                at: now
+            )
+            return (crest * lineHold, 0)
+        }
+        guard raisesDefaultSyllables else { return (0, 0) }
+        let raise = syllableRaise(
+            syllables[index],
+            previousSyllableStart: prevStart,
+            nextSyllableStart: nextStart,
+            lineHold: lineHold,
+            at: now
+        )
+        let emphasis = sustainedEmphasis.indices.contains(index) ? sustainedEmphasis[index] : 0
+        return (raise, sustainedAmount(emphasis, raise: raise))
+    }
+
+    private func animatedInactiveCanvas(
         _ syllables: [LyricSyllable],
         bleed: CGFloat,
+        raisesDefaultSyllables: Bool,
+        at now: TimeInterval
+    ) -> some View {
+        Canvas { context, size in
+            let deactivated = deactivationTime.map { now >= $0 } ?? false
+            let effectiveNow: TimeInterval? = if deactivated {
+                holdsCompletedFillOnDeactivation ? deactivationTime : nil
+            } else {
+                now
+            }
+            let hold: Double = if let effectiveNow, (raisesDefaultSyllables && showsSyllableLift) || showsSyllableWave {
+                LyricSyllableEmphasisPolicy.lineHold(
+                    syllables: syllables,
+                    deactivationTime: deactivationTime,
+                    at: effectiveNow
+                )
+            } else {
+                0
+            }
+            let resolvedSymbols = syllables.indices.map { context.resolveSymbol(id: $0) }
+            let placements = isolatedPlacements(resolvedSymbols, size: size, bleed: bleed)
+            for placement in placements {
+                let index = placement.itemIndex
+                guard let symbol = resolvedSymbols[index] else { continue }
+                let origin = CGPoint(x: CGFloat(placement.x), y: CGFloat(placement.y))
+                var itemContext = context
+                if let effectiveNow, hold > 0 {
+                    let motion = syllableMotionAmounts(
+                        syllables: syllables,
+                        index: index,
+                        lineHold: hold,
+                        raisesDefaultSyllables: raisesDefaultSyllables,
+                        at: effectiveNow
+                    )
+                    if raisesDefaultSyllables {
+                        applySyllableTransform(
+                            to: &itemContext,
+                            origin: origin,
+                            symbolSize: symbol.size,
+                            bleed: bleed,
+                            raise: motion.raise,
+                            sustained: motion.sustained
+                        )
+                    } else if motion.raise > 0 {
+                        let liftY = fontSize * CGFloat(LyricSyllableWavePolicy.liftRatio * motion.raise)
+                        itemContext.translateBy(x: 0, y: -liftY)
+                    }
+                }
+                itemContext.draw(symbol, at: origin, anchor: .topLeading)
+            }
+        } symbols: {
+            ForEach(syllables.indices, id: \.self) { index in
+                lyricText(syllables[index].text)
+                    .foregroundStyle(inactiveColor)
+                    .fixedSize()
+                    .padding(bleed)
+                    .environment(\.layoutDirection, lyricLayoutDirection)
+                    .tag(index)
+            }
+        }
+    }
+
+    private func animatedActiveMaskCanvas(
+        _ syllables: [LyricSyllable],
+        bleed: CGFloat,
+        raisesDefaultSyllables: Bool,
         at now: TimeInterval
     ) -> some View {
         let isRTL = lyricLayoutDirection == .rightToLeft
@@ -534,11 +665,20 @@ struct KaraokeLineView: View {
                 effectiveNow = now
             }
 
+            let hold: Double = if (raisesDefaultSyllables && showsSyllableLift) || showsSyllableWave {
+                LyricSyllableEmphasisPolicy.lineHold(
+                    syllables: syllables,
+                    deactivationTime: deactivationTime,
+                    at: effectiveNow
+                )
+            } else {
+                0
+            }
+
             let resolvedSymbols = syllables.indices.map { index in
                 context.resolveSymbol(id: index)
             }
             let placements = isolatedPlacements(resolvedSymbols, size: size, bleed: bleed)
-            let lifts = isolatedWaveLifts(syllables, at: effectiveNow)
 
             for placement in placements {
                 let index = placement.itemIndex
@@ -553,9 +693,51 @@ struct KaraokeLineView: View {
                 )
                 guard progress > 0 else { continue }
 
-                let origin = CGPoint(x: CGFloat(placement.x), y: CGFloat(placement.y) - lifts[index])
+                let origin = CGPoint(x: CGFloat(placement.x), y: CGFloat(placement.y))
+                var itemContext = context
+                if hold > 0 {
+                    let motion = syllableMotionAmounts(
+                        syllables: syllables,
+                        index: index,
+                        lineHold: hold,
+                        raisesDefaultSyllables: raisesDefaultSyllables,
+                        at: effectiveNow
+                    )
+                    if raisesDefaultSyllables {
+                        applySyllableTransform(
+                            to: &itemContext,
+                            origin: origin,
+                            symbolSize: symbol.size,
+                            bleed: bleed,
+                            raise: motion.raise,
+                            sustained: motion.sustained
+                        )
+                    } else if motion.raise > 0 {
+                        let liftY = fontSize * CGFloat(LyricSyllableWavePolicy.liftRatio * motion.raise)
+                        itemContext.translateBy(x: 0, y: -liftY)
+                    }
+                }
+
+                if raisesDefaultSyllables, showsSyllableGlow {
+                    let glow = LyricSyllableEmphasisPolicy.glow(
+                        for: syllables[index],
+                        nextSyllableStart: nextStart,
+                        at: effectiveNow
+                    ) * Self.glowOpacity
+                    if glow > 0.01 {
+                        itemContext.addFilter(
+                            .shadow(
+                                color: .white.opacity(min(1, glow)),
+                                radius: fontSize * Self.glowRadiusRatio,
+                                x: 0,
+                                y: 0
+                            )
+                        )
+                    }
+                }
+
                 if progress >= 1 {
-                    context.draw(symbol, at: origin, anchor: .topLeading)
+                    itemContext.draw(symbol, at: origin, anchor: .topLeading)
                     continue
                 }
 
@@ -587,7 +769,7 @@ struct KaraokeLineView: View {
                 let endPoint = isRTL
                     ? CGPoint(x: sweepRect.minX, y: sweepRect.midY)
                     : CGPoint(x: sweepRect.maxX, y: sweepRect.midY)
-                context.drawLayer { layerContext in
+                itemContext.drawLayer { layerContext in
                     layerContext.draw(symbol, at: origin, anchor: .topLeading)
                     layerContext.blendMode = .sourceIn
                     layerContext.fill(Path(leadingBleedRect), with: .color(.white))
@@ -619,126 +801,6 @@ struct KaraokeLineView: View {
         case .center: .center
         case .trailing: .trailing
         }
-    }
-
-    private func inactiveSyllableLayer(
-        _ syllables: [LyricSyllable],
-        lineHold: Double,
-        at now: TimeInterval
-    ) -> some View {
-        LyricsFlowLayout(
-            measurementKey: flowMeasurementKey,
-            layoutDirection: lyricLayoutDirection,
-            textAlignment: textAlignment
-        ) {
-            ForEach(syllables.indices, id: \.self) { index in
-                inactiveSyllable(
-                    syllables[index],
-                    previousSyllableStart: index > 0 ? syllables[index - 1].start : nil,
-                    nextSyllableStart: syllables.indices.contains(index + 1)
-                        ? syllables[index + 1].start
-                        : nil,
-                    lineHold: lineHold,
-                    emphasis: sustainedEmphasis[index],
-                    at: now
-                )
-                    .environment(\.layoutDirection, lyricLayoutDirection)
-            }
-        }
-        // Keep the custom layout's coordinate space physical. Individual
-        // lyric views still receive the document direction for shaping.
-        .environment(\.layoutDirection, .leftToRight)
-    }
-
-    private func activeSyllableMask(
-        _ syllables: [LyricSyllable],
-        lineHold: Double,
-        at now: TimeInterval
-    ) -> some View {
-        LyricsFlowLayout(
-            measurementKey: flowMeasurementKey,
-            layoutDirection: lyricLayoutDirection,
-            textAlignment: textAlignment
-        ) {
-            ForEach(syllables.indices, id: \.self) { index in
-                activeSyllableMask(
-                    syllables[index],
-                    previousSyllableStart: index > 0 ? syllables[index - 1].start : nil,
-                    nextSyllableStart: syllables.indices.contains(index + 1)
-                        ? syllables[index + 1].start
-                        : nil,
-                    lineHold: lineHold,
-                    emphasis: sustainedEmphasis[index],
-                    at: now
-                )
-                    .environment(\.layoutDirection, lyricLayoutDirection)
-            }
-        }
-        .environment(\.layoutDirection, .leftToRight)
-    }
-
-    private func inactiveSyllable(
-        _ syllable: LyricSyllable,
-        previousSyllableStart: TimeInterval?,
-        nextSyllableStart: TimeInterval?,
-        lineHold: Double,
-        emphasis: Double,
-        at now: TimeInterval
-    ) -> some View {
-        let raise = syllableRaise(
-            syllable,
-            previousSyllableStart: previousSyllableStart,
-            nextSyllableStart: nextSyllableStart,
-            lineHold: lineHold,
-            at: now
-        )
-        return lyricText(syllable.text)
-            .foregroundStyle(inactiveColor)
-            .modifier(SyllableRaise(amount: raise, sustainedAmount: sustainedAmount(emphasis, raise: raise), fontSize: fontSize))
-            .fixedSize()
-    }
-
-    private func activeSyllableMask(
-        _ syllable: LyricSyllable,
-        previousSyllableStart: TimeInterval?,
-        nextSyllableStart: TimeInterval?,
-        lineHold: Double,
-        emphasis: Double,
-        at now: TimeInterval
-    ) -> some View {
-        let sweepProgress = computeSweepProgress(
-            syl: syllable,
-            nextSyllableStart: nextSyllableStart,
-            now: now
-        )
-        let raise = syllableRaise(
-            syllable,
-            previousSyllableStart: previousSyllableStart,
-            nextSyllableStart: nextSyllableStart,
-            lineHold: lineHold,
-            at: now
-        )
-        let glow = showsSyllableGlow
-            ? LyricSyllableEmphasisPolicy.glow(
-                for: syllable,
-                nextSyllableStart: nextSyllableStart,
-                at: now
-            )
-            : 0
-        // 柔光画在遮罩里：白色光晕的透明度透出上面那层歌词色，光就是歌词本身的颜色。
-        return lyricText(syllable.text)
-            .foregroundStyle(.white)
-            .modifier(
-                SyllableSweepMask(
-                    progress: sweepProgress,
-                    edgeWidth: Self.maskEdgeWidth,
-                    bleed: glyphMaskBleed,
-                    isRightToLeft: lyricLayoutDirection == .rightToLeft
-                )
-            )
-            .modifier(SyllableGlow(intensity: glow * Self.glowOpacity, radius: fontSize * Self.glowRadiusRatio))
-            .modifier(SyllableRaise(amount: raise, sustainedAmount: sustainedAmount(emphasis, raise: raise), fontSize: fontSize))
-            .fixedSize()
     }
 
     /// 0...1：这个字现在浮起了多少（整句落回时一起乘下去）。逐字波浪时是这个字此刻的浪高。
@@ -775,81 +837,6 @@ struct KaraokeLineView: View {
             at: now,
             completingBy: holdsCompletedFillOnDeactivation ? deactivationTime : nil
         )
-    }
-}
-
-/// 扫光遮罩：已唱完的字不裁切，扫光中途按 bleed 扩出遮罩范围，保住超出排版框的下沉笔画（g/y/j/p/q）和斜体出框。
-private struct SyllableSweepMask: ViewModifier {
-    let progress: Double
-    let edgeWidth: Double
-    let bleed: CGFloat
-    let isRightToLeft: Bool
-
-    func body(content: Content) -> some View {
-        let clamped = max(0, min(1, progress))
-        if clamped <= 0 {
-            content.opacity(0)
-        } else if clamped >= 1 {
-            content
-        } else {
-            let half = edgeWidth / 2
-            let leadingEnd = max(0, clamped - half)
-            let trailingStart = min(1, clamped + half)
-            let gradient = LinearGradient(
-                stops: [
-                    .init(color: .black, location: 0),
-                    .init(color: .black, location: leadingEnd),
-                    .init(color: .clear, location: trailingStart),
-                    .init(color: .clear, location: 1),
-                ],
-                startPoint: isRightToLeft ? .trailing : .leading,
-                endPoint: isRightToLeft ? .leading : .trailing
-            )
-            content
-                .padding(bleed)
-                .mask {
-                    HStack(spacing: 0) {
-                        (isRightToLeft ? Color.clear : Color.black).frame(width: bleed)
-                        gradient
-                        (isRightToLeft ? Color.black : Color.clear).frame(width: bleed)
-                    }
-                    .environment(\.layoutDirection, .leftToRight)
-                }
-                .padding(-bleed)
-        }
-    }
-}
-
-/// 唱过的字浮起并略微放大。底层暗字与上层亮字用同一个变换，两层始终对齐。
-private struct SyllableRaise: ViewModifier {
-    let amount: Double
-    let sustainedAmount: Double
-    let fontSize: CGFloat
-
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(
-                x: 1 + LyricSyllableEmphasisPolicy.raisedScale * amount,
-                y: 1 + LyricSyllableEmphasisPolicy.raisedScale * amount
-                    + LyricSyllableEmphasisPolicy.sustainedStretch * sustainedAmount,
-                anchor: .bottom
-            )
-            .offset(y: -fontSize * (LyricSyllableEmphasisPolicy.raisedLiftRatio * amount
-                                   + LyricSyllableEmphasisPolicy.sustainedLiftRatio * sustainedAmount))
-    }
-}
-
-/// 光晕只在有光的那几帧挂上，其余时候不多一层阴影渲染。
-private struct SyllableGlow: ViewModifier {
-    let intensity: Double
-    let radius: CGFloat
-
-    func body(content: Content) -> some View {
-        if intensity > 0.01 {
-            content.shadow(color: .white.opacity(min(1, intensity)), radius: radius)
-        } else {
-            content
-        }
     }
 }
 

@@ -387,4 +387,52 @@ struct FrameDeliveryTests {
         }
         #expect(abs((cadence.effectiveInterval ?? 0) - 2 * frame120) < 1e-9)
     }
+
+    @Test("Repeated 120Hz scroll to on-time 60Hz sweep transitions report zero missed refreshes while single mid-stream 120Hz drops still count")
+    func repeatedProMotionScrollToSweepCyclesAndMidStreamSingleDrop() {
+        var cadence = UIUpdateCadence()
+        var ledger = FrameDeliveryLedger(span: 10)
+        var t = 1.0
+
+        // Simulate 4 lyric line cycles: 0.54s at 120Hz scroll followed by 1.2s at on-time 60Hz word sweep.
+        for _ in 0..<4 {
+            for _ in 0..<65 {
+                t += frame120
+                let missed = cadence.record(
+                    presentation: t,
+                    deadline: t - frame120,
+                    committed: t - 1.4 * frame120,
+                    interval: frame120
+                )
+                #expect(missed == 0)
+                ledger.record(.init(time: t, missed: missed, interval: cadence.effectiveInterval ?? frame120, cause: .mainThread))
+            }
+            for _ in 0..<72 {
+                t += 2 * frame120
+                let missed = cadence.record(
+                    presentation: t,
+                    deadline: t - frame120,
+                    committed: t - 1.4 * frame120,
+                    interval: frame120
+                )
+                #expect(missed == 0)
+                ledger.record(.init(time: t, missed: missed, interval: cadence.effectiveInterval ?? frame120, cause: .mainThread))
+            }
+        }
+        let summary = ledger.summary(over: 10, now: t)
+        #expect(summary.mainThreadMissed == 0)
+        #expect(summary.hitches == 0)
+
+        // Now run steady 120Hz, drop a single 120Hz refresh (2 * frame120), and resume 120Hz immediately.
+        for _ in 0..<10 {
+            t += frame120
+            #expect(cadence.record(presentation: t, deadline: t - frame120, committed: t - 1.4 * frame120, interval: frame120) == 0)
+        }
+        t += 2 * frame120
+        let tentative = cadence.record(presentation: t, deadline: t - frame120, committed: t - 1.4 * frame120, interval: frame120)
+        t += frame120
+        let recovered = cadence.record(presentation: t, deadline: t - frame120, committed: t - 1.4 * frame120, interval: frame120)
+        #expect(tentative + recovered == 1)
+        #expect(abs((cadence.effectiveInterval ?? 0) - frame120) < 1e-9)
+    }
 }

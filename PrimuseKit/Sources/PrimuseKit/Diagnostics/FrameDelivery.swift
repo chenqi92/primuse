@@ -164,6 +164,7 @@ public struct UIUpdateCadence: Sendable {
 
     private var activeDivisor: Int?
     private var unconfirmedInitialDivisor: Int?
+    private var pendingDownshift: (fromDivisor: Int, toDivisor: Int)?
     private var candidateDivisor = 0
     private var candidateStreak = 0
 
@@ -195,6 +196,29 @@ public struct UIUpdateCadence: Sendable {
 
         let steps = max(1, Int((gap / interval).rounded()))
         let isValidPacedStep = !wasLate && (1.0 / (Double(steps) * interval)) >= Self.minimumPacedRefreshRate
+
+        if let pending = pendingDownshift {
+            pendingDownshift = nil
+            let backfilled = max(0, Int((Double(pending.toDivisor) / Double(pending.fromDivisor)).rounded()) - 1)
+            if isValidPacedStep {
+                if steps == pending.toDivisor {
+                    activeDivisor = pending.toDivisor
+                    effectiveInterval = Double(pending.toDivisor) * interval
+                    return 0
+                }
+                if steps < pending.toDivisor {
+                    activeDivisor = steps
+                    let effective = Double(steps) * interval
+                    effectiveInterval = effective
+                    let backfilledAtNew = max(0, Int((Double(pending.toDivisor) / Double(steps)).rounded()) - 1)
+                    return backfilledAtNew
+                }
+            }
+            activeDivisor = pending.fromDivisor
+            let effective = Double(pending.fromDivisor) * interval
+            effectiveInterval = effective
+            return backfilled + max(wasLate ? 1 : 0, Int((gap / effective).rounded()) - 1)
+        }
 
         if let initial = unconfirmedInitialDivisor {
             unconfirmedInitialDivisor = nil
@@ -231,19 +255,13 @@ public struct UIUpdateCadence: Sendable {
                 effectiveInterval = Double(steps) * interval
                 return 0
             }
-            if candidateDivisor == steps {
-                candidateStreak += 1
-            } else {
-                candidateDivisor = steps
-                candidateStreak = 1
-            }
-            if candidateStreak >= 2 {
-                activeDivisor = steps
-                candidateDivisor = 0
-                candidateStreak = 0
-                effectiveInterval = Double(steps) * interval
-                return 0
-            }
+            // 已处于高刷（如 120Hz 换句滚动）后按时切入稳态整分频（如 60Hz 逐字扫光）：
+            // 首拍暂缓计丢帧，若下一拍确认维持该分频则平滑切换为 0 丢帧；若下一拍立即恢复高刷或超时，则补记首拍漏帧。
+            pendingDownshift = (fromDivisor: current, toDivisor: steps)
+            candidateDivisor = 0
+            candidateStreak = 0
+            effectiveInterval = Double(steps) * interval
+            return 0
         } else {
             candidateDivisor = 0
             candidateStreak = 0
@@ -273,6 +291,7 @@ public struct UIUpdateCadence: Sendable {
     private mutating func clearPacing() {
         activeDivisor = nil
         unconfirmedInitialDivisor = nil
+        pendingDownshift = nil
         candidateDivisor = 0
         candidateStreak = 0
     }

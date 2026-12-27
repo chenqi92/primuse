@@ -368,6 +368,51 @@ struct NowPlayingVisualActivityPolicyTests {
         #expect(!cellular.shouldFetchRemoteAnimation)
     }
 
+    @Test("Foreground lyrics scheduler wakes right at upcoming line boundary and caps idle checks at 0.25s")
+    func foregroundWakeDelaySnapsToBoundaryAndCapsIdleInterval() {
+        let lines = [
+            LyricLine(id: "l1", timestamp: 2.0, text: "第一句"),
+            LyricLine(id: "l2", timestamp: 5.0, text: "第二句"),
+        ]
+        // Far from boundary (t = 2.5s, next target = 4.75s): capped at 0.25s for seek responsiveness.
+        let idleWait = LyricsForegroundSchedulePolicy.nextWakeDelay(
+            in: lines, at: 2.5, lookahead: 0.25, showsInterludes: false
+        )
+        #expect(abs(idleWait - 0.25) < 1e-6)
+
+        // Close to boundary (t = 4.69s, lookahead 0.25s -> change at 4.75s -> 0.06s + 0.004s): wakes right on time.
+        let boundaryWait = LyricsForegroundSchedulePolicy.nextWakeDelay(
+            in: lines, at: 4.69, lookahead: 0.25, showsInterludes: false
+        )
+        #expect(abs(boundaryWait - 0.064) < 0.005)
+    }
+
+    @Test("Word-level line motion activity pauses before lead-in and after settle tail instead of spinning 60Hz when static")
+    func karaokeLineMotionActivityPausesOutsideActiveWindow() {
+        let syllables = [
+            LyricSyllable(text: "星", start: 2.0, end: 2.4),
+            LyricSyllable(text: "河", start: 2.4, end: 2.8),
+        ]
+        let beforeStart = KaraokeLineMotionActivityPolicy.evaluate(
+            syllables: syllables, at: 1.2, deactivationTime: 6.0, holdsCompletedFillOnDeactivation: true,
+            showsLift: true, showsGlow: true, showsWave: false
+        )
+        #expect(!beforeStart.isAnimating)
+
+        let duringSweep = KaraokeLineMotionActivityPolicy.evaluate(
+            syllables: syllables, at: 2.3, deactivationTime: 6.0, holdsCompletedFillOnDeactivation: true,
+            showsLift: true, showsGlow: true, showsWave: false
+        )
+        #expect(duringSweep.isAnimating)
+
+        // 2.8s sungEnd + 0.52s settle/glow tail = 3.32s; by 3.6s the line is 100% static until the next line at 6.0s.
+        let afterSettle = KaraokeLineMotionActivityPolicy.evaluate(
+            syllables: syllables, at: 3.6, deactivationTime: 6.0, holdsCompletedFillOnDeactivation: true,
+            showsLift: true, showsGlow: true, showsWave: false
+        )
+        #expect(!afterSettle.isAnimating)
+    }
+
     private func policy(
         _ base: ArtworkAnimationPolicy,
         isEnabled: Bool? = nil,

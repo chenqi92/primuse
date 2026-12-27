@@ -17233,6 +17233,9 @@ struct LyricsScrollView: View, @MainActor Equatable {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     /// 设置里选的歌词字体(#332),原文、译文、注音、和声都用它。
     @Environment(\.lyricsTypeface) private var lyricsTypeface
+    #if DEBUG
+    @Environment(\.lyricRowBuildProbe) private var lyricRowBuildProbe
+    #endif
 
     @AppStorage("lyricsFontScale") private var lyricsFontScale: Double = 1.0
     /// 译文(和注音)行自己的字号;0 = 跟原文一起缩放(#320)。
@@ -17301,6 +17304,9 @@ struct LyricsScrollView: View, @MainActor Equatable {
     /// 写入不触发重绘；滚动时按它找出定位线上的那一句。
     @State private var rowAnchorYs = LyricRowAnchorYs()
     @State private var scrollRestoreState = LyricScrollRestoreState()
+    @State private var scrollDriver = LyricScrollDriver()
+    @State private var playbackSnapshotRevision = 0
+    @State private var suppressedAnimatedTarget: LyricsScrollTarget?
     /// 惰性列表定位前只占位，定位后从当前句上方 `lazyRowFloorMargin` 行起建行。回跳时上移，手动拖动则全放开。
     @State private var lazyRowFloor: Int?
     private static let lazyRowFloorMargin = 16
@@ -17458,9 +17464,12 @@ struct LyricsScrollView: View, @MainActor Equatable {
             LyricsPlaybackActivityHost(
                 player: player,
                 presentation: presentation,
+                lyrics: lyrics,
                 isSceneActive: isSceneActive,
                 hasSynchronizedLyrics: hasSynchronizedLyrics,
+                lookahead: hasWordLevelLyrics ? Self.wordLevelLineLookahead : Self.lineLevelLookahead,
                 showsSimulatedWordTiming: showsSimulatedWordTiming,
+                showsLyricsInterlude: showsLyricsInterlude,
                 songID: songID,
                 lyricsRevision: lyricsRevision,
                 reduceMotion: reduceMotion,
@@ -17661,7 +17670,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
     }
 
     private var lineLevelLyricsView: some View {
-        let pass = usesLazyRows ? lazyRowRenderPass : nil
+        let pass = sharedRowRenderPass
         return GeometryReader { geometry in
             let size = geometry.size
             let layoutWidth = lyricLayoutWidth(in: size.width)
@@ -17669,6 +17678,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             let isDuet = isDuetLyrics
 
             ScrollViewReader { proxy in
+                let _ = scrollDriver.bind(proxy: proxy, viewportSize: size, animatesOnlyWhilePlaying: false)
                 ScrollView(showsIndicators: false) {
                     LyricsRowStack(isLazy: usesLazyRows, spacing: lyricsRowSpacing) {
                         // Give the first and last rows enough physical room to
@@ -17756,6 +17766,11 @@ struct LyricsScrollView: View, @MainActor Equatable {
                     }
                 }
                 .onChange(of: playbackScrollTarget) { previous, target in
+                    if suppressedAnimatedTarget == target {
+                        suppressedAnimatedTarget = nil
+                        return
+                    }
+                    suppressedAnimatedTarget = nil
                     guard isLyricsSceneActive,
                           !isRestoringVisualPosition,
                           !isPinchingLyrics,
@@ -17805,13 +17820,14 @@ struct LyricsScrollView: View, @MainActor Equatable {
     }
 
     private var smoothWordLyricsView: some View {
-        let pass = usesLazyRows ? lazyRowRenderPass : nil
+        let pass = sharedRowRenderPass
         return GeometryReader { geometry in
             let size = geometry.size
             let layoutWidth = lyricLayoutWidth(in: size.width)
             let textWidth = lyricTextWidth(in: size.width)
             let isDuet = isDuetLyrics
             ScrollViewReader { proxy in
+                let _ = scrollDriver.bind(proxy: proxy, viewportSize: size, animatesOnlyWhilePlaying: true)
                 ScrollView(showsIndicators: false) {
                     LyricsRowStack(isLazy: usesLazyRows, spacing: lyricsRowSpacing) {
                         Spacer().frame(height: size.height * Self.lyricsVisualAnchor)
@@ -17868,6 +17884,11 @@ struct LyricsScrollView: View, @MainActor Equatable {
                     }
                 }
                 .onChange(of: playbackScrollTarget) { previous, target in
+                    if suppressedAnimatedTarget == target {
+                        suppressedAnimatedTarget = nil
+                        return
+                    }
+                    suppressedAnimatedTarget = nil
                     guard isLyricsSceneActive,
                           !isRestoringVisualPosition,
                           !isPinchingLyrics,
@@ -18047,9 +18068,12 @@ struct LyricsScrollView: View, @MainActor Equatable {
     private struct LyricsPlaybackActivityHost: View {
         let player: AudioPlayerService
         let presentation: NowPlayingLyricsPresentation?
+        let lyrics: [LyricLine]
         let isSceneActive: Bool
         let hasSynchronizedLyrics: Bool
+        let lookahead: TimeInterval
         let showsSimulatedWordTiming: Bool
+        let showsLyricsInterlude: Bool
         let songID: String?
         let lyricsRevision: UInt
         let reduceMotion: Bool
@@ -18094,12 +18118,14 @@ struct LyricsScrollView: View, @MainActor Equatable {
                         onPollTick(true)
                         return
                     }
+                    onPollTick(true)
                     while !Task.isCancelled {
-                        do {
-                            try await Task.sleep(for: .milliseconds(100))
-                        } catch {
-                            return
-                        }
+                        let wait = LyricsForegroundSchedulePolicy.nextWakeDelay(
+                            in: lyrics, at: player.interpolatedTime(),
+                            lookahead: lookahead, showsInterludes: showsLyricsInterlude,
+                            playbackRate: Double(player.requestedPlaybackRate)
+                        )
+                        do { try await Task.sleep(for: .seconds(wait)) } catch { return }
                         guard !Task.isCancelled, policy.shouldPollLyrics else { break }
                         onPollTick(false)
                     }
@@ -18515,21 +18541,56 @@ struct LyricsScrollView: View, @MainActor Equatable {
         }
     }
 
-    private var lazyRowRenderPass: LyricRowRenderPass {
-        LyricRowRenderPass(source: self, inputs: .init(
-            line: currentLineIndex, concurrent: concurrentRows, interlude: activeInterlude,
-            browsing: isManuallyBrowsingLyrics, browsedLine: showsLyricsBrowseTimeline ? browsedLineIndex : nil,
-            pinching: isPinchingLyrics, restoring: isRestoringVisualPosition,
+    private func makeRowPass() -> LyricRowRenderPass {
+        let _ = playbackSnapshotRevision
+        let liveWords = isLoadedCurrentSong && visualActivityPolicy.shouldRunWordTimeline
+        return LyricRowRenderPass(source: self, inputs: .init(
+            browsing: isManuallyBrowsingLyrics,
+            pinching: isPinchingLyrics,
             scale: effectiveLyricsScale, companionScale: effectiveCompanionScale, typeface: lyricsTypeface,
             alignment: lyricsAlignment, direction: lyricLayoutDirection, motion: lyricsMotion,
             scheme: colorScheme, contrast: colorSchemeContrast, reduceMotion: reduceMotion,
             transparency: reduceTransparency, blur: blursInactiveLyrics, seek: tapLyricsToSeek,
             interludes: showsLyricsInterlude, alwaysShowInterludes: showsLyricsInterludeAlways,
-            words: highlightsWords, glow: syllableEffects.glows, waves: syllableEffects.waves, waveFeel: syllableEffects.waveFeel, rowSpacing: lyricsRowSpacing,
+            words: highlightsWords, usesLiveWordTimeline: liveWords,
+            glow: syllableEffects.glows, waves: syllableEffects.waves, waveFeel: syllableEffects.waveFeel, rowSpacing: lyricsRowSpacing,
             colorMode: lyricsColors.mode, custom: lyricsColors.customHex,
             gradientStart: lyricsColors.startHex, gradientEnd: lyricsColors.endHex,
             artwork: lyricsColors.mode == .artwork ? lyricsColors.artworkTint : nil
         ))
+    }
+
+    private var sharedRowRenderPass: LyricRowRenderPass { makeRowPass() }
+
+    private func activeBackgroundMask(for line: LyricLine, at time: TimeInterval) -> UInt64 {
+        guard activeInterlude == nil, let bgs = line.background, !bgs.isEmpty else { return 0 }
+        var mask: UInt64 = 0
+        for (slot, bg) in bgs.prefix(64).enumerated() where LyricVoiceTimelinePolicy.isActive(bg, at: time, lookahead: Self.wordLevelLineLookahead) {
+            mask |= (1 << UInt64(slot))
+        }
+        return mask
+    }
+
+    private func packedRowVisualState(index: Int, line: LyricLine, activity: RowActivity, isLive: Bool) -> LyricRowPackedVisualState {
+        let isActive = activeInterlude == nil && isSingingRow(index)
+        return LyricRowPackedVisualState(
+            isLive: isLive,
+            isActive: isActive,
+            isPast: isPastRow(index),
+            opacity: browsedOpacity(index: index, base: activity.opacity),
+            scale: activity.scale,
+            blurRadius: inactiveLyricBlurRadius(for: index),
+            isIntroActive: index == 0 && activeInterlude == .intro,
+            isInterludeActive: activeInterlude == .afterLine(index),
+            activeBackgroundMask: activeBackgroundMask(for: line, at: scrollDriver.polledTime),
+            pulses: usesPulseStyle && isActive && animatesLyricPulse
+        )
+    }
+
+    private func bindBuildProbe<RowContent: View>(_ renderer: LyricRowCellRenderer<RowContent>) {
+        #if DEBUG
+        renderer.buildProbe = lyricRowBuildProbe
+        #endif
     }
 
     private struct LyricRowEntry: Identifiable {
@@ -18538,48 +18599,54 @@ struct LyricsScrollView: View, @MainActor Equatable {
         var id: LyricsScrollTarget { .line(id: line.id) }
     }
 
-    /// 歌词的每一格。惰性排版时还没建出来的行也要能滚过去:滚动目标就是 ForEach 的身份
-    /// (Mac 歌词同一种做法);全部实排时仍挂在那一句上。
-    ///
-    /// 惰性那一支:`scrollTo` 找目标行时从第一格起逐格往后看,格子要是当场把整行(含逐字排版)
-    /// 建出来,几百行的文稿每换一句就把前面几百行全建一遍,越往后越卡。所以格子上不挂 `.id`,
-    /// 每格先只包一层 `DeferredLyricRowCell`,排到屏幕上时才建这一行。
     @ViewBuilder
     private func lyricRowCells(
-        pass: LyricRowRenderPass?,
+        pass: LyricRowRenderPass,
         isDuet: Bool,
         textWidth: CGFloat,
         activity: @escaping (Int) -> RowActivity
     ) -> some View {
-        // 不带主线程隔离:SwiftUI 会在别的线程取 ForEach 的元素,隔离检查当场 trap(PM-EQ2KCC,iOS 18)。
         let end = presentation?.rowCount(for: lyrics.count) ?? lyrics.count
-        let entries = (0..<end).lazy.map { @Sendable [lyrics] index in LyricRowEntry(index: index, line: lyrics[index]) }
-        if let pass {
-            let placeholderHeight = lazyRowPlaceholderHeight
+        let entries = (0..<end).map { LyricRowEntry(index: $0, line: lyrics[$0]) }
+        let widthBits = (Double(textWidth) + 0).bitPattern
+        if usesLazyRows {
+            let placeholderBits = (Double(lazyRowPlaceholderHeight) + 0).bitPattern
+            let lazyRenderer = scrollDriver.resolveRenderer(in: \.cachedLazyRenderer, pass: pass, configure: bindBuildProbe) { rowIndex in
+                let rowLine = lyrics[rowIndex]
+                let rowAct = activity(rowIndex)
+                return AnyView(lyricRowCell(
+                    eagerRenderer: nil,
+                    visualState: packedRowVisualState(index: rowIndex, line: rowLine, activity: rowAct, isLive: true),
+                    index: rowIndex, line: rowLine, activity: rowAct, isDuet: isDuet,
+                    textWidth: textWidth, textWidthBits: widthBits
+                ))
+            }
             ForEach(entries) { entry in
+                let isLive = lazyRowFloor.map { entry.index >= $0 } == true
+                let visual = packedRowVisualState(index: entry.index, line: entry.line, activity: activity(entry.index), isLive: isLive)
                 DeferredLyricRowCell(
-                    pass: pass, index: entry.index, textWidth: textWidth,
-                    isLive: lazyRowFloor.map { entry.index >= $0 } == true,
-                    placeholderHeight: placeholderHeight
-                ) {
-                    lyricRowCell(
-                        index: entry.index,
-                        line: entry.line,
-                        activity: activity(entry.index),
-                        isDuet: isDuet,
-                        textWidth: textWidth
-                    )
-                }
+                    renderer: lazyRenderer, visualState: visual, index: entry.index,
+                    textWidthBits: widthBits, placeholderHeightBits: placeholderBits
+                )
                 .equatable()
             }
         } else {
+            let eagerRenderer = scrollDriver.resolveRenderer(in: \.cachedEagerRenderer, pass: pass, configure: bindBuildProbe) { rowIndex in
+                let rowLine = lyrics[rowIndex]
+                let rowAct = activity(rowIndex)
+                let alignment = duetAlignment(for: rowLine, isDuet: isDuet)
+                return AnyView(lyricsRow(
+                    line: rowLine, index: rowIndex, dimmedByAmbient: true,
+                    availableWidth: textWidth, visualScale: CGFloat(rowAct.scale), rowAlignment: alignment
+                ))
+            }
             ForEach(entries, id: \.line.id) { entry in
+                let rowAct = activity(entry.index)
+                let visual = packedRowVisualState(index: entry.index, line: entry.line, activity: rowAct, isLive: true)
                 lyricRowCell(
-                    index: entry.index,
-                    line: entry.line,
-                    activity: activity(entry.index),
-                    isDuet: isDuet,
-                    textWidth: textWidth
+                    eagerRenderer: eagerRenderer, visualState: visual, index: entry.index,
+                    line: entry.line, activity: rowAct, isDuet: isDuet,
+                    textWidth: textWidth, textWidthBits: widthBits
                 )
             }
         }
@@ -18588,11 +18655,14 @@ struct LyricsScrollView: View, @MainActor Equatable {
     /// 一句和跟在它后面的间奏提示点算一格:提示点收起时不占位置,也不多出一份行间距。
     @ViewBuilder
     private func lyricRowCell(
+        eagerRenderer: LyricRowCellRenderer<AnyView>?,
+        visualState: LyricRowPackedVisualState,
         index: Int,
         line: LyricLine,
         activity: RowActivity,
         isDuet: Bool,
-        textWidth: CGFloat
+        textWidth: CGFloat,
+        textWidthBits: UInt64
     ) -> some View {
         let alignment = duetAlignment(for: line, isDuet: isDuet)
         VStack(alignment: .leading, spacing: 0) {
@@ -18604,28 +18674,26 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 maximumScale: maximumLyricsVisualScale,
                 horizontalAnchor: alignment.scaleAnchor(in: lyricLayoutDirection)
             ) {
-                lyricsRow(
-                    line: line,
-                    index: index,
-                    dimmedByAmbient: true,
-                    availableWidth: textWidth,
-                    visualScale: CGFloat(activity.scale),
-                    rowAlignment: alignment
-                )
-                // Keep the scroll target and measured anchor outside the
-                // animated translation, or scrollTo counts that distance twice.
+                Group {
+                    if let eagerRenderer {
+                        EquatableLyricRowContent(
+                            renderer: eagerRenderer, visualState: visualState,
+                            index: index, textWidthBits: textWidthBits
+                        )
+                        .equatable()
+                    } else {
+                        lyricsRow(
+                            line: line, index: index, dimmedByAmbient: true,
+                            availableWidth: textWidth, visualScale: CGFloat(activity.scale), rowAlignment: alignment
+                        )
+                    }
+                }
                 .offset(y: usesCascadeStyle ? cascadeOffset : 0)
                 .animation(cascadeAnimation(forRow: index), value: cascadeGeneration)
             }
             .if(!usesLazyRows) { $0.id(LyricsScrollTarget.line(id: line.id)) }
             .opacity(browsedOpacity(index: index, base: activity.opacity))
             .blur(radius: inactiveLyricBlurRadius(for: index))
-            // Highlight, scale, and scroll all travel on one curve instead of
-            // snapping the row style before scrolling it.
-            .animation(
-                .smooth(duration: Self.lyricsTransitionDuration, extraBounce: 0),
-                value: rowActivityKey
-            )
             .onGeometryChange(for: CGFloat.self) { proxy in
                 Self.rowAnchorY(proxy.frame(in: .named(Self.lyricsContentSpace)))
             } action: { y in
@@ -18784,8 +18852,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             ))
 
             if let bgs = line.background, !bgs.isEmpty {
-                // 当前句跟随主唱的插值时钟，短和声可能在两次播放器采样之间唱完。
-                let playbackTime = timelineTime ?? (isActive ? visualPlaybackTime : player.currentTime)
+                let playbackTime = timelineTime ?? (isActive && !player.isPlaying ? visualPlaybackTime : scrollDriver.polledTime)
                 ForEach(bgs) { bg in
                     let isBackgroundActive = activeInterlude == nil && LyricVoiceTimelinePolicy.isActive(
                         bg,
@@ -18909,97 +18976,48 @@ struct LyricsScrollView: View, @MainActor Equatable {
                     : appearance.primary.opacity(appearance.futureLyricOpacity * 0.72))
         if item.isWordLevel, highlightsWords,
            case let companionLine = item.lyricLine(for: parent, slot: slot),
-           shouldRenderWordTimeline(
-               line: companionLine,
-               index: index,
-               isActive: isActive,
-               dimmedByAmbient: dimmedByAmbient
-           ) {
+           shouldRenderWordTimeline(line: companionLine, index: index, isActive: isActive, dimmedByAmbient: dimmedByAmbient) {
             let usesLiveTimeline = isLoadedCurrentSong && visualActivityPolicy.shouldRunWordTimeline
-            let fixedPlaybackTime = usesLiveTimeline
-                ? timelineTime
-                : (timelineTime ?? visualPlaybackTime)
+            let fixedPlaybackTime = usesLiveTimeline ? timelineTime : (timelineTime ?? visualPlaybackTime)
             KaraokeLineView(
-                line: companionLine,
-                isDuet: isDuetLyrics,
-                fontSize: fontSize,
-                weight: .medium,
-                activeStyle: AnyShapeStyle(staticColor),
-                inactiveColor: staticColor.opacity(0.62),
-                textAlignment: textAlignment,
-                writingDirection: lyricsWritingDirection,
-                timeAt: { date in player.interpolatedTime(at: date) },
-                fixedTime: fixedPlaybackTime,
-                isPlaybackActive: usesLiveTimeline,
-                isAnimationEnabled: true,
-                animatesSyllableBounce: false,
+                line: companionLine, isDuet: isDuetLyrics, fontSize: fontSize, weight: .medium,
+                activeStyle: AnyShapeStyle(staticColor), inactiveColor: staticColor.opacity(0.62),
+                textAlignment: textAlignment, writingDirection: lyricsWritingDirection,
+                timeAt: { date in player.interpolatedTime(at: date) }, fixedTime: fixedPlaybackTime,
+                isPlaybackActive: usesLiveTimeline, isAnimationEnabled: true, animatesSyllableBounce: false,
                 isolatesAnimatedProgressFromLayout: true,
                 minimumProgressInterval: isSpokenWordTranscript ? Self.spokenWordProgressInterval : nil,
                 deactivationTime: dimmedByAmbient ? deactivationTime : nil,
-                holdsCompletedFillOnDeactivation: dimmedByAmbient && !isBackground,
-                glowsSungSyllables: false
+                holdsCompletedFillOnDeactivation: dimmedByAmbient && !isBackground, glowsSungSyllables: false
             )
         } else {
             lyricsTypeface.text(LyricCompanionTextPolicy.displayText(item.text), size: fontSize, weight: .medium)
                 .foregroundStyle(staticColor)
                 .multilineTextAlignment(textAlignment)
-                // 长翻译在窄屏 / 大字号下要 wrap 多行。不加 fixedSize 时 SwiftUI
-                // 会优先单行 + 截断显示省略号。
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     @ViewBuilder
     private func singleLineContent(
-        line: LyricLine,
-        isActive: Bool,
-        index: Int,
-        fontSize: CGFloat,
-        weight: Font.Weight,
-        textAlignment: TextAlignment,
-        dimmedByAmbient: Bool = false,
-        timelineTime: TimeInterval? = nil,
-        deactivationTime: TimeInterval? = nil,
-        isBackground: Bool = false
+        line: LyricLine, isActive: Bool, index: Int, fontSize: CGFloat, weight: Font.Weight,
+        textAlignment: TextAlignment, dimmedByAmbient: Bool = false, timelineTime: TimeInterval? = nil,
+        deactivationTime: TimeInterval? = nil, isBackground: Bool = false
     ) -> some View {
         if line.isWordLevel, highlightsWords {
-            let animatesWords = shouldRenderWordTimeline(
-                line: line,
-                index: index,
-                isActive: isActive,
-                dimmedByAmbient: dimmedByAmbient
-            )
-            let usesLiveTimeline = animatesWords
-                && isLoadedCurrentSong
-                && visualActivityPolicy.shouldRunWordTimeline
-            // 静态行不读时间快照，否则每次轮询都要重新排版所有已挂载的逐字行。
+            let animatesWords = shouldRenderWordTimeline(line: line, index: index, isActive: isActive, dimmedByAmbient: dimmedByAmbient)
+            let usesLiveTimeline = animatesWords && isLoadedCurrentSong && visualActivityPolicy.shouldRunWordTimeline
             let fixedPlaybackTime = animatesWords && !usesLiveTimeline ? (timelineTime ?? visualPlaybackTime) : timelineTime
             let inactiveOpacity: Double = dimmedByAmbient ? appearance.inactiveSyllableOpacity
-                : (isActive
-                    ? appearance.inactiveSyllableOpacity
-                    : (isPastRow(index)
-                        ? appearance.pastLyricOpacity
-                        : appearance.futureLyricOpacity))
-            let activeOpacity: Double = dimmedByAmbient ? 1.0
-                : (isActive ? 1.0 : inactiveOpacity)
+                : (isActive ? appearance.inactiveSyllableOpacity : (isPastRow(index) ? appearance.pastLyricOpacity : appearance.futureLyricOpacity))
+            let activeOpacity: Double = dimmedByAmbient ? 1.0 : (isActive ? 1.0 : inactiveOpacity)
             KaraokeLineView(
-                line: line,
-                isDuet: isDuetLyrics,
-                fontSize: fontSize,
-                weight: weight,
-                activeStyle: isActive
-                    ? currentLyricStyle(opacity: activeOpacity)
-                    : AnyShapeStyle(appearance.primary.opacity(activeOpacity)),
+                line: line, isDuet: isDuetLyrics, fontSize: fontSize, weight: weight,
+                activeStyle: isActive ? currentLyricStyle(opacity: activeOpacity) : AnyShapeStyle(appearance.primary.opacity(activeOpacity)),
                 inactiveColor: appearance.primary.opacity(inactiveOpacity),
-                textAlignment: textAlignment,
-                writingDirection: lyricsWritingDirection,
-                timeAt: { date in player.interpolatedTime(at: date) },
-                fixedTime: fixedPlaybackTime,
-                isPlaybackActive: usesLiveTimeline,
-                isAnimationEnabled: animatesWords,
-                animatesSyllableBounce: usesLiveTimeline,
-                // 文字稿一句动辄几十个词,逐帧重排整句(还要逐字上浮)手机会发烫、换句掉帧:
-                // 正在念的那句只让扫光那层遮罩跟着时钟走(同 Mac),每秒刷 30 次,念书用不着更细。
+                textAlignment: textAlignment, writingDirection: lyricsWritingDirection,
+                timeAt: { date in player.interpolatedTime(at: date) }, fixedTime: fixedPlaybackTime,
+                isPlaybackActive: usesLiveTimeline, isAnimationEnabled: animatesWords, animatesSyllableBounce: usesLiveTimeline,
                 isolatesAnimatedProgressFromLayout: isSpokenWordTranscript,
                 minimumProgressInterval: isSpokenWordTranscript ? Self.spokenWordProgressInterval : nil,
                 deactivationTime: dimmedByAmbient ? deactivationTime : nil,
@@ -19009,70 +19027,37 @@ struct LyricsScrollView: View, @MainActor Equatable {
             )
         } else {
             lyricsTypeface.text(line.text, size: fontSize, weight: weight)
-                .foregroundStyle(lyricLineStyle(
-                    isActive: isActive,
-                    index: index,
-                    dimmedByAmbient: dimmedByAmbient
-                ))
+                .foregroundStyle(lyricLineStyle(isActive: isActive, index: index, dimmedByAmbient: dimmedByAmbient))
                 .multilineTextAlignment(textAlignment)
-                // 长歌词在窄屏 / 放大字号下需要 wrap 多行。不加 fixedSize 时 SwiftUI
-                // 在某些 layout 约束下会单行 + 省略号; 而靠近当前行时切到 KaraokeLineView
-                // (它有 fixedSize) 会展开多行 → 视觉上"省略号展开收起"的跳动。
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func lyricLineStyle(
-        isActive: Bool,
-        index: Int,
-        dimmedByAmbient: Bool
-    ) -> AnyShapeStyle {
-        if isActive {
-            return currentLyricStyle()
-        }
-        if dimmedByAmbient {
-            return AnyShapeStyle(appearance.primary)
-        }
-        return AnyShapeStyle(
-            isPastRow(index)
-                ? appearance.primary.opacity(appearance.pastLyricOpacity)
-                : appearance.primary.opacity(appearance.futureLyricOpacity)
-        )
+    private func lyricLineStyle(isActive: Bool, index: Int, dimmedByAmbient: Bool) -> AnyShapeStyle {
+        if isActive { return currentLyricStyle() }
+        if dimmedByAmbient { return AnyShapeStyle(appearance.primary) }
+        return AnyShapeStyle(appearance.primary.opacity(isPastRow(index) ? appearance.pastLyricOpacity : appearance.futureLyricOpacity))
     }
 
-    /// 字级模式 row 的视觉状态。
     private struct RowActivity {
         var opacity: Double
         var scale: Double
     }
 
-    /// 这一行此刻在唱:当前句,或对唱两人时间重叠时同时在唱的另一行。
     private func isSingingRow(_ index: Int) -> Bool {
         index == currentLineIndex || concurrentRows?.contains(index) == true
     }
 
-    /// 这一行已经唱过。间奏里停着的那一句也算唱过;对唱时夹在同时在唱的两行之间、已经唱完的也算。
     private func isPastRow(_ index: Int) -> Bool {
         if index == currentLineIndex { return activeInterlude != nil }
         return concurrentRows?.hasPassed(index) ?? (index < currentLineIndex)
     }
 
-    /// 各行明暗、大小跟着变的那个值:当前句,以及同时在唱的几行。
-    private var rowActivityKey: LyricActiveRows {
-        concurrentRows ?? .single(currentLineIndex)
-    }
-
-    /// 字级模式专用。scale 只在 active 切换时离散变化 (1.0 ↔ lyricsActiveVisualScale),
-    /// 且由 lyricsRow 用 scaleEffect (渲染层) 应用 ── 不改字号/布局, 不会引发
-    /// 行宽行高重排, 因此既不会每秒重排 60 次, 也不会和自动滚动反馈打满主线程。
-    /// 实际明暗 + 大小过渡都由外层 .animation(value: currentLineIndex) 平滑插值。
     private func rowVisualActivity(index: Int) -> RowActivity {
         guard index >= 0, index < lyrics.count else {
             return RowActivity(opacity: appearance.futureLyricOpacity, scale: 1.0)
         }
-        let hasActiveBackground = lyrics[index].background?.contains {
-            LyricVoiceTimelinePolicy.isActive($0, at: player.currentTime)
-        } ?? false
+        let hasActiveBackground = activeBackgroundMask(for: lyrics[index], at: scrollDriver.polledTime) != 0
         return RowActivity(
             opacity: activeInterlude == nil && (isSingingRow(index) || hasActiveBackground)
                 ? 1.0
@@ -19083,8 +19068,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
         )
     }
 
-    /// 行级歌词保留原有的过去/未来明暗层次，只把离散字号切换改成与
-    /// 逐字歌词一致的渲染层缩放。这样不改变布局，也能让切句三种动效同步。
     private func lineLevelRowVisualActivity(index: Int) -> RowActivity {
         guard hasSynchronizedLyrics else {
             return RowActivity(opacity: 1.0, scale: 1.0)
@@ -19093,18 +19076,13 @@ struct LyricsScrollView: View, @MainActor Equatable {
             return RowActivity(opacity: appearance.futureLyricOpacity, scale: 1.0)
         }
         let isActive = activeInterlude == nil && (isSingingRow(index)
-            || (lyrics[index].background?.contains {
-                LyricVoiceTimelinePolicy.isActive($0, at: player.currentTime)
-            } ?? false))
+            || activeBackgroundMask(for: lyrics[index], at: scrollDriver.polledTime) != 0)
         let opacity = isActive
             ? 1.0
             : (isPastRow(index)
                 ? appearance.pastLyricOpacity
                 : appearance.futureLyricOpacity) * cascadeDepthOpacity(forRow: index)
-        return RowActivity(
-            opacity: opacity,
-            scale: isActive ? Self.lyricsActiveVisualScale : 1.0
-        )
+        return RowActivity(opacity: opacity, scale: isActive ? Self.lyricsActiveVisualScale : 1.0)
     }
 
     private func lyricLayoutWidth(in viewportWidth: CGFloat) -> CGFloat {
@@ -19181,15 +19159,13 @@ struct LyricsScrollView: View, @MainActor Equatable {
             return nil
         }
         let time = player.interpolatedTime()
-        visualPlaybackTime = time
-        let lookahead = hasWordLevelLyrics
-            ? Self.wordLevelLineLookahead
-            : Self.lineLevelLookahead
-        guard let position = LyricPlaybackPositionPolicy.scrollTarget(
-            in: lyrics,
-            at: time,
-            lookahead: lookahead
-        ) else {
+        scrollDriver.polledTime = time
+        if !player.isPlaying || disableAnimations {
+            if visualPlaybackTime != time { visualPlaybackTime = time }
+        }
+        let lookahead = hasWordLevelLyrics ? Self.wordLevelLineLookahead : Self.lineLevelLookahead
+        let previousTarget = playbackScrollTarget
+        guard let position = LyricPlaybackPositionPolicy.scrollTarget(in: lyrics, at: time, lookahead: lookahead) else {
             let clearActiveLine = {
                 if currentLineIndex != -1 { currentLineIndex = -1 }
                 if concurrentRows != nil { concurrentRows = nil }
@@ -19236,28 +19212,46 @@ struct LyricsScrollView: View, @MainActor Equatable {
             scrollTarget = showsLyricsInterlude ? .intro : nil
         }
 
-        let update = {
-            if currentLineIndex != activeIndex {
-                currentLineIndex = activeIndex
-            }
-            if concurrentRows != concurrent {
-                concurrentRows = concurrent
-            }
-            if activeInterlude != interlude {
-                activeInterlude = interlude
+        var bgSummary: UInt64 = 0
+        if interlude == nil {
+            for rowIndex in (concurrent?.rows ?? (lyrics.indices.contains(activeIndex) ? [activeIndex] : [])) where lyrics.indices.contains(rowIndex) {
+                bgSummary = (bgSummary &* 131) &+ activeBackgroundMask(for: lyrics[rowIndex], at: time)
             }
         }
+        let bgChanged = scrollDriver.activeBackgroundSummary != bgSummary
+        scrollDriver.activeBackgroundSummary = bgSummary
+        let changed = currentLineIndex != activeIndex || concurrentRows != concurrent || activeInterlude != interlude || bgChanged
+        guard changed else { return scrollTarget }
+        if visualPlaybackTime != time { visualPlaybackTime = time }
+        let update = {
+            if currentLineIndex != activeIndex { currentLineIndex = activeIndex }
+            if concurrentRows != concurrent { concurrentRows = concurrent }
+            if activeInterlude != interlude { activeInterlude = interlude }
+            if bgChanged { playbackSnapshotRevision &+= 1 }
+        }
         if disableAnimations {
-            var transaction = Transaction()
+            var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
-            withTransaction(transaction) {
+            withTransaction(transaction, update)
+        } else if let target = scrollTarget,
+                  target != previousTarget,
+                  let proxy = scrollDriver.proxy,
+                  isLyricsSceneActive,
+                  !isRestoringVisualPosition,
+                  !isPinchingLyrics,
+                  !usesCascadeStyle,
+                  Date().timeIntervalSince(lastUserScrollTime) >= Self.manualScrollGracePeriod,
+                  (scrollDriver.animatesOnlyWhilePlaying ? player.isPlaying : true) {
+            // 换句状态更新与 ScrollView 滚屏合并进同一帧同一条平滑事务,消除两帧分裂提交。
+            let resolved = lazyRowScrollTarget(for: target)
+            suppressedAnimatedTarget = target
+            withAnimation(.smooth(duration: Self.lyricsTransitionDuration, extraBounce: 0)) {
                 update()
+                proxy.scrollTo(resolved, anchor: UnitPoint(x: 0.5, y: Self.lyricsVisualAnchor))
             }
-        } else if activeInterlude != interlude {
-            // 提示点那一格展开或收起会把下面几句推开、拉回,整份歌词跟滚动一起走同一条曲线。
-            withAnimation(.smooth(duration: Self.lyricsTransitionDuration, extraBounce: 0), update)
+            recordAlignedScrollState(target: target, viewportSize: scrollDriver.viewportSize)
         } else {
-            update()
+            withAnimation(.smooth(duration: Self.lyricsTransitionDuration, extraBounce: 0), update)
         }
         return scrollTarget
     }

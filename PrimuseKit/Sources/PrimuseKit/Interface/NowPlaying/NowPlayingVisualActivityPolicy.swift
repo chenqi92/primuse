@@ -464,3 +464,163 @@ public enum KaraokeTimelineUpdatePolicy {
         )
     }
 }
+
+/// 前台歌词跟随的精确下一变化点调度：靠近换句、间奏、对唱声部收尾或和声起止边界时睡到准点（消除固定轮询滞后），
+/// 平时以 `maximumDelay`（默认 0.25s）封顶以便拖动进度条或切换倍速后立即响应。
+public enum LyricsForegroundSchedulePolicy {
+    public static func nextWakeDelay(
+        in lyrics: [LyricLine],
+        at playbackTime: TimeInterval,
+        lookahead: TimeInterval,
+        showsInterludes: Bool = true,
+        playbackRate: Double = 1.0,
+        minimumDelay: TimeInterval = 0.016,
+        maximumDelay: TimeInterval = 0.25
+    ) -> TimeInterval {
+        let ceiling = max(minimumDelay, maximumDelay)
+        guard playbackTime.isFinite, !lyrics.isEmpty else { return ceiling }
+        let effectiveLookahead = max(0, lookahead)
+        let targetTime = playbackTime + effectiveLookahead
+        let tolerance = LyricPlaybackPositionPolicy.sameRowTolerance
+
+        var earliestPlaybackWake: TimeInterval?
+        func considerPlaybackTime(_ candidate: TimeInterval) {
+            guard candidate.isFinite, candidate > playbackTime + tolerance else { return }
+            if let current = earliestPlaybackWake {
+                if candidate < current { earliestPlaybackWake = candidate }
+            } else {
+                earliestPlaybackWake = candidate
+            }
+        }
+        func considerLookaheadTarget(_ candidate: TimeInterval) {
+            considerPlaybackTime(candidate - effectiveLookahead)
+        }
+
+        for line in lyrics where line.isSynchronized {
+            if line.timestamp > targetTime + tolerance {
+                considerLookaheadTarget(line.timestamp)
+                break
+            }
+        }
+
+        if let activeIndex = LyricPlaybackPositionPolicy.activeLineIndex(
+            in: lyrics,
+            at: playbackTime,
+            lookahead: effectiveLookahead
+        ) {
+            if showsInterludes,
+               let window = LyricPlaybackPositionPolicy.interludeWindow(afterLine: activeIndex, in: lyrics) {
+                considerLookaheadTarget(window.activation)
+                considerLookaheadTarget(window.nextLineStart)
+            }
+            let concurrent = LyricConcurrentVoicePolicy.rows(aroundFrontier: activeIndex, in: lyrics, at: playbackTime)
+            for rowIndex in concurrent.rows where lyrics.indices.contains(rowIndex) {
+                if let rowEnd = lyrics[rowIndex].endTime {
+                    considerPlaybackTime(rowEnd)
+                }
+                if let bgs = lyrics[rowIndex].background {
+                    for bg in bgs {
+                        considerPlaybackTime(bg.timestamp - 0.10)
+                        if let bgEnd = bg.endTime {
+                            considerPlaybackTime(bgEnd)
+                        }
+                    }
+                }
+            }
+        } else if showsInterludes, let intro = LyricPlaybackPositionPolicy.introWindow(in: lyrics) {
+            considerLookaheadTarget(intro.activation)
+            considerLookaheadTarget(intro.nextLineStart)
+        }
+
+        guard let nextPlaybackTime = earliestPlaybackWake else { return ceiling }
+        let rate = playbackRate.isFinite && playbackRate > 0 ? max(playbackRate, 0.25) : 1.0
+        let wallWait = (nextPlaybackTime - playbackTime) / rate + 0.004
+        return min(max(minimumDelay, wallWait), ceiling)
+    }
+}
+
+/// 单行逐字歌词的实时动画活跃窗判定：
+/// 仅在字内扫光（含 0.10s 预热）、字级上浮/落回（`settleHold + settleDuration`）、柔光消散（`glowRelease`）或逐字波浪（`gentleRelease`）
+/// 真正发生变化的区间内运行帧率级 `TimelineView`；首字开唱前与末字落稳后的长音/留白期暂停帧时钟，避免句末 60Hz 空转并允许 ProMotion 自然休眠。
+public enum KaraokeLineMotionActivityPolicy {
+    public static let prewarmMargin: TimeInterval = 0.18
+    public static let minimumWait: TimeInterval = 0.016
+
+    public struct State: Equatable, Sendable {
+        public let isAnimating: Bool
+        public let nextWakeDelay: TimeInterval?
+
+        public init(isAnimating: Bool, nextWakeDelay: TimeInterval?) {
+            self.isAnimating = isAnimating
+            self.nextWakeDelay = nextWakeDelay
+        }
+    }
+
+    public static func evaluate(
+        syllables: [LyricSyllable],
+        at playbackTime: TimeInterval,
+        deactivationTime: TimeInterval? = nil,
+        holdsCompletedFillOnDeactivation: Bool = false,
+        showsLift: Bool = true,
+        showsGlow: Bool = false,
+        showsWave: Bool = false,
+        maximumIdleWait: TimeInterval = 0.25
+    ) -> State {
+        guard !syllables.isEmpty, playbackTime.isFinite else {
+            return State(isAnimating: false, nextWakeDelay: nil)
+        }
+        var earliestStart = TimeInterval.infinity
+        for syllable in syllables where syllable.start.isFinite {
+            earliestStart = min(earliestStart, syllable.start)
+        }
+        guard earliestStart.isFinite else {
+            return State(isAnimating: false, nextWakeDelay: nil)
+        }
+
+        let motionStart = earliestStart - prewarmMargin
+        if playbackTime < motionStart {
+            let wait = min(max(motionStart - playbackTime, minimumWait), maximumIdleWait)
+            return State(isAnimating: false, nextWakeDelay: wait)
+        }
+
+        if let deactivationTime, deactivationTime.isFinite, playbackTime >= deactivationTime {
+            return State(isAnimating: false, nextWakeDelay: nil)
+        }
+
+        guard let sungEnd = LyricSyllableEmphasisPolicy.sungEnd(of: syllables), sungEnd.isFinite else {
+            return State(isAnimating: true, nextWakeDelay: maximumIdleWait)
+        }
+
+        var tailSpan: TimeInterval = 0.02
+        if showsLift {
+            tailSpan = max(
+                tailSpan,
+                LyricSyllableEmphasisPolicy.settleHold + LyricSyllableEmphasisPolicy.settleDuration + 0.02
+            )
+        }
+        if showsGlow {
+            tailSpan = max(tailSpan, LyricSyllableEmphasisPolicy.glowRelease + 0.02)
+        }
+        if showsWave {
+            tailSpan = max(tailSpan, LyricSyllableWavePolicy.gentleRelease + 0.02)
+        }
+        var motionEnd = sungEnd + tailSpan
+        if let deactivationTime, deactivationTime.isFinite {
+            motionEnd = min(motionEnd, deactivationTime)
+        }
+
+        if playbackTime < motionEnd {
+            let remaining = min(max(motionEnd - playbackTime, minimumWait), maximumIdleWait)
+            return State(isAnimating: true, nextWakeDelay: remaining)
+        }
+
+        if let deactivationTime, deactivationTime.isFinite,
+           !holdsCompletedFillOnDeactivation,
+           playbackTime < deactivationTime {
+            let wait = min(max(deactivationTime - playbackTime + 0.004, minimumWait), maximumIdleWait)
+            return State(isAnimating: false, nextWakeDelay: wait)
+        }
+
+        return State(isAnimating: false, nextWakeDelay: maximumIdleWait)
+    }
+}
