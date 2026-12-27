@@ -79,6 +79,7 @@ struct RecentlyAddedAlbumsView: View {
         }
         #if os(iOS)
         .navigationTitle(HomeDiscoveryText.string("recent_albums"))
+        .scrollDismissesKeyboard(.immediately)
         .searchable(text: $query, prompt: Text("filter_albums_placeholder"))
         .toolbar {
             Menu {

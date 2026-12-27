@@ -4306,6 +4306,7 @@
 		BE837A99457014368E4C2831 /* PlaybackSessionRestoreUnreadableCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77204F20EA14EB5D27CFDF34 /* PlaybackSessionRestoreUnreadableCatalogTests.swift */; };
 		BE857BBD3B5CE01B9CF778C8 /* CarPlayEditorUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FB513607C43733E8CACF57F /* CarPlayEditorUITests.swift */; };
 		BE8AE47A62E54EBE963C5CC9 /* SongloftSource+Playlists.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A83591CD3AC206E1058399A /* SongloftSource+Playlists.swift */; };
+		BE8CAA1B699AC3C2867594FC /* LibraryPageFindKeyboardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14DD3F7C99D1EBCF23FDA38C /* LibraryPageFindKeyboardTests.swift */; };
 		BE9698D4C5FE3F9639DDAECB /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 60849A3BA068DBB563EFA62E /* InfoPlist.strings */; };
 		BEA1B48AE227CB389350DF02 /* BatchTagEditorView+Mood.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FE4DA909C40E224D8928B7E /* BatchTagEditorView+Mood.swift */; };
 		BEA4CB11190A31A73CC61EBE /* HomeRecentlyAddedSongsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C086F3CCB681F0307725454 /* HomeRecentlyAddedSongsSection.swift */; };
@@ -6359,6 +6360,7 @@
 		14BEBB0D3BF8BE51C92C17EC /* AutoEqCatalog.sqlite.lzma */ = {isa = PBXFileReference; path = AutoEqCatalog.sqlite.lzma; sourceTree = "<group>"; };
 		14C1C9B62E82B5C31BFD2256 /* SongloftPlaybackProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongloftPlaybackProgress.swift; sourceTree = "<group>"; };
 		14C860CF6480E54C1C21011B /* PlaylistSongPickerGroupPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistSongPickerGroupPage.swift; sourceTree = "<group>"; };
+		14DD3F7C99D1EBCF23FDA38C /* LibraryPageFindKeyboardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPageFindKeyboardTests.swift; sourceTree = "<group>"; };
 		14E480432C503281C03C1570 /* MacLibraryPageGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryPageGate.swift; sourceTree = "<group>"; };
 		150147C6E19EE67960A85916 /* ReleaseDateBrowseOutline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseDateBrowseOutline.swift; sourceTree = "<group>"; };
 		150A63E1F0D67486B016AEA9 /* ListeningStatsChartsView+Merged.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ListeningStatsChartsView+Merged.swift"; sourceTree = "<group>"; };
@@ -14068,6 +14070,7 @@
 				135CA6C804F75302640FD895 /* LibraryInsightRecordStoreTests.swift */,
 				EEDF819065E511FE7DD656B9 /* LibraryListModelTests.swift */,
 				5FD5D86A8481B9E7508C26DE /* LibraryLyricsSearchSeamTests.swift */,
+				14DD3F7C99D1EBCF23FDA38C /* LibraryPageFindKeyboardTests.swift */,
 				165F049523B92BE6E1A18755 /* LibraryPagesU6aReleasedTests.swift */,
 				2072BC5B55139D16EA7C931C /* LibraryPagesU6bReleasedTests.swift */,
 				7826427B3ABC3D7FA65097A8 /* LibraryPortableArtworkTests.swift */,
@@ -15871,6 +15874,7 @@
 				2BD5E725E7B80CD4313170F6 /* LibraryInsightRecordStoreTests.swift in Sources */,
 				F90BE1125D95A19EA20E8996 /* LibraryListModelTests.swift in Sources */,
 				7293F1BB61A8E25FF4691061 /* LibraryLyricsSearchSeamTests.swift in Sources */,
+				BE8CAA1B699AC3C2867594FC /* LibraryPageFindKeyboardTests.swift in Sources */,
 				EAFC9F23965C64250DF72958 /* LibraryPagesU6aReleasedTests.swift in Sources */,
 				14A853B8D0A12A9142E0343A /* LibraryPagesU6bReleasedTests.swift in Sources */,
 				099981F4529A8B42B8B8B80C /* LibraryPortableArtworkTests.swift in Sources */,

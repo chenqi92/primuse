@@ -123,6 +123,7 @@ struct HomeFreeformSliceDetailView: View {
         #if os(iOS)
         .navigationTitle(destination.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.immediately)
         .searchable(text: $query)
         .toolbar {
             if let onClose {

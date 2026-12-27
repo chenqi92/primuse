@@ -372,6 +372,7 @@ struct HomeRecentlyAddedSongsView: View {
         #if os(iOS)
         .navigationTitle("home_section_recently_added_songs")
         .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.immediately)
         .searchable(text: $searchText, prompt: Text("filter_songs_placeholder"))
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

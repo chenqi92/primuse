@@ -22,6 +22,8 @@ private struct LibraryPageFindModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        // 这些页是 ScrollView,系统不会像 List 那样自己收键盘:一滑结果就收起来,底下的播放条才点得到。
+        let content = content.scrollDismissesKeyboard(.immediately)
         Group {
             if appNavigationMode == .minimal {
                 content
@@ -83,7 +85,7 @@ private struct LibraryDetailFindModifier: ViewModifier {
     let prompt: LocalizedStringKey
 
     func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .top, spacing: 0) {
+        content.scrollDismissesKeyboard(.immediately).safeAreaInset(edge: .top, spacing: 0) {
             if isPresented || !text.isEmpty {
                 LibraryPageFindField(
                     text: $text,

@@ -1611,6 +1611,26 @@ def export_staged_beside_chosen_file(lines):
         yield line_of(text, match.start())
 
 
+@rule("searchable-scroll-keeps-keyboard",
+      "带搜索框的页面用 ScrollView 摆内容,却没写 `.scrollDismissesKeyboard(…)`:List、Form 一滑就自己收键盘,ScrollView 不会,"
+      "键盘一直盖着下半屏,底下的播放条、标签栏都点不到。在滚动区上加 `.scrollDismissesKeyboard(.immediately)`",
+      "#712:资料库各页的搜索、「最近添加」、播客查找打开键盘以后关不掉",
+      paths=product_code, hints=("searchable(",))
+def searchable_scroll_keeps_keyboard(lines):
+    """按类型认:有 `searchable(`、没有 List 和 Form,自己摆了竖着滚的 ScrollView,或者是只拿到 `content` 的修饰器。
+    滚动区写在另一个类型里、同一个类型的弹出页里另有 List 的认不出;只在 Mac 上编译的不看。"""
+    text, off_mac = code_text(lines), lines_built_off_mac(lines)
+    owners = [(match.start(), closing(lines, match.end() - 1)) for match in TYPE_BODY_RE.finditer(text)]
+    for match in re.finditer(r"(?<!\bfunc )\bsearchable\(", text):
+        line = line_of(text, match.start())
+        start, end = max((span for span in owners if span[0] <= match.start() <= span[1]), default=(0, len(text)))
+        body = text[start:end]
+        if not off_mac[line - 1] or ".scrollDismissesKeyboard(" in body or re.search(r"\b(?:List|Form)\s*[({]", body):
+            continue
+        if re.search(r"\bScrollView\s*(?:\{|\((?!\s*\.horizontal))", body) or "ViewModifier" in body[:body.find("{")]:
+            yield line
+
+
 CLOUD_KVS_BUDGETS = "PrimuseKit/Sources/PrimuseKit/Settings/CloudKVSBudgetPolicy.swift"
 
 
@@ -3215,6 +3235,12 @@ SELF_TEST = [
     ("export-staged-beside-chosen-file", "let panel = NSSavePanel()\nlet staging = destination.deletingLastPathComponent().appendingPathComponent(\n    \".\\(name).partial\"\n)", True),
     ("export-staged-beside-chosen-file", "let panel = NSSavePanel()\nlet folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)\nlet staging = folder.appendingPathComponent(name)", False),
     ("export-staged-beside-chosen-file", "let partial = cached.deletingLastPathComponent().appendingPathComponent(\".partial\")", False),
+    ("searchable-scroll-keeps-keyboard", "struct Albums: View {\n  var body: some View {\n    ScrollView { LazyVStack { rows } }\n      .searchable(text: $query)\n  }\n}", True),
+    ("searchable-scroll-keeps-keyboard", "private struct PageFind: ViewModifier {\n  func body(content: Content) -> some View {\n    content.searchable(text: $text, prompt: Text(prompt))\n  }\n}", True),
+    ("searchable-scroll-keeps-keyboard", "struct Albums: View {\n  var body: some View {\n    ScrollView { LazyVStack { rows } }\n      .scrollDismissesKeyboard(.immediately)\n      .searchable(text: $query)\n  }\n}", False),
+    ("searchable-scroll-keeps-keyboard", "struct Shows: View {\n  var body: some View {\n    List { rows }.searchable(text: $query)\n  }\n}", False),
+    ("searchable-scroll-keeps-keyboard", "struct Hub: View {\n  var body: some View {\n    VStack { ScrollView(.horizontal) { chips }; Results(query: query) }\n      .searchable(text: $query)\n  }\n}", False),
+    ("searchable-scroll-keeps-keyboard", "#if os(macOS)\nstruct Albums: View {\n  var body: some View {\n    ScrollView { rows }.searchable(text: $query)\n  }\n}\n#endif", False),
     ("cloud-kvs-budget-not-counted", "public enum HarbourSyncPolicy {\n    public static let uploadByteBudget = 96 * 1024\n}", True),
     ("cloud-kvs-budget-not-counted", "extension HarbourStore {\n    public struct SyncDocument: Codable {\n        public static let byteBudget = 96 * 1024\n    }\n}", False),
     ("cloud-kvs-budget-not-counted", "public enum SpokenWordSyncPolicy {\n    /// 传上去的那份最大多少。\n    public static let uploadByteBudget = 168 * 1024\n}", False),

@@ -55,6 +55,7 @@ struct PodcastDiscoverView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .scrollDismissesKeyboard(.immediately)
         .searchable(text: $search.query, prompt: Text("podcast_search_prompt"))
         #endif
         .task(id: trimmedQuery) { await search.run() }
