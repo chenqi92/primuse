@@ -205,9 +205,8 @@ struct LocalMediaPicker: ViewModifier {
                     return eligible.count == raw.items.count ? raw : try LocalFileSelection(eligible)
                 }.value
                 guard !Task.isCancelled else { return }
-                guard !selection.items.isEmpty,
-                      selection.items.contains(where: { $0.isDirectory || LocalImportService.isImportableMediaDescriptor($0.url) })
-                        || (onReference != nil && selection.items.contains(where: Self.isEligiblePickedItem)) else {
+                // .cue 只是跟着音频一起选的,单独一个没有可放的东西。
+                guard selection.items.contains(where: { $0.isDirectory || LocalImportService.isImportableMediaDescriptor($0.url) }) else {
                     errorMessage = String(localized: "local_import_none_added")
                     return
                 }

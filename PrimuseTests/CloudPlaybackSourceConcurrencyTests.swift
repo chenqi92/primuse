@@ -3324,8 +3324,9 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
 
     /// Listing and scanning map ordinary entries straight from the canonical
     /// root; symlinked entries keep the full walk. Paths must stay exactly
-    /// what they were for an aliased root, a nested folder, a link to a file
-    /// inside the source and a link that leaves it.
+    /// what they were for an aliased root, a nested folder and a link to a file
+    /// inside the source. A link that leaves the source cannot be opened, and
+    /// its bare name may be another folder's path, so it is not listed.
     func testLocalListingAndScanKeepSourcePathsThroughAliasedRoot() async throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -3356,7 +3357,6 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
             Dictionary(uniqueKeysWithValues: rootListing.map { ($0.name, $0.path) }),
             [
                 "Album": "/Album",
-                "Escape": "/Escape",
                 "Linked.flac": "/Album/02 Track.flac",
                 "一 Single.flac": "/一 Single.flac",
             ]

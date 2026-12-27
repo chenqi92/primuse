@@ -1487,19 +1487,12 @@ actor ConnectorScanner {
                 format: String(localized: "cue_track_title_format"),
                 descriptor.track.number
             )
-            let itemIdentity = SourceSongIdentityMaterialPolicy.itemIdentity(
-                path: item.path,
-                providerID: item.providerID,
-                usesStableProviderIdentity: connector
-                    is any StableProviderSongIdentityConnector
+            let songID = TVScanPipelinePolicy.cueSongID(
+                sourceID: sourceID, path: item.path, providerID: item.providerID,
+                usesStableProviderIdentity: connector is any StableProviderSongIdentityConnector,
+                cuePath: descriptor.cuePath, trackNumber: descriptor.track.number,
+                imageTrackKey: descriptor.track.isoAudioTrack?.key
             )
-            let songID = Self.canonicalCueSongIDCandidates(
-                sourceID: sourceID,
-                itemIdentity: itemIdentity,
-                cuePath: descriptor.cuePath,
-                trackIdentityKey: descriptor.track.identityKey,
-                hash: hash
-            ).nfcID
             var song = Song(
                 id: songID,
                 title: descriptor.track.title ?? fallbackTitle,

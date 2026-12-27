@@ -49,6 +49,9 @@ public enum ServerCatalogDeletionConfirmationPolicy {
     public static let massDisappearanceFloor = 50
     /// Witnesses required for rows that disappeared in a suspicious pass.
     public static let massDisappearanceWitnessCount = 3
+    /// 一首都没列到、曲库里却少了这么多首以上时，一次走查不算数，要再走查一次：磁盘没挂上、共享暂时是空的，
+    /// 看起来和全删了一样。只有一两首的文件夹、音乐源照旧走查一次就清掉。
+    public static let emptyListingFloor = 4
 
     /// How many complete observations must agree before an absent row may be
     /// removed. `nil` means "never remove it from this kind of listing".
@@ -90,27 +93,35 @@ public enum ServerCatalogDeletionConfirmationPolicy {
         public var pendingSongIDs: Set<String>
         /// True when this pass lost a suspiciously large share of the source.
         public var isMassDisappearance: Bool
+        /// 这一轮一首都没列到（见 `emptyListingFloor`）。
+        public var isEmptyListing: Bool
+        /// 这一轮缺席的歌要几票才移除；没有缺席的、或者这种列表不许删歌时是 nil。
+        public var witnessBar: Int?
 
         public init(
             confirmedDeletionSongIDs: Set<String> = [],
             missingCounts: [String: Int] = [:],
             evidenceRevision: String? = nil,
             pendingSongIDs: Set<String> = [],
-            isMassDisappearance: Bool = false
+            isMassDisappearance: Bool = false,
+            isEmptyListing: Bool = false,
+            witnessBar: Int? = nil
         ) {
             self.confirmedDeletionSongIDs = confirmedDeletionSongIDs
             self.missingCounts = missingCounts
             self.evidenceRevision = evidenceRevision
             self.pendingSongIDs = pendingSongIDs
             self.isMassDisappearance = isMassDisappearance
+            self.isEmptyListing = isEmptyListing
+            self.witnessBar = witnessBar
         }
 
         public var hasPendingConfirmations: Bool { !pendingSongIDs.isEmpty }
 
-        /// 这一轮少了一大批、而且还有歌在等证词：来源卡片要说明为什么还留着。
+        /// 这一轮少了一大批、或者一首都没列到，而且还有歌在等证词：来源卡片要说明为什么还留着。
         /// 凑够票数、这一轮全删掉的那次不算 —— 否则卡片上会写「少了 0 首」。
         public var holdsMassDisappearance: Bool {
-            isMassDisappearance && hasPendingConfirmations
+            (isMassDisappearance || isEmptyListing) && hasPendingConfirmations
         }
     }
 
@@ -126,13 +137,15 @@ public enum ServerCatalogDeletionConfirmationPolicy {
     }
 
     /// 大批消失时来源卡片上的「再完整扫描几次」：还在等的歌里票数最多的那首还差几票。
+    /// 不到一大批、因为一首都没列到才留着的，少一票（见 `emptyListingFloor`）。
     /// 只用于默认的「确认后移除」；「立即移除」不会留下待确认的歌。
     public static func remainingMassDisappearanceWitnesses(
         unresolvedSongIDs: [String],
         missingCounts: [String: Int]
     ) -> Int {
         let witnessed = unresolvedSongIDs.compactMap { missingCounts[$0] }.max() ?? 1
-        return max(1, massDisappearanceWitnessCount - witnessed)
+        let bar = unresolvedSongIDs.count >= massDisappearanceFloor ? massDisappearanceWitnessCount : requiredWitnessCount
+        return max(1, bar - witnessed)
     }
 
     /// - Parameters:
@@ -145,9 +158,12 @@ public enum ServerCatalogDeletionConfirmationPolicy {
     ///   - authority: how much this listing may conclude about rows it did not
     ///     see. Defaults to the conservative bar.
     ///   - removalMode: 用户为这个源选的移除方式。
+    ///   - listedNothing: 这一轮一首歌都没列到。`authoritativeSongIDs` 只含库里原有的歌时要自己说清楚，
+    ///     免得把「全换了新 id」当成「全没了」。
     public static func plan(
         existingSongIDs: Set<String>,
         authoritativeSongIDs: Set<String>,
+        listedNothing: Bool? = nil,
         previousMissingCounts: [String: Int],
         previousEvidenceRevision: String?,
         currentRevision: String?,
@@ -157,6 +173,7 @@ public enum ServerCatalogDeletionConfirmationPolicy {
         plan(
             missing: existingSongIDs.subtracting(authoritativeSongIDs),
             existingCount: existingSongIDs.count,
+            listedNothing: listedNothing ?? authoritativeSongIDs.isEmpty,
             previousMissingCounts: previousMissingCounts,
             previousEvidenceRevision: previousEvidenceRevision,
             currentRevision: currentRevision,
@@ -167,9 +184,11 @@ public enum ServerCatalogDeletionConfirmationPolicy {
 
     /// 同上，但调用方只交「这一轮缺席的 id」和「库里这个源现有多少行」：几十万首的源不必为了求差集
     /// 同时握着两份整源的 id 集合（分批提交时缺席的 id 是流式比出来的，见 `ScanService+PagedCommitBatches`）。
+    /// `listedNothing`：这一轮一首歌都没列到，连新的也没有（见 `emptyListingFloor`）。
     public static func plan(
         missing: Set<String>,
         existingCount: Int,
+        listedNothing: Bool,
         previousMissingCounts: [String: Int],
         previousEvidenceRevision: String?,
         currentRevision: String?,
@@ -187,12 +206,11 @@ public enum ServerCatalogDeletionConfirmationPolicy {
         let isRepeatedObservation = currentRevision != nil
             && currentRevision == previousEvidenceRevision
 
-        let isTotalWipeout = existingCount > 0 && missing.count >= existingCount
-        let isMassDisappearance = isTotalWipeout
-            || (missing.count >= massDisappearanceFloor
-                && Double(missing.count) >= Double(existingCount) * massDisappearanceRatio)
+        let isMassDisappearance = missing.count >= massDisappearanceFloor
+            && Double(missing.count) >= Double(existingCount) * massDisappearanceRatio
+        let isEmptyListing = listedNothing && missing.count >= emptyListingFloor
         let witnessBar = requiredWitnesses(
-            for: authority,
+            for: isEmptyListing && authority == .authoritative ? .confirmationRequired : authority,
             isMassDisappearance: isMassDisappearance,
             removalMode: removalMode
         )
@@ -217,7 +235,9 @@ public enum ServerCatalogDeletionConfirmationPolicy {
             missingCounts: counts,
             evidenceRevision: currentRevision,
             pendingSongIDs: pending,
-            isMassDisappearance: isMassDisappearance
+            isMassDisappearance: isMassDisappearance,
+            isEmptyListing: isEmptyListing,
+            witnessBar: witnessBar
         )
     }
 

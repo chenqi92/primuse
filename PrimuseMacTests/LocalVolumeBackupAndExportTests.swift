@@ -84,12 +84,9 @@ final class LocalVolumeBackupAndExportTests: XCTestCase {
         let unready = makeTestLibrary(in: dir.appendingPathComponent("unready"), startsPreparing: true)
         XCTAssertFalse(unready.isReady)
 
-        XCTAssertThrowsError(try LibraryBackupService.exportFile(library: unready, sourcesStore: sources)) { error in
-            XCTAssertEqual(error as? LibraryBackupService.BackupError, .libraryNotReady)
-        }
         do {
-            _ = try await LibraryBackupService.makeBackupAsync(library: unready, sourcesStore: sources)
-            XCTFail("Expected makeBackupAsync to reject unready library")
+            _ = try await LibraryBackupService.exportFile(library: unready, sourcesStore: sources)
+            XCTFail("Expected exportFile to reject unready library")
         } catch LibraryBackupService.BackupError.libraryNotReady {
             // Expected
         }
@@ -105,7 +102,7 @@ final class LocalVolumeBackupAndExportTests: XCTestCase {
         await ready.waitForCatalogMirror()
         ready.updateLibraryReview(for: .song("s-1"), rating: 5, comment: "great")
         ready.likeSongs(["s-1"])
-        let backup = try await LibraryBackupService.makeBackupAsync(library: ready, sourcesStore: sources)
+        let backup = try await LibraryBackupService.makeBackup(library: ready, sourcesStore: sources)
         let encoded = try backup.encoded()
         XCTAssertEqual(backup.ratings.count, 1)
         XCTAssertEqual(backup.liked.count, 1)
@@ -145,7 +142,7 @@ final class LocalVolumeBackupAndExportTests: XCTestCase {
         await original.waitForCatalogMirror()
         original.updateLibraryReview(for: .song("orig-1"), rating: 4, comment: "keep")
         original.likeSongs(["orig-1"])
-        let data = try await LibraryBackupService.makeBackupAsync(library: original, sourcesStore: sources).encoded()
+        let data = try await LibraryBackupService.makeBackup(library: original, sourcesStore: sources).encoded()
 
         let rebuilt = makeTestLibrary(in: dir.appendingPathComponent("rebuilt"), startsPreparing: false)
         await rebuilt.whenReady()
@@ -505,6 +502,97 @@ final class LocalVolumeBackupAndExportTests: XCTestCase {
         }
         let releasedByNotification = await externalLocal.activeReferenceRootCountForTesting
         XCTAssertEqual(releasedByNotification, 0)
+    }
+
+    /// 推出被拒绝(还有 App 开着盘上的文件)时系统不再发通知:盘还在,监听要自己接回来。
+    func testRefusedEjectStartsWatchingAgainWithoutARemount() async throws {
+        let drive = try await makeWatchedDrive("refused-eject")
+        defer { drive.service.stop() }
+        drive.service.refusedUnmountCheckDelay = .milliseconds(600)
+        drive.service.handleVolumeChange(kind: .willUnmount, volumeURL: drive.folder)
+        XCTAssertNil(drive.service.presentersBySourceID[drive.sourceID])
+        XCTAssertNil(drive.service.eventStreams[drive.sourceID])
+        var released = await drive.local.isReleasedForUnmount
+        for _ in 0..<50 where !released {
+            try await Task.sleep(for: .milliseconds(2))
+            released = await drive.local.isReleasedForUnmount
+        }
+        XCTAssertTrue(released, "推出期间不能又去占着盘上的文件夹")
+
+        try await waitUntil { drive.service.presentersBySourceID[drive.sourceID] != nil }
+        XCTAssertNotNil(drive.service.eventStreams[drive.sourceID])
+        XCTAssertTrue(drive.service.unmountPauses.isEmpty)
+        try await drive.local.connect()
+        let url = try await drive.local.localURL(for: "/01.flac")
+        XCTAssertEqual(url.lastPathComponent, "01.flac")
+    }
+
+    /// 真的推出了:不去接,等它插回来再接。
+    func testEjectedDriveIsWatchedAgainOnlyAfterItReturns() async throws {
+        let drive = try await makeWatchedDrive("ejected")
+        defer { drive.service.stop() }
+        drive.service.refusedUnmountCheckDelay = .milliseconds(100)
+        drive.service.handleVolumeChange(kind: .willUnmount, volumeURL: drive.folder)
+        let parked = drive.folder.deletingLastPathComponent().appendingPathComponent("Parked", isDirectory: true)
+        try FileManager.default.moveItem(at: drive.folder, to: parked)
+        drive.service.handleVolumeChange(kind: .unmounted, volumeURL: drive.folder)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(drive.service.presentersBySourceID[drive.sourceID])
+
+        try FileManager.default.moveItem(at: parked, to: drive.folder)
+        drive.service.handleVolumeChange(kind: .mounted, volumeURL: drive.folder)
+        try await waitUntil { drive.service.presentersBySourceID[drive.sourceID] != nil }
+        XCTAssertNotNil(drive.service.eventStreams[drive.sourceID])
+        XCTAssertTrue(drive.service.unmountPauses.isEmpty)
+    }
+
+    private struct WatchedDrive {
+        let sourceID: String
+        let folder: URL
+        let local: LocalFileSource
+        let service: LocalReferenceRefreshService
+    }
+
+    /// 一个文件夹当作外置硬盘,已经在监听。
+    private func makeWatchedDrive(_ name: String) async throws -> WatchedDrive {
+        let root = try makeTempDirectory(name)
+        let folder = root.appendingPathComponent("Drive", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("audio".utf8).write(to: folder.appendingPathComponent("01.flac"))
+        let source = MusicSource(
+            id: "\(name)-\(UUID().uuidString)", name: "Drive", type: .local, basePath: folder.path,
+            extraConfig: MusicSource.encodeScannedDirectories(["/"], into: nil, type: .local)
+        )
+        bookmarkSourceIDsToCleanUp.append(source.id)
+        try LocalBookmarkStore.save(sourceID: source.id, url: folder)
+        let local = LocalFileSource(sourceID: source.id, basePath: folder)
+        try await local.connect()
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in local })
+        let library = makeTestLibrary(in: root.appendingPathComponent("Library"))
+        await library.whenReady()
+        let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("Sources"))
+        store.add(source)
+        let service = LocalReferenceRefreshService(
+            sourcesStore: store,
+            sourceManager: manager,
+            library: library,
+            scanService: ScanService(
+                fileManager: Wave3TempFileManager(root: root),
+                connectorProvider: { _ in local },
+                diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) }
+            ),
+            scraperService: MusicScraperService(sourceManager: manager, checkpointDirectory: root),
+            automaticRefreshEnabled: { _ in true },
+            automaticWorkAllowed: { true }
+        )
+        service.start()
+        try await waitUntil { service.presentersBySourceID[source.id] != nil }
+        return WatchedDrive(sourceID: source.id, folder: folder, local: local, service: service)
+    }
+
+    private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(condition(), file: file, line: line)
     }
 }
 

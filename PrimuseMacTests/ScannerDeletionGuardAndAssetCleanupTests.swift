@@ -1,5 +1,4 @@
 import CoreGraphics
-import CryptoKit
 import Foundation
 import ImageIO
 import PrimuseKit
@@ -91,114 +90,150 @@ final class ScannerDeletionGuardAndAssetCleanupTests: XCTestCase {
         XCTAssertEqual(invalidated.count, 2)
     }
 
-    func testTotalWipeoutAndLocalFolderRescanGuardsSuppressSingleShotDeletion() {
-        let smallExisting: Set<String> = ["s1", "s2", "s3", "s4"]
-        let wipeoutPlan = ServerCatalogDeletionConfirmationPolicy.plan(
-            existingSongIDs: smallExisting,
-            authoritativeSongIDs: [],
-            previousMissingCounts: [:],
-            previousEvidenceRevision: nil,
-            currentRevision: "walk-1",
-            authority: .authoritative
-        )
-        XCTAssertTrue(wipeoutPlan.isMassDisappearance)
-        XCTAssertTrue(wipeoutPlan.holdsMassDisappearance)
-        XCTAssertTrue(wipeoutPlan.confirmedDeletionSongIDs.isEmpty)
+    /// 重扫一个文件夹突然一首都没有,或者那里挂着的是另一块磁盘、少了一半以上:留到第二次扫描仍然没有才删。
+    /// 平常少几首、只有一两首的文件夹,照旧一次就删。
+    func testLocalFolderRescanWaitsForASecondLookWhenEverythingIsGone() {
+        func plan(
+            missing: Set<String>, of priorCount: Int, listedNothing: Bool, unmounted: Bool = false, counts: [String: Int] = [:]
+        ) -> ServerCatalogDeletionConfirmationPolicy.Plan {
+            LocalFolderRescanPolicy.removalPlan(
+                missing: missing, priorCount: priorCount, listedNothing: listedNothing,
+                rootsLookUnmounted: unmounted, previousMissingCounts: counts
+            )
+        }
+        let four: Set<String> = ["s1", "s2", "s3", "s4"]
+        let first = plan(missing: four, of: 4, listedNothing: true)
+        XCTAssertTrue(first.isEmptyListing)
+        XCTAssertTrue(first.holdsMassDisappearance)
+        XCTAssertTrue(first.confirmedDeletionSongIDs.isEmpty)
+        XCTAssertEqual(plan(missing: four, of: 4, listedNothing: true, counts: first.missingCounts).confirmedDeletionSongIDs, four)
 
-        let partialSmallEdit = ServerCatalogDeletionConfirmationPolicy.plan(
-            existingSongIDs: smallExisting,
-            authoritativeSongIDs: ["s1"],
-            previousMissingCounts: [:],
-            previousEvidenceRevision: nil,
-            currentRevision: "walk-1",
-            authority: .authoritative
-        )
-        XCTAssertFalse(partialSmallEdit.isMassDisappearance)
-        XCTAssertEqual(partialSmallEdit.confirmedDeletionSongIDs, ["s2", "s3", "s4"])
+        XCTAssertEqual(plan(missing: ["s2", "s3", "s4"], of: 4, listedNothing: false).confirmedDeletionSongIDs, ["s2", "s3", "s4"])
+        XCTAssertEqual(plan(missing: ["s1", "s2"], of: 2, listedNothing: true).confirmedDeletionSongIDs, ["s1", "s2"])
 
-        let stableSnap = LocalFolderRescanRootSnapshot(
-            exists: true, isDirectory: true, isEmptyDirectory: false, deviceID: 42, inode: 100, isMountPoint: false
-        )
-        XCTAssertTrue(LocalFolderRescanSafety.shouldSuppressSingleShotPrune(
-            priorScopedCount: 8, visitedCount: 0, removedCount: 8,
-            preSnapshots: ["/NAS": stableSnap], postSnapshots: ["/NAS": stableSnap]
-        ))
-        let remountedSnap = LocalFolderRescanRootSnapshot(
-            exists: true, isDirectory: true, isEmptyDirectory: false, deviceID: 99, inode: 100, isMountPoint: true
-        )
-        XCTAssertTrue(LocalFolderRescanSafety.shouldSuppressSingleShotPrune(
-            priorScopedCount: 4, visitedCount: 3, removedCount: 1,
-            preSnapshots: ["/NAS": stableSnap], postSnapshots: ["/NAS": remountedSnap]
-        ))
-        XCTAssertFalse(LocalFolderRescanSafety.shouldSuppressSingleShotPrune(
-            priorScopedCount: 4, visitedCount: 3, removedCount: 1,
-            preSnapshots: ["/Album": stableSnap], postSnapshots: ["/Album": stableSnap]
-        ))
+        XCTAssertTrue(plan(missing: four, of: 8, listedNothing: false, unmounted: true).confirmedDeletionSongIDs.isEmpty)
+        XCTAssertEqual(plan(missing: four, of: 9, listedNothing: false, unmounted: true).confirmedDeletionSongIDs, four)
+        XCTAssertEqual(plan(missing: four, of: 8, listedNothing: false).confirmedDeletionSongIDs, four)
     }
 
-    func testBoundedLocalTagSliceReaderReadsBoundedHeadAndTailWithoutWholeFileLoad() throws {
+    func testEmptyFolderAndMountPointLookUnmounted() throws {
+        let folder = try makeTempDirectory("unmounted")
+        XCTAssertTrue(LocalFolderRescanPolicy.looksUnmounted(folder))
+        try Data().write(to: folder.appendingPathComponent(".DS_Store"))
+        XCTAssertTrue(LocalFolderRescanPolicy.looksUnmounted(folder))
+        try Data("x".utf8).write(to: folder.appendingPathComponent("01.flac"))
+        XCTAssertFalse(LocalFolderRescanPolicy.looksUnmounted(folder))
+        XCTAssertFalse(LocalFolderRescanPolicy.looksUnmounted(folder.appendingPathComponent("01.flac")))
+        XCTAssertTrue(LocalFolderRescanPolicy.looksUnmounted(folder.appendingPathComponent("gone")))
+        // 挂载点:系统卷上的 /dev 总是另一个文件系统。
+        XCTAssertTrue(LocalFolderRescanPolicy.looksUnmounted(URL(fileURLWithPath: "/dev", isDirectory: true)))
+    }
+
+    func testBoundedLocalTagSliceReaderReadsBoundedHeadAndTailWithoutWholeFileLoad() async throws {
         let dir = try makeTempDirectory("bounded-slices")
         let fileURL = dir.appendingPathComponent("large.mp3")
         var payload = Data("ID3".utf8)
         payload.append(contentsOf: [4, 0, 0, 0, 0, 4, 0]) // synchsafe 512 B
         payload.append(Data(repeating: 0x41, count: 1_024 * 1_024)) // ~1 MiB body
-        let tailMarker = Data("TAIL-MARKER-APETAGEX".utf8)
+        let tailMarker = Data("TAIL-MARKER".utf8)
         payload.append(tailMarker)
         try payload.write(to: fileURL)
 
-        let slices = try XCTUnwrap(BoundedLocalTagSliceReader.readSlices(from: fileURL))
+        let read = await BoundedLocalTagSliceReader.readSlices(from: fileURL, fileExtension: "mp3")
+        let slices = try XCTUnwrap(read)
         XCTAssertEqual(slices.fileSize, Int64(payload.count))
-        XCTAssertEqual(slices.head.count, BoundedLocalTagSliceReader.baselineHeadBytes)
+        XCTAssertEqual(slices.head.count, BoundedLocalTagSliceReader.initialHeadBytes)
         let tail = try XCTUnwrap(slices.tail)
-        XCTAssertEqual(tail.count, BoundedLocalTagSliceReader.maximumTailBytes)
+        XCTAssertEqual(tail.count, BoundedLocalTagSliceReader.initialTailBytes)
         XCTAssertTrue(tail.suffix(tailMarker.count) == tailMarker)
-        XCTAssertNil(BoundedLocalTagSliceReader.readSlices(from: dir.appendingPathComponent("missing.mp3")))
+        let missing = await BoundedLocalTagSliceReader.readSlices(
+            from: dir.appendingPathComponent("missing.mp3"), fileExtension: "mp3"
+        )
+        XCTAssertNil(missing)
     }
 
-    func testOfflineTransferSizePolicyRejectsFivePercentTruncatedLosslessPayloads() {
-        let hundredMiB: Int64 = 100 * 1_024 * 1_024
-        XCTAssertEqual(OfflineTransferSizePolicy.minimumAllowedBytes(expectedSize: hundredMiB), hundredMiB)
-        XCTAssertThrowsError(try OfflineTransferSizePolicy.validate(
-            actualSize: 96 * 1_024 * 1_024,
-            expectedSize: hundredMiB
+    /// 音频后面的标签也要读到,而且只取标签那一段:WAV 的 id3 块、M4A 末尾的 moov。
+    func testBoundedLocalTagSliceReaderFindsTagsBehindTheAudio() async throws {
+        let dir = try makeTempDirectory("tags-behind-audio")
+        let audio = Data(count: 3 * 1_024 * 1_024)
+
+        func textFrame(_ id: String, _ text: String) -> Data {
+            joined([Data(id.utf8), bigEndian(UInt32(text.utf8.count + 1)), Data([0, 0, 3]), Data(text.utf8)])
+        }
+        let frames = joined([textFrame("TLAN", "zho"), textFrame("TCOM", "林小测")])
+        var id3 = Data("ID3".utf8)
+        id3.append(contentsOf: [4, 0, 0])
+        for shift in [21, 14, 7, 0] { id3.append(UInt8((frames.count >> shift) & 0x7F)) }
+        id3.append(frames)
+        if id3.count % 2 == 1 { id3.append(0) }
+        func chunk(_ id: String, _ body: Data) -> Data {
+            joined([Data(id.utf8), littleEndian(UInt32(body.count)), body])
+        }
+        let format = joined([Data([1, 0, 2, 0]), littleEndian(44_100), littleEndian(176_400), Data([4, 0, 16, 0])])
+        let form = joined([
+            Data("WAVE".utf8), chunk("fmt ", format), chunk("data", audio), chunk("id3 ", id3),
+            chunk("junk", Data(count: 1_024 * 1_024))
+        ])
+        let wave = dir.appendingPathComponent("01.wav")
+        try chunk("RIFF", form).write(to: wave)
+        let waveRead = await BoundedLocalTagSliceReader.readSlices(from: wave, fileExtension: "WAV")
+        let waveSlices = try XCTUnwrap(waveRead)
+        XCTAssertLessThan(waveSlices.head.count + (waveSlices.tail?.count ?? 0), 1_024 * 1_024)
+        let waveTags = try XCTUnwrap(EmbeddedTagMetadataParser.parse(
+            head: waveSlices.head, tail: waveSlices.tail, fileExtension: "wav"
         ))
-        XCTAssertNoThrow(try OfflineTransferSizePolicy.validate(
-            actualSize: hundredMiB,
-            expectedSize: hundredMiB
+        XCTAssertEqual(waveTags.composer, "林小测")
+
+        func atom(_ type: String, _ parts: [Data]) -> Data {
+            let body = joined(parts)
+            return joined([bigEndian(UInt32(body.count + 8)), Data(type.unicodeScalars.map { UInt8($0.value) }), body])
+        }
+        func item(_ type: String, _ text: String) -> Data {
+            atom(type, [atom("data", [bigEndian(1), bigEndian(0), Data(text.utf8)])])
+        }
+        let handler = atom("hdlr", [Data(count: 8), Data("mdirappl".utf8), Data(count: 9)])
+        let list = atom("ilst", [item("\u{A9}cmt", "Nora Sample 的留言")])
+        let movie = atom("moov", [atom("udta", [atom("meta", [Data(count: 4), handler, list])])])
+        let song = dir.appendingPathComponent("02.m4a")
+        try joined([atom("ftyp", [Data("M4A ".utf8), bigEndian(0)]), atom("mdat", [audio]), movie]).write(to: song)
+        let songRead = await BoundedLocalTagSliceReader.readSlices(from: song, fileExtension: "m4a")
+        let songSlices = try XCTUnwrap(songRead)
+        XCTAssertLessThan(songSlices.head.count + (songSlices.tail?.count ?? 0), 1_024 * 1_024)
+        let songTags = try XCTUnwrap(EmbeddedTagMetadataParser.parse(
+            head: songSlices.head, tail: songSlices.tail, fileExtension: "m4a"
         ))
-        XCTAssertNoThrow(try OfflineTransferSizePolicy.validate(
-            actualSize: hundredMiB + OfflineTransferSizePolicy.oversizeToleranceBytes,
-            expectedSize: hundredMiB
-        ))
+        XCTAssertEqual(songTags.comment, "Nora Sample 的留言")
     }
 
-    func testCueErrorIsolationAndCanonicalNFCCueSongIDs() async throws {
+    private func joined(_ parts: [Data]) -> Data { parts.reduce(into: Data()) { $0.append($1) } }
+    private func bigEndian(_ value: UInt32) -> Data { withUnsafeBytes(of: value.bigEndian) { Data($0) } }
+    private func littleEndian(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+
+    /// 服务器上重写过标签的文件会比扫描时记下的小一点,照样能下;少得多就是没下完。
+    func testDownloadsAcceptRetaggedFilesAndRefuseTruncatedOnes() {
+        let listed: Int64 = 100 * 1_024 * 1_024
+        XCTAssertNoThrow(try OfflineTransferSizePolicy.validate(actualSize: listed - 40 * 1_024, expectedSize: listed))
+        XCTAssertNoThrow(try OfflineTransferSizePolicy.validate(actualSize: listed, expectedSize: listed))
+        XCTAssertNoThrow(try OfflineTransferSizePolicy.validate(
+            actualSize: listed + OfflineTransferSizePolicy.oversizeToleranceBytes, expectedSize: listed
+        ))
+        XCTAssertThrowsError(try OfflineTransferSizePolicy.validate(actualSize: 94 * 1_024 * 1_024, expectedSize: listed))
+    }
+
+    /// 一份读不出来的 .cue 只影响它自己;登录失效这类整个源的错照旧往上报。
+    func testRefusedCueSheetIsLeftUnreadWithoutFailingTheScan() async throws {
         let connector = FailingCueSiblingConnector(sourceID: "src-cue")
         let scanner = ConnectorScanner(connector: connector, sourceID: "src-cue")
-        let siblings = try await connector.listFiles(at: "/Album")
-        let listing = try await scanner.loadCueTracks(from: siblings)
-        XCTAssertEqual(listing.failedCueSheetPaths, ["/Album/Broken.cue"])
-        XCTAssertTrue(listing.hasDeferredCueRead)
-        XCTAssertEqual(ConnectorScanner.classifyCueLoadFailure(SourceError.authenticationFailed), .rethrowSourceWide)
-        XCTAssertEqual(ConnectorScanner.classifyCueLoadFailure(CancellationError()), .rethrowCancellation)
-
-        let nfcPath = "/Music/ポラリス.flac"
-        let nfdPath = "/Music/" + "ポラリス.flac".decomposedStringWithCanonicalMapping
-        let nfcCue = "/Music/ポラリス.cue"
-        let nfdCue = "/Music/" + "ポラリス.cue".decomposedStringWithCanonicalMapping
-        let hashFn: (String) -> String = { input in
-            SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
-        }
-        let fromNFC = ConnectorScanner.canonicalCueSongIDCandidates(
-            sourceID: "s1", itemIdentity: nfcPath, cuePath: nfcCue, trackIdentityKey: "1@0", hash: hashFn
-        )
-        let fromNFD = ConnectorScanner.canonicalCueSongIDCandidates(
-            sourceID: "s1", itemIdentity: nfdPath, cuePath: nfdCue, trackIdentityKey: "1@0", hash: hashFn
-        )
-        XCTAssertEqual(fromNFC.nfcID, fromNFD.nfcID)
-        let legacyRawNFD = hashFn("s1:\(nfdPath)#cue:\(nfdCue)#track:1@0")
-        XCTAssertTrue(fromNFC.legacyFallbackIDs.contains(legacyRawNFD))
-        XCTAssertTrue(fromNFD.legacyFallbackIDs.contains(legacyRawNFD))
+        let listing = try await scanner.loadCueTracks(from: try await connector.listFiles(at: "/Album"))
+        XCTAssertEqual(listing.sheets.unread, ["/Album/Broken.cue"])
+        XCTAssertTrue(listing.awaitsReread)
+        XCTAssertTrue(listing.tracks.isEmpty)
+        XCTAssertFalse(ConnectorScanner.leavesSheetUnread(
+            SourceError.authenticationFailed, path: "/Album/Broken.cue", sourceType: .webdav
+        ))
+        XCTAssertFalse(ConnectorScanner.leavesSheetUnread(
+            CancellationError(), path: "/Album/Broken.cue", sourceType: .webdav
+        ))
     }
 
     func testDeletedSourcePurgesOrphanedMetadataAssetsViaCatalogReaderWhilePreservingSharedCovers() async throws {
@@ -239,29 +274,31 @@ final class ScannerDeletionGuardAndAssetCleanupTests: XCTestCase {
         _ = await library.removeSongsForSourcesReportingFailure(["removed-src"])
         await library.waitForCatalogMirror()
 
-        var catalogReadable = true
-        let manager = SourceManager(sourcesProvider: { [] })
-        manager.librarySongsAreLoaded = { false }
-        manager.catalogReaderProvider = { [weak library] in
-            guard catalogReadable, let host = library?.catalogHost, host.revisions.isReadable else { return nil }
-            return host.reader
+        // 刚写进来的封面先不算没人用(可能是哪首歌正要用的),过了宽限期才清。
+        let anHourAgo = Date().addingTimeInterval(-3_600)
+        for directory in [assets.artworkDirectoryURL, assets.artworkContentDirectoryURL] {
+            for name in try FileManager.default.contentsOfDirectory(atPath: directory.path) where name.hasSuffix(".jpg") {
+                try FileManager.default.setAttributes(
+                    [.modificationDate: anHourAgo], ofItemAtPath: directory.appendingPathComponent(name).path
+                )
+            }
         }
 
+        let manager = SourceManager(sourcesProvider: { [] })
         let cutoff = Date()
-        catalogReadable = false
-        await manager.purgeRemovedSongsMetadataAssets(
-            sourceIDs: ["removed-src"], songs: [], songIDs: ["del-1", "del-2"], removedAt: cutoff, assetStore: assets
+        manager.enqueueAssetCleanup(
+            ofRemovedSongs: [deletedSong1, deletedSong2], songIDs: ["del-1", "del-2"], removedAt: cutoff, assetStore: assets
         )
+        await waitForCacheReclamation()
         let lyricsWhileUnready = await assets.cachedLyrics(forSongID: "del-1")
-        XCTAssertNotNil(lyricsWhileUnready, "must skip destructive cleanup when catalog reader is unready")
+        XCTAssertNotNil(lyricsWhileUnready, "目录答不了的时候不知道留下的歌在用什么,一样都不清")
 
-        catalogReadable = true
-        await manager.purgeRemovedSongsMetadataAssets(
-            sourceIDs: ["removed-src"], songs: [], songIDs: ["del-1", "del-2"], removedAt: cutoff, assetStore: assets
+        manager.catalogReaderForCacheCleanup = { [weak library] in await library?.catalogHost?.readerForCacheCleanup() }
+        manager.enqueueAssetCleanup(
+            ofRemovedSongs: [deletedSong1, deletedSong2], songIDs: ["del-1", "del-2"], removedAt: cutoff, assetStore: assets
         )
-        await manager.purgeRemovedSourceArtworkAssets(
-            sourceIDs: ["removed-src"], removedAt: cutoff, assetStore: assets
-        )
+        manager.enqueueArtworkCleanup(ofRemovedSources: ["removed-src"], removedAt: cutoff, assetStore: assets)
+        await waitForCacheReclamation()
 
         let deletedLyrics = await assets.cachedLyrics(forSongID: "del-1")
         XCTAssertNil(deletedLyrics)
@@ -270,10 +307,9 @@ final class ScannerDeletionGuardAndAssetCleanupTests: XCTestCase {
         XCTAssertNotNil(assets.readCoverData(named: sharedEmbeddedRef))
     }
 
-    func testMacMetadataReadingModeAndOpenListActiveScanConcurrencyCaps() async {
-        XCTAssertTrue(MetadataReadingMode.offersUserSelection)
-        XCTAssertEqual(MetadataReadingMode.resolve(storedValue: "paused", legacyFastEnabled: true), .paused)
-        XCTAssertEqual(MetadataReadingMode.resolve(storedValue: "energySaving", legacyFastEnabled: true), .energySaving)
+    func testMacReadsAtFullSpeedAndOpenListGetsFewerConnectionsDuringAScan() async {
+        XCTAssertFalse(MetadataReadingMode.offersUserSelection)
+        XCTAssertEqual(MetadataReadingMode.resolve(storedValue: "paused", legacyFastEnabled: true), .fast)
 
         let desktop = MetadataReadingDeviceProfile(platform: .desktop, activeProcessorCount: 10, physicalMemory: 16 * 1_024 * 1_024 * 1_024)
         let openListFast = MetadataBackfillExecutionPolicy.limits(
@@ -303,7 +339,7 @@ final class ScannerDeletionGuardAndAssetCleanupTests: XCTestCase {
         XCTAssertEqual(result, 42)
     }
 
-    func testOffMainDeviceLocalProbeAndStableMultiRouteWebDAVCredentialScope() async throws {
+    func testOffMainDeviceLocalProbeAndWebDAVAddressAddedLater() async throws {
         XCTAssertTrue(DeviceLocalMountPathSafety.isUnmountedExternalVolumePath(
             "/Volumes/UnpluggedSSD/Music/01.flac", mountedVolumePaths: ["/Volumes/Macintosh HD"]
         ))
@@ -344,17 +380,32 @@ final class ScannerDeletionGuardAndAssetCleanupTests: XCTestCase {
             ),
             username: "listener"
         )
-        var addedLAN = publicOnly
-        addedLAN.connectionConfiguration = SourceConnectionConfiguration(
+        var edited = publicOnly
+        edited.connectionConfiguration = SourceConnectionConfiguration(
             localEndpoint: SourceConnectionEndpoint(host: "192.168.1.10", port: 5005, useSsl: false, pathPrefix: "/dav"),
             publicEndpoint: publicOnly.connectionConfiguration?.publicEndpoint
         )
-        XCTAssertTrue(MusicSourceScopeFingerprint.sharesCredentialScope(previous: publicOnly, current: addedLAN))
-        XCTAssertEqual(
-            MusicSourceScopeFingerprint.credentialScope(for: addedLAN, preservingPrevious: publicOnly),
-            MusicSourceScopeFingerprint.credentialScope(for: publicOnly)
-        )
-        XCTAssertTrue(SourceScanContentScopePolicy.contentUnchanged(previous: publicOnly, current: addedLAN))
+        let addedLAN = edited
+        let manager = SourceManager(sourcesProvider: { [addedLAN] })
+        let before = MusicSourceSecurityRevision.credentialScopedFingerprint(for: publicOnly)
+        let after = MusicSourceSecurityRevision.credentialScopedFingerprint(for: addedLAN)
+        XCTAssertNotEqual(before, after)
+        manager.knownCredentialScopeFingerprints = ["wdv-1": before]
+        manager.recordedAudioCacheCredentialScopeSignatures = ["wdv-1": before]
+        manager.carryCredentialScopes(across: .init(["sources": ["wdv-1": addedLAN], "previousSources": ["wdv-1": publicOnly]]))
+        XCTAssertEqual(manager.knownCredentialScopeFingerprints["wdv-1"], after)
+        XCTAssertEqual(manager.recordedAudioCacheCredentialScopeSignatures["wdv-1"], after, "已下载的音频要跟着留下")
+
+        var otherAccount = addedLAN
+        otherAccount.username = "someone-else"
+        manager.carryCredentialScopes(across: .init(["sources": ["wdv-1": otherAccount], "previousSources": ["wdv-1": addedLAN]]))
+        XCTAssertEqual(manager.recordedAudioCacheCredentialScopeSignatures["wdv-1"], after, "换了账号就不能当成同一份")
+    }
+
+    private func waitForCacheReclamation() async {
+        await withCheckedContinuation { continuation in
+            SourceCacheReclamationQueue.enqueue { continuation.resume() }
+        }
     }
 
     private func makeTempDirectory(_ label: String) throws -> URL {

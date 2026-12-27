@@ -1166,8 +1166,9 @@ extension SourcesStore {
         return changedSourceIDs
     }
 
-    /// Removes rows that older CloudKit builds copied from another device without
-    /// creating tombstones that would delete the real source on its owner.
+    /// Removes rows that older CloudKit builds copied from another device.
+    /// This is intentionally a silent local migration: creating a tombstone or
+    /// posting a sync notification could delete the real source on its owner.
     func pruneForeignDeviceLocalSources() {
         #if os(iOS) || os(macOS)
         var ownedSourceIDs = LocalBookmarkStore.storedSourceIDs
@@ -1193,14 +1194,6 @@ extension SourcesStore {
         plog("SourcesStore: pruned \(removedIDs.count) foreign device-local source(s)")
         #endif
     }
-
-    #if os(macOS)
-    nonisolated static func isForeignIOSContainerPath(_ path: String?) -> Bool {
-        guard let path else { return false }
-        return path.hasPrefix("/var/mobile/") || path.hasPrefix("/private/var/mobile/")
-            || path == "/var/mobile" || path == "/private/var/mobile"
-    }
-    #endif
 
     @discardableResult
     private func noteCreatedOnThisDevice(_ sourceID: String) {
@@ -1258,7 +1251,13 @@ extension SourcesStore {
             allSources = decoded.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
             hasCompleteSnapshot = true
         } catch {
-            // Back up corrupt bytes and decode per-element rather than clobbering sources.json.
+            // The file exists but is undecodable as a whole (corruption, an
+            // incompatible future schema after a downgrade, a single malformed
+            // row, …). Don't blindly empty the list — the very next persist()
+            // would atomically overwrite the user's entire source config and
+            // make the loss permanent. Try a per-element tolerant decode first
+            // so one bad row only drops that row, and back up the original
+            // bytes before anything else can clobber them.
             SourcesFileRescue.backUpCorruptFile(at: storeURL, data: data, error: error)
             hasCompleteSnapshot = false
             allSources = SourcesFileRescue.readableRows(MusicSource.self, from: data, decoder: decoder)

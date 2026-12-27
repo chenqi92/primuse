@@ -225,4 +225,73 @@ final class InPlaceFileRewriteRecoveryTests: XCTestCase {
         XCTAssertEqual(backupFiles(), [])
         XCTAssertTrue(InPlaceFileRewrite.pendingRestores(in: backups).isEmpty)
     }
+
+    /// 写坏、又没放回去之后再改同一首歌:改之前先把原文件放回去。改成了就不能再拿旧备份盖掉它。
+    func testLaterEditIsNeverOverwrittenByTheOldBackup() throws {
+        let original = Data(repeating: 0x1A, count: 200_000)
+        let song = try writeFile("song.flac", bytes: original)
+        try damage(song, writing: Data(repeating: 0x2B, count: 300_000))
+
+        try InPlaceFileRewrite.settlePending(for: song, sourceID: "fixture", backupDirectory: backups)
+        XCTAssertEqual(try Data(contentsOf: song), original, "先放回原文件,再在它上面改")
+        XCTAssertTrue(InPlaceFileRewrite.pendingRestores(in: backups).isEmpty)
+
+        try damage(song, writing: Data(repeating: 0x3C, count: 300_000))
+        let edited = Data(repeating: 0x4D, count: 250_000)
+        try edited.write(to: song)
+        InPlaceFileRewrite.forgetPending(for: song, sourceID: "fixture", in: backups)
+        XCTAssertTrue(InPlaceFileRewrite.pendingRestores(in: backups).isEmpty)
+        XCTAssertEqual(backupFiles(), [])
+        XCTAssertEqual(InPlaceFileRewrite.restorePending(sourceID: "fixture", backupDirectory: backups), 0)
+        XCTAssertEqual(try Data(contentsOf: song), edited)
+    }
+
+    /// 改别的歌时,这首的备份原样留着。
+    func testPendingRestoreOfAnotherSongIsLeftAlone() throws {
+        let original = Data(repeating: 0x1A, count: 200_000)
+        let damaged = try writeFile("damaged.flac", bytes: original)
+        let healthy = try writeFile("healthy.flac", bytes: Data(repeating: 0x55, count: 1_000))
+        try damage(damaged, writing: Data(repeating: 0x2B, count: 300_000))
+
+        try InPlaceFileRewrite.settlePending(for: healthy, sourceID: "fixture", backupDirectory: backups)
+        InPlaceFileRewrite.forgetPending(for: healthy, sourceID: "fixture", in: backups)
+        XCTAssertEqual(InPlaceFileRewrite.pendingRestores(in: backups).count, 1)
+        XCTAssertEqual(backupFiles().count, 1)
+        XCTAssertEqual(InPlaceFileRewrite.restorePending(sourceID: "fixture", backupDirectory: backups), 1)
+        XCTAssertEqual(try Data(contentsOf: damaged), original)
+    }
+
+    /// 磁盘换了挂载点,在音乐源里按名字找到一个同名文件,内容却对不上:多半是另一首歌,唯一的备份不能因此删掉。
+    func testFileWithTheSameNameNeverDropsTheOnlyBackup() throws {
+        let original = Data(repeating: 0x11, count: 128_000)
+        let backupURL = try writeFile("orig.flac", bytes: original, in: backups)
+        let otherFolder = directory.appendingPathComponent("Harbour Lights", isDirectory: true)
+        try FileManager.default.createDirectory(at: otherFolder, withIntermediateDirectories: true)
+        let namesake = try writeFile("01.flac", bytes: Data(repeating: 0x77, count: 90_000), in: otherFolder)
+        try writeLegacyPendingRestoreJSON(
+            fileURL: directory.appendingPathComponent("Paper Boats/01.flac"),
+            backupFileName: backupURL.lastPathComponent,
+            originalSize: Int64(original.count),
+            originalSHA256: try SHA256FileDigest.hexDigest(at: backupURL),
+            damagedSize: 60_000,
+            damagedModified: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+
+        XCTAssertEqual(InPlaceFileRewrite.restorePending(
+            sourceID: "fixture", backupDirectory: backups, currentPathResolver: { _ in namesake }
+        ), 0)
+        XCTAssertEqual(backupFiles(), ["orig.flac"])
+        XCTAssertEqual(InPlaceFileRewrite.pendingRestores(in: backups).count, 1)
+        XCTAssertEqual(try Data(contentsOf: namesake), Data(repeating: 0x77, count: 90_000))
+    }
+
+    /// 写到一半失败,放回也失败:留下一份备份和一笔记录。
+    private func damage(_ song: URL, writing edited: Data) throws {
+        let source = try writeFile("edited-\(UUID().uuidString).flac", bytes: edited)
+        XCTAssertThrowsError(try InPlaceFileRewrite.rewrite(
+            song, with: source, sourceID: "fixture", backupDirectory: backups,
+            faults: .init(failWriteAfterBytes: 80_000, failRestore: true)
+        ))
+        XCTAssertEqual(InPlaceFileRewrite.pendingRestores(in: backups).count, 1)
+    }
 }

@@ -146,25 +146,16 @@ extension TVStore {
             }
             return true
         }
-        // Single-folder/incremental rescans against a transiently empty listing require
-        // confirmation before wiping all tracks in that folder.
-        let emptyScopedFolderFloor = 4
-        let authority: CatalogDeletionAuthority =
-            (folders != nil && listedIDs.isEmpty && count >= emptyScopedFolderFloor)
-                ? .confirmationRequired
-                : .authoritative
+        // A transiently empty listing, of one folder or of the whole source, requires
+        // confirmation before wiping all of its tracks.
         let plan = ServerCatalogDeletionConfirmationPolicy.plan(
-            missing: missing, existingCount: count, previousMissingCounts: carried,
-            previousEvidenceRevision: nil, currentRevision: nil, authority: authority, removalMode: mode
+            missing: missing, existingCount: count, listedNothing: listedIDs.isEmpty, previousMissingCounts: carried,
+            previousEvidenceRevision: nil, currentRevision: nil, authority: .authoritative, removalMode: mode
         )
         kept.formUnion(plan.pendingSongIDs)
         let hold: TVCatalogDeletionHold?
         if plan.hasPendingConfirmations {
-            let witnessBar = ServerCatalogDeletionConfirmationPolicy.requiredWitnesses(
-                for: authority,
-                isMassDisappearance: plan.isMassDisappearance,
-                removalMode: mode
-            ) ?? ServerCatalogDeletionConfirmationPolicy.massDisappearanceWitnessCount
+            let witnessBar = plan.witnessBar ?? ServerCatalogDeletionConfirmationPolicy.massDisappearanceWitnessCount
             let witnessed = plan.pendingSongIDs.compactMap { plan.missingCounts[$0] }.max() ?? 1
             hold = TVCatalogDeletionHold(
                 songCount: plan.pendingSongIDs.count,

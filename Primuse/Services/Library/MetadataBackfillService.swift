@@ -1196,6 +1196,8 @@ extension MetadataBackfillService {
 
     private func readingEnvironment(sourceID: String? = nil) -> MetadataReadingEnvironment {
         let sourceIDs = sourceID.map { Set([$0]) } ?? activeSourceIDs
+        // 读取预算沿用原来的两个集合。directFileSourceIDs 只回答「能不能白读
+        // 一次完整文件」, 不该顺带把文件夹书签源提升成免网络策略的沙盒副本。
         let localIDs = offlineReadableSourceIDs().union(localFileSourceIDs())
         let offline = !sourceIDs.isEmpty && sourceIDs.isSubset(of: localIDs)
         let singleID = sourceID ?? (sourceIDs.count == 1 ? sourceIDs.first : nil)
@@ -1204,6 +1206,8 @@ extension MetadataBackfillService {
         return MetadataReadingEnvironment.current(
             playbackActive: playbackIsActive(),
             offlineSource: offline,
+            // 多开读取位只对连接池型的源有意义, 而且要这一轮的源全都是 ——
+            // 混进一个 SMB, 多出来的位会一起堵在它那条串行会话上。
             pooledHTTPRemoteSource: !offline
                 && !sourceIDs.isEmpty
                 && sourceIDs.isSubset(of: pooledHTTPRangeSourceIDs()),
@@ -4762,13 +4766,17 @@ extension MetadataBackfillService {
         return snapshot.reduce(0) { $0 + (spokenWordSongIDs.contains($1.id) ? 1 : 0) }
     }
 
-    /// Processes a fixed song snapshot with bounded concurrency; flush cadence outlives the snapshot.
+    /// Process a fixed list of songs with the active bounded concurrency.
+    /// Publication is owned by `publishPendingFlushIfDue` and deliberately
+    /// outlives this snapshot. Each song in the snapshot is touched exactly once.
     private func processSnapshot(_ snapshot: [Song], spokenWordCount: Int) async {
         let environment = readingEnvironment()
         let limits = executionLimits
         plog("📥 processSnapshot: starting with \(snapshot.count) songs (music=\(snapshot.count - spokenWordCount) spokenWord=\(spokenWordCount)) workers=\(limits.workerCount) delay=\(limits.interRequestDelay) thermal=\(environment.thermalState) speed=\(readingMode.rawValue) continued=\(hasContinuedProcessingTime)")
 
-        // 按 source 分组预热 batch prefetchMetadata，减少云盘逐文件元数据请求。
+        // 预热阶段: 按 source 分组, 给每个 source 调一次 batch prefetchMetadata
+        // (百度网盘会一次拿 100 个 dlink, 其他 connector 默认 noop)。后续每首
+        // 的 fetchRange 走 dlink cache 命中, 省掉 1w 次 filemetas API 配额。
         let songsBySource: [String: [Song]] = Dictionary(grouping: snapshot) { $0.sourceID }
         for (_, sourceSongs) in songsBySource {
             guard !Task.isCancelled else { return }
@@ -5696,7 +5704,7 @@ extension MetadataBackfillService {
 
     /// 读一首歌要用到的主线程状态, 开读前在主线程上取一次。之后的读取、解析、合并
     /// 都在后台照它走, 不再一次次回主线程问。
-    private struct TagReadRequest: Sendable {
+    struct TagReadRequest: Sendable {
         let song: Song
         let isExplicitReread: Bool
         let takesEmbeddedCover: Bool
@@ -6851,54 +6859,6 @@ extension MetadataBackfillService {
         return result
     }
 
-    private nonisolated static func loadCompleteFileMetadata(for song: Song, request: TagReadRequest) async throws -> MetadataService.SongMetadata {
-        let startedAt = Date()
-        let url = try await request.sourceManager.resolveFullDownloadSourceURL(for: song)
-        defer { SourceManager.discardOneOffSourceDownload(url, sourceID: song.sourceID, downloadedSince: startedAt) }
-        guard url.isFileURL else {
-            throw SourceError.connectionFailed("Complete metadata read did not resolve a local file")
-        }
-        let fallbackTitle = MediaMetadataTextRepair.fileNameTitle(from: song.filePath)
-        var metadata = await request.metadataService.loadMetadata(
-            for: url, cacheKey: song.id, allowOnlineFetch: false, fallbackTitle: fallbackTitle,
-            storesLyrics: Self.cachesEmbeddedLyrics(for: song)
-        )
-        if !song.isCueTrack, metadata.detectedFileSignature != .flac,
-           let slices = BoundedLocalTagSliceReader.readSlices(from: url) {
-            applyExtendedTags(head: slices.head, tail: slices.tail, ext: url.pathExtension.isEmpty ? song.fileFormat.rawValue : url.pathExtension, to: &metadata)
-        }
-        await Self.storeEmbeddedFallbackLyrics(from: metadata, for: song)
-        if song.fileFormat.requiresFFmpeg || metadata.duration <= 0,
-           let info = try? await FFmpegAudioDecoder().fileInfo(for: url) {
-            if metadata.duration <= 0 { metadata.duration = info.duration }
-            if (metadata.sampleRate ?? 0) <= 0 { metadata.sampleRate = info.sampleRate.finiteInt() }
-            if (metadata.bitRate ?? 0) <= 0 { metadata.bitRate = info.bitRate }
-            if (metadata.bitDepth ?? 0) <= 0 { metadata.bitDepth = info.bitDepth }
-            metadata.hasTechnicalProperties = metadata.hasTechnicalProperties
-                || info.duration > 0 || info.sampleRate > 0 || (info.bitRate ?? 0) > 0 || (info.bitDepth ?? 0) > 0
-        }
-        metadata.hasCompleteFileAccess = true
-        return metadata
-    }
-
-    private nonisolated static func applyExtendedTags(head: Data, tail: Data?, ext: String, to metadata: inout MetadataService.SongMetadata) {
-        guard let parsed = EmbeddedTagMetadataParser.parse(head: head, tail: tail, fileExtension: ext),
-              parsed.comment != nil || parsed.mood != nil || parsed.language != nil || parsed.composer != nil || parsed.bpm != nil else { return }
-        var content = metadata.contentMetadata ?? SongContentMetadata()
-        content.comment = content.comment ?? parsed.comment
-        content.mood = content.mood ?? parsed.mood
-        content.language = content.language ?? parsed.language
-        content.composer = content.composer ?? parsed.composer
-        content.bpm = content.bpm ?? parsed.bpm
-        metadata.contentMetadata = content
-        metadata.hasEmbeddedDescriptiveMetadata = true
-    }
-
-    private nonisolated static func metadataLooksMissing(_ m: MetadataService.SongMetadata) -> Bool {
-        // Duration alone signals whether head fetch was insufficient (M4A/M4B often keep `moov` at EOF).
-        !m.duration.isFinite || m.duration <= 0
-    }
-
     private nonisolated static func resolvedIdentity(
         for song: Song,
         metadata: MetadataService.SongMetadata,
@@ -7026,13 +6986,13 @@ extension MetadataBackfillService {
 
     /// 扫描时已在歌旁边找到歌词文件, 就不把文件里内嵌的歌词写进缓存: 播放先读缓存,
     /// 写进去就会一直盖住那个歌词文件。
-    private nonisolated static func cachesEmbeddedLyrics(for song: Song) -> Bool {
+    nonisolated static func cachesEmbeddedLyrics(for song: Song) -> Bool {
         cachesImageLyrics(for: song)
             && !EmbeddedLyricsPrecedencePolicy.referencesSourceDocument(song.lyricsFileName)
     }
 
     /// 内嵌歌词因为歌旁边有歌词文件而没进缓存时单独留着, 那份文件不在了再用。
-    private nonisolated static func storeEmbeddedFallbackLyrics(
+    nonisolated static func storeEmbeddedFallbackLyrics(
         from metadata: MetadataService.SongMetadata,
         for song: Song
     ) async {

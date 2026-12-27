@@ -22,7 +22,6 @@ Primuse/Services/FullscreenPlayerEffectSettings.swift	ImmersiveDeviceConditions	
 Primuse/Services/FullscreenPlayerEffectSettings.swift	ImmersiveEffectRotator	14
 Primuse/Services/Library/ArtistNameSettingsStore.swift	ArtistNameSettingsStore	13
 Primuse/Services/Library/HomeHeroRecommendationModel.swift	HomeHeroRecommendationModel	4
-Primuse/Services/Library/LocalImportService.swift	ExistingLocalImportCoordinator	5
 Primuse/Services/Library/LyricsTextBackfillService.swift	LyricsTextBackfillService	9
 Primuse/Services/Library/PlayHistoryStore.swift	RecentPlaybackStore	3
 Primuse/Services/Library/SpokenWordTranscriptOffsetStore.swift	SpokenWordTranscriptOffsetStore	19

@@ -47,11 +47,7 @@ extension LocalBookmarkStore {
         }
     }
 
-    static func reauthorizeOffMain(
-        source: MusicSource,
-        urls: [URL],
-        allowVolumeRename: Bool = false
-    ) async throws {
+    static func reauthorizeOffMain(source: MusicSource, urls: [URL]) async throws {
         try await Task.detached(priority: .userInitiated) {
             let scopedFlags = urls.map { $0.startAccessingSecurityScopedResource() }
             defer {
@@ -59,78 +55,50 @@ extension LocalBookmarkStore {
                     url.stopAccessingSecurityScopedResource()
                 }
             }
-            try reauthorize(source: source, urls: urls, allowVolumeRename: allowVolumeRename)
+            try reauthorize(source: source, urls: urls)
         }.value
     }
 
     /// Regrant access without changing a source's identity or the virtual paths
     /// already stored on its songs. Selecting a different disk must not redirect
-    /// a pending delete onto similarly named files there.
-    static func reauthorize(
-        source: MusicSource,
-        urls: [URL],
-        allowVolumeRename: Bool = false
-    ) throws {
-        if let encoded = UserDefaults.standard.data(forKey: referencesKey(for: source.id)) {
+    /// a pending delete onto similarly named files there, so only the exact
+    /// original locations are accepted.
+    static func reauthorize(source: MusicSource, urls: [URL]) throws {
+        let selected = try urls.map { (url: $0, path: comparablePath($0), bookmark: try makeBookmark(for: $0)) }
+        let key = referencesKey(for: source.id)
+        let updatedReferences = try mutationLock.withLock { () -> Bool in
+            guard let encoded = UserDefaults.standard.data(forKey: key) else { return false }
             var stored = try JSONDecoder().decode([StoredReference].self, from: encoded)
             let originalPaths = stored.map { reference -> String in
-                if let path = storedFileComparablePath(reference) {
-                    return path
-                }
-                if stored.count == 1, let basePath = source.basePath, !basePath.isEmpty {
-                    return comparablePath(forPath: basePath)
-                }
-                return ""
+                if let path = storedFileComparablePath(reference) { return path }
+                guard stored.count == 1, let basePath = source.basePath, !basePath.isEmpty else { return "" }
+                return comparablePath(forPath: basePath)
             }
-            let selectedPaths = urls.map(comparablePath)
             guard let indices = reauthorizationIndices(
-                originalPaths: originalPaths,
-                selectedPaths: selectedPaths
-            ) ?? volumeRenameReauthorizationIndices(
-                originalPaths: originalPaths,
-                selectedPaths: selectedPaths,
-                allowTopLevelVolumeRoot: allowVolumeRename
+                originalPaths: originalPaths, selectedPaths: selected.map(\.path)
             ) else { throw StoreError.originalSelectionRequired }
-            for (url, index) in zip(urls, indices) {
-                let original = stored[index]
-                stored[index] = StoredReference(
-                    virtualPathComponent: original.virtualPathComponent,
-                    bookmarkData: try makeBookmark(for: url),
-                    isDirectory: original.isDirectory,
-                    folderBookmarkData: original.folderBookmarkData,
-                    fileName: original.isDirectory ? original.fileName : url.lastPathComponent,
-                    lastKnownPath: comparablePath(url)
-                )
+            for (item, index) in zip(selected, indices) {
+                stored[index].relocate(to: item.url, bookmark: item.bookmark)
             }
-            store(try JSONEncoder().encode(stored), forKey: referencesKey(for: source.id))
-        } else {
-            let originalPath: String = {
-                if let data = UserDefaults.standard.data(forKey: legacyKey(for: source.id)),
-                   let resolved = resolve(data)?.url {
-                    return comparablePath(resolved)
-                }
-                if let basePath = source.basePath, !basePath.isEmpty {
-                    return comparablePath(forPath: basePath)
-                }
-                return ""
-            }()
-            let selectedPaths = urls.map(comparablePath)
-            guard urls.count == 1,
-                  reauthorizationIndices(originalPaths: [originalPath], selectedPaths: selectedPaths) != nil
-                    || volumeRenameReauthorizationIndices(
-                        originalPaths: [originalPath],
-                        selectedPaths: selectedPaths,
-                        allowTopLevelVolumeRoot: allowVolumeRename
-                    ) != nil
-            else { throw StoreError.originalSelectionRequired }
-            try save(sourceID: source.id, url: urls[0])
+            UserDefaults.standard.set(try JSONEncoder().encode(stored), forKey: key)
+            return true
         }
+        guard !updatedReferences else { return }
+        let originalPath = UserDefaults.standard.data(forKey: legacyKey(for: source.id))
+            .flatMap { resolve($0)?.url }.map(comparablePath)
+            ?? source.basePath.flatMap { $0.isEmpty ? nil : comparablePath(forPath: $0) } ?? ""
+        guard urls.count == 1,
+              reauthorizationIndices(originalPaths: [originalPath], selectedPaths: selected.map(\.path)) != nil
+        else { throw StoreError.originalSelectionRequired }
+        try save(sourceID: source.id, url: urls[0])
     }
 
     static func reauthorizationIndices(originalPaths: [String], selectedPaths: [String]) -> [Int]? {
+        // 认不出原来位置的(旧记录、书签又解不开)记成空字符串,可能不止一个,不参与比较。
+        let known = originalPaths.filter { !$0.isEmpty }
         guard !selectedPaths.isEmpty,
               Set(selectedPaths).count == selectedPaths.count,
-              Set(originalPaths).count == originalPaths.count else { return nil }
+              Set(known).count == known.count else { return nil }
         var indices: [Int] = []
         for path in selectedPaths {
             guard !path.isEmpty, let index = originalPaths.firstIndex(of: path) else { return nil }
@@ -152,11 +120,11 @@ extension LocalBookmarkStore {
     }
 
     /// Matches `/Volumes/<OldName>/<RelativeSubpath>` against `/Volumes/<NewName>/<RelativeSubpath>`
-    /// when the old volume mount no longer exists (or `allowTopLevelVolumeRoot` is explicitly set).
+    /// when the old volume mount no longer exists. Only for the edit page, where
+    /// the person says where the folder is now; never to confirm a deletion.
     static func volumeRenameReauthorizationIndices(
         originalPaths: [String],
-        selectedPaths: [String],
-        allowTopLevelVolumeRoot: Bool = false
+        selectedPaths: [String]
     ) -> [Int]? {
         guard !selectedPaths.isEmpty,
               Set(selectedPaths).count == selectedPaths.count else { return nil }
@@ -168,20 +136,12 @@ extension LocalBookmarkStore {
                 indices.append(exact)
                 continue
             }
-            guard let selectedSplit = volumeSplit(selected),
-                  (!selectedSplit.subpath.isEmpty || allowTopLevelVolumeRoot) else {
-                return nil
-            }
+            guard let selectedSplit = volumeSplit(selected), !selectedSplit.subpath.isEmpty else { return nil }
             let candidates = originalPaths.indices.filter { idx in
                 guard !claimed.contains(idx),
                       let origSplit = volumeSplit(originalPaths[idx]) else { return false }
-                let oldVolumeMissing = allowTopLevelVolumeRoot
-                    || !FileManager.default.fileExists(atPath: origSplit.volumeRoot)
-                guard oldVolumeMissing else { return false }
-                if !selectedSplit.subpath.isEmpty {
-                    return origSplit.subpath == selectedSplit.subpath
-                }
-                return origSplit.subpath.isEmpty
+                return origSplit.subpath == selectedSplit.subpath
+                    && !FileManager.default.fileExists(atPath: origSplit.volumeRoot)
             }
             guard candidates.count == 1 else { return nil }
             claimed.insert(candidates[0])
@@ -190,8 +150,8 @@ extension LocalBookmarkStore {
         return indices
     }
 
-    /// Updates or preserves multi-root / single-file `v1` bookmarks when editing a `.local`
-    /// source in `AddSourceView` (`EXT-P1-4`). Returns the updated primary `basePath`.
+    /// 编辑本地音乐源时换了或加了文件夹。由几个文件夹、文件并成的源只动选中的那一项(`replacingRootIndex`),
+    /// 没指明是哪一项就加进去,其余的授权不变;原来只有一个文件夹的,换成新选的。返回源的 `basePath`。
     static func persistEditedSourceSelection(
         sourceID: String,
         pickedURLs: [URL],
@@ -199,152 +159,52 @@ extension LocalBookmarkStore {
     ) throws -> String? {
         guard !pickedURLs.isEmpty else { return nil }
         let selection = try LocalFileSelection(pickedURLs)
-        guard !selection.items.isEmpty else { return nil }
-        let key = referencesKey(for: sourceID)
-        if let encoded = UserDefaults.standard.data(forKey: key),
-           var stored = try? JSONDecoder().decode([StoredReference].self, from: encoded),
-           (stored.count > 1 || stored.contains(where: { !$0.isDirectory })) {
-            if let replacingRootIndex, stored.indices.contains(replacingRootIndex), selection.items.count == 1 {
-                let item = selection.items[0]
-                let original = stored[replacingRootIndex]
-                stored[replacingRootIndex] = StoredReference(
-                    virtualPathComponent: original.virtualPathComponent,
-                    bookmarkData: try makeBookmark(for: item.url),
-                    isDirectory: item.isDirectory,
-                    folderBookmarkData: item.isDirectory ? nil : original.folderBookmarkData,
-                    fileName: item.isDirectory ? nil : item.url.lastPathComponent,
-                    lastKnownPath: comparablePath(item.url)
-                )
-                mutationLock.withLock {
-                    UserDefaults.standard.set(try? JSONEncoder().encode(stored), forKey: key)
-                    UserDefaults.standard.removeObject(forKey: legacyKey(for: sourceID))
-                }
-                return stored.first?.lastKnownPath ?? item.url.path
-            }
-            if selection.items.count == 1 {
-                // Append or update matching root without wiping sibling v1 roots!
-                let item = selection.items[0]
-                let targetPath = comparablePath(item.url)
-                let existingPaths = stored.map { storedFileComparablePath($0) ?? "" }
-                if let matchIdx = existingPaths.firstIndex(of: targetPath)
-                    ?? volumeRenameReauthorizationIndices(
-                        originalPaths: existingPaths,
-                        selectedPaths: [targetPath],
-                        allowTopLevelVolumeRoot: false
-                    )?.first {
-                    let original = stored[matchIdx]
-                    stored[matchIdx] = StoredReference(
-                        virtualPathComponent: original.virtualPathComponent,
-                        bookmarkData: try makeBookmark(for: item.url),
-                        isDirectory: item.isDirectory,
-                        folderBookmarkData: original.folderBookmarkData,
-                        fileName: item.isDirectory ? nil : item.url.lastPathComponent,
-                        lastKnownPath: targetPath
-                    )
-                } else {
-                    var used = Set(stored.compactMap { $0.virtualPathComponent?.lowercased() })
-                    for idx in stored.indices where stored[idx].virtualPathComponent == nil {
-                        let existingName = ((storedFileComparablePath(stored[idx]) ?? "Local Root") as NSString).lastPathComponent
-                        let comp = existingName.isEmpty ? "Local Root" : existingName
-                        used.insert(comp.lowercased())
-                        stored[idx] = StoredReference(
-                            virtualPathComponent: comp,
-                            bookmarkData: stored[idx].bookmarkData,
-                            isDirectory: stored[idx].isDirectory,
-                            folderBookmarkData: stored[idx].folderBookmarkData,
-                            fileName: stored[idx].fileName,
-                            lastKnownPath: stored[idx].lastKnownPath
-                        )
-                    }
-                    let raw = item.url.lastPathComponent.replacingOccurrences(of: "/", with: "_").trimmingCharacters(in: .whitespacesAndNewlines)
-                    let base = raw.isEmpty ? "Local Item" : raw
-                    var candidate = base
-                    var suffix = 2
-                    while !used.insert(candidate.lowercased()).inserted {
-                        candidate = "\(base) (\(suffix))"
-                        suffix += 1
-                    }
-                    stored.append(StoredReference(
-                        virtualPathComponent: candidate,
-                        bookmarkData: try makeBookmark(for: item.url),
-                        isDirectory: item.isDirectory,
-                        fileName: item.isDirectory ? nil : item.url.lastPathComponent,
-                        lastKnownPath: targetPath
-                    ))
-                }
-                let data = try JSONEncoder().encode(stored)
-                mutationLock.withLock {
-                    UserDefaults.standard.set(data, forKey: key)
-                    UserDefaults.standard.removeObject(forKey: legacyKey(for: sourceID))
-                }
-                return stored.first.flatMap(storedFileComparablePath) ?? item.url.path
-            }
+        guard let first = selection.items.first else { return nil }
+        if selection.items.count == 1,
+           let path = try updateStoredRoots(sourceID: sourceID, with: first, replacing: replacingRootIndex) {
+            return path
+        }
+        if let folder = selection.singleDirectory {
+            try save(sourceID: sourceID, url: folder)
+        } else {
             try saveReferences(sourceID: sourceID, selection: selection)
-            return selection.items.first?.url.path
         }
-
-        if let singleDir = selection.singleDirectory {
-            try save(sourceID: sourceID, url: singleDir)
-            return singleDir.path
-        }
-        try saveReferences(sourceID: sourceID, selection: selection)
-        return selection.items.first?.url.path
+        return first.url.path
     }
 
-    /// Appends or refreshes external file bookmarks in a dedicated `.local` source (`EXT-P1-3`),
-    /// returning the virtual source-relative `filePath` (`"/<virtualComponent>"`) for each URL.
-    static func appendExternalFileReferences(
-        sourceID: String,
-        urls: [URL]
-    ) throws -> [(url: URL, sourcePath: String)] {
+    /// 源不是由几项并成的返回 nil。同一个文件夹(或者改了名的磁盘上的同一个文件夹)再选一次,只更新它的授权。
+    private static func updateStoredRoots(
+        sourceID: String, with item: LocalFileSelection.Item, replacing rootIndex: Int?
+    ) throws -> String? {
         let key = referencesKey(for: sourceID)
-        var stored: [StoredReference] = []
-        if let encoded = UserDefaults.standard.data(forKey: key),
-           let decoded = try? JSONDecoder().decode([StoredReference].self, from: encoded) {
-            stored = decoded
-        }
-        var used = Set(stored.compactMap { $0.virtualPathComponent?.lowercased() })
-        var results: [(url: URL, sourcePath: String)] = []
-        for url in urls {
-            let target = comparablePath(url)
-            if let idx = stored.indices.first(where: { storedFileComparablePath(stored[$0]) == target }),
-               let comp = stored[idx].virtualPathComponent {
-                if let refreshed = try? makeBookmark(for: url) {
-                    stored[idx] = StoredReference(
-                        virtualPathComponent: comp,
-                        bookmarkData: refreshed,
-                        isDirectory: false,
-                        folderBookmarkData: stored[idx].folderBookmarkData,
-                        fileName: url.lastPathComponent,
-                        lastKnownPath: target
-                    )
+        let bookmark = try makeBookmark(for: item.url)
+        let targetPath = comparablePath(item.url)
+        return try mutationLock.withLock { () -> String? in
+            guard let encoded = UserDefaults.standard.data(forKey: key),
+                  var stored = try? JSONDecoder().decode([StoredReference].self, from: encoded),
+                  stored.count > 1 || stored.contains(where: { !$0.isDirectory }) else { return nil }
+            let paths = stored.map { storedFileComparablePath($0) ?? "" }
+            let index = rootIndex ?? paths.firstIndex(of: targetPath)
+                ?? volumeRenameReauthorizationIndices(originalPaths: paths, selectedPaths: [targetPath])?.first
+            if let index {
+                // 文件只能换成文件,文件夹只能换成文件夹:歌在源里的路径是按这个记的。
+                guard stored.indices.contains(index), stored[index].isDirectory == item.isDirectory else {
+                    throw StoreError.originalSelectionRequired
                 }
-                results.append((url, "/\(comp)"))
-                continue
+                stored[index].relocate(to: item.url, bookmark: bookmark)
+            } else {
+                var used = Set(stored.compactMap { $0.virtualPathComponent?.lowercased() })
+                stored.append(StoredReference(
+                    virtualPathComponent: uniqueVirtualPathComponent(for: item.url, isDirectory: item.isDirectory, used: &used),
+                    bookmarkData: bookmark,
+                    isDirectory: item.isDirectory,
+                    fileName: item.isDirectory ? nil : item.url.lastPathComponent,
+                    lastKnownPath: targetPath
+                ))
             }
-            let raw = url.lastPathComponent.replacingOccurrences(of: "/", with: "_").trimmingCharacters(in: .whitespacesAndNewlines)
-            let base = raw.isEmpty ? "Track" : raw
-            var comp = base
-            var suffix = 2
-            while !used.insert(comp.lowercased()).inserted {
-                comp = "\(base) (\(suffix))"
-                suffix += 1
-            }
-            stored.append(StoredReference(
-                virtualPathComponent: comp,
-                bookmarkData: try makeBookmark(for: url),
-                isDirectory: false,
-                fileName: url.lastPathComponent,
-                lastKnownPath: target
-            ))
-            results.append((url, "/\(comp)"))
+            UserDefaults.standard.set(try JSONEncoder().encode(stored), forKey: key)
+            return storedFileComparablePath(stored[0]) ?? item.url.path
         }
-        let encoded = try JSONEncoder().encode(stored)
-        mutationLock.withLock {
-            UserDefaults.standard.set(encoded, forKey: key)
-            UserDefaults.standard.removeObject(forKey: legacyKey(for: sourceID))
-        }
-        return results
     }
 
     static func makeBookmark(for url: URL) throws -> Data {
@@ -385,6 +245,7 @@ extension LocalBookmarkStore {
     }
 
     /// 单独添加的文件自己的书签解不开(比如被别的工具整个换掉了),但授权过它所在的文件夹:
+    /// 按记下的文件名在文件夹里找回它,当成要刷新的书签处理。找不到才算这条引用丢了。
     /// 在父文件夹安全作用域仍然生效期间查找并刷新子文件书签,避免 `defer` 退出作用域后刷新失败。
     static func recoveredFileReference(
         _ reference: StoredReference,

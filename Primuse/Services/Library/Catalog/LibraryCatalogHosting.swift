@@ -421,6 +421,13 @@ final class LibraryCatalogHost {
         return pendingWrites.pendingCount == 0
     }
 
+    /// 清封面、歌词缓存之前用:删歌这一刻,删掉的行和换上来的新行多半还排着队没写进目录;目录损坏后重建的,歌要等
+    /// 重新扫描才补齐。这些时候(以及目录读不了时)给 nil,先不清:多留的缓存以后还能清,删错的要重新去取。
+    func readerForCacheCleanup() async -> LibraryCatalogReader? {
+        guard rebuiltAfterCorruptionAt == nil, await catchUpWithQueuedWrites(), revisions.isReadable else { return nil }
+        return reader
+    }
+
     /// 一批一批往目录交很多行的调用方,交下一批之前用:等目录写完第 `sequence` 批(含),不等之后别人交来的。
     /// 写入在让路、在退避重试、App 被挂起时都接着等;false:等不到了 —— 目录出错不再写、停下了,或者调用方取消了。
     /// 确认一到就返回;五秒只用来发现「停下了」与「取消了」,这两样没有人来叫醒。

@@ -188,6 +188,69 @@ final class LocalFileAddedDateTests: XCTestCase {
         XCTAssertEqual(library.storedSong(id: first.id)?.dateAdded, first.dateAdded)
     }
 
+    /// 文件夹突然空了(磁盘拔掉后挂载点还在、同步盘还没下载完):歌先留着,源卡片说明原因,再重扫一次还是没有才删。
+    /// 期间文件回来了就当没发生过;只少一首的照旧马上删。
+    func testFolderRescanThatFindsNothingKeepsSongsUntilAnotherOneConfirms() async throws {
+        let music = temp.appendingPathComponent("Music")
+        let album = music.appendingPathComponent("Album")
+        let titles = ["Pier", "Quay", "Reef", "Sound"]
+        func fillAlbum() throws {
+            for title in titles { try writeMP3(title, to: album.appendingPathComponent("\(title).mp3"), fileDate: oldFileDate) }
+        }
+        func emptyAlbum() throws {
+            for title in titles { try FileManager.default.removeItem(at: album.appendingPathComponent("\(title).mp3")) }
+        }
+        try fillAlbum()
+        try writeMP3("Elsewhere", to: music.appendingPathComponent("Other/Elsewhere.mp3"), fileDate: oldFileDate)
+        let source = MusicSource(id: UUID().uuidString, name: "Music", type: .local, basePath: music.path)
+        let connector = LocalFileSource(sourceID: source.id, basePath: music)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let library = openLibrary()
+        let store = SourcesStore(storageDirectoryURL: temp.appendingPathComponent("Sources"))
+        store.add(source)
+        let service = scanService(for: connector)
+        defer { service.postScanMaintenance.discard(sourceID: source.id) }
+        XCTAssertTrue(service.scanSource(source, sourceManager: manager, library: library, sourceStore: store))
+        await service.waitForActiveScansToComplete()
+        let ids = Set(library.songs.map(\.id))
+        XCTAssertEqual(ids.count, 5)
+
+        func rescanAlbum() async {
+            XCTAssertTrue(service.rescanFolder(of: source, request: .init(directoryCandidates: ["/Album"]),
+                                              sourceManager: manager, library: library, sourceStore: store))
+            await service.waitForActiveScansToComplete()
+            await library.waitForPendingIndex()
+            XCTAssertNil(service.scanStates[source.id]?.failureMessage)
+        }
+
+        try emptyAlbum()
+        await rescanAlbum()
+        XCTAssertEqual(Set(library.songs.map(\.id)), ids)
+        XCTAssertNotNil(service.scanStates[source.id]?.reconciliationMessage)
+        XCTAssertEqual(service.syncStates[source.id]?.reconciliation?.unresolvedStableKeys.count, 4)
+
+        try fillAlbum()
+        await rescanAlbum()
+        XCTAssertEqual(Set(library.songs.map(\.id)), ids)
+        XCTAssertNil(service.scanStates[source.id]?.reconciliationMessage)
+        XCTAssertEqual(service.syncStates[source.id]?.missingCatalogSongIDs, [:])
+
+        try emptyAlbum()
+        await rescanAlbum()
+        XCTAssertEqual(Set(library.songs.map(\.id)), ids)
+        await rescanAlbum()
+        XCTAssertEqual(library.songs.map(\.filePath), ["/Other/Elsewhere.mp3"])
+        XCTAssertNil(service.scanStates[source.id]?.reconciliationMessage)
+        XCTAssertNil(service.syncStates[source.id]?.reconciliation)
+
+        try fillAlbum()
+        await rescanAlbum()
+        XCTAssertEqual(library.songs.count, 5)
+        try FileManager.default.removeItem(at: album.appendingPathComponent("Reef.mp3"))
+        await rescanAlbum()
+        XCTAssertEqual(Set(library.songs.map(\.filePath)), ["/Album/Pier.mp3", "/Album/Quay.mp3", "/Album/Sound.mp3", "/Other/Elsewhere.mp3"])
+    }
+
     func testRelaunchResumesTheSameLocalImportBatch() async throws {
         try await assertLocalResume(checkpointAge: 300, expectsNewBatch: false)
     }

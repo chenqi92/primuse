@@ -249,14 +249,14 @@ struct PagedSongCatalogStagingBatchesTests {
                 previousEvidenceRevision: nil, currentRevision: "r@s", removalMode: mode
             )
             let streamed = ServerCatalogDeletionConfirmationPolicy.plan(
-                missing: missing, existingCount: existing.count, previousMissingCounts: [:],
+                missing: missing, existingCount: existing.count, listedNothing: false, previousMissingCounts: [:],
                 previousEvidenceRevision: nil, currentRevision: "r@s", removalMode: mode
             )
             #expect(whole == streamed)
         }
         // 缺的比例够大时仍按「大批消失」算(与整集合版同一个门槛)。
         let mass = ServerCatalogDeletionConfirmationPolicy.plan(
-            missing: missing, existingCount: existing.count, previousMissingCounts: [:],
+            missing: missing, existingCount: existing.count, listedNothing: false, previousMissingCounts: [:],
             previousEvidenceRevision: nil, currentRevision: "r@s"
         )
         #expect(mass.isMassDisappearance)

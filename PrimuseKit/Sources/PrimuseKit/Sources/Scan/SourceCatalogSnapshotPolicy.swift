@@ -106,72 +106,24 @@ public enum MusicSourceScopeFingerprint {
     /// WebDAV path prefix really does change which files a song identifier
     /// resolves to. For server-API sources the prefix is only part of the URL.
     public static func credentialScope(for source: MusicSource) -> String {
-        credentialScope(for: source, explicitContentRoot: contentRoot(for: source))
+        let components = accountComponents(of: source) + [contentRoot(for: source)]
+        let digest = SHA256.hash(
+            data: Data(components.joined(separator: "\u{1E}").utf8)
+        )
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Preserves `credentialScope` when editing routes on a multi-endpoint source
-    /// as long as at least one configured route retains the previous `pathPrefix`.
-    public static func credentialScope(
-        for source: MusicSource,
-        preservingPrevious previous: MusicSource?
-    ) -> String {
-        guard let previous,
-              sharesAccountCredentialComponents(previous: previous, current: source) else {
-            return credentialScope(for: source)
-        }
-        let currentRoots = configuredContentRoots(for: source)
-        let previousPrimary = contentRoot(for: previous)
-        if currentRoots.contains(previousPrimary) {
-            return credentialScope(for: source, explicitContentRoot: previousPrimary)
-        }
-        if let shared = configuredContentRoots(for: previous)
-            .intersection(currentRoots)
-            .sorted()
-            .first {
-            return credentialScope(for: source, explicitContentRoot: shared)
-        }
-        return credentialScope(for: source)
+    /// 同一个账号,而且至少有一条地址的目录没动:歌还是那一份。
+    ///
+    /// `credentialScope` 只认排在最前的那条地址的目录。给公网 WebDAV 源加一条内网地址,两边的目录
+    /// 常常不同(公网经反向代理多一段路径),它的值就变了,读到的却仍是同一批文件。编辑前后两行
+    /// 都在手上时用这个判断。
+    public static func sharesCredentialScope(previous: MusicSource, current: MusicSource) -> Bool {
+        accountComponents(of: previous) == accountComponents(of: current)
+            && !contentRoots(of: previous).isDisjoint(with: contentRoots(of: current))
     }
 
-    public static func sharesCredentialScope(
-        previous: MusicSource,
-        current: MusicSource
-    ) -> Bool {
-        guard sharesAccountCredentialComponents(previous: previous, current: current) else {
-            return false
-        }
-        return !configuredContentRoots(for: previous)
-            .isDisjoint(with: configuredContentRoots(for: current))
-    }
-
-    public static func configuredContentRoots(for source: MusicSource) -> Set<String> {
-        guard source.type.supportsEndpointSpecificPath else {
-            return [source.basePath ?? ""]
-        }
-        guard source.type.endpointPathPrefixSelectsContent else {
-            return [""]
-        }
-        guard let configuration = source.effectiveConnectionConfiguration else {
-            return [source.basePath ?? ""]
-        }
-        var roots = Set<String>()
-        for endpoint in [configuration.localEndpoint, configuration.publicEndpoint].compactMap({ $0 }) {
-            roots.insert(endpoint.normalized.pathPrefix ?? "")
-        }
-        for route in configuration.additionalEndpoints {
-            roots.insert(route.endpoint.normalized.pathPrefix ?? "")
-        }
-        return roots.isEmpty ? [source.basePath ?? ""] : roots
-    }
-
-    private static func sharesAccountCredentialComponents(
-        previous: MusicSource,
-        current: MusicSource
-    ) -> Bool {
-        accountCredentialComponents(for: previous) == accountCredentialComponents(for: current)
-    }
-
-    private static func accountCredentialComponents(for source: MusicSource) -> [String] {
+    private static func accountComponents(of source: MusicSource) -> [String] {
         [
             source.id,
             source.type.rawValue,
@@ -182,15 +134,17 @@ public enum MusicSourceScopeFingerprint {
         ]
     }
 
-    private static func credentialScope(
-        for source: MusicSource,
-        explicitContentRoot: String
-    ) -> String {
-        let components = accountCredentialComponents(for: source) + [explicitContentRoot]
-        let digest = SHA256.hash(
-            data: Data(components.joined(separator: "\u{1E}").utf8)
-        )
-        return digest.map { String(format: "%02x", $0) }.joined()
+    /// 每条地址各自的目录。只有路径决定读到哪些文件的类型(WebDAV)才会多于一个。
+    private static func contentRoots(of source: MusicSource) -> Set<String> {
+        guard source.type.supportsEndpointSpecificPath,
+              source.type.endpointPathPrefixSelectsContent,
+              let configuration = source.effectiveConnectionConfiguration else {
+            return [contentRoot(for: source)]
+        }
+        let endpoints = [configuration.localEndpoint, configuration.publicEndpoint].compactMap { $0 }
+            + configuration.additionalEndpoints.map(\.endpoint)
+        guard !endpoints.isEmpty else { return [contentRoot(for: source)] }
+        return Set(endpoints.map { $0.normalized.pathPrefix ?? "" })
     }
 
     /// The legacy `basePath` and an endpoint's `pathPrefix` are the same value
@@ -218,8 +172,8 @@ public enum MusicSourceScopeFingerprint {
 ///
 /// 只把确知不碰内容的字段排除在比较之外：名称、访问线路（主机 / 端口 / TLS、
 /// 多线路配置、群晖与飞牛的连接方式、Palveni Connect 绑定）、显示与启用偏好，以及扫描回写的计数与时间。其余字段
-/// 任何一个不同都按内容可能变了处理；账号与内容根另由 `credentialScope` 把关，
-/// 因为多线路配置里的路径前缀就是内容根。
+/// 任何一个不同都按内容可能变了处理；账号与内容根另由 `sharesCredentialScope` 把关，
+/// 因为多线路配置里的路径前缀就是内容根：至少要有一条线路的前缀没动。
 public enum SourceScanContentScopePolicy {
     public static func contentUnchanged(previous: MusicSource, current: MusicSource) -> Bool {
         guard previous.id == current.id,
@@ -260,7 +214,7 @@ public enum SourceScanContentScopePolicy {
     private static func contentFields(of source: MusicSource) -> MusicSource {
         var fields = source
         if source.type.supportsEndpointSpecificPath {
-            // 内容根由 credentialScope 核对；basePath 也可能只是当前线路投影出的前缀。
+            // 内容根由 sharesCredentialScope 核对；basePath 也可能只是当前线路投影出的前缀。
             fields.basePath = nil
         }
         fields.name = ""

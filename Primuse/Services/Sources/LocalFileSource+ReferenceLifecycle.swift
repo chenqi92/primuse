@@ -61,6 +61,9 @@ final class LocalSecurityScopeLease: @unchecked Sendable {
     }
     #endif
 
+    /// 还没被还掉(推出硬盘时会提前还)。
+    var isActive: Bool { lock.withLock { !isRevoked } }
+
     @discardableResult
     func revokeImmediately() -> Bool {
         let actions: (stopPrimary: Bool, folderToStop: URL?) = lock.withLock {
@@ -230,6 +233,7 @@ extension LocalFileSource {
         }
         guard let references else {
             releaseReferenceRoots()
+            referenceState.wasReleasedForUnmount = false
             referenceState.bookmarksUnavailable = false
             referenceState.lastUnavailableUptime = nil
             referenceState.lastUnreachableAttemptUptime = nil
@@ -398,17 +402,31 @@ extension LocalFileSource {
         return false
     }
 
+    /// 磁盘正在推出,授权已经放掉,还不知道推不推得出去。这时不能退回去读 `basePath`:
+    /// 由几个文件夹并成的源会读到别处去,扫描会以为歌都没了。
+    var isReleasedForUnmount: Bool {
+        referenceState.wasReleasedForUnmount && !referenceState.hasResolved && referenceRoots.isEmpty
+    }
+
+    /// 推出被拒绝时系统不发通知。等到有结果(盘没了,或者过了那段时间盘还在)再往下走:
+    /// 盘还在,下一首照样放得出来;盘没了,和平常一样报「连不上」。
+    func waitForUnmountOutcome() async throws {
+        while isReleasedForUnmount {
+            try await Task.sleep(for: .milliseconds(200))
+            resolveReferenceRootsIfNeeded(checkReachability: true)
+        }
+    }
+
     func restorePendingRewritesIfNeeded() async {
         guard !hasCheckedPendingRewrites else { return }
         // 上次原地改写失败、放回也没成的文件:这个源一被用到就先试着放回。
         hasCheckedPendingRewrites = true
-        let candidateRoots: [(url: URL, isDirectory: Bool)] = referenceRoots.isEmpty
-            ? [(Self.canonicalURL(basePath), true)]
-            : referenceRoots.map { (Self.canonicalURL($0.url), $0.isDirectory) }
-        await Self.restorePendingRewrites(sourceID: sourceID, candidateRoots: candidateRoots)
+        await Self.restorePendingRewrites(sourceID: sourceID, candidateRoots: rewriteCandidateRoots)
     }
 
     func localURLResolvingRemountIfNeeded(for path: String) async throws -> URL {
+        resolveReferenceRootsIfNeeded()
+        try await waitForUnmountOutcome()
         var fileURL = try resolvedURL(for: path, allowRoot: true)
         if !FileManager.default.fileExists(atPath: fileURL.path),
            !UbiquitousPlaybackFile.isEvictedPlaceholder(fileURL),

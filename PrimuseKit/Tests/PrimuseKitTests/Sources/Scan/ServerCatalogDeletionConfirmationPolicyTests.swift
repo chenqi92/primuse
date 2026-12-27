@@ -204,6 +204,47 @@ extension ServerCatalogDeletionConfirmationPolicyTests {
         #expect(third.confirmedDeletionSongIDs.count == 100)
     }
 
+    /// 一首都没列到:磁盘没挂上、共享暂时是空的,看起来和全删了一样。先留着,再走查一次还是空的才删。
+    @Test func emptyListingWaitsForASecondWalk() {
+        let four: Set<String> = ["a", "b", "c", "d"]
+        let first = plan(existing: four, authoritative: [], revision: nil, authority: .authoritative)
+        #expect(first.isEmptyListing)
+        #expect(!first.isMassDisappearance)
+        #expect(first.holdsMassDisappearance)
+        #expect(first.witnessBar == 2)
+        #expect(first.pendingSongIDs == four)
+        #expect(ServerCatalogDeletionConfirmationPolicy.remainingMassDisappearanceWitnesses(
+            unresolvedSongIDs: Array(first.pendingSongIDs), missingCounts: first.missingCounts
+        ) == 1)
+        let second = plan(
+            existing: four, authoritative: [], previousCounts: first.missingCounts, revision: nil, authority: .authoritative
+        )
+        #expect(second.confirmedDeletionSongIDs == four)
+        #expect(!second.holdsMassDisappearance)
+
+        // 曲库里只剩几首时、还列到了别的歌时,照旧走查一次就删。
+        let few = plan(existing: ["a", "b", "c"], authoritative: [], revision: nil, authority: .authoritative)
+        #expect(few.confirmedDeletionSongIDs == ["a", "b", "c"])
+        let partial = plan(existing: four, authoritative: ["a"], revision: nil, authority: .authoritative)
+        #expect(partial.confirmedDeletionSongIDs == ["b", "c", "d"])
+    }
+
+    /// 全部换了新 id 不是「一首都没有」;选了「立即移除」时一次就删;一次少了一大批仍然要三次。
+    @Test func emptyListingRespectsNewRowsRemovalModeAndMassLoss() {
+        func emptied(
+            _ count: Int, listedNothing: Bool, mode: ServerCatalogRemovalMode = .confirmFirst
+        ) -> ServerCatalogDeletionConfirmationPolicy.Plan {
+            ServerCatalogDeletionConfirmationPolicy.plan(
+                missing: Set((0..<count).map { "song-\($0)" }), existingCount: count, listedNothing: listedNothing,
+                previousMissingCounts: [:], previousEvidenceRevision: nil, currentRevision: nil,
+                authority: .authoritative, removalMode: mode
+            )
+        }
+        #expect(emptied(8, listedNothing: false).confirmedDeletionSongIDs.count == 8)
+        #expect(emptied(8, listedNothing: true, mode: .immediate).confirmedDeletionSongIDs.count == 8)
+        #expect(emptied(80, listedNothing: true).witnessBar == 3)
+    }
+
     /// A compatibility or degraded listing may merge rows but never remove any,
     /// no matter how many times it repeats the same absence.
     @Test func neverAuthorityRemovesNothingEvenWhenRepeated() {
@@ -401,7 +442,9 @@ struct ServerCatalogDeletionWalkEvidenceTests {
     }
 
     @Test func remainingWitnessesNeverReadsZeroOrNegative() {
-        #expect(Policy.remainingMassDisappearanceWitnesses(unresolvedSongIDs: [], missingCounts: [:]) == 2)
+        #expect(Policy.remainingMassDisappearanceWitnesses(unresolvedSongIDs: [], missingCounts: [:]) == 1)
+        let many = (0..<Policy.massDisappearanceFloor).map { "s\($0)" }
+        #expect(Policy.remainingMassDisappearanceWitnesses(unresolvedSongIDs: many, missingCounts: ["s0": 1]) == 2)
         #expect(Policy.remainingMassDisappearanceWitnesses(
             unresolvedSongIDs: ["a", "b"], missingCounts: ["a": 1, "b": 2]
         ) == 1)

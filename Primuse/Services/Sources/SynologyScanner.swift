@@ -715,9 +715,9 @@ actor SynologyScanner {
                 trackArtistName: artist
             )
             var song = physical
-            song.id = generateID(
-                sourceID: sourceID,
-                path: "\(item.path)#cue:\(descriptor.cuePath)#track:\(descriptor.track.identityKey)"
+            song.id = TVScanPipelinePolicy.cueSongID(
+                sourceID: sourceID, path: item.path, cuePath: descriptor.cuePath,
+                trackNumber: descriptor.track.number, imageTrackKey: descriptor.track.isoAudioTrack?.key
             )
             song.title = descriptor.track.title
                 ?? String(

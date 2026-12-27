@@ -343,6 +343,37 @@ struct MusicSourceSecurityScopeFingerprintTests {
         #expect(SourceScanContentScopePolicy.contentUnchanged(previous: source, current: movedHost))
     }
 
+    /// 公网 WebDAV 经反向代理多一段路径,后来加的内网地址没有:读到的还是同一批文件。
+    /// 原来那条地址的目录也改了,就没有一条还指着扫过的那个文件夹。
+    @Test func addingAWebDAVAddressWithAnotherPathKeepsTheScannedContent() {
+        func source(lan: String? = nil, public publicPath: String?) -> MusicSource {
+            MusicSource(
+                id: "webdav-routes", name: "NAS", type: .webdav,
+                connectionConfiguration: SourceConnectionConfiguration(
+                    localEndpoint: lan.map {
+                        SourceConnectionEndpoint(host: "192.168.0.50", port: 5_005, useSsl: false, pathPrefix: $0)
+                    },
+                    publicEndpoint: publicPath.map {
+                        SourceConnectionEndpoint(host: "nas.example.com", port: 443, useSsl: true, pathPrefix: $0)
+                    }
+                ),
+                username: "listener"
+            )
+        }
+        let publicOnly = source(public: "/proxy/dav")
+        let both = source(lan: "/dav", public: "/proxy/dav")
+        for (previous, current) in [(publicOnly, both), (both, publicOnly), (both, source(lan: "/dav", public: nil))] {
+            #expect(MusicSourceScopeFingerprint.sharesCredentialScope(previous: previous, current: current))
+            #expect(SourceScanContentScopePolicy.contentUnchanged(previous: previous, current: current))
+        }
+        #expect(!SourceScanContentScopePolicy.contentUnchanged(
+            previous: publicOnly, current: source(lan: "/dav", public: "/other")
+        ))
+        var otherAccount = both
+        otherAccount.username = "another-listener"
+        #expect(!MusicSourceScopeFingerprint.sharesCredentialScope(previous: publicOnly, current: otherAccount))
+    }
+
     @Test func contentEditsStillInvalidateTheScannedContent() {
         let source = makeSynologySource()
         var otherAccount = source

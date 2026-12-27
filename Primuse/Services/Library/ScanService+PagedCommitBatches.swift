@@ -326,6 +326,7 @@ extension ScanService {
             deletionPlan = ServerCatalogDeletionConfirmationPolicy.plan(
                 missing: absence.missing,
                 existingCount: absence.existingCount,
+                listedNothing: commit.stageSnapshot.stagedSongCount == 0,
                 previousMissingCounts: previousState?.missingCatalogSongIDs ?? [:],
                 previousEvidenceRevision: previousState?.deletionEvidenceRevision,
                 currentRevision: evidenceRevision,

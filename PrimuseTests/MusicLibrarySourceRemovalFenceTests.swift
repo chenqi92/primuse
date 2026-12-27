@@ -443,7 +443,7 @@ final class LibraryBackupServiceTests: XCTestCase {
         original.updateLibraryReview(for: .song("a-2"), rating: 2, comment: "")
         original.likeSongs(["a-3", "a-1"])
         _ = original.createPlaylist(name: "通勤", songIDs: ["a-3", "a-1", "a-2"])
-        let data = try LibraryBackupService.makeBackup(library: original, sourcesStore: sources).encoded()
+        let data = try await LibraryBackupService.makeBackup(library: original, sourcesStore: sources).encoded()
 
         // 重建后的曲库:同样的歌换了 id,Song B 本机已经打了 4 星,Song C 还没扫到。
         let rebuilt = MusicLibrary(storageDirectory: directory.appendingPathComponent("b"))
@@ -485,7 +485,7 @@ final class LibraryBackupServiceTests: XCTestCase {
         original.addSongs([song("a-1", title: "Song A")], affectedSourceIDs: ["source-1"])
         await original.waitForPendingIndex()
         original.updateLibraryReview(for: .song("a-1"), rating: 5, comment: "")
-        let data = try LibraryBackupService.makeBackup(library: original, sourcesStore: sources).encoded()
+        let data = try await LibraryBackupService.makeBackup(library: original, sourcesStore: sources).encoded()
 
         let rebuilt = MusicLibrary(storageDirectory: directory.appendingPathComponent("b"))
         rebuilt.addSongs([song("b-1", title: "Song A")], affectedSourceIDs: ["source-2"])

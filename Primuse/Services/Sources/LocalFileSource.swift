@@ -60,8 +60,16 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         var scopeLease: LocalSecurityScopeLease? = nil
     }
 
-    /// Maps files back to source paths with the roots canonicalised once; listed
-    /// entries from a canonical directory only walk symlinks when `isSymbolicLink != false`.
+    /// Maps files back to source paths with the roots canonicalised once.
+    ///
+    /// Canonicalising a path costs an existence check plus a symlink walk over
+    /// every component, and the mapping used to repeat that for the entry and
+    /// for each root it was compared with — four walks per directory entry.
+    /// Listing a folder of 1,200 songs spent nine tenths of its time there,
+    /// and every track change (sidecar lyric lookup) and launch reconciliation
+    /// lists that folder. An entry listed from a canonical directory is
+    /// already canonical unless it is itself a symlink, so only symlinks walk
+    /// (`isSymbolicLink != false`).
     struct PathResolver: Sendable {
         struct Root: Sendable {
             let virtualPathComponent: String?
@@ -168,6 +176,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
 
     func connect() async throws {
         resolveReferenceRootsIfNeeded(checkReachability: true)
+        try await waitForUnmountOutcome()
         if referenceState.bookmarksUnavailable {
             throw SourceError.credentialUnavailable(
                 String(localized: "local_reference_permission_missing")
@@ -246,7 +255,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             return (roots + siblings).sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
         }
         let directoryURL = try resolvedURL(for: path, allowRoot: true)
-        return try await Self.listDirectorySafe(directoryURL, parentSourcePath: path, paths: pathResolver())
+        return try await Self.listDirectorySafe(directoryURL, paths: pathResolver())
     }
 
     func localURL(for path: String) async throws -> URL {
@@ -267,6 +276,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     /// 改名、探测这些只读属性的操作不会因此整首下载。
     func prepareForMetadataWriteback(at path: String) async throws {
         let url = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
+        try await Self.settlePendingRewrite(of: url, sourceID: sourceID, candidateRoots: rewriteCandidateRoots)
         try await Self.downloadForWritebackIfNeeded(url)
     }
 
@@ -571,6 +581,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             backupItemName: nil,
             options: []
         )
+        InPlaceFileRewrite.forgetPending(for: destination, sourceID: sourceID)
         noteOwnWrite(at: destination, path: path)
     }
 
@@ -670,6 +681,8 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         let fileURL = try await localURL(for: path)
         let activeLeases = referenceRoots.compactMap(\.scopeLease)
         return AsyncThrowingStream { continuation in
+            // Detached: an inherited actor context would read the whole file
+            // while every other call on this connector waits.
             let worker = Task.detached {
                 defer { _ = activeLeases }
                 do {
@@ -897,7 +910,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         var siblingNamesByDirPath: [String: [String]] = [:]
     }
 
-    private func scanStartURLs(for path: String) throws -> [URL] {
+    func scanStartURLs(for path: String) throws -> [URL] {
         isVirtualReferenceRoot(path)
             ? referenceRoots.map(\.url)
             : [try resolvedURL(for: path, allowRoot: true)]
@@ -1053,6 +1066,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         let track: CueTrack
 
         func songID(sourceID: String, audioPath: String) -> String {
+            // crash-pattern: allow cue-id-recipe-copied 本地文件的歌只在这台设备上,编号自成一套
             LocalFileSource.generateID(sourceID: sourceID, path: "\(audioPath)#cue:\(cuePath)#track:\(track.identityKey)")
         }
     }
@@ -1306,6 +1320,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         guard !referenceState.bookmarksUnavailable else {
             throw SourceError.credentialUnavailable(String(localized: "local_reference_permission_missing"))
         }
+        guard !isReleasedForUnmount else { throw SourceError.pathNotFound(basePath.path) }
         if !referenceRoots.isEmpty {
             return try resolvedReferenceURL(for: path, allowRoot: allowRoot)
         }
@@ -1638,36 +1653,6 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         noteOwnWrite(at: destination, path: path)
     }
 
-    @concurrent
-    nonisolated static func restorePendingRewrites(
-        sourceID: String,
-        candidateRoots: [(url: URL, isDirectory: Bool)] = []
-    ) async {
-        InPlaceFileRewrite.restorePending(sourceID: sourceID) { recordedPath in
-            guard !candidateRoots.isEmpty else { return nil }
-            let components = (recordedPath as NSString).pathComponents.filter { $0 != "/" }
-            guard let fileName = components.last else { return nil }
-            for root in candidateRoots {
-                if !root.isDirectory {
-                    if root.url.lastPathComponent == fileName, FileManager.default.fileExists(atPath: root.url.path) {
-                        return root.url
-                    }
-                    continue
-                }
-                let rootName = root.url.lastPathComponent
-                if let idx = components.lastIndex(of: rootName), idx + 1 < components.count {
-                    let candidate = root.url.appendingPathComponent(components[(idx + 1)...].joined(separator: "/"))
-                    if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
-                }
-                if components.count >= 3, components[0] == "Volumes" {
-                    let candidate = root.url.appendingPathComponent(components.dropFirst(2).joined(separator: "/"))
-                    if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
-                }
-            }
-            return nil
-        }
-    }
-
     private func relativePath(for url: URL) -> String {
         pathResolver().relativePath(for: url)
     }
@@ -1733,7 +1718,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         return resolved.standardizedFileURL
     }
 
-    private nonisolated static func contains(_ candidate: URL, inside root: URL) -> Bool {
+    nonisolated static func contains(_ candidate: URL, inside root: URL) -> Bool {
         let candidatePath = canonicalURL(candidate).path
         let rootPath = canonicalURL(root).path
         if candidatePath == rootPath { return true }
@@ -1758,7 +1743,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     nonisolated static func generateID(sourceID: String, path: String) -> String {
-        let input = "\(sourceID):\(path.precomposedStringWithCanonicalMapping)"
+        let input = "\(sourceID):\(path)"
         let hash = SHA256.hash(data: Data(input.utf8))
         return hash.map { String(format: "%02x", $0) }.joined()
     }

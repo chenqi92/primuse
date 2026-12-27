@@ -43,7 +43,7 @@ extension TVStore {
         TVArtworkMissMemo.invalidateAll()
         let cutoff = Date()
         Task(priority: .utility) { [weak self] in
-            guard let reader = await self?.readerAfterQueuedWrites() else { return }
+            guard let reader = await self?.library.catalogHost?.readerForCacheCleanup() else { return }
             await MetadataAssetStore.shared.invalidateRemovedSongCaches(
                 songs: songs,
                 songIDs: songIDs,
@@ -51,13 +51,6 @@ extension TVStore {
                 lastWrittenBefore: cutoff
             )
         }
-    }
-
-    /// 清封面、歌词缓存之前用:删歌这一刻,删掉的行和换上来的新行多半还排着队没写进目录,这时读会以为删掉的歌还在、
-    /// 新的歌没有。nil(等不到、读不了)时不清:多留的缓存以后还能清,删错的回不来。
-    private func readerAfterQueuedWrites() async -> LibraryCatalogReader? {
-        guard let host = library.catalogHost, await host.catchUpWithQueuedWrites() else { return nil }
-        return readableCatalogReader
     }
 
     /// Cleans up source-scoped sessions, backdrop listings, scan checkpoints, deletion holds,
@@ -125,7 +118,7 @@ extension TVStore {
                 await TVMetadataInspectionStore.shared.removeEntries(forSourceIDs: idle)
             }
             await TVAlbumBackdropCache.shared.clearCollections(forSourceIDs: sourceIDs)
-            guard let reader = await self.readerAfterQueuedWrites() else { return }
+            guard let reader = await self.library.catalogHost?.readerForCacheCleanup() else { return }
             await MetadataAssetStore.shared.invalidateSourceArtworkCaches(
                 forSourceIDs: sourceIDs,
                 reader: reader,

@@ -4596,8 +4596,7 @@ extension TVStore {
             let sharesRoute = !previousEndpoints.isDisjoint(with: currentRoutes.compactMap(\.endpoint))
                 || !previousVendorIDs.isDisjoint(with: currentRoutes.compactMap(\.vendorIdentifier))
             return !sharesRoute
-                || MusicSourceScopeFingerprint.credentialScope(for: previous)
-                    != MusicSourceScopeFingerprint.credentialScope(for: source)
+                || !MusicSourceScopeFingerprint.sharesCredentialScope(previous: previous, current: source)
         } == true
         if clearsCatalog {
             source.lastScannedAt = nil

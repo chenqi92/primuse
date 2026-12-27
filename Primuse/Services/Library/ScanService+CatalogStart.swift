@@ -700,7 +700,7 @@ extension ScanService {
                     missing = known.subtracting(observed)
                 }
                 let plan = ServerCatalogDeletionConfirmationPolicy.plan(
-                    missing: missing, existingCount: count, previousMissingCounts: previousCounts,
+                    missing: missing, existingCount: count, listedNothing: observed.isEmpty, previousMissingCounts: previousCounts,
                     previousEvidenceRevision: previousRevision, currentRevision: UUID().uuidString, authority: .authoritative
                 )
                 for image in (start?.partlyRemovedCueImages(removing: plan.confirmedDeletionSongIDs) ?? []).prefix(20) {

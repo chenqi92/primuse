@@ -143,8 +143,7 @@ enum PlaylistExporter {
     /// 无论保存成功、取消或失败都清理临时目录里的 `exportedURL`。
     @discardableResult
     static func presentSavePanelAsync(for exportedURL: URL) async throws -> Bool {
-        let fm = FileManager.default
-        defer { try? fm.removeItem(at: exportedURL) }
+        defer { try? FileManager.default.removeItem(at: exportedURL) }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = exportedURL.lastPathComponent
         if let type = UTType(filenameExtension: exportedURL.pathExtension) {
@@ -163,82 +162,52 @@ enum PlaylistExporter {
         return true
     }
 
-    /// 兼容同步调用方的非阻塞入口：通过 `beginSheetModal` / `begin` 异步弹出保存面板，
-    /// 原子替换目标并始终清理临时导出文件。
-    @discardableResult
-    static func presentSavePanel(
-        for exportedURL: URL,
-        onError: (@MainActor (Error) -> Void)? = nil
-    ) throws -> Bool {
+    /// 菜单里的导出:弹出保存面板就返回,没存成时在当前窗口上说明原因。
+    static func presentSavePanel(for exportedURL: URL) throws {
         guard FileManager.default.fileExists(atPath: exportedURL.path) else {
             throw CocoaError(.fileNoSuchFile)
         }
         Task { @MainActor in
             do {
-                _ = try await presentSavePanelAsync(for: exportedURL)
+                try await presentSavePanelAsync(for: exportedURL)
             } catch {
                 plog("⚠️ Save panel export failed: \(error.localizedDescription)")
-                if let onError {
-                    onError(error)
-                } else if let host = savePanelHostWindow() ?? NSApp.windows.first(where: \.isVisible) {
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = String(localized: "songs_export_failed")
-                    alert.informativeText = error.localizedDescription
-                    alert.beginSheetModal(for: host, completionHandler: nil)
-                }
+                guard let host = savePanelHostWindow() ?? NSApp.windows.first(where: \.isVisible) else { return }
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = String(localized: "songs_export_failed")
+                alert.informativeText = error.localizedDescription
+                alert.beginSheetModal(for: host, completionHandler: nil)
             }
         }
-        return true
     }
 
-    /// 将临时导出文件交付到目标路径：目标已存在时先拷至同卷暂存位置再用 `replaceItemAt`
-    /// 原子替换，失败不会破坏原文件；`removeSource` 为 true 时在退出时清理临时文件。
+    /// 把导出好的临时文件放到用户选的位置。已有同名文件时先在系统给的替换目录里放好再换上去;换不了
+    /// (有的网络盘不支持)就由系统原子地写一份。沙盒只授权了用户选的那个文件名,不能自己在它旁边放暂存文件。
+    /// 哪一步失败,原来的文件都还在。
     static func deliverExportedFile(
         from exportedURL: URL,
         to destination: URL,
         removeSource: Bool = true
     ) throws {
         let fm = FileManager.default
-        let sameFile = exportedURL.standardizedFileURL == destination.standardizedFileURL
+        guard exportedURL.standardizedFileURL != destination.standardizedFileURL else { return }
         defer {
-            if removeSource && !sameFile {
-                try? fm.removeItem(at: exportedURL)
-            }
+            if removeSource { try? fm.removeItem(at: exportedURL) }
         }
-        guard !sameFile else { return }
-
-        if fm.fileExists(atPath: destination.path) {
-            if let replacementDir = try? fm.url(
-                for: .itemReplacementDirectory,
-                in: .userDomainMask,
-                appropriateFor: destination,
-                create: true
-            ) {
-                defer { try? fm.removeItem(at: replacementDir) }
-                let staging = replacementDir.appendingPathComponent(destination.lastPathComponent)
-                try fm.copyItem(at: exportedURL, to: staging)
-                _ = try fm.replaceItemAt(
-                    destination,
-                    withItemAt: staging,
-                    backupItemName: nil,
-                    options: []
-                )
-            } else {
-                let staging = destination.deletingLastPathComponent().appendingPathComponent(
-                    ".\(destination.lastPathComponent).primuse-export-\(UUID().uuidString)"
-                )
-                defer { try? fm.removeItem(at: staging) }
-                try fm.copyItem(at: exportedURL, to: staging)
-                _ = try fm.replaceItemAt(
-                    destination,
-                    withItemAt: staging,
-                    backupItemName: nil,
-                    options: []
-                )
-            }
-        } else {
-            try fm.copyItem(at: exportedURL, to: destination)
+        guard fm.fileExists(atPath: destination.path) else {
+            return try fm.copyItem(at: exportedURL, to: destination)
+        }
+        do {
+            let directory = try fm.url(
+                for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true
+            )
+            defer { try? fm.removeItem(at: directory) }
+            let staged = directory.appendingPathComponent(destination.lastPathComponent)
+            try fm.copyItem(at: exportedURL, to: staged)
+            _ = try fm.replaceItemAt(destination, withItemAt: staged)
+        } catch {
+            try Data(contentsOf: exportedURL).write(to: destination, options: .atomic)
         }
     }
 

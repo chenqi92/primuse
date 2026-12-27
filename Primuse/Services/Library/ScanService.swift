@@ -4271,6 +4271,7 @@ extension ScanService {
             let deletionPlan = ServerCatalogDeletionConfirmationPolicy.plan(
                 existingSongIDs: knownSongIDs,
                 authoritativeSongIDs: authoritativeSongIDs,
+                listedNothing: authoritativeSongIDs.isEmpty && upserts.isEmpty,
                 previousMissingCounts: previousState.missingCatalogSongIDs,
                 previousEvidenceRevision: previousState.deletionEvidenceRevision,
                 currentRevision: nil,
@@ -4306,7 +4307,7 @@ extension ScanService {
                 // incremental answer should stop being trusted: the next pass
                 // verifies the catalogue completely instead of taking the
                 // change feed's word for it a second time.
-                requiresDeepScan: deletionPlan.isMassDisappearance,
+                requiresDeepScan: deletionPlan.isMassDisappearance || deletionPlan.isEmptyListing,
                 // Deliberately not refreshed: the periodic complete walk is the
                 // backstop for anything the change feed failed to report, and
                 // moving this would postpone it forever.
@@ -5263,12 +5264,13 @@ extension ScanService {
         var listed: Set<String> = []
         var frontier = roots
         var changedCount = 0
-        var suppressedLocalMassPrune = false
+        var localRescan: LocalFolderRescan?
         if let local {
             // 本地整源扫描使用组合版本和本地 CUE/ISO 分轨 ID，子目录沿用同一个读取器。
-            (upserts, removedIDs, index, suppressedLocalMassPrune) = try await Self.scanLocalSubtreeSafely(
+            let rescan = try await Self.scanLocalSubtree(
                 local, roots: roots, existingCatalog: existingCatalog, state: state, epoch: nextScanEpoch, scanStartedAt: startedAt
             )
+            (upserts, removedIDs, index, localRescan) = (rescan.upserts, rescan.removedIDs, rescan.index, rescan)
             frontier = []
         } else {
             var upsertsByID: [String: Song] = [:]
@@ -5325,9 +5327,7 @@ extension ScanService {
         candidateState.index = index
         candidateState.scanEpoch = nextScanEpoch
         candidateState.lastSuccessfulSyncAt = Date()
-        if suppressedLocalMassPrune {
-            candidateState.requiresDeepScan = true
-        }
+        localRescan?.recordHeldSongs(in: &candidateState)
         let start = existingCatalog.start
         let (scannedCount, addedCount, rereadIDs) = await Task.detached(priority: .utility) { [upserts, index] in
             let addedCount = upserts.reduce(0) { $0 + (start.contains($1.id) ? 0 : 1) }

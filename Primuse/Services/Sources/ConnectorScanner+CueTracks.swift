@@ -2,13 +2,6 @@ import Foundation
 import PrimuseKit
 
 extension ConnectorScanner {
-    enum CueLoadFailureDisposition: Sendable, Equatable {
-        case rethrowCancellation
-        case rethrowSourceWide
-        case stopRemoteReadsQuota
-        case isolateSingleFile
-    }
-
     struct CueListing {
         var tracks: [String: [CueTrackDescriptor]] = [:]
         var invalidDiscPaths: Set<String> = []
@@ -16,67 +9,12 @@ extension ConnectorScanner {
         var sheets = UnreadCueSheets()
         /// 有没读到内容、下一轮值得再读的 .cue 或光盘镜像。
         var awaitsReread = false
-        var failedCueSheetPaths: Set<String> = []
-        var skippedQuotaCueSheet = false
-
-        var hasDeferredCueRead: Bool {
-            awaitsReread || skippedQuotaCueSheet || !failedCueSheetPaths.isEmpty
-        }
     }
 
-    nonisolated static func classifyCueLoadFailure(
-        _ error: any Error,
-        sourceType: MusicSourceType? = nil
-    ) -> CueLoadFailureDisposition {
-        if error is CancellationError || Task.isCancelled || OperationCancellationPolicy.isCancellation(error) {
-            return .rethrowCancellation
-        }
-        if stopsRemoteReads(error) {
-            return .stopRemoteReadsQuota
-        }
-        if concernsOnlyOneFile(error, sourceType: sourceType) {
-            return .isolateSingleFile
-        }
-        if let status = error as? RemoteDirectoryHTTPStatusError,
-           [403, 404, 410].contains(status.statusCode) {
-            return .isolateSingleFile
-        }
-        return .rethrowSourceWide
-    }
-
-    /// Generates NFC-normalized CUE song IDs for new rows while providing raw-byte
-    /// and NFD-decomposed legacy candidate IDs so existing libraries and NFC↔NFD
-    /// server migrations preserve `Song.id` without churn.
-    nonisolated static func canonicalCueSongIDCandidates(
-        sourceID: String,
-        itemIdentity: String,
-        cuePath: String,
-        trackIdentityKey: String,
-        hash: (String) -> String
-    ) -> (nfcID: String, legacyFallbackIDs: [String]) {
-        let nfcIdentity = itemIdentity.precomposedStringWithCanonicalMapping
-        let nfcCuePath = cuePath.precomposedStringWithCanonicalMapping
-        let nfcID = hash("\(sourceID):\(nfcIdentity)#cue:\(nfcCuePath)#track:\(trackIdentityKey)")
-
-        var fallbacks: [String] = []
-        let rawID = hash("\(sourceID):\(itemIdentity)#cue:\(cuePath)#track:\(trackIdentityKey)")
-        if rawID != nfcID {
-            fallbacks.append(rawID)
-        }
-        let nfdIdentity = itemIdentity.decomposedStringWithCanonicalMapping
-        let nfdCuePath = cuePath.decomposedStringWithCanonicalMapping
-        let nfdID = hash("\(sourceID):\(nfdIdentity)#cue:\(nfdCuePath)#track:\(trackIdentityKey)")
-        if nfdID != nfcID && !fallbacks.contains(nfdID) {
-            fallbacks.append(nfdID)
-        }
-        return (nfcID, fallbacks)
-    }
-
+    /// 一个文件夹里的 .cue 和光盘镜像切出哪些分轨。
     func loadCueTracks(from siblings: [RemoteFileItem]) async throws -> CueListing {
         var result = CueListing()
-        let regularSiblings = siblings.filter {
-            !$0.isDirectory && !ScanSystemFolderPolicy.skipsFile(fileName: $0.name)
-        }
+        let regularSiblings = siblings.filter { !$0.isDirectory && !ScanSystemFolderPolicy.skipsFile(fileName: $0.name) }
         let siblingNames = regularSiblings.map(\.name)
         var externalSheets: [ISOAlbumMetadataPolicy.Sidecar] = []
         let ordered = regularSiblings.filter {
@@ -90,16 +28,11 @@ extension ConnectorScanner {
             let cue: CueSheet
             if Self.lowercasedExtension(cueItem.name) == "iso" {
                 do {
-                    guard let parsed = try await ISOAudioReader.sheet(
-                        fileName: cueItem.name,
-                        size: cueItem.size,
-                        read: { [self] offset, length in
-                            try await self.fetchScanRange(path: cueItem.path, offset: offset, length: length)
-                        }
-                    ) else { continue }
+                    guard let parsed = try await ISOAudioReader.sheet(fileName: cueItem.name, size: cueItem.size, read: { [self] offset, length in
+                        try await self.fetchScanRange(path: cueItem.path, offset: offset, length: length)
+                    }) else { continue }
                     let tagged = try await SACDMetadataXML.loading(
-                        into: parsed,
-                        imageFileName: cueItem.name,
+                        into: parsed, imageFileName: cueItem.name,
                         files: regularSiblings.map { .init(name: $0.name, path: $0.path, size: $0.size) }
                     ) { [self] file, offset, length in
                         try await self.fetchScanRange(path: file.path, offset: offset, length: length)
@@ -112,7 +45,6 @@ extension ConnectorScanner {
                 } catch where Self.leavesSheetUnread(error, path: cueItem.path, sourceType: sourceType) {
                     result.invalidDiscPaths.insert(cueItem.path)
                     result.awaitsReread = true
-                    if Self.stopsRemoteReads(error) { result.skippedQuotaCueSheet = true }
                     if Self.wasRefused(error) { refusedSheetCount += 1 }
                     continue
                 }
@@ -120,34 +52,18 @@ extension ConnectorScanner {
                 let data: Data
                 do {
                     data = try await cueSheetData(for: cueItem)
-                } catch {
-                    switch Self.classifyCueLoadFailure(error, sourceType: sourceType) {
-                    case .rethrowCancellation:
-                        throw CancellationError()
-                    case .rethrowSourceWide:
-                        throw error
-                    case .stopRemoteReadsQuota:
-                        result.sheets.unread.insert(cueItem.path)
-                        result.awaitsReread = true
-                        result.skippedQuotaCueSheet = true
-                        continue
-                    case .isolateSingleFile:
-                        result.sheets.unread.insert(cueItem.path)
-                        result.failedCueSheetPaths.insert(cueItem.path)
-                        result.awaitsReread = true
-                        if Self.wasRefused(error) { refusedSheetCount += 1 }
-                        plog("⚠️ Skipping unreadable CUE '\(cueItem.name)'; continuing sibling scan: \(error.localizedDescription)")
-                        continue
-                    }
+                } catch where Self.leavesSheetUnread(error, path: cueItem.path, sourceType: sourceType) {
+                    result.sheets.unread.insert(cueItem.path)
+                    result.awaitsReread = true
+                    if Self.wasRefused(error) { refusedSheetCount += 1 }
+                    continue
                 }
                 guard let parsed = CueSheetParser.parse(data: data) else {
                     plog("⚠️ CUE: unable to parse '\(cueItem.name)'")
                     result.sheets.broken.insert(cueItem.path)
                     continue
                 }
-                if let warning = parsed.scanWarning(path: cueItem.path, byteCount: data.count, listedSize: cueItem.size) {
-                    plog("⚠️ \(warning)")
-                }
+                if let warning = parsed.scanWarning(path: cueItem.path, byteCount: data.count, listedSize: cueItem.size) { plog("⚠️ \(warning)") }
                 cue = parsed
                 externalSheets.append(.init(name: cueItem.name, sheet: parsed))
             }

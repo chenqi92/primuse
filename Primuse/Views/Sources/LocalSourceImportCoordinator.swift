@@ -5,92 +5,28 @@ import SwiftUI
 import AppKit
 #endif
 
-/// Detects duplicate or parent/child overlapping `.local` folder selections
-/// before creating redundant local sources (`EXT-P2-2`).
 enum LocalSourceOverlapPolicy {
-    enum OverlapKind: Sendable, Equatable {
-        case exactDuplicate
-        case coveredByExisting
-        case coversExisting
-    }
-
-    struct Match: Sendable, Equatable {
-        let existingSource: MusicSource
-        let kind: OverlapKind
-        let candidatePath: String
-        let existingPath: String
-    }
-
-    static func detectOverlap(
-        for selection: LocalFileSelection,
-        in sources: [MusicSource],
-        excludingSourceID: String? = nil
-    ) -> Match? {
+    /// 选的文件夹已经全在某个开着的本地音乐源的扫描范围里:不用再加一份重复的,返回那个源。
+    /// 只重合一部分、选了更上一层的文件夹,或者那个源已经打不开了(要靠重新添加恢复),都照常添加。
+    static func sourceAlreadyScanning(_ selection: LocalFileSelection, in sources: [MusicSource]) -> MusicSource? {
         #if os(iOS) || os(macOS)
-        let candidateDirs = selection.items.filter(\.isDirectory).map {
-            LocalBookmarkStore.comparablePath($0.url)
-        }
-        guard !candidateDirs.isEmpty else { return nil }
-        let candidateSet = Set(candidateDirs)
-
-        for source in sources where !source.isDeleted && source.type == .local {
-            if source.id == excludingSourceID { continue }
-            if LocalImportService.isManagedSource(source) { continue }
-            let existingDirs = directoryPaths(for: source)
-            guard !existingDirs.isEmpty else { continue }
-            if Set(existingDirs) == candidateSet {
-                return Match(
-                    existingSource: source,
-                    kind: .exactDuplicate,
-                    candidatePath: candidateDirs[0],
-                    existingPath: existingDirs[0]
-                )
-            }
-            for cand in candidateDirs {
-                for exist in existingDirs {
-                    if cand == exist || isStrictDescendant(cand, of: exist) {
-                        return Match(
-                            existingSource: source,
-                            kind: .coveredByExisting,
-                            candidatePath: cand,
-                            existingPath: exist
-                        )
-                    }
-                    if isStrictDescendant(exist, of: cand) {
-                        return Match(
-                            existingSource: source,
-                            kind: .coversExisting,
-                            candidatePath: cand,
-                            existingPath: exist
-                        )
-                    }
+        guard !selection.items.isEmpty, selection.items.allSatisfy(\.isDirectory) else { return nil }
+        return sources.first { source in
+            guard source.type == .local, source.isEnabled, !source.isDeleted,
+                  !LocalImportService.isManagedSource(source),
+                  let references = LocalBookmarkStore.resolveReferences(sourceID: source.id, refreshStaleBookmarks: false)
+            else { return false }
+            let scanned = source.scannedDirectories.isEmpty ? ["/"] : source.scannedDirectories
+            return selection.items.allSatisfy { item in
+                references.contains { reference in
+                    guard reference.isDirectory, let path = reference.sourcePath(for: item.url) else { return false }
+                    return scanned.contains { SourceDirectorySelectionPolicy.covers($0, path, for: .local) }
                 }
             }
         }
-        #endif
+        #else
         return nil
-    }
-
-    #if os(iOS) || os(macOS)
-    static func directoryPaths(for source: MusicSource) -> [String] {
-        if let resolved = LocalBookmarkStore.resolveReferences(sourceID: source.id, refreshStaleBookmarks: false),
-           !resolved.isEmpty {
-            return resolved.filter(\.isDirectory).map { LocalBookmarkStore.comparablePath($0.url) }
-        }
-        let lastKnown = LocalBookmarkStore.lastKnownReferencePaths(sourceID: source.id)
-        if !lastKnown.isEmpty {
-            return lastKnown.map(LocalBookmarkStore.comparablePath(forPath:))
-        }
-        if let basePath = source.basePath, basePath.hasPrefix("/") {
-            return [LocalBookmarkStore.comparablePath(forPath: basePath)]
-        }
-        return []
-    }
-    #endif
-
-    private static func isStrictDescendant(_ child: String, of parent: String) -> Bool {
-        if parent == "/" { return child != "/" && child.hasPrefix("/") }
-        return child != parent && child.hasPrefix(parent + "/")
+        #endif
     }
 }
 
@@ -112,11 +48,12 @@ enum LocalSourceImportSupport {
         let targetPath = LocalImportService.ensureMusicDirectory().path
         let source: MusicSource
         if let existing = store.source(id: id), !existing.isDeleted {
-            guard existing.isEnabled, LocalImportService.isManagedSource(existing) else {
+            guard LocalImportService.isManagedSource(existing) else {
                 throw SourceError.connectionFailed(String(localized: "source_unavailable"))
             }
-            if existing.basePath != targetPath {
-                try store.updateDurably(id) { $0.basePath = targetPath }
+            // 停用着的导入源:刚拷进来的歌要看得到,把它重新打开。
+            if existing.basePath != targetPath || !existing.isEnabled {
+                try store.updateDurably(id) { $0.basePath = targetPath; $0.isEnabled = true }
             }
             source = store.source(id: id) ?? existing
         } else {
@@ -160,6 +97,30 @@ enum LocalSourceImportSupport {
         return nil
     }
 
+    /// 添加页开着时结果由它弹出来。关掉之后导入照常拷完:iPhone 的音乐源页会接着报;Mac 上没有别的页面,用提示条说。
+    @MainActor
+    static func addPage(isOpen: Bool) {
+        #if os(macOS)
+        let coordinator = ExistingLocalImportCoordinator.shared
+        if isOpen {
+            coordinator.announceWithoutPage = nil
+        } else {
+            coordinator.announceWithoutPage = { outcome in announceInToast(outcome) }
+        }
+        #endif
+    }
+
+    @MainActor
+    private static func announceInToast(_ outcome: LocalImportService.CopyResult) {
+        guard let alert = alert(for: outcome, dismissOnSuccess: false) else { return }
+        PMToastPresenter.shared.show(PMToastItem(
+            key: "localImportOutcome",
+            message: alert.message,
+            systemImage: outcome.copied == 0 && outcome.failed > 0 ? "exclamationmark.circle" : "square.and.arrow.down",
+            tone: outcome.copied == 0 && outcome.failed > 0 ? .error : .standard
+        ))
+    }
+
     static func progressMessage(_ progress: LocalImportService.CopyProgress) -> String {
         switch progress.phase {
         case .discovering: return String(localized: "local_import_progress_discovering")
@@ -193,6 +154,7 @@ enum LocalSourceImportSupport {
 
     static func failureMessage(_ result: LocalImportService.CopyResult) -> String {
         let attempted = max(result.discovered, result.skipped)
+        // 网盘把后端错误响应当文件内容交出来(而非占位): 用更精准的文案直接引导内置云盘源。
         if result.copied == 0, let errFailure = result.failures.first(where: { $0.reason == .providerReturnedError }) {
             return String(
                 format: String(localized: "local_import_provider_error_message_format"),
@@ -286,7 +248,7 @@ struct MacLocalSourceEditSection: View {
                             .truncationMode(.middle)
                         Spacer()
                         Button("choose_folder") {
-                            presentAsyncOpenPanel(replacingIndex: index, allowsFiles: !root.isDirectory, allowsMultiple: false)
+                            presentAsyncOpenPanel(replacingIndex: index, picksFile: !root.isDirectory)
                         }
                         .font(.system(size: 12))
                     }
@@ -295,15 +257,17 @@ struct MacLocalSourceEditSection: View {
                 }
             }
             HStack(spacing: 12) {
-                Text(basePath.isEmpty ? String(localized: "no_folder_selected") : basePath)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(basePath.isEmpty ? PMColor.textFaint : PMColor.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                // 几个文件夹并成的源上面已经逐个列出来了,这一行只管再加一个。
+                if storedRoots.count <= 1 {
+                    Text(basePath.isEmpty ? String(localized: "no_folder_selected") : basePath)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(basePath.isEmpty ? PMColor.textFaint : PMColor.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 Spacer()
-                Button("choose_folder") {
-                    let hasFiles = storedRoots.contains(where: { !$0.isDirectory })
-                    presentAsyncOpenPanel(replacingIndex: nil, allowsFiles: hasFiles, allowsMultiple: storedRoots.count > 1 || hasFiles)
+                Button(storedRoots.count > 1 ? LocalizedStringKey("carplay_add_folder") : LocalizedStringKey("choose_folder")) {
+                    presentAsyncOpenPanel(replacingIndex: nil, picksFile: false)
                 }
                 .font(.system(size: 12))
             }
@@ -318,19 +282,21 @@ struct MacLocalSourceEditSection: View {
         }
     }
 
-    private func presentAsyncOpenPanel(replacingIndex: Int?, allowsFiles: Bool, allowsMultiple: Bool) {
+    private func presentAsyncOpenPanel(replacingIndex: Int?, picksFile: Bool) {
         let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = allowsFiles
-        panel.allowsMultipleSelection = allowsMultiple
+        panel.canChooseDirectories = !picksFile
+        panel.canChooseFiles = picksFile
+        panel.allowsMultipleSelection = false
         panel.prompt = String(localized: "choose_folder")
         let completion: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, !panel.urls.isEmpty else { return }
             draft = MacLocalSourceEditDraft(pickedURLs: panel.urls, replacingRootIndex: replacingIndex)
             if let index = replacingIndex, storedRoots.indices.contains(index) {
                 storedRoots[index].path = panel.urls[0].path
+            } else if storedRoots.count > 1 {
+                storedRoots.append((path: panel.urls[0].path, isDirectory: true))
             }
-            basePath = panel.urls[0].path
+            if storedRoots.count <= 1 || replacingIndex == 0 { basePath = panel.urls[0].path }
             if name.isEmpty { name = panel.urls[0].lastPathComponent }
         }
         if let window = NSApp.keyWindow {
@@ -358,7 +324,7 @@ enum MacLocalSourceEditHelper {
         sourceID: String,
         draft: MacLocalSourceEditDraft
     ) async throws -> String? {
-        try await Task.detached(priority: .userInitiated) {
+        let basePath = try await Task.detached(priority: .userInitiated) {
             let scoped = draft.pickedURLs.map { $0.startAccessingSecurityScopedResource() }
             defer {
                 for (url, started) in zip(draft.pickedURLs, scoped) where started {
@@ -371,6 +337,9 @@ enum MacLocalSourceEditHelper {
                 replacingRootIndex: draft.replacingRootIndex
             )
         }.value
+        // 只加了一个文件夹时源的其他字段都没变,正在用的连接器不会自己换新的授权。
+        await AppServices.shared.sourceManager.refreshConnector(for: sourceID, force: true)
+        return basePath
     }
 }
 #endif

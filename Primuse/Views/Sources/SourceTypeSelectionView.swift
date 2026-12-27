@@ -160,10 +160,12 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         }
         .onAppear {
             discoveryService.startDiscovery()
+            LocalSourceImportSupport.addPage(isOpen: true)
             resumeRestoredCloudDraftIfNeeded()
         }
         .onDisappear {
             discoveryService.stopDiscovery()
+            LocalSourceImportSupport.addPage(isOpen: false)
         }
     }
 
@@ -983,11 +985,11 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     #endif
 
     private func addLocalReferences(_ id: String, _ selection: LocalFileSelection) throws {
-        if let overlap = LocalSourceOverlapPolicy.detectOverlap(for: selection, in: sourceStore.sources) {
+        if let existing = LocalSourceOverlapPolicy.sourceAlreadyScanning(selection, in: sourceStore.sources) {
             LocalBookmarkStore.remove(sourceID: id)
             let services = AppServices.shared
             services.scanService.scanSource(
-                overlap.existingSource,
+                existing,
                 sourceManager: services.sourceManager,
                 library: services.musicLibrary,
                 sourceStore: services.sourcesStore,
@@ -995,7 +997,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             )
             localImportAlert = LocalSourceImportSupport.ImportAlert(
                 title: String(localized: "add_source"),
-                message: String(format: String(localized: "radio_batch_duplicate_of %@"), overlap.existingSource.name),
+                message: String(format: String(localized: "radio_batch_duplicate_of %@"), existing.name),
                 dismissAfterOK: true
             )
             return
@@ -1031,9 +1033,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
                 ))
             }
         }
-        if started {
-            startedLocalImportHere = true
-        }
+        if started { startedLocalImportHere = true }
     }
 
     private func cancelLocalImport() {

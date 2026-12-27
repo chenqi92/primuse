@@ -588,9 +588,11 @@ enum AutomaticOfflineContentChangePolicy {
 enum OfflineTransferSizePolicy {
     static let oversizeToleranceBytes: Int64 = 4 * 1_024
 
+    /// 比曲库里记的小一点也收:服务器上的文件扫描之后改过标签,就会小几 KB。下到一半断掉不靠这里认,
+    /// 传输时对的是服务器自己报的长度(`OfflineDirectDownloadDelegate`),分段下载对的是每一段的长度。
     static func minimumAllowedBytes(expectedSize: Int64) -> Int64 {
         guard expectedSize > 0 else { return 0 }
-        return expectedSize
+        return expectedSize - (expectedSize / 20)
     }
 
     static func maximumAllowedBytes(expectedSize: Int64) -> Int64 {
@@ -3694,6 +3696,8 @@ final class SourceManager {
     /// 由 `AppServices` 接上 `MusicLibrary.catalogHost`。
     @ObservationIgnored var catalogReaderProvider: @MainActor () -> LibraryCatalogReader? = { nil }
     @ObservationIgnored var catalogCatchUp: @MainActor () async -> Void = {}
+    /// 清封面、歌词缓存时对着看「还有没有歌在用」的读接口;nil 时认不准,不清。
+    @ObservationIgnored var catalogReaderForCacheCleanup: @MainActor () async -> LibraryCatalogReader? = { nil }
     /// `songsProvider` 此刻给的是不是整座曲库(歌曲模型在内存里)。不是的时候它是空的,不能拿它当
     /// 「还有哪些歌在用这些文件」的依据。由 `AppServices` 接上 `MusicLibrary.isReady`。
     @ObservationIgnored var librarySongsAreLoaded: @MainActor () -> Bool = { true }
@@ -3801,10 +3805,10 @@ final class SourceManager {
     /// Durable route-insensitive half of `recordedAudioCacheScopeSignatures`.
     /// Kept in its own file so an unreadable or absent record degrades to the
     /// previous fail-closed behaviour instead of corrupting cache provenance.
-    @ObservationIgnored private var recordedAudioCacheCredentialScopeSignatures: [String: String]
+    @ObservationIgnored var recordedAudioCacheCredentialScopeSignatures: [String: String]
     /// Live credential scopes proved during this process, mirroring
     /// `requiredConnectorScopeFingerprints`.
-    @ObservationIgnored private var knownCredentialScopeFingerprints: [String: String] = [:]
+    @ObservationIgnored var knownCredentialScopeFingerprints: [String: String] = [:]
     @ObservationIgnored private var legacyAudioCacheAdoptionSourceIDs: Set<String>
     @ObservationIgnored private var needsLegacyAudioCacheAdoptionDiscovery: Bool
     @ObservationIgnored private var audioCacheScopeStateAwaitingRead: Bool
@@ -4057,18 +4061,17 @@ extension SourceManager {
             guard let self,
                   let sourceIDs = note.userInfo?["ids"] as? [String],
                   !sourceIDs.isEmpty else { return }
-            let currentScopeFingerprints = note.userInfo?["scopeFingerprints"] as? [String: String]
-            let currentCredentialScopeFingerprints = note.userInfo?["credentialScopeFingerprints"] as? [String: String]
-            let scopeTransition = Self.CredentialScopeTransition(note.userInfo)
+            let currentScopeFingerprints = note.userInfo?["scopeFingerprints"]
+                as? [String: String]
+            let currentCredentialScopeFingerprints =
+                note.userInfo?["credentialScopeFingerprints"] as? [String: String]
+            let transition = Self.SourceRowTransition(note.userInfo)
             MainActor.assumeIsolated {
-                let effectiveCredentialScopes = Self.stabilizedCredentialScopeFingerprints(
-                    currentCredentialScopeFingerprints,
-                    transition: scopeTransition
-                ) { self.knownCredentialScopeFingerprint(for: $0) }
+                self.carryCredentialScopes(across: transition)
                 self.classifySourceConfigurationChanges(
                     Set(sourceIDs),
                     currentScopeFingerprints: currentScopeFingerprints,
-                    currentCredentialScopeFingerprints: effectiveCredentialScopes
+                    currentCredentialScopeFingerprints: currentCredentialScopeFingerprints
                 )
                 Task { @MainActor [weak self] in
                     guard let self, let sources = try? await self.sourcesProvider() else { return }
@@ -6891,7 +6894,7 @@ extension SourceManager {
     /// worst case is an unchanged full signature paired with a newer credential
     /// signature, which still fails closed on the next mismatch.
     @discardableResult
-    private func persistAudioCacheScopeSignatures() -> Bool {
+    func persistAudioCacheScopeSignatures() -> Bool {
         guard let data = try? JSONEncoder().encode(recordedAudioCacheScopeSignatures),
               let credentialData = try? JSONEncoder()
                   .encode(recordedAudioCacheCredentialScopeSignatures) else {
@@ -12726,12 +12729,7 @@ extension SourceManager {
         SourceCacheReclamationQueue.enqueue { [songs, legacyWebDAVRoot] in
             await Self.removeLegacyWebDAVCaches(for: songs, root: legacyWebDAVRoot)
         }
-        enqueueRemovedSongAssetCacheCleanup(
-            sourceIDs: sourceIDs,
-            songs: songs,
-            songIDs: songIDs,
-            removedAt: removedAt
-        )
+        enqueueAssetCleanup(ofRemovedSongs: songs, songIDs: songIDs, removedAt: removedAt)
     }
 
     nonisolated static func removeCacheFileFamily(at url: URL) {
@@ -12850,7 +12848,7 @@ extension SourceManager {
         SourceCacheReclamationQueue.enqueue { [stagedPaths] in
             await Self.deleteStagedCacheDirectories(stagedPaths)
         }
-        enqueueRemovedSourceArtworkCacheCleanup(sourceIDs: sourceIDs, removedAt: removedAt)
+        enqueueArtworkCleanup(ofRemovedSources: sourceIDs, removedAt: removedAt)
     }
 
     /// Detach active cache trees with same-parent renames before recursive
@@ -16719,7 +16717,8 @@ extension SourceManager {
 
     func supportsSidecarWriting(for song: Song) async -> Bool {
         guard let source = (try? await sourcesProvider())?.first(where: { $0.id == song.sourceID }) else { return false }
-        return source.type == .local ? connector(for: source).supportsSidecarWriting : Self.supportsSidecarWriting(sourceType: source.type)
+        // 只看这类音乐源收不收文件。单独添加的文件旁边写不了，由 `saveLocationAccess` 另外看：歌词照样能写进文件里。
+        return Self.supportsSidecarWriting(sourceType: source.type)
     }
 
     func tagMetadataPersistenceMode(for song: Song) async -> TagMetadataPersistenceMode {

@@ -115,6 +115,8 @@ extension ConnectorScanner {
         if let failure = error as? HTTPResponseFailure { return failure.statusCode == 404 || failure.statusCode == 410 }
         // WebDAV 服务器自己答的「不让读」「没有」；跳到别处才被拒的可能是下载地址过期，不算。
         if let answer = error as? RemoteMetadataHTTPStatusError { return !answer.followedRedirect && [403, 404, 410].contains(answer.statusCode) }
+        // 读这个文件之前要先查它所在的位置（S3、UPnP），答的是这一处不让看、没有。
+        if let answer = error as? RemoteDirectoryHTTPStatusError { return [403, 404, 410].contains(answer.statusCode) }
         switch error {
         case SourceError.authenticationFailed, SourceError.connectionFailed: return sourceType == .smb
         case CloudDriveError.permissionDenied(.fileRead): return true

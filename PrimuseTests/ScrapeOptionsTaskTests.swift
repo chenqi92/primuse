@@ -379,7 +379,7 @@ final class AppleMusicScrapePersistenceTests: XCTestCase {
         }
         XCTAssertNotNil(image)
         XCTAssertGreaterThan(image?.size.width ?? 0, 0)
-        await assets.invalidateRemovedSongCaches(songs: [song], songIDs: [songID], retainingSongs: [], lastWrittenBefore: Date())
+        await assets.invalidateCaches(forSongIDs: [songID])
     }
 }
 

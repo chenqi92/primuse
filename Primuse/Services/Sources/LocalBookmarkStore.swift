@@ -306,21 +306,6 @@ enum LocalBookmarkStore {
     }
 }
 
-actor LocalReferenceResolutionWorker {
-    func resolve(_ sourceIDs: Set<String>, fallbackRoots: [String: URL]) -> [String: [LocalBookmarkStore.ResolvedReference]] {
-        var result: [String: [LocalBookmarkStore.ResolvedReference]] = [:]
-        for sourceID in sourceIDs.sorted() {
-            if let references = LocalBookmarkStore.resolveReferences(sourceID: sourceID, refreshStaleBookmarks: false),
-               !references.isEmpty {
-                result[sourceID] = references
-            } else if !LocalBookmarkStore.hasReferences(sourceID: sourceID), let root = fallbackRoots[sourceID] {
-                result[sourceID] = [.init(virtualPathComponent: nil, url: root, isDirectory: true)]
-            }
-        }
-        return result
-    }
-}
-
 enum LocalReferenceChange: Hashable, Sendable {
     /// The file's content changed: read it even if size and dates match.
     case item(String)
@@ -354,10 +339,10 @@ enum LocalFileWatchTrigger: String, Sendable {
 @MainActor
 final class LocalReferenceRefreshService {
     let sourcesStore: SourcesStore
-    private let sourceManager: SourceManager
-    private let library: MusicLibrary
+    let sourceManager: SourceManager
+    let library: MusicLibrary
     let scanService: ScanService
-    private let scraperService: MusicScraperService
+    let scraperService: MusicScraperService
     private let automaticRefreshEnabled: (String) -> Bool
     private let automaticWorkAllowed: () -> Bool
     private let fileWorkAllowed: () -> Bool
@@ -381,6 +366,9 @@ final class LocalReferenceRefreshService {
     var pendingForceReplaceSourceIDs: Set<String> = []
     var fallbackRoots: [String: URL] = [:]
     var isPresenting = false
+    /// 正在推出的磁盘停下了什么,按卷的路径记(见 `LocalUnmountPause`)。
+    var unmountPauses: [String: LocalUnmountPause] = [:]
+    var refusedUnmountCheckDelay: Duration = .nanoseconds(LocalVolumeEventLog.unmountSuppressionWindowNanoseconds)
     private var hasStarted = false
     private var pendingTriggers: [String: Set<LocalFileWatchTrigger>] = [:]
     /// Song ID → reads already deferred for the current change.
@@ -693,6 +681,7 @@ final class LocalReferenceRefreshService {
                     // read tells a replaced file from a deleted one.
                     files[song.id] = true
                 } else if await local.isOwnWrite(path) {
+                    // A cover or lyrics file this app just wrote beside a song.
                     summary.ownWrite += 1
                 } else {
                     directories.insert(LocalReferenceChange.parent(of: path))

@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Foundation
 import PrimuseKit
@@ -59,17 +58,6 @@ struct VolumeMountSnapshot: Sendable, Equatable {
 }
 
 extension LocalFileSource {
-    struct FileInodeIdentity: Hashable, Sendable {
-        let device: dev_t
-        let inode: ino_t
-
-        static func capture(atPath path: String) -> FileInodeIdentity? {
-            var info = stat()
-            guard stat(path, &info) == 0, info.st_ino != 0 else { return nil }
-            return FileInodeIdentity(device: info.st_dev, inode: info.st_ino)
-        }
-    }
-
     private static let relevantScanExtensions: Set<String> = {
         var set = PrimuseConstants.supportedAudioExtensions
         set.formUnion(PrimuseConstants.supportedMusicVideoExtensions)
@@ -86,10 +74,13 @@ extension LocalFileSource {
         return (!ext.isEmpty && relevantScanExtensions.contains(ext)) || EmbeddedMediaTrackInventory.isStemFileName(name)
     }
 
+    /// 这个路径上的歌可能用的编号。编号按扫描时磁盘给出的写法算,文件变动通知里同一个名字可能是另一种写法
+    /// (「が」合成一个字符,或分成两个)。算法本身不统一写法:统一了,名字分开写的歌删掉再扫回来会换编号,歌单和喜欢对不上。
     nonisolated static func candidateGeneratedIDs(sourceID: String, path: String) -> [String] {
-        let nfc = generateID(sourceID: sourceID, path: path)
-        let raw = SHA256.hash(data: Data("\(sourceID):\(path)".utf8)).map { String(format: "%02x", $0) }.joined()
-        return raw == nfc ? [nfc] : [nfc, raw]
+        [path, path.precomposedStringWithCanonicalMapping, path.decomposedStringWithCanonicalMapping].reduce(into: []) { ids, spelling in
+            let id = generateID(sourceID: sourceID, path: spelling)
+            if !ids.contains(id) { ids.append(id) }
+        }
     }
 
     nonisolated static func matchExistingCueTracks(
@@ -161,41 +152,44 @@ extension LocalFileSource {
         return results
     }
 
+    /// Runs off the actor: playback resolves every track through `connect()`
+    /// and `localURL(for:)`, and must not queue behind a directory listing.
+    ///
+    /// 链接按它指到的文件或文件夹列出，路径也是那边的：和扫描记下的对得上，选中它就是选中那个文件夹。
+    /// 断了的、指到源外的、指回上级的不列：打不开，或者会绕着走不出来。
     @concurrent
-    nonisolated static func listDirectorySafe(
-        _ directoryURL: URL, parentSourcePath: String, paths: PathResolver
-    ) async throws -> [RemoteFileItem] {
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .isSymbolicLinkKey]
-        let contents = try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: keys)
+    nonisolated static func listDirectorySafe(_ directoryURL: URL, paths: PathResolver) async throws -> [RemoteFileItem] {
+        let contents = try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: [
+            .isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isSymbolicLinkKey,
+        ])
+        let directory = canonicalURL(directoryURL)
         let parentIsCanonical = isCanonical(directoryURL)
-        let trimmed = parentSourcePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let parentPrefix = trimmed.isEmpty ? "" : "/\(trimmed)"
-        var items: [RemoteFileItem] = []
-        items.reserveCapacity(contents.count)
-        for url in contents {
-            let values = try? url.resourceValues(forKeys: Set(keys))
-            if values?.isSymbolicLink == true {
-                var targetStat = stat()
-                guard stat(url.path, &targetStat) == 0 else { continue }
-                let targetURL = canonicalURL(url)
-                guard paths.isInsideAuthorizedRoots(targetURL.path) else { continue }
-                let tv = try URL(fileURLWithPath: targetURL.path).resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
-                let size = Int64(tv.fileSize ?? 0)
-                items.append(RemoteFileItem(
-                    name: url.lastPathComponent, path: "\(parentPrefix)/\(url.lastPathComponent)",
-                    isDirectory: tv.isDirectory ?? false, size: size, modifiedDate: tv.contentModificationDate,
-                    revision: localRevision(size: size, modifiedDate: tv.contentModificationDate)
-                ))
-            } else {
-                items.append(try remoteFileItem(
-                    for: url, path: paths.relativePath(forListedEntry: url, parentIsCanonical: parentIsCanonical, isSymbolicLink: false)
-                ))
+        return try contents.compactMap { url -> RemoteFileItem? in
+            let isLink = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink
+            guard isLink == true else {
+                return try remoteFileItem(
+                    for: url, path: paths.relativePath(forListedEntry: url, parentIsCanonical: parentIsCanonical, isSymbolicLink: isLink)
+                )
             }
-        }
-        items.sort { $0.name.localizedCompare($1.name) == .orderedAscending }
-        return items
+            let target = canonicalURL(url)
+            guard FileManager.default.fileExists(atPath: target.path), paths.isInsideAuthorizedRoots(target.path),
+                  !contains(directory, inside: target) else { return nil }
+            let item = try remoteFileItem(for: target, path: paths.relativePath(for: target))
+            return RemoteFileItem(
+                name: url.lastPathComponent, path: item.path, isDirectory: item.isDirectory,
+                size: item.size, modifiedDate: item.modifiedDate, revision: item.revision
+            )
+        }.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
     }
 
+    /// One filesystem enumeration gathers audio, STRM, CUE, covers, lyrics and
+    /// MV candidates. Directory-local sibling decoration is applied afterward,
+    /// so no second recursive walk is needed. Runs off the actor: a launch
+    /// reconciliation walks the whole tree while the person is already
+    /// changing tracks, and playback resolves each one through this actor.
+    ///
+    /// 不跟着链接走：它指到的地方看得见就本来会扫到，跟过去同一首歌会以两个路径各出现一次；
+    /// 藏着的文件夹要扫，在选文件夹时选中它（或指向它的链接）就行。
     @concurrent
     nonisolated static func buildScanInventorySafe(
         sourceID: String, startURLs: [URL], paths: PathResolver
@@ -207,12 +201,17 @@ extension LocalFileSource {
         var attributeDates: [String: Date] = [:]
         var cueURLsByPath: [String: URL] = [:]
         var skippedDirectories: [String] = []
+        // Directories whose listed path is already canonical. The walk starts
+        // at a canonical root and reaches a directory before its contents, so
+        // a non-symlink directory inside a member is one too.
         var canonicalDirectories: Set<String> = []
-        var visitedDirectoryInodes: Set<FileInodeIdentity> = []
 
-        struct DeferredSymlinkDir { let sourcePath: String; let targetURL: URL; let inode: FileInodeIdentity }
+        func sourcePath(of url: URL) -> String {
+            let parentPath = url.deletingLastPathComponent().standardizedFileURL.path
+            return paths.relativePath(forListedEntry: url, parentIsCanonical: canonicalDirectories.contains(parentPath), isSymbolicLink: false)
+        }
 
-        func recordFile(name: String, parentKey: String, itemPath: String, physicalURL: URL, values: URLResourceValues) {
+        func recordFile(name: String, itemPath: String, physicalURL: URL, values: URLResourceValues) {
             guard isRelevantScanFileName(name) else { return }
             let size = Int64(values.fileSize ?? 0)
             let item = RemoteFileItem(
@@ -220,34 +219,15 @@ extension LocalFileSource {
                 modifiedDate: values.contentModificationDate,
                 revision: localRevision(size: size, modifiedDate: values.contentModificationDate)
             )
-            filesByParent[parentKey, default: []].append(item)
+            filesByParent[physicalURL.deletingLastPathComponent().standardizedFileURL.path, default: []].append(item)
             attributeDates[item.path] = values.attributeModificationDate
             if PrimuseConstants.supportedVirtualTrackExtensions.contains((name as NSString).pathExtension.lowercased()) {
                 cueURLsByPath[item.path] = physicalURL
             }
         }
 
-        func walkTree(
-            enumerationRoot: URL, customPrefix: String?, snapshot: VolumeMountSnapshot,
-            reportedPath: String, deferredSymlinks: inout [DeferredSymlinkDir]
-        ) throws {
+        func walk(_ enumerationRoot: URL, snapshot: VolumeMountSnapshot, reportedPath: String) throws {
             canonicalDirectories.insert(enumerationRoot.path)
-            if let rootInode = FileInodeIdentity.capture(atPath: enumerationRoot.path) { visitedDirectoryInodes.insert(rootInode) }
-            let rootSlash = enumerationRoot.path.hasSuffix("/") ? enumerationRoot.path : enumerationRoot.path + "/"
-            func lexicalSourcePath(for entryURL: URL, isSymlink: Bool) -> String {
-                if let customPrefix {
-                    let std = entryURL.standardizedFileURL.path
-                    let rel = std.hasPrefix(rootSlash) ? String(std.dropFirst(rootSlash.count)) : entryURL.lastPathComponent
-                    return "\(customPrefix == "/" ? "" : customPrefix)/\(rel)"
-                }
-                if isSymlink {
-                    let parent = paths.relativePath(for: entryURL.deletingLastPathComponent())
-                    return parent == "/" ? "/\(entryURL.lastPathComponent)" : "\(parent)/\(entryURL.lastPathComponent)"
-                }
-                let parentPath = entryURL.deletingLastPathComponent().standardizedFileURL.path
-                return paths.relativePath(forListedEntry: entryURL, parentIsCanonical: canonicalDirectories.contains(parentPath), isSymbolicLink: false)
-            }
-
             var enumerationError: Error?
             guard let enumerator = FileManager.default.enumerator(
                 at: enumerationRoot, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles],
@@ -256,72 +236,37 @@ extension LocalFileSource {
                         enumerationError = SourceError.pathNotFound(reportedPath)
                         return false
                     }
+                    // 根下的文件夹没有读权限、扫描中途被删:跳过它接着往下走(根本身读不了照旧失败)。
                     let skips = url.standardizedFileURL.path != enumerationRoot.standardizedFileURL.path
                         && RemoteLocationUnreadableError.listingFailure(error, path: url.path) != nil
-                    if skips { skippedDirectories.append(lexicalSourcePath(for: url, isSymlink: false)) } else { enumerationError = error }
+                    if skips { skippedDirectories.append(sourcePath(of: url)) } else { enumerationError = error }
                     return skips
                 }
             ) else { throw SourceError.pathNotFound(reportedPath) }
 
-            var exhausted = false
-            while !exhausted {
+            var isFinished = false
+            while !isFinished {
                 try Task.checkCancellation()
                 try autoreleasepool {
-                    var batch = 0
-                    while batch < 256 {
-                        guard let url = enumerator.nextObject() as? URL else { exhausted = true; break }
-                        batch += 1
-                        let entryValues: URLResourceValues
-                        do { entryValues = try url.resourceValues(forKeys: keys) } catch {
+                    for _ in 0..<256 {
+                        guard let url = enumerator.nextObject() as? URL else { isFinished = true; return }
+                        let values: URLResourceValues
+                        do { values = try url.resourceValues(forKeys: keys) } catch {
                             if VolumeMountSnapshot.isVolumeDisconnectOrIOError(error) || !snapshot.isUnchanged() {
                                 throw SourceError.pathNotFound(reportedPath)
                             }
                             continue
                         }
-                        if entryValues.isSymbolicLink == true {
-                            var targetStat = stat()
-                            if stat(url.path, &targetStat) != 0 {
-                                let code = errno
-                                if code == EIO || code == ENXIO || code == ETIMEDOUT || !snapshot.isUnchanged() {
-                                    throw SourceError.pathNotFound(reportedPath)
-                                }
-                                continue
-                            }
-                            let targetURL = canonicalURL(url)
-                            guard paths.isInsideAuthorizedRoots(targetURL.path) else { continue }
-                            let itemPath = lexicalSourcePath(for: url, isSymlink: true)
-                            guard let tv = try? URL(fileURLWithPath: targetURL.path).resourceValues(forKeys: keys) else {
-                                if !snapshot.isUnchanged() { throw SourceError.pathNotFound(reportedPath) }
-                                continue
-                            }
-                            if tv.isDirectory == true {
-                                if ScanSystemFolderPolicy.skips(folderName: url.lastPathComponent) {
-                                    skippedDirectories.append(itemPath)
-                                } else if targetStat.st_ino != 0 {
-                                    deferredSymlinks.append(.init(sourcePath: itemPath, targetURL: targetURL, inode: .init(device: targetStat.st_dev, inode: targetStat.st_ino)))
-                                }
-                            } else if tv.isRegularFile == true {
-                                let pKey = customPrefix != nil ? "sym:\((itemPath as NSString).deletingLastPathComponent)" : url.deletingLastPathComponent().standardizedFileURL.path
-                                recordFile(name: url.lastPathComponent, parentKey: pKey, itemPath: itemPath, physicalURL: targetURL, values: tv)
-                            }
-                            continue
-                        }
-                        if entryValues.isDirectory == true {
+                        guard values.isSymbolicLink != true else { continue }
+                        if values.isDirectory == true {
                             if ScanSystemFolderPolicy.skips(folderName: url.lastPathComponent) {
                                 enumerator.skipDescendants()
-                                skippedDirectories.append(lexicalSourcePath(for: url, isSymlink: false))
-                                continue
-                            }
-                            if let dirInode = FileInodeIdentity.capture(atPath: url.path) { visitedDirectoryInodes.insert(dirInode) }
-                            if canonicalDirectories.contains(url.deletingLastPathComponent().standardizedFileURL.path) {
+                                skippedDirectories.append(sourcePath(of: url))
+                            } else if canonicalDirectories.contains(url.deletingLastPathComponent().standardizedFileURL.path) {
                                 canonicalDirectories.insert(url.standardizedFileURL.path)
                             }
-                            continue
-                        }
-                        if entryValues.isRegularFile == true {
-                            let itemPath = lexicalSourcePath(for: url, isSymlink: false)
-                            let pKey = customPrefix != nil ? "sym:\((itemPath as NSString).deletingLastPathComponent)" : url.deletingLastPathComponent().standardizedFileURL.path
-                            recordFile(name: url.lastPathComponent, parentKey: pKey, itemPath: itemPath, physicalURL: url, values: entryValues)
+                        } else if values.isRegularFile == true {
+                            recordFile(name: url.lastPathComponent, itemPath: sourcePath(of: url), physicalURL: url, values: values)
                         }
                     }
                 }
@@ -332,36 +277,16 @@ extension LocalFileSource {
         for startURL in startURLs {
             try Task.checkCancellation()
             let snapshot = try VolumeMountSnapshot(capturing: startURL)
-            let rawValues = try startURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
-            let effectiveStart = rawValues.isSymbolicLink == true ? canonicalURL(startURL) : startURL
-            let startValues = try URL(fileURLWithPath: effectiveStart.path).resourceValues(forKeys: keys)
+            // 选中的根本身可以是个链接。
+            let isLink = try startURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true
+            let start = isLink ? canonicalURL(startURL) : startURL
+            let startValues = try URL(fileURLWithPath: start.path).resourceValues(forKeys: keys)
             if startValues.isRegularFile == true {
-                recordFile(
-                    name: startURL.lastPathComponent,
-                    parentKey: effectiveStart.deletingLastPathComponent().standardizedFileURL.path,
-                    itemPath: paths.relativePath(for: startURL), physicalURL: effectiveStart, values: startValues
-                )
-                try snapshot.verifyUnchanged(reportedPath: startURL.path)
-                continue
-            }
-            guard startValues.isDirectory == true else {
+                recordFile(name: startURL.lastPathComponent, itemPath: paths.relativePath(for: startURL), physicalURL: start, values: startValues)
+            } else if startValues.isDirectory == true {
+                try walk(canonicalURL(start), snapshot: snapshot, reportedPath: startURL.path)
+            } else {
                 throw SourceError.connectionFailed("Local source root is not a readable file or folder: \(startURL.path)")
-            }
-            var deferredSymlinks: [DeferredSymlinkDir] = []
-            try walkTree(
-                enumerationRoot: canonicalURL(effectiveStart),
-                customPrefix: rawValues.isSymbolicLink == true ? paths.relativePath(for: startURL) : nil,
-                snapshot: snapshot, reportedPath: startURL.path, deferredSymlinks: &deferredSymlinks
-            )
-            var cursor = 0
-            while cursor < deferredSymlinks.count {
-                let pending = deferredSymlinks[cursor]
-                cursor += 1
-                guard !visitedDirectoryInodes.contains(pending.inode) else { continue }
-                try walkTree(
-                    enumerationRoot: pending.targetURL, customPrefix: pending.sourcePath,
-                    snapshot: snapshot, reportedPath: startURL.path, deferredSymlinks: &deferredSymlinks
-                )
             }
             try snapshot.verifyUnchanged(reportedPath: startURL.path)
         }

@@ -2727,12 +2727,12 @@ struct AddSourceView: View {
 
     private func completeSave(_ source: MusicSource) {
         contentType.apply(sourceID: source.id)
-        onSave(source)
+        onSave(source) // 重新打开放在保存之后:刚存下的这份就是本机最新的,合并时按较新的为准传上去。
         if let editingSource, showsICloudSyncToggle, syncsViaICloud {
             AppServices.shared.sourcesStore.setSyncsViaICloud(true, for: editingSource.id)
         }
         if isEditing { contentType.rescanIfLibraryStampsAreNeeded(source) }
-        // Keeps the sheet alive when transitioning to connection / OTP / directory UI.
+        // The connection / OTP / directory UI replaces the form in this sheet; transactional sources commit or roll back the credentials written for this temporary ID there.
         if !continuesToConnectionAfterSave { dismiss() }
     }
 

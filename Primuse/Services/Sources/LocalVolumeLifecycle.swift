@@ -423,6 +423,29 @@ final class LocalReferenceVolumeObserver: @unchecked Sendable {
     }
 }
 
+actor LocalReferenceResolutionWorker {
+    func resolve(_ sourceIDs: Set<String>, fallbackRoots: [String: URL]) -> [String: [LocalBookmarkStore.ResolvedReference]] {
+        var result: [String: [LocalBookmarkStore.ResolvedReference]] = [:]
+        for sourceID in sourceIDs.sorted() {
+            if let references = LocalBookmarkStore.resolveReferences(sourceID: sourceID, refreshStaleBookmarks: false),
+               !references.isEmpty {
+                result[sourceID] = references
+            } else if !LocalBookmarkStore.hasReferences(sourceID: sourceID), let root = fallbackRoots[sourceID] {
+                result[sourceID] = [.init(virtualPathComponent: nil, url: root, isDirectory: true)]
+            }
+        }
+        return result
+    }
+}
+
+/// 一块正在推出的磁盘让哪些源停了下来。推出被拒绝,或者盘又插回来时,照着接回去。
+struct LocalUnmountPause {
+    var sourceIDs: Set<String> = []
+    /// 停下时正在扫描的源。
+    var scanIDs: Set<String> = []
+    var check: Task<Void, Never>?
+}
+
 extension LocalReferenceResolutionWorker {
     struct PresenterProbe: Sendable {
         let sourceID: String
@@ -456,19 +479,22 @@ extension LocalReferenceRefreshService {
         if kind == .willUnmount {
             LocalVolumeEventLog.shared.beginVolumeUnmount(volumeURL: volumeURL)
             let allAffectedLocalIDs = allLocalSourceIDsMatchingVolume(volumePath)
-            for sourceID in allAffectedLocalIDs {
-                scanService.cancelScan(for: sourceID, automaticallyResumes: false)
-            }
+            // 停下来是为了让磁盘推得出去,不是用户按了暂停:进度照常留着,盘还在或者插回来就接着扫。
+            let scanning = allAffectedLocalIDs.filter { scanService.activeTasks[$0] != nil }
+            for sourceID in scanning { scanService.cancelScan(for: sourceID) }
             if isPresenting {
                 let matchedVolume = sourceIDsMatchingVolume(volumePath).union(allAffectedLocalIDs)
+                pauseForUnmount(volumePath ?? "", volumeURL: volumeURL, sourceIDs: matchedVolume, scanIDs: scanning)
                 if !matchedVolume.isEmpty {
                     presenterRevision &+= 1
                     pendingReconcileSourceIDs.subtract(matchedVolume)
                     pendingForceReplaceSourceIDs.subtract(matchedVolume)
                     for sourceID in matchedVolume {
                         refreshTasks.removeValue(forKey: sourceID)?.cancel()
-                        processingChanges[sourceID] = nil
+                        let unfinished = processingChanges.removeValue(forKey: sourceID)
                         unregisterPresenters(for: sourceID)
+                        // 处理到一半的变动先记着,监听接回来时再处理。
+                        if let unfinished { enqueue(unfinished, sourceID: sourceID, via: .retry) }
                     }
                 }
             }
@@ -482,6 +508,10 @@ extension LocalReferenceRefreshService {
         switch kind {
         case .mounted:
             LocalVolumeEventLog.shared.endVolumeUnmount(volumeURL: volumeURL)
+            if let pause = unmountPauses.removeValue(forKey: volumePath ?? "") {
+                pause.check?.cancel()
+                resumeScans(pause.scanIDs)
+            }
             var missing: Set<String> = []
             var remounted: Set<String> = []
             var probes: [LocalReferenceResolutionWorker.PresenterProbe] = []
@@ -511,6 +541,7 @@ extension LocalReferenceRefreshService {
 
         case .unmounted:
             LocalVolumeEventLog.shared.endVolumeUnmount(volumeURL: volumeURL)
+            unmountPauses[volumePath ?? ""]?.check?.cancel()
             LocalFileSourceVolumeRegistry.shared.releaseAffectedSources(forVolumeURL: volumeURL)
             var matchedVolume: Set<String> = []
             var probes: [LocalReferenceResolutionWorker.PresenterProbe] = []
@@ -555,6 +586,37 @@ extension LocalReferenceRefreshService {
                 probeUnreachablePresentersOffMain(probes, teardownBeforeReconcile: true)
             }
         }
+    }
+
+    /// 推出被拒绝(还有 App 开着盘上的文件)时系统不再发任何通知:盘还在,监听和扫描却已经停了。
+    /// 过了这段时间盘还在,就都接回来;真的推出了,等它插回来(`.mounted`)再接。
+    private func pauseForUnmount(_ volumePath: String, volumeURL: URL?, sourceIDs: Set<String>, scanIDs: Set<String>) {
+        var pause = unmountPauses[volumePath] ?? LocalUnmountPause()
+        pause.sourceIDs.formUnion(sourceIDs)
+        pause.scanIDs.formUnion(scanIDs)
+        pause.check?.cancel()
+        let delay = refusedUnmountCheckDelay
+        pause.check = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            let isStillMounted = await Task.detached(priority: .utility) {
+                volumePath.isEmpty || FileManager.default.fileExists(atPath: volumePath)
+            }.value
+            guard !Task.isCancelled, isStillMounted, let self,
+                  let pause = unmountPauses.removeValue(forKey: volumePath) else { return }
+            plog("LocalFileWatch volume still mounted after an unmount request, watching again sources=\(pause.sourceIDs.count)")
+            LocalVolumeEventLog.shared.endVolumeUnmount(volumeURL: volumeURL)
+            reconcileSpecificSources(pause.sourceIDs.filter { !self.hasRegisteredPresenters(for: $0) }, forceReplace: [])
+            resumeScans(pause.scanIDs)
+        }
+        unmountPauses[volumePath] = pause
+    }
+
+    private func resumeScans(_ sourceIDs: Set<String>) {
+        guard !sourceIDs.isEmpty else { return }
+        scanService.resumePendingScans(
+            of: sourceIDs, sourceManager: sourceManager, library: library, sourceStore: sourcesStore, scraperService: scraperService
+        )
     }
 
     private func allLocalSourceIDsMatchingVolume(_ volumePath: String?) -> Set<String> {

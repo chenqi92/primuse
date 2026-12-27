@@ -1760,11 +1760,11 @@ private struct DuplicateDeletionFailuresView: View {
 
     private func helpText(_ reason: SourceFileDeletionFailureReason, source: MusicSource) -> String {
         switch reason {
-        case .readOnly:
+        case .readOnly: // 飞牛音乐旧版本没有删除接口：说清楚要升级哪个应用。
             source.type == .fnMusic
                 ? MusicServerDeletionError.unsupportedServer(.fnMusic).errorDescription ?? String(localized: "delete_source_read_only")
                 : String(localized: "delete_source_read_only")
-        case .permissionDenied:
+        case .permissionDenied: // 音乐服务器：说清楚在服务器的哪个设置里开删除权限。
             source.type == .local
                 ? String(localized: "dup_delete_local_help")
                 : source.type.deletesThroughMusicServer

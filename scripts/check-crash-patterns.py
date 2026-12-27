@@ -1587,6 +1587,30 @@ def cancelled_request_says_nothing(lines):
             yield line_of(text, match.start())
 
 
+@rule("cue-id-recipe-copied",
+      "自己拼 CUE 分轨的编号(`…#cue:…#track:…`):手机、Mac 和电视各写一份,改了其中一份,同一首歌在两边就成了两首,"
+      "歌单、喜欢和播放记录对不上。只用 `TVScanPipelinePolicy.cueSongID`",
+      "#708:只有手机和 Mac 的扫描把路径换了一种 Unicode 写法再算编号,电视没跟着改,合并时读代码查出",
+      paths=lambda path: product_code(path) and not path.endswith("/TVScanPipelinePolicy.swift"), hints=("#cue:",))
+def cue_id_recipe_copied(lines):
+    for number, line in enumerate(lines, 1):
+        if "#cue:\\(" in line and not line.lstrip().startswith("//"):
+            yield number
+
+
+@rule("export-staged-beside-chosen-file",
+      "导出到用户选的位置时,在旁边另写一个临时文件再换过去:沙盒只放行存储面板里选中的那一个文件,同一个文件夹里别的名字写不进去,"
+      "覆盖已有文件时必定失败。临时文件放 `FileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)`",
+      "#708:导出歌单、备份时先写 `.名字.primuse-export-…` 再替换,合并时读代码查出",
+      paths=product_code, hints=("NSSavePanel",))
+def export_staged_beside_chosen_file(lines):
+    text = code_text(lines)
+    if not re.search(r"\bNSSavePanel\b", text):
+        return
+    for match in re.finditer(r"\bdeletingLastPathComponent\(\)\s*\.append(?:ingPathComponent\(|ing\(\s*(?:path|component):)", text):
+        yield line_of(text, match.start())
+
+
 CLOUD_KVS_BUDGETS = "PrimuseKit/Sources/PrimuseKit/Settings/CloudKVSBudgetPolicy.swift"
 
 
@@ -3185,6 +3209,12 @@ SELF_TEST = [
     ("cancelled-request-says-nothing", "do { try await connect() } catch where !OperationCancellationPolicy.isCancellation(error) {\n    step = .failed\n} catch {}", True),
     ("cancelled-request-says-nothing", "do { try await connect() } catch {\n    guard !Task.isCancelled else { return }\n    step = .failed\n}", False),
     ("cancelled-request-says-nothing", "do { try await connect() } catch where !OperationCancellationPolicy.isCancellation(error) {\n    step = .failed\n} catch {\n    step = .ready\n}", False),
+    ("cue-id-recipe-copied", "let songID = hash(\"\\(sourceID):\\(nfcPath)#cue:\\(nfcCue)#track:\\(key)\")", True),
+    ("cue-id-recipe-copied", "let songID = TVScanPipelinePolicy.cueSongID(\n    sourceID: sourceID, path: item.path, cuePath: cuePath, trackNumber: 3\n)", False),
+    ("cue-id-recipe-copied", "// 编号是 \\(path)#cue:\\(sheet)#track:\\(number) 的摘要\nlet id = song.id", False),
+    ("export-staged-beside-chosen-file", "let panel = NSSavePanel()\nlet staging = destination.deletingLastPathComponent().appendingPathComponent(\n    \".\\(name).partial\"\n)", True),
+    ("export-staged-beside-chosen-file", "let panel = NSSavePanel()\nlet folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)\nlet staging = folder.appendingPathComponent(name)", False),
+    ("export-staged-beside-chosen-file", "let partial = cached.deletingLastPathComponent().appendingPathComponent(\".partial\")", False),
     ("cloud-kvs-budget-not-counted", "public enum HarbourSyncPolicy {\n    public static let uploadByteBudget = 96 * 1024\n}", True),
     ("cloud-kvs-budget-not-counted", "extension HarbourStore {\n    public struct SyncDocument: Codable {\n        public static let byteBudget = 96 * 1024\n    }\n}", False),
     ("cloud-kvs-budget-not-counted", "public enum SpokenWordSyncPolicy {\n    /// 传上去的那份最大多少。\n    public static let uploadByteBudget = 168 * 1024\n}", False),

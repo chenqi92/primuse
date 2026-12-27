@@ -15,6 +15,15 @@ extension LocalBookmarkStore {
         /// 从访达打开的文件当时在哪里;别的办法加进来的没有。
         var openedPath: String? = nil
 
+        /// 同一项换了地方或者重新授权:在源里的名字不变(歌的路径跟着它),其余按新位置记。
+        mutating func relocate(to url: URL, bookmark: Data) {
+            let path = LocalBookmarkStore.comparablePath(url)
+            bookmarkData = bookmark
+            lastKnownPath = path
+            if !isDirectory { fileName = url.lastPathComponent }
+            if openedPath != nil { openedPath = path }
+        }
+
         /// 从访达打开过、现在已经删掉:原来的文件夹还在,它不在了。外置盘没接上时文件夹也不在,不算。
         var isDeletedOpenedFile: Bool {
             guard let openedPath else { return false }

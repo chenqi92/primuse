@@ -1,14 +1,16 @@
 import Foundation
+import PrimuseKit
 
-/// Reads bounded head and tail byte slices via throwing `FileHandle` calls
-/// without `mmap` (`.mappedIfSafe`) or whole-file loads. Unplugging a USB drive
-/// surfaces a catchable POSIX error instead of an uncatchable `SIGBUS`, and
-/// multi-GB files on `/Volumes/<SMB>` never allocate full-file heap buffers.
+/// Reads only the parts of a local file that can hold tags, via throwing `FileHandle` calls.
+/// Mapping the file (`.mappedIfSafe`) is not an option on removable disks: unplugging one turns the
+/// next access into an uncatchable `SIGBUS`, while a read merely fails. Which parts to read follows the
+/// same rules as for remote files (`EmbeddedTagMetadataParser`, `ISOBaseMediaRangeReader`), so a `moov`
+/// at the end, long Ogg comments, or an ID3 chunk behind the audio are found as well.
 enum BoundedLocalTagSliceReader {
-    static let baselineHeadBytes = 256 * 1_024
-    static let maximumHeadBytes = 16 * 1_024 * 1_024
-    static let maximumTailBytes = 128 * 1_024
-    static let maximumDSFTailTagBytes = 4 * 1_024 * 1_024
+    static let initialHeadBytes = RemoteMetadataReadPolicy.initialHeadByteCount
+    static let initialTailBytes = RemoteMetadataReadPolicy.initialContainerTailByteCount
+    /// Tags with large embedded pictures; anything beyond this is not read.
+    static let maximumTagBytes = 32 * 1_024 * 1_024
 
     struct Slices: Sendable, Equatable {
         let head: Data
@@ -16,101 +18,75 @@ enum BoundedLocalTagSliceReader {
         let fileSize: Int64
     }
 
-    static func readSlices(
-        from url: URL,
-        baselineHeadLimit: Int = baselineHeadBytes,
-        maxHeadLimit: Int = maximumHeadBytes,
-        tailLimit: Int = maximumTailBytes
-    ) -> Slices? {
-        guard url.isFileURL,
-              let handle = try? FileHandle(forReadingFrom: url) else {
-            return nil
-        }
+    /// nil when the file cannot be read (missing, disk unplugged) or is empty.
+    static func readSlices(from url: URL, fileExtension: String) async -> Slices? {
+        guard url.isFileURL, let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        guard let rawEnd = try? handle.seekToEnd(),
-              rawEnd > 0 else {
-            return nil
+        guard let end = try? handle.seekToEnd(), end > 0 else { return nil }
+        let fileSize = Int64(clamping: end)
+        let fetch: @Sendable (Int64, Int64) async throws -> Data = { offset, length in
+            try handle.seek(toOffset: UInt64(offset))
+            return try handle.read(upToCount: Int(min(length, fileSize - offset))) ?? Data()
         }
-        let fileSize = Int64(clamping: rawEnd)
-        do {
-            try handle.seek(toOffset: 0)
-            let initialCount = Int(min(fileSize, Int64(max(10, baselineHeadLimit))))
-            guard var head = try handle.read(upToCount: initialCount),
-                  !head.isEmpty else {
-                return nil
-            }
-            if let declaredID3 = declaredID3HeaderTotalBytes(in: head),
-               declaredID3 > head.count {
-                let targetHead = Int(min(fileSize, Int64(min(declaredID3, maxHeadLimit))))
-                let remaining = targetHead - head.count
-                if remaining > 0,
-                   let extra = try handle.read(upToCount: remaining),
-                   !extra.isEmpty {
-                    head.append(extra)
-                }
-            }
-            if Int64(head.count) >= fileSize || tailLimit <= 0 {
-                return Slices(head: head, tail: nil, fileSize: fileSize)
-            }
-            if let dsfOffset = declaredDSFMetadataOffset(in: head, fileSize: fileSize),
-               dsfOffset >= Int64(head.count) {
-                let dsfLength = Int(min(fileSize - dsfOffset, Int64(maximumDSFTailTagBytes)))
-                if dsfLength > 0 {
-                    try handle.seek(toOffset: UInt64(dsfOffset))
-                    let dsfTail = try handle.read(upToCount: dsfLength)
-                    return Slices(head: head, tail: dsfTail, fileSize: fileSize)
-                }
-            }
-            let tailStart = max(Int64(head.count), fileSize - Int64(tailLimit))
-            let bytesToRead = Int(min(Int64(tailLimit), fileSize - tailStart))
-            guard bytesToRead > 0 else {
-                return Slices(head: head, tail: nil, fileSize: fileSize)
-            }
-            try handle.seek(toOffset: UInt64(tailStart))
-            let tail = try handle.read(upToCount: bytesToRead)
-            return Slices(head: head, tail: tail?.isEmpty == false ? tail : nil, fileSize: fileSize)
-        } catch {
-            return nil
-        }
+        return try? await slices(fileSize: fileSize, fileExtension: fileExtension.lowercased(), fetch: fetch)
     }
 
-    static func declaredID3HeaderTotalBytes(in prefix: Data) -> Int? {
-        guard prefix.count >= 10 else { return nil }
-        let base = prefix.startIndex
-        guard prefix[base] == 0x49,
-              prefix[base + 1] == 0x44,
-              prefix[base + 2] == 0x33,
-              prefix[base + 3] < 0xFF,
-              prefix[base + 4] < 0xFF else {
-            return nil
+    private static func slices(
+        fileSize: Int64, fileExtension ext: String, fetch: @Sendable (Int64, Int64) async throws -> Data
+    ) async throws -> Slices? {
+        var head = try await fetch(0, min(fileSize, Int64(initialHeadBytes)))
+        guard !head.isEmpty else { return nil }
+        let strategy = RemoteMetadataInspectionPolicy.tailStrategy(fileExtension: ext, isExplicitReread: true)
+        if strategy == .isoBaseMedia,
+           let tags = try await ISOBaseMediaRangeReader.read(head: head, fileSize: fileSize, fetch: fetch) {
+            return Slices(head: tags, tail: nil, fileSize: fileSize)
         }
-        let flags = prefix[base + 5]
-        let b6 = prefix[base + 6]
-        let b7 = prefix[base + 7]
-        let b8 = prefix[base + 8]
-        let b9 = prefix[base + 9]
-        guard b6 < 0x80, b7 < 0x80, b8 < 0x80, b9 < 0x80 else {
-            return nil
+
+        if let declared = EmbeddedTagMetadataParser.id3TagByteCount(in: head),
+           declared > head.count, declared <= maximumTagBytes {
+            head = try await extending(head, to: Int(min(fileSize, Int64(declared))), fetch: fetch)
         }
-        let payload = (Int(b6) << 21) | (Int(b7) << 14) | (Int(b8) << 7) | Int(b9)
-        let footer = (flags & 0x10) != 0 ? 10 : 0
-        return 10 + payload + footer
+        while let wanted = EmbeddedTagMetadataParser.expandedHeadReadSize(
+            fileSize: fileSize, currentData: head, fileExtension: ext
+        ), wanted <= maximumTagBytes {
+            let expanded = try await extending(head, to: wanted, fetch: fetch)
+            guard expanded.count > head.count else { break }
+            head = expanded
+        }
+        guard Int64(head.count) < fileSize else { return Slices(head: head, tail: nil, fileSize: fileSize) }
+
+        if strategy == .dsfOffset, let offset = EmbeddedTagMetadataParser.dsfMetadataOffset(in: head),
+           offset <= fileSize - 10 {
+            let header = try await fetch(offset, 10)
+            if let length = EmbeddedTagMetadataParser.id3TagByteCount(in: header), length <= maximumTagBytes {
+                return Slices(head: head, tail: try await fetch(offset, Int64(length)), fileSize: fileSize)
+            }
+        }
+        // WAV、AIFF、DFF 的标签块常在音频数据后面,前后都可能还有别的块:顺着块头找,只把标签块取回来。
+        if let chunks = try await EmbeddedTagMetadataParser.waveMetadataFile(head: head, fileSize: fileSize, fetch: fetch) {
+            return Slices(head: head, tail: chunks, fileSize: fileSize)
+        }
+        var tail = try await suffix(initialTailBytes, fileSize: fileSize, fetch: fetch)
+        while let wanted = EmbeddedTagMetadataParser.expandedTailReadSize(
+            fileSize: fileSize, currentData: tail, fileExtension: ext
+        ), wanted <= maximumTagBytes {
+            let expanded = try await suffix(wanted, fileSize: fileSize, fetch: fetch)
+            guard expanded.count > tail.count else { break }
+            tail = expanded
+        }
+        return Slices(head: head, tail: tail.isEmpty ? nil : tail, fileSize: fileSize)
     }
 
-    private static func declaredDSFMetadataOffset(in prefix: Data, fileSize: Int64) -> Int64? {
-        guard prefix.count >= 28 else { return nil }
-        let base = prefix.startIndex
-        guard prefix[base] == 0x44,
-              prefix[base + 1] == 0x53,
-              prefix[base + 2] == 0x44,
-              prefix[base + 3] == 0x20 else {
-            return nil
-        }
-        var rawOffset: UInt64 = 0
-        for index in 0..<8 {
-            rawOffset |= UInt64(prefix[base + 20 + index]) << UInt64(index * 8)
-        }
-        guard rawOffset >= 28, rawOffset < UInt64(fileSize) else { return nil }
-        return Int64(rawOffset)
+    private static func extending(
+        _ head: Data, to byteCount: Int, fetch: (Int64, Int64) async throws -> Data
+    ) async throws -> Data {
+        try await RemoteMetadataReadPolicy.extendingHead(head, to: byteCount, fetch: fetch)
+    }
+
+    private static func suffix(
+        _ byteCount: Int, fileSize: Int64, fetch: (Int64, Int64) async throws -> Data
+    ) async throws -> Data {
+        let length = min(fileSize, Int64(byteCount))
+        return try await fetch(fileSize - length, length)
     }
 }

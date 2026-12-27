@@ -191,32 +191,36 @@ final class LocalVolumeBookmarkAndImportTests: XCTestCase {
 
     // MARK: - EXT-P2-2: Local Source Overlap Detection
 
-    func testLocalSourceOverlapDetection() throws {
-        let libraryRoot = tempRoot.appendingPathComponent("ExistingLibrary", isDirectory: true)
-        let childFolder = libraryRoot.appendingPathComponent("Jazz", isDirectory: true)
-        let inSourceTrack = childFolder.appendingPathComponent("01.flac")
-        try writeFakeAudio(inSourceTrack)
+    /// 选的文件夹已经全在某个开着的源里才拦下;只重合一部分、选了上一层、那个源停用了或扫的不是这里,照常添加。
+    func testOnlyFolderAnotherSourceAlreadyScansIsRefused() throws {
+        let library = tempRoot.appendingPathComponent("ExistingLibrary", isDirectory: true)
+        let jazz = library.appendingPathComponent("Jazz", isDirectory: true)
+        let rock = library.appendingPathComponent("Rock", isDirectory: true)
+        let elsewhere = tempRoot.appendingPathComponent("Elsewhere", isDirectory: true)
+        for folder in [jazz, rock, elsewhere] { try writeFakeAudio(folder.appendingPathComponent("01.flac")) }
 
         let existingID = "existing-local-\(UUID().uuidString)"
         cleanupSourceIDs.append(existingID)
-        try LocalBookmarkStore.save(sourceID: existingID, url: libraryRoot)
-        let existingSource = MusicSource(id: existingID, name: "ExistingLibrary", type: .local, basePath: libraryRoot.path)
+        try LocalBookmarkStore.save(sourceID: existingID, url: library)
+        let existing = MusicSource(id: existingID, name: "ExistingLibrary", type: .local, basePath: library.path)
+        func scanning(_ urls: [URL], by source: MusicSource) throws -> String? {
+            LocalSourceOverlapPolicy.sourceAlreadyScanning(try LocalFileSelection(urls), in: [source])?.id
+        }
 
-        let dupSelection = try LocalFileSelection([libraryRoot])
-        XCTAssertEqual(
-            LocalSourceOverlapPolicy.detectOverlap(for: dupSelection, in: [existingSource])?.kind,
-            .exactDuplicate
-        )
-        let childSelection = try LocalFileSelection([childFolder])
-        XCTAssertEqual(
-            LocalSourceOverlapPolicy.detectOverlap(for: childSelection, in: [existingSource])?.kind,
-            .coveredByExisting
-        )
-        let parentSelection = try LocalFileSelection([tempRoot])
-        XCTAssertEqual(
-            LocalSourceOverlapPolicy.detectOverlap(for: parentSelection, in: [existingSource])?.kind,
-            .coversExisting
-        )
+        XCTAssertEqual(try scanning([library], by: existing), existingID)
+        XCTAssertEqual(try scanning([jazz], by: existing), existingID)
+        XCTAssertEqual(try scanning([jazz, rock], by: existing), existingID)
+        XCTAssertNil(try scanning([jazz, elsewhere], by: existing), "还有一个文件夹没人扫,要能加进来")
+        XCTAssertNil(try scanning([tempRoot], by: existing), "上一层还有别的歌")
+        XCTAssertNil(try scanning([jazz.appendingPathComponent("01.flac")], by: existing))
+
+        var disabled = existing
+        disabled.isEnabled = false
+        XCTAssertNil(try scanning([jazz], by: disabled))
+        var onlyRock = existing
+        onlyRock.extraConfig = MusicSource.encodeScannedDirectories(["/Rock"], into: nil, type: .local)
+        XCTAssertEqual(try scanning([rock], by: onlyRock), existingID)
+        XCTAssertNil(try scanning([jazz], by: onlyRock))
     }
 
     // MARK: - EXT-P1-4: lastKnownPath Folder Grant Fallback, Multi-Root Edit Preservation & Volume Rename
@@ -274,16 +278,49 @@ final class LocalVolumeBookmarkAndImportTests: XCTestCase {
         XCTAssertEqual(indices, [0])
     }
 
-    // MARK: - EXT-P1-5: Unicode NFC ID Normalization, CUE Identity Inheritance & Uppercase Sidecars
-
-    func testUnicodeNFCGenerationCueTrackIdentityInheritanceAndUppercaseSidecars() throws {
-        let nfc = "ポラリス/Café.flac"
-        let nfd = "ホ\u{309A}ラリス/Cafe\u{0301}.flac"
-        XCTAssertNotEqual(Array(nfc.utf8), Array(nfd.utf8))
-        XCTAssertEqual(
-            LocalFileSource.generateID(sourceID: "src", path: nfc),
-            LocalFileSource.generateID(sourceID: "src", path: nfd)
+    /// Authorising an opened file again after its drive was renamed moves every note of where it is, so the
+    /// old location is not mistaken for a deleted file; its place in the source stays the same.
+    func testReauthorisedOpenedFileIsRememberedAtItsNewPlace() {
+        let old = "/Volumes/Old Harbour/Nocturne.flac"
+        let moved = tempRoot.appendingPathComponent("Nocturne (live).flac")
+        var opened = LocalBookmarkStore.StoredReference(
+            virtualPathComponent: "Nocturne.flac", bookmarkData: Data([1]), isDirectory: false,
+            fileName: "Nocturne.flac", lastKnownPath: old, openedPath: old
         )
+        opened.relocate(to: moved, bookmark: Data([2]))
+        XCTAssertEqual(opened.virtualPathComponent, "Nocturne.flac")
+        XCTAssertEqual(opened.bookmarkData, Data([2]))
+        XCTAssertEqual(opened.fileName, "Nocturne (live).flac")
+        XCTAssertEqual(opened.lastKnownPath, LocalBookmarkStore.comparablePath(moved))
+        XCTAssertEqual(opened.openedPath, LocalBookmarkStore.comparablePath(moved))
+
+        var picked = LocalBookmarkStore.StoredReference(
+            virtualPathComponent: "Nocturne.flac", bookmarkData: Data([1]), isDirectory: false,
+            fileName: "Nocturne.flac", lastKnownPath: old
+        )
+        picked.relocate(to: moved, bookmark: Data([2]))
+        XCTAssertNil(picked.openedPath)
+    }
+
+    // MARK: - EXT-P1-5: Unicode Spellings, CUE Identity Inheritance & Uppercase Sidecars
+
+    func testUnicodeSpellingsCueTrackIdentityInheritanceAndUppercaseSidecars() throws {
+        let nfc = "ポートの歌/Café.flac"
+        let nfd = "ホ\u{309A}ートの歌/Cafe\u{0301}.flac"
+        XCTAssertNotEqual(Array(nfc.utf8), Array(nfd.utf8))
+        // The id follows the spelling on disk, as it always did: normalising it would give a song that is
+        // removed and scanned again a new id, and its playlists and likes would no longer find it.
+        XCTAssertEqual(
+            LocalFileSource.generateID(sourceID: "src", path: nfd),
+            SHA256.hash(data: Data("src:\(nfd)".utf8)).map { String(format: "%02x", $0) }.joined()
+        )
+        // A change event may spell the same name differently and still finds the song.
+        for spelling in [nfc, nfd] {
+            let candidates = LocalFileSource.candidateGeneratedIDs(sourceID: "src", path: spelling)
+            XCTAssertEqual(candidates.first, LocalFileSource.generateID(sourceID: "src", path: spelling))
+            XCTAssertTrue(candidates.contains(LocalFileSource.generateID(sourceID: "src", path: nfc)))
+            XCTAssertTrue(candidates.contains(LocalFileSource.generateID(sourceID: "src", path: nfd)))
+        }
 
         // Legacy NFD-hashed CUE track inherits id, dateAdded, and user-edited title when rescanned as NFC.
         let legacyDate = Date(timeIntervalSince1970: 1_700_123_456)
@@ -296,7 +333,7 @@ final class LocalVolumeBookmarkAndImportTests: XCTestCase {
             filePath: "/\(nfd)",
             sourceID: "src",
             dateAdded: legacyDate,
-            cueSheetPath: "/ホ\u{309A}ラリス/Album.cue",
+            cueSheetPath: "/ホ\u{309A}ートの歌/Album.cue",
             cueStartTime: 120.0,
             cueEndTime: 300.0
         )
@@ -311,7 +348,7 @@ final class LocalVolumeBookmarkAndImportTests: XCTestCase {
             filePath: "/\(nfc)",
             sourceID: "src",
             dateAdded: Date(),
-            cueSheetPath: "/ポラリス/Album.cue",
+            cueSheetPath: "/ポートの歌/Album.cue",
             cueStartTime: 120.004,
             cueEndTime: 300.0
         )
@@ -336,6 +373,24 @@ final class LocalVolumeBookmarkAndImportTests: XCTestCase {
         XCTAssertEqual(try foundLRC.resourceValues(forKeys: [.nameKey]).name, "Track01.LRC")
         XCTAssertEqual(try foundMP4.resourceValues(forKeys: [.nameKey]).name, "Track01.MP4")
         XCTAssertEqual(SidecarMetadataLoader.loadLyrics(at: foundLRC)?.first?.text, "Hello")
+    }
+
+    /// On a disk that tells upper and lower case apart, a lyrics or video file whose name differs from the
+    /// song's only in case, or spells one character as two, is still taken along by an import.
+    func testImportFindsSidecarsSpelledDifferently() throws {
+        let root = tempRoot.appendingPathComponent("Spellings", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let title = "\u{30DD}\u{30FC}\u{30C8}の歌"
+        XCTAssertNotEqual(Array(title.utf8), Array(title.decomposedStringWithCanonicalMapping.utf8))
+        for name in [title.decomposedStringWithCanonicalMapping + ".LRC", "HARBOUR lights.Mp4", "Harbour Lights.flac", "Paper Boats.lrc"] {
+            try Data("x".utf8).write(to: root.appendingPathComponent(name))
+        }
+        var index = LocalImportService.LanguageTaggedSidecarCache()
+        let lyrics = index.sidecar(for: root.appendingPathComponent(title + ".flac"), extensions: ["ttml", "lrc"])
+        XCTAssertEqual(lyrics?.lastPathComponent, title + ".LRC")
+        let video = index.sidecar(for: root.appendingPathComponent("Harbour Lights.flac"), extensions: ["mp4"])
+        XCTAssertEqual(video?.lastPathComponent, "HARBOUR lights.Mp4")
+        XCTAssertNil(index.sidecar(for: root.appendingPathComponent("Harbour Lights.flac"), extensions: ["lrc"]))
     }
 
     // MARK: - EXT-P1-6: Case-Only Rename & EOPNOTSUPP / EINVAL / ENOSYS Fallback
@@ -396,16 +451,45 @@ final class LocalVolumeBookmarkAndImportTests: XCTestCase {
         XCTAssertEqual(sel.items.count, 1)
         XCTAssertFalse(sel.items[0].isDirectory)
 
-        // LocalFileSource includes in-root symlink with real 8192B size, skips out-of-root symlink, and terminates on cycle.
+        // A link is listed as the file it points to, with that file's size; one that leaves the source or loops back is not.
         let local = LocalFileSource(sourceID: "sym-src", basePath: rootDir)
         let listed = try await local.listFiles(at: "/")
-        XCTAssertTrue(listed.contains(where: { $0.name == "LinkedTrack.flac" && $0.size == 8192 }))
-        XCTAssertFalse(listed.contains(where: { $0.name == "EscapedTrack.flac" }))
+        XCTAssertEqual(listed.map(\.name), [".pool", "LinkedTrack.flac"])
+        let linkedTrack = try XCTUnwrap(listed.first { $0.name == "LinkedTrack.flac" })
+        XCTAssertEqual(linkedTrack.path, "/.pool/HiddenTrack.flac")
+        XCTAssertEqual(linkedTrack.size, 8192)
 
         let resolver = LocalFileSource.PathResolver(roots: [], canonicalBasePath: rootDir.resolvingSymlinksInPath().path)
         let inv = try await LocalFileSource.buildScanInventorySafe(sourceID: "sym-src", startURLs: [rootDir], paths: resolver)
-        XCTAssertEqual(inv.items.map(\.path), ["/LinkedTrack.flac"])
-        XCTAssertEqual(inv.items.first?.size, 8192)
+        XCTAssertEqual(inv.items.map(\.path), [], "The scan follows no link, so a cycle cannot trap it")
+
+        // Followed links would show the same song under two paths, and a rescan of the linked folder would not find it again.
+        let linkedRoot = tempRoot.appendingPathComponent("VisibleLinks", isDirectory: true)
+        let album = linkedRoot.appendingPathComponent("Albums/Harbour", isDirectory: true)
+        try writeFakeAudio(album.appendingPathComponent("01 - Harbour Lights.flac"), size: 8192)
+        try writeFakeAudio(linkedRoot.appendingPathComponent(".store/02 - Paper Boats.flac"), size: 8192)
+        for (name, target) in [
+            ("Favourites", "Albums/Harbour"), ("Best.flac", "Albums/Harbour/01 - Harbour Lights.flac"), ("Store", ".store"),
+        ] {
+            try FileManager.default.createSymbolicLink(
+                at: linkedRoot.appendingPathComponent(name), withDestinationURL: linkedRoot.appendingPathComponent(target)
+            )
+        }
+        let linkedSource = LocalFileSource(sourceID: "links", basePath: linkedRoot)
+        func scannedPaths(from path: String) async throws -> [String] {
+            var found: [String] = []
+            for try await row in try await linkedSource.scanSongs(from: path) { found.append(row.song.filePath) }
+            return found.sorted()
+        }
+        let whole = try await scannedPaths(from: "/")
+        XCTAssertEqual(whole, ["/Albums/Harbour/01 - Harbour Lights.flac"])
+        // Choosing a linked folder chooses the folder behind it, so a hidden one can still be scanned on purpose.
+        let entries = try await linkedSource.listFiles(at: "/")
+        XCTAssertEqual(entries.filter(\.isDirectory).map(\.path).sorted(), ["/.store", "/.store", "/Albums", "/Albums/Harbour"])
+        XCTAssertEqual(entries.first { $0.name == "Best.flac" }?.path, "/Albums/Harbour/01 - Harbour Lights.flac")
+        let store = try XCTUnwrap(entries.first { $0.name == "Store" })
+        let chosen = try await scannedPaths(from: store.path)
+        XCTAssertEqual(chosen, ["/.store/02 - Paper Boats.flac"])
 
         // EXT-P1-8: .cue is accepted by LocalMediaPicker.isEligiblePickedItem.
         let cueURL = rootDir.appendingPathComponent("Album.cue")

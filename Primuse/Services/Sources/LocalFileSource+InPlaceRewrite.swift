@@ -115,6 +115,8 @@ enum InPlaceFileRewrite {
         case restored
         case finishedWithoutRestore
         case keepForRetry
+        /// 确定文件是写坏的,这一次还是放不回去。
+        case stillDamaged
     }
 
     private static let attemptedWritePrefixLimit = 64 * 1024
@@ -201,6 +203,8 @@ enum InPlaceFileRewrite {
                 throw EmbeddedMetadataWritebackSourceError.remoteVerificationFailed
             }
             try? fileManager.removeItem(at: backup)
+            // 文件已经是核对过的新内容:以前没放回的那份旧备份不再有用,留着会在下次启动时把这次的改动盖掉。
+            forgetPending(for: url, sourceID: sourceID, in: backupDirectory)
             plog("Rewrite in place: written and read back, backup removed")
         } catch {
             plog("⚠️ Rewrite in place: write failed, putting the original back: \(error.localizedDescription)")
@@ -356,6 +360,52 @@ enum InPlaceFileRewrite {
         }
     }
 
+    /// 文件已经换成核对过的新内容:没放回的旧备份作废。
+    static func forgetPending(for url: URL, sourceID: String, in directory: URL = defaultBackupDirectory) {
+        let target = LocalFileSource.canonicalURL(url).path
+        lock.withLock {
+            let entries = load(directory)
+            let stale = entries.filter {
+                $0.sourceID == sourceID
+                    && LocalFileSource.canonicalURL(location(of: $0, currentPathResolver: nil).url).path == target
+            }
+            guard !stale.isEmpty else { return }
+            for entry in stale {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(entry.backupFileName))
+            }
+            save(entries.filter { entry in !stale.contains { $0.id == entry.id } }, in: directory)
+        }
+    }
+
+    /// 再改同一个文件之前:上次写坏、还没放回去的,先放回去;还是放不回去就不让改。拿写坏的内容接着改,
+    /// 改出来的也是坏的。
+    static func settlePending(
+        for url: URL,
+        sourceID: String,
+        backupDirectory: URL = defaultBackupDirectory,
+        currentPathResolver: ((String) -> URL?)? = nil
+    ) throws {
+        let entries = pendingRestores(in: backupDirectory).filter { $0.sourceID == sourceID }
+        guard !entries.isEmpty else { return }
+        let target = LocalFileSource.canonicalURL(url).path
+        var finished: Set<String> = []
+        defer { finish(finished, in: backupDirectory) }
+        for entry in entries where LocalFileSource.canonicalURL(
+            location(of: entry, currentPathResolver: currentPathResolver).url
+        ).path == target {
+            switch restoreEntry(entry, backupDirectory: backupDirectory, currentPathResolver: currentPathResolver) {
+            case .restored, .finishedWithoutRestore: finished.insert(entry.id)
+            case .stillDamaged: throw Failure.backupKept(detail: entry.backupFileName)
+            case .keepForRetry: continue
+            }
+        }
+    }
+
+    private static func finish(_ ids: Set<String>, in directory: URL) {
+        guard !ids.isEmpty else { return }
+        lock.withLock { save(load(directory).filter { !ids.contains($0.id) }, in: directory) }
+    }
+
     /// 放回上次没放回的原文件。文件在那之后又被别处换过(相对已知损坏快照变化,或无快照时内容与原摘要一致),
     /// 说明已经安全,清理备份;找不到文件、读不到属性或缺少损坏快照无法证实安全时保留备份待下次再试。返回放回了几个。
     @discardableResult
@@ -375,15 +425,11 @@ enum InPlaceFileRewrite {
                 restored += 1
             case .finishedWithoutRestore:
                 finished.insert(entry.id)
-            case .keepForRetry:
+            case .keepForRetry, .stillDamaged:
                 continue
             }
         }
-        if !finished.isEmpty {
-            lock.withLock {
-                save(load(backupDirectory).filter { !finished.contains($0.id) }, in: backupDirectory)
-            }
-        }
+        finish(finished, in: backupDirectory)
         return restored
     }
 
@@ -396,7 +442,7 @@ enum InPlaceFileRewrite {
         guard FileManager.default.fileExists(atPath: backup.path) else {
             return .finishedWithoutRestore
         }
-        let url = resolvedURL(entry, currentPathResolver: currentPathResolver)
+        let (url, isGuess) = location(of: entry, currentPathResolver: currentPathResolver)
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed {
@@ -435,6 +481,10 @@ enum InPlaceFileRewrite {
         case .keepBackupForRetry:
             plog("Rewrite restore: keeping backup until target can be safely verified name=\(entry.backupFileName)")
             return .keepForRetry
+        case .dropBackup where isGuess:
+            // 只是按名字找到的同名文件,内容对不上:很可能是另一首歌,不能凭它就把备份删掉。
+            plog("Rewrite restore: a file with the same name is not the damaged one, keeping the backup name=\(entry.backupFileName)")
+            return .keepForRetry
         case .dropBackup:
             plog("Rewrite restore: target is intact or replaced since the failure, dropping the backup")
             try? FileManager.default.removeItem(at: backup)
@@ -458,11 +508,11 @@ enum InPlaceFileRewrite {
             }
             if let coordinationError {
                 plog("⚠️ Rewrite restore: coordination failed, will retry: \(coordinationError.localizedDescription)")
-                return .keepForRetry
+                return .stillDamaged
             }
             if let restoreError {
                 plog("⚠️ Rewrite restore: putting the original back failed, will retry: \(restoreError.localizedDescription)")
-                return .keepForRetry
+                return .stillDamaged
             }
             try? FileManager.default.removeItem(at: backup)
             plog("Rewrite restore: original put back name=\(url.lastPathComponent)")
@@ -470,7 +520,10 @@ enum InPlaceFileRewrite {
         }
     }
 
-    private static func resolvedURL(_ entry: PendingRestore, currentPathResolver: ((String) -> URL?)?) -> URL {
+    /// 写坏的文件现在在哪里。`isGuess`:书签和记下的路径都不通,只是在音乐源里按名字找到的。
+    private static func location(
+        of entry: PendingRestore, currentPathResolver: ((String) -> URL?)?
+    ) -> (url: URL, isGuess: Bool) {
         var bookmarkedURL: URL?
         if let data = entry.fileBookmark {
             var stale = false
@@ -483,18 +536,69 @@ enum InPlaceFileRewrite {
                 let accessed = url.startAccessingSecurityScopedResource()
                 let reachable = (try? url.checkResourceIsReachable()) == true
                 if accessed { url.stopAccessingSecurityScopedResource() }
-                if reachable { return url }
+                if reachable { return (url, false) }
                 bookmarkedURL = url
             }
         }
         let storedPathURL = URL(fileURLWithPath: entry.filePath)
         if (try? storedPathURL.checkResourceIsReachable()) == true {
-            return storedPathURL
+            return (storedPathURL, false)
         }
         if let rebased = currentPathResolver?(entry.filePath),
            (try? rebased.checkResourceIsReachable()) == true {
-            return rebased
+            return (rebased, true)
         }
-        return bookmarkedURL ?? currentPathResolver?(entry.filePath) ?? storedPathURL
+        return (bookmarkedURL ?? storedPathURL, false)
+    }
+}
+
+extension LocalFileSource {
+    var rewriteCandidateRoots: [(url: URL, isDirectory: Bool)] {
+        referenceRoots.isEmpty
+            ? [(Self.canonicalURL(basePath), true)]
+            : referenceRoots.map { (Self.canonicalURL($0.url), $0.isDirectory) }
+    }
+
+    @concurrent
+    nonisolated static func restorePendingRewrites(
+        sourceID: String, candidateRoots: [(url: URL, isDirectory: Bool)]
+    ) async {
+        InPlaceFileRewrite.restorePending(sourceID: sourceID) { currentLocation(ofRecordedPath: $0, in: candidateRoots) }
+    }
+
+    /// 改写之前把这个文件上次没放回的原文件放回去,放不回去就报错。
+    @concurrent
+    nonisolated static func settlePendingRewrite(
+        of url: URL, sourceID: String, candidateRoots: [(url: URL, isDirectory: Bool)]
+    ) async throws {
+        try InPlaceFileRewrite.settlePending(for: url, sourceID: sourceID) {
+            currentLocation(ofRecordedPath: $0, in: candidateRoots)
+        }
+    }
+
+    /// 磁盘改了名或换了挂载点之后,按记下的旧路径在现在的文件夹里找同一个文件。
+    private nonisolated static func currentLocation(
+        ofRecordedPath recordedPath: String, in candidateRoots: [(url: URL, isDirectory: Bool)]
+    ) -> URL? {
+        let components = (recordedPath as NSString).pathComponents.filter { $0 != "/" }
+        guard let fileName = components.last else { return nil }
+        for root in candidateRoots {
+            if !root.isDirectory {
+                if root.url.lastPathComponent == fileName, FileManager.default.fileExists(atPath: root.url.path) {
+                    return root.url
+                }
+                continue
+            }
+            let rootName = root.url.lastPathComponent
+            if let index = components.lastIndex(of: rootName), index + 1 < components.count {
+                let candidate = root.url.appendingPathComponent(components[(index + 1)...].joined(separator: "/"))
+                if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+            }
+            if components.count >= 3, components[0] == "Volumes" {
+                let candidate = root.url.appendingPathComponent(components.dropFirst(2).joined(separator: "/"))
+                if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+            }
+        }
+        return nil
     }
 }

@@ -23,13 +23,13 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
     /// the whole library every time.
     private var locationCache: [String: AppleMusicLocalAsset] = [:]
     private var externalVolumeLeases: [LocalSecurityScopeLease] = []
+    private var scopesRefreshedAt: ContinuousClock.Instant?
 
     init(sourceID: String) {
         self.sourceID = sourceID
     }
 
     func connect() async throws {
-        acquireAuthorizedExternalVolumeScopesIfNeeded()
         if library != nil { return }
         do {
             library = try ITLibrary(apiVersion: "1.1", options: .lazyLoadData)
@@ -50,9 +50,14 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
             lease.revokeImmediately()
         }
         externalVolumeLeases.removeAll()
+        scopesRefreshedAt = nil
     }
 
-    private func acquireAuthorizedExternalVolumeScopesIfNeeded() {
+    /// 资料库放在外置硬盘上时,沙盒只让读用户授权过的文件夹:借用本地音乐源里已有的授权。要把所有本地源的
+    /// 书签解一遍,所以只在扫描开始和有歌读不到时找。推出硬盘时授权已经还掉,重新接上后要再借一次。
+    private func borrowExternalVolumeScopes() {
+        scopesRefreshedAt = .now
+        externalVolumeLeases.removeAll { !$0.isActive }
         var seenPaths = Set(externalVolumeLeases.map { $0.url.standardizedFileURL.path })
         let candidateSourceIDs = LocalBookmarkStore.storedSourceIDs.union([sourceID])
         for candidateID in candidateSourceIDs {
@@ -75,6 +80,17 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
                     externalVolumeLeases.append(lease)
                 }
             }
+        }
+    }
+
+    /// 读不到多半是硬盘重新接上了或者刚授权了文件夹:重新借一次授权再试。成批读不到时不必每首都借。
+    private func readableURL(of asset: AppleMusicLocalAsset) throws -> URL {
+        do {
+            return try asset.validatedURL()
+        } catch let reason as AppleMusicLocalAssetError where reason == .unreadable || reason == .unavailable {
+            if let last = scopesRefreshedAt, last.duration(to: .now) < .seconds(10) { throw reason }
+            borrowExternalVolumeScopes()
+            return try asset.validatedURL()
         }
     }
 
@@ -142,6 +158,7 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
         existingByPath: @escaping @Sendable (String) -> Song?
     ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
         try await connect()
+        borrowExternalVolumeScopes()
         guard let library else {
             throw AppleMusicLocalAssetError.libraryUnavailable
         }
@@ -149,6 +166,7 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
         // Music.app has removed or replaced since the previous scan.
         guard library.reloadData() else { throw AppleMusicLocalAssetError.libraryUnavailable }
         let snapshots: [SnapshotMediaItem] = library.allMediaItems.compactMap { item in
+            // Songs only — skip podcasts, audiobooks, video, voice memos, …
             guard item.mediaKind == .kindSong else { return nil }
             return SnapshotMediaItem(
                 pidKey: persistentKey(item.persistentID),
@@ -285,15 +303,19 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
     }
 
     func listFiles(at path: String) async throws -> [RemoteFileItem] {
+        // ITLibrary has no folder hierarchy — the user-facing browser uses
+        // the indexed library tables directly. Listing returns empty so
+        // generic browsers (ConnectorDirectoryBrowserView) degrade gracefully.
         return []
     }
 
     func localURL(for path: String) async throws -> URL {
-        acquireAuthorizedExternalVolumeScopesIfNeeded()
         if let cached = locationCache[path] {
-            if let url = try? cached.validatedURL() { return url }
+            if let url = try? readableURL(of: cached) { return url }
             locationCache.removeValue(forKey: path)
         }
+        // Cache miss (e.g. first play after relaunch, before a fresh scan).
+        // Reopen the library and look up by persistent ID once.
         try await connect()
         guard let library else {
             throw AppleMusicLocalAssetError.libraryUnavailable
@@ -301,7 +323,7 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
         guard library.reloadData() else { throw AppleMusicLocalAssetError.libraryUnavailable }
         for item in library.allMediaItems where persistentKey(item.persistentID) == path {
             let asset = Self.localAsset(for: item)
-            let url = try asset.validatedURL()
+            let url = try readableURL(of: asset)
             locationCache[path] = asset
             return url
         }
