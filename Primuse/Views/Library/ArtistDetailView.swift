@@ -712,10 +712,7 @@ struct ArtistDetailView: View {
     }
 
     private func iosAlbumShelf(
-        title: LocalizedStringKey,
-        albums: [Album],
-        showsPlayCount: Bool = false,
-        collection: ArtistPageSection? = nil
+        title: LocalizedStringKey, albums: [Album], showsPlayCount: Bool = false, collection: ArtistPageSection? = nil
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader(title) {
@@ -754,6 +751,7 @@ struct ArtistDetailView: View {
                         }
                         .padding(.horizontal, 20)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                     .pmStopsAtVerticalBar()
                     .contentMargins(.horizontal, 0, for: .scrollContent)
                 }

@@ -2,6 +2,20 @@
 import PrimuseKit
 import SwiftUI
 
+extension HomeFreeformArtworkThumb {
+    @ViewBuilder
+    func artistArtwork(_ artist: Artist) -> some View {
+        if fillsProposedSize {
+            GeometryReader { proxy in
+                let side = max(1, min(proxy.size.width, proxy.size.height))
+                ArtistArtworkView(artist: artist, size: side, cornerRadius: 0)
+            }
+        } else {
+            ArtistArtworkView(artist: artist, size: size, cornerRadius: 0)
+        }
+    }
+}
+
 extension HomeFreeformSectionStyleRenderer {
     /// 横着排的方形卡片多宽。横向封面和人像卡片同一套。
     var carouselCardWidth: CGFloat {

@@ -547,6 +547,7 @@ struct HomeFreeformBlockSectionView: View {
             String(snapshot.recentlyAddedAlbums.count),
             String(snapshot.recentlyAddedSongs.count),
             String(snapshot.forYouResults.count),
+            snapshot.topArtists.map(\.id).joined(separator: ","),
             HomeFreeformDataResolver.podcastRevision(for: block, library: library),
         ].joined(separator: "|")
     }

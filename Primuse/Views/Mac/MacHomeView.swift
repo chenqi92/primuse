@@ -306,6 +306,7 @@ struct MacHomeView: View {
                     switch builtin {
                     case .recentlyPlayed: openSection(.recentlyPlayed)
                     case .recentlyAddedAlbums: openSection(.recentlyAdded)
+                    case .topArtists: openSection(.topArtists)
                     default: builtin.selectMacSidebarSection()
                     }
                 },
@@ -1316,19 +1317,16 @@ struct MacHomeView: View {
         case intentSongs(ListeningIntent, fromAllIntents: Bool)
         /// 「最近播放」的整页。
         case recentlyPlayed
+        /// 「常听艺人」按播放次数排序的整页。
+        case topArtists
     }
 
     private func openSection(_ destination: HomeSectionDestination) {
-        pmWithAnimation(.list) {
-            activeSection = destination
-        }
+        pmWithAnimation(.list) { activeSection = destination }
     }
 
     private func sectionHeader(
-        title: Text,
-        subtitle: LocalizedStringKey?,
-        destination: HomeSectionDestination? = nil,
-        onPlay: (() -> Void)? = nil
+        title: Text, subtitle: LocalizedStringKey?, destination: HomeSectionDestination? = nil, onPlay: (() -> Void)? = nil
     ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Group {
@@ -1417,6 +1415,8 @@ struct MacHomeView: View {
             .background(PMColor.bg.ignoresSafeArea())
         case .recentlyPlayed:
             RecentlyPlayedAllView(onBack: closeSection)
+        case .topArtists:
+            HomeTopArtistsAllView(onBack: closeSection)
         }
     }
 
@@ -1450,9 +1450,7 @@ struct MacHomeView: View {
     }
 
     private func closeSection() {
-        pmWithAnimation(.list) {
-            activeSection = nil
-        }
+        pmWithAnimation(.list) { activeSection = nil }
     }
 
     // MARK: - Empty

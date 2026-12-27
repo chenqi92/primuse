@@ -482,7 +482,12 @@ enum HomeFreeformDataResolver {
             )
 
         case .topArtists:
-            let artists = Array(snapshot.topArtists.prefix(limit))
+            let artists = await HomeTopArtistsRanking.shelfArtists(
+                snapshot: snapshot.topArtists,
+                isRankedSnapshot: snapshot.topArtistsAreRanked,
+                limit: limit,
+                library: library
+            )
             return HomeFreeformResolvedBlock(
                 headerTitle: title, headerSubtitle: block.subtitle, iconName: icon, tintHex: block.tintHex,
                 items: artists.map { artist in
@@ -493,8 +498,8 @@ enum HomeFreeformDataResolver {
                         coverSongs: [], payload: .artist(artist)
                     )
                 },
-                playableSongIDs: [], totalCount: snapshot.topArtists.count,
-                builtinDestination: nil, viewAllSlice: nil
+                playableSongIDs: [], totalCount: max(snapshot.topArtists.count, artists.count),
+                builtinDestination: .topArtists, viewAllSlice: nil
             )
 
         case .allPlaylists:

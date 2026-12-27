@@ -18,6 +18,7 @@ enum HomeLibraryPage: Hashable {
     case recentlyAddedAlbums
     case recentlyAddedSongs
     case recentlyPlayed
+    case topArtists
     case playlists
     case quickAccess
     case musicVideos

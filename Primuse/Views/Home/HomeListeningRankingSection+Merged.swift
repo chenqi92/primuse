@@ -21,11 +21,12 @@ enum HomeListeningMergedRanking {
         period: HomeListeningPeriod,
         category: HomeListeningCategory,
         calendar: Calendar,
-        artistNameConfiguration: ArtistNameConfiguration
+        artistNameConfiguration: ArtistNameConfiguration,
+        historyStore: PlayHistoryStore = .shared
     ) async -> Output? {
         let gathered = await MergedListeningServers.gather(sources: sources, stats: stats, surface: .homeCard)
         do {
-            let projection = try await PlayHistoryStore.shared.statistics(
+            let projection = try await historyStore.statistics(
                 gathered: gathered, reader: reader, membership: membership, calendar: calendar
             )
             let worker = Task.detached(priority: .utility) {

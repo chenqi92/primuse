@@ -9,10 +9,12 @@ extension HomeView {
         let titleKey: LocalizedStringKey = model.snapshot.topArtistsHasHistory ? "home_top_artists_title" : "tab_artists"
 
         return VStack(alignment: .leading, spacing: 10) {
-            Text(titleKey)
-                .font(.title3)
-                .fontWeight(.bold)
-                .padding(.horizontal, 20)
+            HStack(alignment: .firstTextBaseline) {
+                Text(titleKey).font(.title3).fontWeight(.bold)
+                Spacer()
+                if !editorMode { homeViewAllLink(.topArtists, id: "home.topArtists.viewAll") }
+            }
+            .padding(.horizontal, 20)
 
             if style == .grid {
                 HomeSectionGrid(

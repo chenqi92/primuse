@@ -4957,20 +4957,19 @@ struct HomeView: View {
 
     /// Eight artists, ranked by recent listening — falls back to
     /// alphabetical library order when the user has no playback
-    /// history yet (fresh install / no songs cleared the 30s
-    /// scrobble threshold). Section title swaps between
-    /// "frequently listened" and the generic "artists" depending
-    /// which path produced the data.
+    /// Fallback to alphabetical library artists without history.
     @ViewBuilder
     private func artistsSection(_ style: HomeSectionLayoutStyle) -> some View {
         let displayed = model.snapshot.topArtists
         let titleKey: LocalizedStringKey = model.snapshot.topArtistsHasHistory ? "home_top_artists_title" : "tab_artists"
 
         VStack(alignment: .leading, spacing: 10) {
-            Text(titleKey)
-                .font(.title3)
-                .fontWeight(.bold)
-                .padding(.horizontal, 20)
+            HStack(alignment: .firstTextBaseline) {
+                Text(titleKey).font(.title3).fontWeight(.bold)
+                Spacer()
+                if !editorMode { homeViewAllLink(.topArtists, id: "home.topArtists.viewAll") }
+            }
+            .padding(.horizontal, 20)
 
             if style == .grid {
                 HomeSectionGrid(

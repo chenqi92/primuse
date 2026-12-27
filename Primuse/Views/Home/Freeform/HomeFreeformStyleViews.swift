@@ -180,6 +180,8 @@ struct HomeFreeformArtworkThumb: View {
         Group {
             if case .radio(let station) = item.payload {
                 RadioStationArtworkView(station: station, size: size, cornerRadius: cornerRadius)
+            } else if case .artist(let artist) = item.payload {
+                artistArtwork(artist)
             } else if case .playlist(let playlist, _) = item.payload {
                 playlistEntryArtwork(.playlist(playlist))
             } else if case .smartPlaylist(let smart, _) = item.payload {
@@ -982,7 +984,7 @@ struct HomeFreeformSectionStyleRenderer: View {
     private func hasArtworkThumb(_ item: HomeFreeformCardItem) -> Bool {
         if !item.coverSongs.isEmpty || item.remoteArtworkURL != nil { return true }
         switch item.payload {
-        case .playlist, .smartPlaylist, .radio: return true
+        case .artist, .playlist, .smartPlaylist, .radio: return true
         default: return false
         }
     }

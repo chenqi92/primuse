@@ -5,13 +5,13 @@ import XCTest
 @testable import Primuse
 
 /// 选了哪种艺术家样式，首页上画的就是哪一种。默认首页和自由排版各摆一位有照片的，照片是一整块颜色，
-/// 看这块颜色在页面上是圆的，还是卡片下面那三分之二。
+/// 看这块颜色在页面上是圆的、整张方形封面，还是人像卡片下面那三分之二。
 @MainActor
 final class HomeArtistStyleOnHomeTests: XCTestCase {
     private static let photoColor = LiquidBackdropColor(red: 0.78, green: 0.10, blue: 0.62)
 
     private enum Look: String {
-        case round, card, none, other
+        case round, card, square, none, other
     }
 
     private struct Page {
@@ -40,18 +40,25 @@ final class HomeArtistStyleOnHomeTests: XCTestCase {
 
     func testAFreeformBlockOfArtistsDrawsTheCards() async throws {
         let page = try await openHome()
-        func choose(_ style: HomeFreeformDisplayStyle) {
+        func choose(_ style: HomeFreeformDisplayStyle, source: HomeFreeformBlockSource = .dynamicFeed(.topArtists)) {
             var workspace = HomeFreeformWorkspace()
             workspace.createScheme(name: "Evening", blocks: [
-                HomeFreeformBlock(id: "voices", displayStyle: style, itemLimit: 8, source: .dynamicFeed(.topArtists)),
+                HomeFreeformBlock(id: "voices", displayStyle: style, itemLimit: 8, source: source),
             ])
             page.defaults.set(workspace.encoded(), forKey: HomeFreeformWorkspace.storageKey)
         }
         choose(.artistCards)
         try await assertLook(of: page, becomes: .card, "A block of cards")
-        // 自由排版的别的样式里，艺术家画的是图标，没有照片。
         choose(.coverCarousel)
-        try await assertLook(of: page, becomes: .none, "The same block in another style")
+        try await assertLook(of: page, becomes: .square, "Cover carousel draws the artist artwork")
+        choose(.coverGrid)
+        try await assertLook(of: page, becomes: .square, "Cover grid draws the artist artwork")
+        choose(.compactCards)
+        try await assertLook(of: page, becomes: .square, "Compact cards draw the artist artwork")
+        choose(.colorBlocks)
+        try await assertHasPhoto(on: page, "Color blocks draw the tilted artist artwork")
+        choose(.coverCarousel, source: .dynamicFeed(.favorites))
+        try await assertLook(of: page, becomes: .square, "Pinned favorite artist draws the artist artwork")
         choose(.artistCards)
         try await assertLook(of: page, becomes: .card, "The cards again")
     }
@@ -67,13 +74,23 @@ final class HomeArtistStyleOnHomeTests: XCTestCase {
         XCTAssertEqual(last.look, expected, "\(message): \(last.detail)", line: line)
     }
 
+    private func assertHasPhoto(on page: Page, _ message: String, line: UInt = #line) async throws {
+        var last = try look(of: page)
+        for _ in 0..<40 where last.look == .none {
+            try await Task.sleep(for: .milliseconds(150))
+            last = try look(of: page)
+        }
+        XCTAssertNotEqual(last.look, .none, "\(message): \(last.detail)", line: line)
+    }
+
     private func look(of page: Page) throws -> (look: Look, detail: String) {
         guard let photo = try RenderedPixels(of: page.view).patch(of: Self.photoColor) else { return (.none, "no photo on the page") }
         let ratio = photo.frame.width / photo.frame.height
         let detail = "frame=\(photo.frame) share=\(photo.share)"
-        // 圆占外框的 π/4；卡片上照片宽是高的一倍半，只有下面两个圆角缺一点。
-        if photo.share < 0.86, abs(ratio - 1) < 0.08 { return (.round, detail) }
+        // 圆占外框的 π/4；人像卡片上照片宽是高的一倍半；方形封面填满圆角方框。
+        if photo.share > 0.90, abs(ratio - 1) < 0.08 { return (.square, detail) }
         if photo.share > 0.94, abs(ratio - 1.5) < 0.1 { return (.card, detail) }
+        if photo.share < 0.86, abs(ratio - 1) < 0.08 { return (.round, detail) }
         return (.other, detail)
     }
 
@@ -107,6 +124,7 @@ final class HomeArtistStyleOnHomeTests: XCTestCase {
         let model = HomeView.Model()
         model.snapshot.hasContent = true
         model.snapshot.topArtists = [artist]
+        model.snapshot.quickItems = [.artist(artist)]
         model.isPrepared = true
 
         let services = AppServices.shared

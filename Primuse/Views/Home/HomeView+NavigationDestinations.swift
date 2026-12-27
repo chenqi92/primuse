@@ -135,6 +135,8 @@ struct HomeLibraryDestinationsModifier: ViewModifier {
                         pageWhenReady { HomeRecentlyAddedSongsView() }
                     case .recentlyPlayed:
                         pageWhenReady { RecentlyPlayedAllView() }
+                    case .topArtists:
+                        pageWhenReady { HomeTopArtistsAllView() }
                     case .playlists:
                         pageWhenReady {
                             PlaylistListView()
@@ -179,6 +181,11 @@ struct HomeLibraryDestinationsModifier: ViewModifier {
                         #endif
                 case .recentlyPlayed:
                     pageWhenReady { RecentlyPlayedAllView() }
+                        #if os(iOS)
+                        .minimalNavigationDetail()
+                        #endif
+                case .topArtists:
+                    pageWhenReady { HomeTopArtistsAllView() }
                         #if os(iOS)
                         .minimalNavigationDetail()
                         #endif

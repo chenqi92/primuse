@@ -34,6 +34,7 @@ enum HomeFreeformBuiltinDestination: String, Hashable, Identifiable, Sendable {
     case recentlyAddedAlbums
     case recentlyAddedSongs
     case recentlyPlayed
+    case topArtists
     case playlists
     case quickAccess
     case musicVideos
@@ -227,6 +228,7 @@ struct HomeFreeformSnapshotContext {
     // crash-pattern: allow library-array-property bounded top 60 recently added songs passed from Home snapshot
     var recentlyAddedSongs: [Song] = []
     var topArtists: [Artist] = []
+    var topArtistsAreRanked = true
     var playlists: [PlaylistTile] = []
     var quickEntries: [QuickEntry] = []
 
@@ -272,6 +274,7 @@ struct HomeFreeformSnapshotContext {
             AlbumTile(album: $0, artworkSong: nil)
         }
         self.topArtists = macSnapshot.artists
+        self.topArtistsAreRanked = false
     }
     #endif
 }
