@@ -9278,7 +9278,9 @@
 "developer_tips_keyword" = "ทิป";
 "developer_tips_note" = "Primuse ใช้ฟรี ถ้าชอบก็ให้ทิปสนับสนุนได้ ไม่ให้ทิปก็ใช้ได้ครบเหมือนกัน";
 "developer_tips_terms" = "จ่ายครั้งเดียว ไม่ต่ออายุอัตโนมัติ";
+"developer_tips_terms_testflight" = "ใน TestFlight การแตะจำนวนเงินเป็นเพียงการทดสอบขั้นตอนการชำระเงินและจะไม่ถูกเรียกเก็บเงินจริง หากต้องการให้ทิปจริง โปรดใช้เวอร์ชันจาก App Store";
 "developer_tips_thanks" = "ขอบคุณที่สนับสนุน!";
+"developer_tips_thanks_testflight" = "ทดสอบการชำระเงินเสร็จสมบูรณ์ ไม่มีการเรียกเก็บเงิน";
 "developer_tips_pending" = "ทิปของคุณกำลังรอการอนุมัติ";
 "developer_tips_unverified" = "ไม่สามารถยืนยันการชำระเงินได้ โปรดตรวจสอบประวัติการซื้อใน App Store ก่อน";
 "developer_tips_failed" = "ชำระเงินไม่สำเร็จ โปรดลองอีกครั้งภายหลัง";

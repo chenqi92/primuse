@@ -9278,7 +9278,9 @@
 "developer_tips_keyword" = "إكرامية";
 "developer_tips_note" = "Primuse مجاني. إذا أعجبك، يمكنك ترك إكرامية. ومن دونها تبقى كل الميزات كما هي.";
 "developer_tips_terms" = "دفعة واحدة، دون تجديد تلقائي.";
+"developer_tips_terms_testflight" = "في TestFlight، يؤدي النقر على المبلغ إلى تجربة خطوات الدفع فقط ولن يُخصم أي مبلغ. لتقديم إكرامية حقيقية، استخدم نسخة App Store.";
 "developer_tips_thanks" = "شكرًا على دعمك!";
+"developer_tips_thanks_testflight" = "اكتملت عملية الدفع التجريبية، ولم يُخصم أي مبلغ.";
 "developer_tips_pending" = "الإكرامية بانتظار الموافقة";
 "developer_tips_unverified" = "تعذّر التحقق من الدفع. راجع أولًا سجل مشترياتك في App Store.";
 "developer_tips_failed" = "لم تكتمل عملية الدفع. حاول لاحقًا.";

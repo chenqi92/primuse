@@ -9465,7 +9465,9 @@
 "developer_tips_keyword" = "打赏";
 "developer_tips_note" = "Primuse 免费使用。觉得好用可以打赏支持一下，不打赏功能也一样。";
 "developer_tips_terms" = "一次性付款，不会自动续费。";
+"developer_tips_terms_testflight" = "TestFlight 测试期间点击金额仅用于测试付款流程，不会实际扣费；如需真实打赏，请使用 App Store 正式版。";
 "developer_tips_thanks" = "谢谢支持！";
+"developer_tips_thanks_testflight" = "测试付款已完成，本次未实际扣费。";
 "developer_tips_pending" = "打赏正在等待批准";
 "developer_tips_unverified" = "暂时无法验证付款，请先查看 App Store 购买记录。";
 "developer_tips_failed" = "付款未完成，请稍后再试。";

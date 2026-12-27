@@ -73,6 +73,13 @@ struct PalveniDiagnosticUploadTests {
         #expect(PalveniDiagnosticUpload.isAvailable(configResponse: Data(#"{"data":{"diagnostics_upload":"available","max_bytes":8388608},"request_id":"r"}"#.utf8)))
         #expect(!PalveniDiagnosticUpload.isAvailable(configResponse: Data(#"{"data":{"diagnostics_upload":"unavailable"}}"#.utf8)))
         #expect(!PalveniDiagnosticUpload.isAvailable(configResponse: Data("not json".utf8)))
+        #expect(PalveniDiagnosticUpload.configPath(platform: "IOS", build: "156") == "diagnostics/config?platform=IOS&build=156")
+        #expect(PalveniDiagnosticUpload.configPath(platform: " ", build: "156") == "diagnostics/config")
+        #expect(URL(string: PalveniDiagnosticUpload.configPath(platform: "MAC_OS", build: "156"), relativeTo: PalveniDiagnosticUpload.baseURL)?.absoluteString
+            == "https://palveni.com/api/v1/diagnostics/config?platform=MAC_OS&build=156")
+        #expect(PalveniDiagnosticUpload.testFlightOnlyBuild(configResponse: Data(#"{"data":{"diagnostics_upload":"available","testflight_only_build":true}}"#.utf8)) == true)
+        #expect(PalveniDiagnosticUpload.testFlightOnlyBuild(configResponse: Data(#"{"data":{"diagnostics_upload":"available","testflight_only_build":false}}"#.utf8)) == false)
+        #expect(PalveniDiagnosticUpload.testFlightOnlyBuild(configResponse: Data(#"{"data":{"diagnostics_upload":"available"}}"#.utf8)) == nil)
 
         let reply = Data(#"""
         {"data":{"upload_id":"dg_0123456789abcdef0123456789abcdef","code":"PM-7K2Q9X",

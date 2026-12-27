@@ -50,6 +50,30 @@ nonisolated struct PalveniDiagnosticsClient: Sendable {
         }
     }
 
+    static var currentStoreConnectPlatform: String {
+        #if os(macOS)
+        "MAC_OS"
+        #elseif os(tvOS)
+        "TV_OS"
+        #else
+        "IOS"
+        #endif
+    }
+
+    /// 当前平台与构建号是否由 Palveni 确认为仅处于 TestFlight 测试期;连不上或未返回字段时为 nil。
+    func testFlightOnlyBuild(
+        platform: String = Self.currentStoreConnectPlatform,
+        build: String
+    ) async -> Bool? {
+        do {
+            let path = PalveniDiagnosticUpload.configPath(platform: platform, build: build)
+            let body = try await send(path, method: "GET", body: nil)
+            return PalveniDiagnosticUpload.testFlightOnlyBuild(configResponse: body)
+        } catch {
+            return nil
+        }
+    }
+
     /// 要一个上传位,和中转那条路一样占当天的一次名额。
     func requestUpload(_ request: DiagnosticUpload.Request, channel: AppDistributionChannel) async throws -> DiagnosticUpload.Slot {
         let payload = PalveniDiagnosticUpload.UploadBody(

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PrimuseKit
 import StoreKit
 
 enum DeveloperTip: String, CaseIterable, Sendable {
@@ -17,23 +18,57 @@ enum TipPayment: Equatable {
     case unverified
 }
 
+struct DeveloperTipTestFlightProbe: Sendable {
+    var isLocalTestFlightSandbox: @Sendable () async -> Bool
+    var remoteTestFlightOnlyBuild: @Sendable () async -> Bool?
+
+    static let live = DeveloperTipTestFlightProbe(
+        isLocalTestFlightSandbox: {
+            let isCandidate = await MainActor.run { Bundle.main.isTestFlightInstall }
+            guard isCandidate,
+                  case .verified(let appTransaction) = try? await AppTransaction.shared else {
+                return false
+            }
+            return appTransaction.environment == .sandbox
+        },
+        remoteTestFlightOnlyBuild: {
+            let (client, build) = await MainActor.run {
+                (PalveniDiagnosticsClient.configured(), Bundle.main.appBuildNumber)
+            }
+            guard let client else { return nil }
+            return await client.testFlightOnlyBuild(build: build)
+        }
+    )
+}
+
 @MainActor
 @Observable
 final class DeveloperTipStore {
     private let isEnabled: Bool
+    @ObservationIgnored private let testFlightProbe: DeveloperTipTestFlightProbe
     private(set) var products: [Product] = []
     private(set) var loading = false
     private(set) var payment = TipPayment.idle
+    private(set) var isLocalTestFlightSandbox = false
+    private(set) var remoteTestFlightOnlyBuild: Bool?
+    private(set) var lastThankedWasNonProduction = false
+    @ObservationIgnored private var checkedLocalTestFlight = false
+    @ObservationIgnored private var testFlightNoticeTask: Task<Void, Never>?
     @ObservationIgnored private var requestedProducts = false
     @ObservationIgnored private var productRequest: Task<Void, Never>?
     @ObservationIgnored private var transactionListener: Task<Void, Never>?
     @ObservationIgnored private var storefrontListener: Task<Void, Never>?
 
-    init(isEnabled: Bool = DeveloperTipStore.enabledForBuild) {
+    init(
+        isEnabled: Bool = DeveloperTipStore.enabledForBuild,
+        testFlightProbe: DeveloperTipTestFlightProbe = .live
+    ) {
         self.isEnabled = isEnabled
+        self.testFlightProbe = testFlightProbe
     }
 
     deinit {
+        testFlightNoticeTask?.cancel()
         productRequest?.cancel()
         transactionListener?.cancel()
         storefrontListener?.cancel()
@@ -51,6 +86,45 @@ extension DeveloperTipStore {
     static let shared = DeveloperTipStore()
 
     var isAvailable: Bool { !products.isEmpty }
+
+    func showsTestFlightNotice(quotaOverview: BuiltInAIQuotaOverview? = nil) -> Bool {
+        TestFlightPurchaseNoticePolicy.shouldShowNotice(
+            isLocalTestFlightSandbox: isLocalTestFlightSandbox,
+            remoteTestFlightOnlyBuild: remoteTestFlightOnlyBuild,
+            quotaConfirmsTestFlight: quotaOverview?.confirmsTestFlightChannel == true
+        )
+    }
+
+    func showsTestFlightThankYou(quotaOverview: BuiltInAIQuotaOverview? = nil) -> Bool {
+        lastThankedWasNonProduction && showsTestFlightNotice(quotaOverview: quotaOverview)
+    }
+
+    func refreshTestFlightNotice() async {
+        guard isEnabled else { return }
+        if checkedLocalTestFlight && (!isLocalTestFlightSandbox || remoteTestFlightOnlyBuild != nil) {
+            return
+        }
+        if testFlightNoticeTask == nil {
+            let probe = testFlightProbe
+            let alreadyCheckedLocal = checkedLocalTestFlight
+            let cachedLocal = isLocalTestFlightSandbox
+            testFlightNoticeTask = Task { [weak self] in
+                let local = alreadyCheckedLocal ? cachedLocal : await probe.isLocalTestFlightSandbox()
+                guard let self, !Task.isCancelled else { return }
+                self.checkedLocalTestFlight = true
+                self.isLocalTestFlightSandbox = local
+                if local {
+                    let remote = await probe.remoteTestFlightOnlyBuild()
+                    guard !Task.isCancelled else { return }
+                    self.remoteTestFlightOnlyBuild = remote
+                }
+                self.testFlightNoticeTask = nil
+            }
+        }
+        while let task = testFlightNoticeTask {
+            await task.value
+        }
+    }
 
     func start() {
         guard isEnabled, transactionListener == nil else { return }
@@ -112,6 +186,7 @@ extension DeveloperTipStore {
               current.displayPrice == product.displayPrice,
               current.priceFormatStyle.currencyCode == product.priceFormatStyle.currencyCode,
               AppStore.canMakePayments else { return }
+        lastThankedWasNonProduction = false
         payment = .purchasing(tier)
         do {
             switch try await action(current) {
@@ -130,6 +205,7 @@ extension DeveloperTipStore {
 
     func resetFeedback() {
         if case .purchasing = payment { return }
+        lastThankedWasNonProduction = false
         payment = .idle
     }
 
@@ -143,7 +219,13 @@ extension DeveloperTipStore {
         }
         let isCurrentPayment = expected == tier || payment == .pending(tier)
         if isCurrentPayment {
-            payment = transaction.revocationDate == nil ? .thanked(tier) : .failed
+            if transaction.revocationDate == nil {
+                lastThankedWasNonProduction = transaction.environment != .production
+                payment = .thanked(tier)
+            } else {
+                lastThankedWasNonProduction = false
+                payment = .failed
+            }
         }
         await transaction.finish()
         // 连续打赏时，刚确认的交易仍可能留在未完成列表。只为同一笔已验证交易补一次结束确认。

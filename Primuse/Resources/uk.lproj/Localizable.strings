@@ -9278,7 +9278,9 @@
 "developer_tips_keyword" = "Чайові";
 "developer_tips_note" = "Primuse безкоштовний. Якщо застосунок вам подобається, можна залишити чайові. Без них усе працює так само.";
 "developer_tips_terms" = "Разовий платіж, без автоматичного поновлення.";
+"developer_tips_terms_testflight" = "У TestFlight натискання на суму лише перевіряє процес оплати — гроші не списуються. Щоб залишити справжні чайові, скористайтеся версією з App Store.";
 "developer_tips_thanks" = "Дякую за підтримку!";
+"developer_tips_thanks_testflight" = "Тестовий платіж завершено. Кошти не списано.";
 "developer_tips_pending" = "Чайові очікують на схвалення";
 "developer_tips_unverified" = "Не вдалося підтвердити платіж. Спершу перевірте історію покупок в App Store.";
 "developer_tips_failed" = "Платіж не завершено. Спробуйте пізніше.";

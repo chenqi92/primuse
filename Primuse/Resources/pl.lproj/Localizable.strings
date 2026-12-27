@@ -9278,7 +9278,9 @@
 "developer_tips_keyword" = "Napiwek";
 "developer_tips_note" = "Primuse jest darmowy. Jeśli Ci się podoba, możesz zostawić napiwek. Bez napiwku wszystko działa tak samo.";
 "developer_tips_terms" = "Jednorazowa płatność, bez automatycznego odnawiania.";
+"developer_tips_terms_testflight" = "W TestFlight stuknięcie kwoty służy wyłącznie do przetestowania płatności i nic nie zostanie pobrane. Aby przekazać prawdziwy napiwek, użyj wersji z App Store.";
 "developer_tips_thanks" = "Dziękuję za wsparcie!";
+"developer_tips_thanks_testflight" = "Płatność testowa zakończona. Nie pobrano żadnej opłaty.";
 "developer_tips_pending" = "Napiwek czeka na zatwierdzenie";
 "developer_tips_unverified" = "Nie można potwierdzić płatności. Najpierw sprawdź historię zakupów w App Store.";
 "developer_tips_failed" = "Płatność nie została ukończona. Spróbuj ponownie później.";

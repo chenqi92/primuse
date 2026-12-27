@@ -9278,7 +9278,9 @@
 "developer_tips_keyword" = "Gorjeta";
 "developer_tips_note" = "O Primuse é gratuito. Se você gosta dele, pode deixar uma gorjeta. Sem gorjeta, tudo funciona igual.";
 "developer_tips_terms" = "Pagamento único, sem renovação automática.";
+"developer_tips_terms_testflight" = "No TestFlight, tocar em um valor serve apenas para testar o pagamento e nada é cobrado. Para enviar uma gorjeta real, use a versão da App Store.";
 "developer_tips_thanks" = "Agradeço pelo apoio!";
+"developer_tips_thanks_testflight" = "Pagamento de teste concluído. Nada foi cobrado.";
 "developer_tips_pending" = "Sua gorjeta aguarda aprovação";
 "developer_tips_unverified" = "Não foi possível verificar o pagamento. Confira primeiro o histórico de compras da App Store.";
 "developer_tips_failed" = "Pagamento não concluído. Tente novamente mais tarde.";

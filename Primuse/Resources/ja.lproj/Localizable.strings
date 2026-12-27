@@ -9373,7 +9373,9 @@
 "developer_tips_keyword" = "チップ";
 "developer_tips_note" = "Primuseは無料です。気に入ったらチップで応援できます。チップがなくても機能は同じです。";
 "developer_tips_terms" = "1回限りのお支払いで、自動更新はありません。";
+"developer_tips_terms_testflight" = "TestFlightでは金額をタップしても決済動作のテストのみが行われ、請求は発生しません。実際にチップを送るにはApp Store版をご利用ください。";
 "developer_tips_thanks" = "応援ありがとうございます！";
+"developer_tips_thanks_testflight" = "テスト決済が完了しました。請求は発生していません。";
 "developer_tips_pending" = "チップの承認を待っています";
 "developer_tips_unverified" = "お支払いを確認できません。まずはApp Storeの購入履歴をご確認ください。";
 "developer_tips_failed" = "お支払いが完了しませんでした。後ほどお試しください。";

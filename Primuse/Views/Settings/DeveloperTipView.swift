@@ -1,3 +1,4 @@
+import PrimuseKit
 import StoreKit
 import SwiftUI
 
@@ -24,12 +25,14 @@ extension View {
 struct DeveloperTipView: View {
     @Environment(\.purchase) private var purchase
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @Environment(MusicIntelligenceService.self) private var intelligence: MusicIntelligenceService?
     var store: DeveloperTipStore = .shared
 
     var body: some View {
         Group {
             switch store.payment {
-            case .thanked: outcome("developer_tips_thanks", icon: "heart.fill")
+            case .thanked: outcome(thankYouMessageKey, icon: "heart.fill")
             case .pending: outcome("developer_tips_pending", icon: "clock")
             case .unverified: outcome("developer_tips_unverified", icon: "questionmark.circle")
             case .idle, .purchasing, .failed: options
@@ -42,6 +45,17 @@ struct DeveloperTipView: View {
         .onExitCommand { dismiss() }
         #endif
         .loadDeveloperTips(store: store)
+        .task(id: phase == .active) {
+            guard phase == .active else { return }
+            await store.refreshTestFlightNotice()
+            if store.isLocalTestFlightSandbox,
+               store.remoteTestFlightOnlyBuild == nil,
+               let intelligence,
+               intelligence.canRefreshBuiltInQuota,
+               intelligence.builtInQuota.overview == nil {
+                await intelligence.refreshBuiltInQuota()
+            }
+        }
         .onDisappear { store.resetFeedback() }
     }
 
@@ -91,8 +105,25 @@ extension DeveloperTipView {
     }
     #endif
 
+    private var quotaOverview: BuiltInAIQuotaOverview? {
+        intelligence?.builtInQuota.overview
+    }
+
+    private var thankYouMessageKey: LocalizedStringKey {
+        store.showsTestFlightThankYou(quotaOverview: quotaOverview)
+            ? "developer_tips_thanks_testflight"
+            : "developer_tips_thanks"
+    }
+
     private var footnote: Text {
-        Text(store.payment == .failed ? "developer_tips_failed" : "developer_tips_terms")
+        if store.payment == .failed {
+            return Text("developer_tips_failed")
+        }
+        return Text(
+            store.showsTestFlightNotice(quotaOverview: quotaOverview)
+                ? "developer_tips_terms_testflight"
+                : "developer_tips_terms"
+        )
     }
 
     @ViewBuilder private var offers: some View {

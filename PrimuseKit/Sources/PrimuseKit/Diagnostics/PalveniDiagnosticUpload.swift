@@ -13,6 +13,21 @@ public enum PalveniDiagnosticUpload {
     public static let uploadsPath = "diagnostics/uploads"
     public static let completePath = "diagnostics/uploads/complete"
 
+    /// 带平台(`IOS` / `MAC_OS` / `TV_OS`)与构建号查询 `diagnostics/config`,供后台对照同步的构建状态
+    /// 返回当前构建是否仅处于 TestFlight 测试期。
+    public static func configPath(platform: String, build: String) -> String {
+        let cleanPlatform = platform.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBuild = build.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanPlatform.isEmpty, !cleanBuild.isEmpty else { return configPath }
+        var components = URLComponents()
+        components.path = configPath
+        components.queryItems = [
+            URLQueryItem(name: "platform", value: cleanPlatform),
+            URLQueryItem(name: "build", value: cleanBuild),
+        ]
+        return components.string ?? configPath
+    }
+
     /// Info.plist 里放密钥的键,值来自构建设置 `PALVENI_UPLOAD_KEY`
     /// (写在不进 Git 的 Config/Secrets.local.xcconfig 里)。
     public static let infoPlistKey = "PrimusePalveniUploadKey"
@@ -105,6 +120,13 @@ public enum PalveniDiagnosticUpload {
     /// `GET diagnostics/config` 说收不收。读不懂算不收。
     public static func isAvailable(configResponse body: Data) -> Bool {
         (payload(body)?["diagnostics_upload"] as? String) == "available"
+    }
+
+    /// `GET diagnostics/config?platform=…&build=…` 里可选的 `testflight_only_build` 字段:
+    /// `true` 表示后台确认该构建仅在 TestFlight 测试且未关联正式版提审;`false` 表示已关联正式版;
+    /// 服务端尚未返回该字段或报文不可读时为 `nil`。
+    public static func testFlightOnlyBuild(configResponse body: Data) -> Bool? {
+        payload(body)?["testflight_only_build"] as? Bool
     }
 
     /// 要到的上传位;回复不像上传位(地址不是 https、大小对不上…)时为 nil。

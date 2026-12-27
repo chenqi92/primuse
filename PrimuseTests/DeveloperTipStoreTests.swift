@@ -1,3 +1,4 @@
+import PrimuseKit
 import StoreKit
 import StoreKitTest
 import XCTest
@@ -146,5 +147,55 @@ final class DeveloperTipStoreTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertEqual(store.payment, .thanked(.small))
+    }
+
+    func testTestFlightNoticeAndThankYouRequireConfirmedSandboxAndNonAppReviewState() async throws {
+        let session = try await session()
+        defer { session.clearTransactions(); session.resetToDefaultState() }
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let unconfirmedSandbox = DeveloperTipStore(
+            testFlightProbe: DeveloperTipTestFlightProbe(
+                isLocalTestFlightSandbox: { true },
+                remoteTestFlightOnlyBuild: { nil }
+            )
+        )
+        await unconfirmedSandbox.refresh()
+        await unconfirmedSandbox.refreshTestFlightNotice()
+        XCTAssertFalse(unconfirmedSandbox.showsTestFlightNotice())
+        XCTAssertTrue(unconfirmedSandbox.showsTestFlightNotice(
+            quotaOverview: BuiltInAIQuotaOverview(source: .testflight, updatedAt: now)
+        ))
+
+        let appReviewVetoed = DeveloperTipStore(
+            testFlightProbe: DeveloperTipTestFlightProbe(
+                isLocalTestFlightSandbox: { true },
+                remoteTestFlightOnlyBuild: { false }
+            )
+        )
+        await appReviewVetoed.refreshTestFlightNotice()
+        XCTAssertFalse(appReviewVetoed.showsTestFlightNotice(
+            quotaOverview: BuiltInAIQuotaOverview(source: .testflight, updatedAt: now)
+        ))
+
+        let confirmedTestFlight = DeveloperTipStore(
+            testFlightProbe: DeveloperTipTestFlightProbe(
+                isLocalTestFlightSandbox: { true },
+                remoteTestFlightOnlyBuild: { true }
+            )
+        )
+        await confirmedTestFlight.refresh()
+        await confirmedTestFlight.refreshTestFlightNotice()
+        XCTAssertTrue(confirmedTestFlight.showsTestFlightNotice())
+        XCTAssertFalse(confirmedTestFlight.showsTestFlightThankYou())
+
+        let product = try XCTUnwrap(confirmedTestFlight.products.first)
+        await confirmedTestFlight.purchase(product) { try await $0.purchase() }
+        XCTAssertEqual(confirmedTestFlight.payment, .thanked(.small))
+        XCTAssertTrue(confirmedTestFlight.showsTestFlightThankYou())
+        XCTAssertFalse(appReviewVetoed.showsTestFlightThankYou())
+
+        confirmedTestFlight.resetFeedback()
+        XCTAssertFalse(confirmedTestFlight.showsTestFlightThankYou())
     }
 }

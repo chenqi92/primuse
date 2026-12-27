@@ -9141,7 +9141,9 @@
 "developer_tips_keyword" = "Tip";
 "developer_tips_note" = "Primuse is free. If you like it, you can leave a tip. Everything works the same without one.";
 "developer_tips_terms" = "One-time payment. It doesn’t renew.";
+"developer_tips_terms_testflight" = "In TestFlight, tapping an amount only tests the payment flow and won’t charge you. To leave a real tip, use the App Store version.";
 "developer_tips_thanks" = "Thanks for your support!";
+"developer_tips_thanks_testflight" = "Test payment completed. You weren’t charged.";
 "developer_tips_pending" = "Your tip is awaiting approval";
 "developer_tips_unverified" = "We couldn’t verify the payment. Please check your App Store purchase history first.";
 "developer_tips_failed" = "Payment didn’t go through. Please try again later.";

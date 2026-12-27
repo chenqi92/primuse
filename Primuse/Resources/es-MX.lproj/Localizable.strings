@@ -9278,7 +9278,9 @@
 "developer_tips_keyword" = "Propina";
 "developer_tips_note" = "Primuse es gratis. Si te gusta, puedes dejar una propina. Sin propina, la app funciona igual.";
 "developer_tips_terms" = "Pago único, sin renovación automática.";
+"developer_tips_terms_testflight" = "En TestFlight, tocar un monto solo prueba el proceso de pago y no genera ningún cargo. Para dejar una propina real, usa la versión de App Store.";
 "developer_tips_thanks" = "¡Gracias por tu apoyo!";
+"developer_tips_thanks_testflight" = "Pago de prueba completado. No se realizó ningún cargo.";
 "developer_tips_pending" = "Tu propina está pendiente de aprobación";
 "developer_tips_unverified" = "No se pudo verificar el pago. Primero revisa tu historial de compras en App Store.";
 "developer_tips_failed" = "El pago no se completó. Inténtalo más tarde.";

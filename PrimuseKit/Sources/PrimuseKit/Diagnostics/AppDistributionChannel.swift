@@ -51,3 +51,22 @@ public enum FrameRateHUDPolicy {
         channel != .appStore
     }
 }
+
+/// 内购与打赏页能否展示「TestFlight 测试期间不扣费」说明。
+///
+/// Apple 正式版审核与 TestFlight 同样使用 `sandboxReceipt` 且包内无描述文件,
+/// 单靠客户端本地环境无法区分二者。因此必须同时满足本地无描述文件的沙盒环境,
+/// 以及远端明确确认当前属于纯 TestFlight 测试(若远端明确标记该构建已关联正式版审核则一票否决)。
+public enum TestFlightPurchaseNoticePolicy {
+    public static func shouldShowNotice(
+        isLocalTestFlightSandbox: Bool,
+        remoteTestFlightOnlyBuild: Bool?,
+        quotaConfirmsTestFlight: Bool
+    ) -> Bool {
+        guard isLocalTestFlightSandbox else { return false }
+        if let remoteTestFlightOnlyBuild {
+            return remoteTestFlightOnlyBuild
+        }
+        return quotaConfirmsTestFlight
+    }
+}

@@ -204,6 +204,11 @@ public struct BuiltInAIQuotaOverview: Equatable, Sendable {
     public var features: [Feature]
     public var updatedAt: Date
 
+    /// 服务端是否已通过 App Attest 渠道证明确认当前安装来自 TestFlight。
+    public var confirmsTestFlightChannel: Bool {
+        source == .testflight || bonuses.contains { $0.kind == .testflight }
+    }
+
     public init(
         planID: String? = nil,
         planName: String? = nil,

@@ -53,4 +53,53 @@ struct AppDistributionChannelTests {
         #expect(FrameRateHUDPolicy.isAvailable(channel: .testFlight))
         #expect(!FrameRateHUDPolicy.isAvailable(channel: .appStore))
     }
+
+    @Test("TestFlight purchase notice requires both local sandbox proof and remote TestFlight confirmation")
+    func testFlightPurchaseNoticeRequiresDualConfirmation() {
+        // Production / Debug / Ad-Hoc local installs never show the TestFlight notice.
+        #expect(!TestFlightPurchaseNoticePolicy.shouldShowNotice(
+            isLocalTestFlightSandbox: false,
+            remoteTestFlightOnlyBuild: true,
+            quotaConfirmsTestFlight: true
+        ))
+        // Unconfirmed sandbox (such as App Review without TestFlight-only confirmation) stays silent.
+        #expect(!TestFlightPurchaseNoticePolicy.shouldShowNotice(
+            isLocalTestFlightSandbox: true,
+            remoteTestFlightOnlyBuild: nil,
+            quotaConfirmsTestFlight: false
+        ))
+        // Remote build status explicitly marking an App Store submission vetoes cached quota flags.
+        #expect(!TestFlightPurchaseNoticePolicy.shouldShowNotice(
+            isLocalTestFlightSandbox: true,
+            remoteTestFlightOnlyBuild: false,
+            quotaConfirmsTestFlight: true
+        ))
+        // Confirmed either by remote build status or by App Attest quota overview when build status is absent.
+        #expect(TestFlightPurchaseNoticePolicy.shouldShowNotice(
+            isLocalTestFlightSandbox: true,
+            remoteTestFlightOnlyBuild: true,
+            quotaConfirmsTestFlight: false
+        ))
+        #expect(TestFlightPurchaseNoticePolicy.shouldShowNotice(
+            isLocalTestFlightSandbox: true,
+            remoteTestFlightOnlyBuild: nil,
+            quotaConfirmsTestFlight: true
+        ))
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let tfSourceOverview = BuiltInAIQuotaOverview(source: .testflight, updatedAt: now)
+        let tfBonusOverview = BuiltInAIQuotaOverview(
+            source: .free,
+            bonuses: [BuiltInAIQuotaBonus(kind: .testflight, displayName: "Plus")],
+            updatedAt: now
+        )
+        let regularOverview = BuiltInAIQuotaOverview(
+            source: .free,
+            bonuses: [BuiltInAIQuotaBonus(kind: .boost, displayName: "Weekend")],
+            updatedAt: now
+        )
+        #expect(tfSourceOverview.confirmsTestFlightChannel)
+        #expect(tfBonusOverview.confirmsTestFlightChannel)
+        #expect(!regularOverview.confirmsTestFlightChannel)
+    }
 }
