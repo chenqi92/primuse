@@ -469,6 +469,32 @@ final class BundledLyricAlignerServiceTests: XCTestCase {
             ),
             "Prefix pass after >= 12s and >= 4 MiB new audio should run"
         )
+        let secondPass = StreamingLyricsPrefixThrottlePolicy.SnapshotRecord(
+            copiedBytes: 5 * 1024 * 1024,
+            uptime: 115.0,
+            isWholeFile: false,
+            passCount: 2
+        )
+        XCTAssertFalse(
+            StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
+                isWholeFile: false,
+                copyBytes: 18 * 1024 * 1024,
+                maxBytes: maxBytes,
+                nowUptime: 140.0,
+                previous: secondPass
+            ),
+            "Intermediate prefix passes are capped at two to avoid repeated full-prefix CPU inference"
+        )
+        XCTAssertTrue(
+            StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
+                isWholeFile: true,
+                copyBytes: 18 * 1024 * 1024,
+                maxBytes: maxBytes,
+                nowUptime: 140.0,
+                previous: secondPass
+            ),
+            "Whole-file completion must still run final full-track alignment after prefix cap"
+        )
         XCTAssertTrue(
             StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
                 isWholeFile: true,

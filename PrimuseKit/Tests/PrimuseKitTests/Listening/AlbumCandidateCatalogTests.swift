@@ -83,4 +83,54 @@ struct AlbumCandidateCatalogTests {
         #expect(resumed?.candidates == whole.candidates)
         #expect(whole.candidates.count > 5)
     }
+
+    @Test("Saved candidate index round-trips from disk and invalidates on catalog revision or source changes")
+    func savedCandidateIndexRoundTripAndInvalidation() throws {
+        let temporary = try TemporaryCatalog()
+        let songs = (0..<24).map { index in
+            Song(
+                id: "cached-\(index)", title: "Track \(index)", albumID: "alb-\(index / 6)",
+                albumTitle: "Album \(index / 6)", artistName: "Artist \(index / 6)",
+                trackNumber: index % 6 + 1, duration: 180, fileFormat: .flac,
+                filePath: "/Music/\(index).flac", sourceID: "src-a", genre: "Jazz",
+                year: 2020,
+                dateAdded: Date(timeIntervalSince1970: 1_710_000_000 + Double(index)),
+                coverArtFileName: "c.jpg"
+            )
+        }
+        try temporary.catalog.apply(upserts: songs)
+        let revision = try temporary.catalog.revision()
+        let built = try #require(try AlbumCandidateIndex.build(
+            catalog: temporary.catalog, scope: .visibleMusic, libraryGeneration: 9
+        ))
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SavedAlbumCandidates-\(UUID().uuidString).plist")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let builtAt = Date(timeIntervalSince1970: 1_720_000_000)
+        SavedAlbumCandidateIndex.save(
+            index: built,
+            catalogRevision: revision,
+            disabledSourceIDs: ["disabled-1"],
+            builtAt: builtAt,
+            to: url
+        )
+
+        let loaded = try #require(SavedAlbumCandidateIndex.load(
+            from: url,
+            catalogRevision: revision,
+            disabledSourceIDs: ["disabled-1"],
+            libraryGeneration: 42
+        ))
+        #expect(loaded.index.candidates == built.candidates)
+        #expect(loaded.index.libraryGeneration == 42)
+        #expect(loaded.builtAt == builtAt)
+
+        #expect(SavedAlbumCandidateIndex.load(
+            from: url, catalogRevision: revision + 1, disabledSourceIDs: ["disabled-1"], libraryGeneration: 42
+        ) == nil)
+        #expect(SavedAlbumCandidateIndex.load(
+            from: url, catalogRevision: revision, disabledSourceIDs: [], libraryGeneration: 42
+        ) == nil)
+    }
 }

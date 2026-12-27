@@ -9,7 +9,8 @@ import UIKit
 ///   这一帧就晚一次或几次刷新上屏；主线程被占住时干脆没有更新。
 /// - 渲染：系统合成画面那一侧没赶上的刷新，由上屏探针量（`FrameRateGlassProbe`），主线程上一点也看不出来。
 ///
-/// 显示链接请屏幕保持最高刷新率，每秒四次汇总给浮层画，每 10 秒往日志里写一行汇总，一帧在屏幕上停了 100ms 以上当场记一行。
+/// 页面有界面更新时唤醒显示链接与上屏探针测量，连续静止后自动休眠两个 120Hz 时钟让 ProMotion 降频省电；
+/// 同时低频采样本进程总 CPU（含后台工作线程）与系统热状态，消除后台满载发热时的浮层盲区。
 @MainActor @Observable
 final class FrameRateMonitor {
     private(set) var snapshot = FrameRateSnapshot.empty
@@ -19,6 +20,7 @@ final class FrameRateMonitor {
     @ObservationIgnored private(set) var probe: FrameRateGlassProbe?
     @ObservationIgnored private var ledger = FrameDeliveryLedger(span: 10)
     @ObservationIgnored private var cadence = UIUpdateCadence()
+    @ObservationIgnored private var activityGate = FrameRateActivityGate()
     @ObservationIgnored private var pendingUpdate: (presentation: Double, deadline: Double)?
     @ObservationIgnored private var tabSwitch: TabSwitch?
     @ObservationIgnored private var interval: Double = 0
@@ -31,6 +33,17 @@ final class FrameRateMonitor {
     @ObservationIgnored private var lastLog: CFTimeInterval = 0
     @ObservationIgnored private var hitchLogWindowStart: CFTimeInterval = 0
     @ObservationIgnored private var hitchLinesInWindow = 0
+    @ObservationIgnored private var cpuTimer: DispatchSourceTimer?
+    @ObservationIgnored private var idleWorkItem: DispatchWorkItem?
+    @ObservationIgnored private var probeLeaseWorkItem: DispatchWorkItem?
+    @ObservationIgnored private var trackingObserver: CFRunLoopObserver?
+    @ObservationIgnored private var isTrackingScroll = false
+    @ObservationIgnored private var isProbeLeased = false
+    @ObservationIgnored private var lastNonScrollProbeLeaseAt: CFTimeInterval = -Double.infinity
+    @ObservationIgnored private var lastCPUSample: (uptime: TimeInterval, cpuSeconds: TimeInterval)?
+    @ObservationIgnored private var latestCPUPercent = 0
+    @ObservationIgnored private var latestThermalLevel = 0
+    @ObservationIgnored private var isSceneSuspended = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     #if DEBUG
     @ObservationIgnored var debugDisplayLinkGaps = FrameDeliveryLedger(span: 10)
@@ -48,10 +61,14 @@ struct FrameRateSnapshot: Equatable {
     var renderMissed: Int?
     var recent: [FrameDeliveryLedger.Event]
     var recentEnd: Double
+    var isIdle: Bool = false
+    var processCPUPercent: Int = 0
+    var thermalLevel: Int = 0
 
     static let empty = FrameRateSnapshot(
         framesPerSecond: 0, refreshRate: 0, expectedInterval: 1.0 / 60, worstMilliseconds: 0,
-        mainThreadMissed: 0, renderMissed: nil, recent: [], recentEnd: 0
+        mainThreadMissed: 0, renderMissed: nil, recent: [], recentEnd: 0,
+        isIdle: false, processCPUPercent: 0, thermalLevel: 0
     )
 }
 
@@ -66,6 +83,17 @@ extension FrameRateMonitor {
     func measureTabSwitch(destination: Int, started: CFTimeInterval) {
         guard isRunning, !usesDisplayLinkGaps else { return }
         tabSwitch = TabSwitch(start: started, prepared: CACurrentMediaTime(), destination: destination)
+        if !isSceneSuspended {
+            let wasIdle = activityGate.isIdlePaused
+            activityGate.wake(at: started)
+            if wasIdle {
+                cadence.reset()
+                lastTimestamp = nil
+                lastPublish = started - Self.publishInterval
+            }
+            leaseProbe(duration: Self.nonScrollProbeLeaseDuration, now: started, bypassCooldown: true)
+            scheduleIdleCheck()
+        }
     }
 
     private func tabCommitted(at time: CFTimeInterval) {
@@ -85,6 +113,9 @@ extension FrameRateMonitor {
     private static let logInterval: CFTimeInterval = 10
     private static let longHitch: CFTimeInterval = 0.1
     private static let maximumHitchLines = 20
+    private static let nonScrollProbeLeaseDuration: CFTimeInterval = 0.55
+    private static let scrollExitProbeTailDuration: CFTimeInterval = 0.25
+    private static let nonScrollProbeCooldown: CFTimeInterval = 4.0
 
     var isRunning: Bool { link != nil }
 
@@ -98,6 +129,7 @@ extension FrameRateMonitor {
         let range = CAFrameRateRange(minimum: Float(min(60, maximum)), maximum: Float(maximum), preferred: Float(maximum))
         let target = FrameRateLinkTarget(monitor: self)
         let activeAtStart = UIApplication.shared.applicationState == .active
+        isSceneSuspended = !activeAtStart
         let link = CADisplayLink(target: target, selector: #selector(FrameRateLinkTarget.tick(_:)))
         link.preferredFrameRateRange = range
         link.isPaused = !activeAtStart
@@ -105,7 +137,8 @@ extension FrameRateMonitor {
         self.link = link
         self.target = target
         if let scene = Self.activeScene {
-            // 只旁听，不设 `requiresContinuousUpdates`（实测在 iOS 27.0 模拟器上会断在 UIKit 里）。
+            // 只旁听，不设 `requiresContinuousUpdates`。同时停掉主线程自己的 CADisplayLink：
+            // 否则在 iOS 18+ 的 UpdateCycle 下，常驻 CADisplayLink 会反过来触发每帧空转的 UIUpdateLink 回调并锁死 120Hz。
             let updates = UIUpdateLink(windowScene: scene)
             updates.addAction(to: .beforeEventDispatch) { [weak self] _, info in
                 MainActor.assumeIsolated { self?.updateBegan(info) }
@@ -117,10 +150,27 @@ extension FrameRateMonitor {
             updateLink = updates
         }
         usesDisplayLinkGaps = updateLink == nil
+        link.isPaused = !activeAtStart || !usesDisplayLinkGaps
         updatesSeen = 0
+        interval = 1.0 / Double(max(maximum, 60))
+        // 在 iOS 18+ 的 UpdateCycle 下，任何未暂停的 CADisplayLink（包括独立线程上的 FrameRateGlassProbe）
+        // 都会驱动系统每帧触发 UIUpdateLink 回调并锁死 120Hz；因此 UIUpdateLink 可用时探针采用短租期按需采样，
+        // 租期结束后立即暂停探针交回纯被动监听，使静止页面可自然回落至低频休眠。
         probe = FrameRateGlassProbe(screenMaximum: maximum, initiallyPaused: !activeAtStart)
+        isProbeLeased = activeAtStart
+        lastNonScrollProbeLeaseAt = -Double.infinity
+        installScrollTrackingObserverIfNeeded()
         startedAt = CACurrentMediaTime()
+        lastCPUSample = Self.readProcessCPU()
+        latestCPUPercent = 0
+        latestThermalLevel = Self.currentThermalLevel()
         restartMeasuring()
+        if activeAtStart {
+            startCPUTimer()
+            if !usesDisplayLinkGaps {
+                leaseProbe(duration: Self.nonScrollProbeLeaseDuration, now: startedAt, bypassCooldown: true)
+            }
+        }
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -138,11 +188,17 @@ extension FrameRateMonitor {
 
     private func stop() {
         guard let link else { return }
+        cancelIdleCheck()
+        cancelProbeLease()
+        removeScrollTrackingObserver()
+        stopCPUTimer()
         link.invalidate()
         self.link = nil
         updateLink?.isEnabled = false
         updateLink = nil
         target = nil
+        isProbeLeased = false
+        isTrackingScroll = false
         probe?.stop()
         probe?.view.removeFromSuperview()
         probe = nil
@@ -153,17 +209,37 @@ extension FrameRateMonitor {
     }
 
     func suspendForInactiveScene() {
+        isSceneSuspended = true
+        isTrackingScroll = false
+        cancelIdleCheck()
+        cancelProbeLease()
+        stopCPUTimer()
         link?.isPaused = true
         updateLink?.isEnabled = false
+        isProbeLeased = false
         probe?.setPaused(true)
     }
 
     func resumeForActiveScene() {
         guard link != nil else { return }
+        isSceneSuspended = false
+        isTrackingScroll = RunLoop.main.currentMode == .tracking
+        lastCPUSample = Self.readProcessCPU()
+        latestThermalLevel = Self.currentThermalLevel()
+        isProbeLeased = true
         probe?.setPaused(false)
-        link?.isPaused = false
+        link?.isPaused = !usesDisplayLinkGaps
         updateLink?.isEnabled = true
         restartMeasuring()
+        startCPUTimer()
+        if !usesDisplayLinkGaps {
+            let now = CACurrentMediaTime()
+            if isTrackingScroll {
+                scheduleIdleCheck()
+            } else {
+                leaseProbe(duration: Self.nonScrollProbeLeaseDuration, now: now, bypassCooldown: true)
+            }
+        }
     }
 
     var isSamplingPausedForTesting: Bool {
@@ -174,11 +250,13 @@ extension FrameRateMonitor {
     }
 
     private func restartMeasuring() {
+        let now = CACurrentMediaTime()
         #if DEBUG
-        debugDisplayLinkGaps.reset(at: CACurrentMediaTime())
+        debugDisplayLinkGaps.reset(at: now)
         #endif
-        ledger.reset(at: CACurrentMediaTime())
+        ledger.reset(at: now)
         cadence.reset()
+        activityGate.wake(at: now)
         tabSwitch = nil
         pendingUpdate = nil
         lastTimestamp = nil
@@ -189,7 +267,7 @@ extension FrameRateMonitor {
         let now = link.timestamp
         interval = max(link.targetTimestamp - link.timestamp, 1.0 / 240)
         guard UIApplication.shared.applicationState == .active else { return }
-        if !usesDisplayLinkGaps, updatesSeen == 0, now - startedAt > 1 {
+        if !usesDisplayLinkGaps, updatesSeen == 0, now - startedAt > 1.2 {
             usesDisplayLinkGaps = true
             plog("🎞️ frame-rate HUD: no UI update deadlines reported, counting display-link gaps only")
         }
@@ -212,14 +290,166 @@ extension FrameRateMonitor {
             for event in drained.events { record(event) }
         }
         let clock = CACurrentMediaTime()
+        if !usesDisplayLinkGaps, updatesSeen > 0, activityGate.shouldEnterIdle(at: clock) {
+            enterIdlePause(now: clock)
+            return
+        }
         if clock - lastPublish >= Self.publishInterval {
             lastPublish = clock
-            publish(now: clock)
+            sampleProcessHealth(minimumElapsed: 0.45)
+            publish(now: clock, isIdle: false)
         }
         if clock - lastLog >= Self.logInterval {
             lastLog = clock
             logSummary(now: clock)
         }
+    }
+
+    private func enterIdlePause(now: CFTimeInterval) {
+        cancelIdleCheck()
+        cancelProbeLease()
+        link?.isPaused = true
+        isProbeLeased = false
+        probe?.setPaused(true)
+        cadence.reset()
+        lastTimestamp = nil
+        sampleProcessHealth(minimumElapsed: 0.2)
+        publish(now: now, isIdle: true)
+    }
+
+    private func installScrollTrackingObserverIfNeeded() {
+        guard trackingObserver == nil else { return }
+        let activities = CFRunLoopActivity.entry.rawValue | CFRunLoopActivity.exit.rawValue
+        let observer = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault, activities, true, 0
+        ) { [weak self] _, activity in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if activity.contains(.entry) {
+                    self.handleScrollTrackingChanged(true)
+                } else if activity.contains(.exit) {
+                    self.handleScrollTrackingChanged(false)
+                }
+            }
+        }
+        CFRunLoopAddObserver(
+            CFRunLoopGetMain(), observer, CFRunLoopMode(RunLoop.Mode.tracking.rawValue as CFString)
+        )
+        trackingObserver = observer
+    }
+
+    private func removeScrollTrackingObserver() {
+        if let observer = trackingObserver {
+            CFRunLoopRemoveObserver(
+                CFRunLoopGetMain(), observer, CFRunLoopMode(RunLoop.Mode.tracking.rawValue as CFString)
+            )
+            trackingObserver = nil
+        }
+    }
+
+    private func handleScrollTrackingChanged(_ tracking: Bool) {
+        isTrackingScroll = tracking
+        guard isRunning, !isSceneSuspended, !usesDisplayLinkGaps,
+              UIApplication.shared.applicationState == .active else { return }
+        let now = CACurrentMediaTime()
+        if tracking {
+            let wasIdle = activityGate.isIdlePaused
+            activityGate.wake(at: now)
+            if wasIdle {
+                cadence.reset()
+                lastTimestamp = nil
+                lastPublish = now - Self.publishInterval
+            }
+            cancelProbeLease()
+            if !isProbeLeased {
+                isProbeLeased = true
+                probe?.setPaused(false)
+            }
+            scheduleIdleCheck()
+        } else {
+            activityGate.wake(at: now)
+            if isProbeLeased {
+                scheduleProbeLeaseExpiry(after: Self.scrollExitProbeTailDuration)
+            }
+            scheduleIdleCheck()
+        }
+    }
+
+    private func leaseProbe(duration: CFTimeInterval, now: CFTimeInterval, bypassCooldown: Bool) {
+        guard !isSceneSuspended, !usesDisplayLinkGaps else { return }
+        if !isTrackingScroll, !bypassCooldown,
+           now - lastNonScrollProbeLeaseAt < Self.nonScrollProbeCooldown {
+            return
+        }
+        if !isTrackingScroll {
+            lastNonScrollProbeLeaseAt = now
+        }
+        activityGate.wake(at: now + duration)
+        if !isProbeLeased {
+            isProbeLeased = true
+            probe?.setPaused(false)
+        }
+        if !isTrackingScroll {
+            scheduleProbeLeaseExpiry(after: duration)
+        }
+    }
+
+    private func scheduleProbeLeaseExpiry(after duration: CFTimeInterval) {
+        probeLeaseWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.isSceneSuspended, !self.usesDisplayLinkGaps else { return }
+                self.probeLeaseWorkItem = nil
+                guard !self.isTrackingScroll else { return }
+                if self.isProbeLeased {
+                    self.isProbeLeased = false
+                    self.probe?.setPaused(true)
+                }
+                self.scheduleIdleCheck()
+            }
+        }
+        probeLeaseWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: item)
+    }
+
+    private func cancelProbeLease() {
+        probeLeaseWorkItem?.cancel()
+        probeLeaseWorkItem = nil
+    }
+
+    private func scheduleIdleCheck() {
+        idleWorkItem?.cancel()
+        let delay = activityGate.idleTimeout + 0.02
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.isSceneSuspended, !self.usesDisplayLinkGaps else { return }
+                if self.isTrackingScroll {
+                    self.activityGate.wake(at: CACurrentMediaTime())
+                    self.scheduleIdleCheck()
+                    return
+                }
+                let now = CACurrentMediaTime()
+                if self.activityGate.shouldEnterIdle(at: now) {
+                    self.enterIdlePause(now: now)
+                } else if !self.activityGate.isIdlePaused {
+                    self.scheduleIdleCheck()
+                }
+            }
+        }
+        idleWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func cancelIdleCheck() {
+        idleWorkItem?.cancel()
+        idleWorkItem = nil
+    }
+
+    private func drainProbeEvents() {
+        guard let probe else { return }
+        let drained = probe.drain()
+        if drained.reported > 0 { renderMeasured = true }
+        for event in drained.events { record(event) }
     }
 
     private func updateBegan(_ info: UIUpdateInfo) {
@@ -233,7 +463,51 @@ extension FrameRateMonitor {
         pendingUpdate = nil
         updatesSeen += 1
         guard !usesDisplayLinkGaps, UIApplication.shared.applicationState == .active else { return }
+        if isTrackingScroll {
+            activityGate.wake(at: committed)
+        }
+        // FrameRateGlassProbe 处于非滚动短租期时，其 120Hz CADisplayLink 会连带触发系统空转的 UIUpdateLink；
+        // 这段短租期内不把空转回调算作外部续期，让租约在 0.8s 到期后恢复纯被动监听以检验页面是否真正仍在动画。
+        let syntheticProbeTick = isProbeLeased && !isTrackingScroll && tabSwitch == nil
+        let forcedActive = isTrackingScroll || tabSwitch != nil
+        let decision: (isOwnCommit: Bool, shouldWakeSampling: Bool)
+        if syntheticProbeTick {
+            decision = (isOwnCommit: false, shouldWakeSampling: false)
+        } else {
+            decision = activityGate.recordCommit(at: committed, forcedActive: forcedActive)
+        }
+
+        if activityGate.isIdlePaused {
+            if !decision.isOwnCommit, committed > pending.deadline + interval * 0.5 {
+                let lateMissed = max(0, Int(((committed - pending.deadline) / interval).rounded(.up)))
+                if lateMissed > 0 {
+                    record(.init(
+                        time: pending.presentation + Double(lateMissed) * interval,
+                        missed: lateMissed,
+                        interval: interval,
+                        cause: .mainThread
+                    ))
+                    sampleProcessHealth(minimumElapsed: 0.2)
+                    publish(now: committed, isIdle: true)
+                }
+            }
+            return
+        }
+
+        if decision.shouldWakeSampling, !isSceneSuspended {
+            cadence.reset()
+            lastTimestamp = nil
+            leaseProbe(duration: Self.nonScrollProbeLeaseDuration, now: committed, bypassCooldown: false)
+            lastPublish = committed - Self.publishInterval
+        }
+        if !decision.isOwnCommit, !syntheticProbeTick {
+            scheduleIdleCheck()
+        }
+        drainProbeEvents()
         if tabSwitch != nil { tabCommitted(at: committed) }
+        if !forcedActive, let lastShown = cadence.lastShown, pending.presentation - lastShown > 0.20 {
+            cadence.reset()
+        }
         let previous = cadence.lastShown
         let missed = cadence.record(
             presentation: pending.presentation,
@@ -242,8 +516,18 @@ extension FrameRateMonitor {
             interval: interval
         )
         // 和 Metal 探针按同一上屏时刻对齐。同一次刷新前补交的更新不能再算一帧。
-        guard let shown = cadence.lastShown, shown != previous else { return }
-        record(.init(time: shown, missed: missed, interval: interval, cause: .mainThread))
+        if let shown = cadence.lastShown, shown != previous {
+            record(.init(time: shown, missed: missed, interval: interval, cause: .mainThread))
+        }
+        if committed - lastPublish >= Self.publishInterval {
+            lastPublish = committed
+            sampleProcessHealth(minimumElapsed: 0.45)
+            publish(now: committed, isIdle: false)
+        }
+        if committed - lastLog >= Self.logInterval {
+            lastLog = committed
+            logSummary(now: committed)
+        }
     }
 
     private func record(_ event: FrameDeliveryLedger.Event) {
@@ -251,19 +535,91 @@ extension FrameRateMonitor {
         if event.duration >= Self.longHitch { logHitch(event) }
     }
 
-    private func publish(now: CFTimeInterval) {
+    private func publish(now: CFTimeInterval, isIdle: Bool) {
         let second = ledger.summary(over: 1, now: now)
         let tenSeconds = ledger.summary(over: Self.logInterval, now: now)
-        snapshot = FrameRateSnapshot(
-            framesPerSecond: second.framesPerSecond,
-            refreshRate: second.refreshRate,
+        let next = FrameRateSnapshot(
+            framesPerSecond: isIdle ? 0 : second.framesPerSecond,
+            refreshRate: second.refreshRate > 0 ? second.refreshRate : snapshot.refreshRate,
             expectedInterval: interval,
             worstMilliseconds: second.worstFrame * 1000,
             mainThreadMissed: tenSeconds.mainThreadMissed,
-            renderMissed: renderMeasured ? tenSeconds.renderMissed : nil,
-            recent: ledger.recent(over: Self.graphSpan, now: now),
-            recentEnd: now
+            renderMissed: renderMeasured ? tenSeconds.renderMissed : snapshot.renderMissed,
+            recent: isIdle ? snapshot.recent : ledger.recent(over: Self.graphSpan, now: now),
+            recentEnd: isIdle ? snapshot.recentEnd : now,
+            isIdle: isIdle,
+            processCPUPercent: latestCPUPercent,
+            thermalLevel: latestThermalLevel
         )
+        guard next != snapshot else { return }
+        activityGate.markOwnPublish(at: now)
+        snapshot = next
+    }
+
+    private func startCPUTimer() {
+        guard cpuTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 2.0, repeating: 2.0, leeway: .milliseconds(500))
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.handleIdleCPUTimerTick() }
+        }
+        timer.resume()
+        cpuTimer = timer
+    }
+
+    private func stopCPUTimer() {
+        cpuTimer?.cancel()
+        cpuTimer = nil
+    }
+
+    private func handleIdleCPUTimerTick() {
+        guard !isSceneSuspended, UIApplication.shared.applicationState == .active else { return }
+        sampleProcessHealth(minimumElapsed: 0.5)
+        guard activityGate.isIdlePaused else { return }
+        let cpuChanged = abs(latestCPUPercent - snapshot.processCPUPercent) >= 2
+            || (latestCPUPercent == 0 && snapshot.processCPUPercent > 0)
+            || (latestCPUPercent >= 35 && latestCPUPercent != snapshot.processCPUPercent)
+        let thermalChanged = latestThermalLevel != snapshot.thermalLevel
+        guard cpuChanged || thermalChanged else { return }
+        let now = CACurrentMediaTime()
+        var next = snapshot
+        next.isIdle = true
+        next.processCPUPercent = latestCPUPercent
+        next.thermalLevel = latestThermalLevel
+        activityGate.markOwnPublish(at: now)
+        snapshot = next
+    }
+
+    private func sampleProcessHealth(minimumElapsed: TimeInterval) {
+        latestThermalLevel = Self.currentThermalLevel()
+        let current = Self.readProcessCPU()
+        if let previous = lastCPUSample {
+            let wall = current.uptime - previous.uptime
+            guard wall >= minimumElapsed else { return }
+            let pct = max(0, current.cpuSeconds - previous.cpuSeconds) / wall * 100
+            latestCPUPercent = Int(pct.rounded())
+        }
+        lastCPUSample = current
+    }
+
+    private static func readProcessCPU() -> (uptime: TimeInterval, cpuSeconds: TimeInterval) {
+        var usage = rusage()
+        var cpuSeconds: TimeInterval = 0
+        if getrusage(RUSAGE_SELF, &usage) == 0 {
+            cpuSeconds = Double(usage.ru_utime.tv_sec) + Double(usage.ru_stime.tv_sec)
+                + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
+        }
+        return (ProcessInfo.processInfo.systemUptime, cpuSeconds)
+    }
+
+    private static func currentThermalLevel() -> Int {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: 0
+        case .fair: 1
+        case .serious: 2
+        case .critical: 3
+        @unknown default: 0
+        }
     }
 
     private func logSummary(now: CFTimeInterval) {

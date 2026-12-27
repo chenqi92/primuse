@@ -224,4 +224,78 @@ struct FrameDeliveryTests {
         _ = cadence.record(presented: 1 - 3 * frame120, interval: frame120, ownSkips: 0)
         #expect(cadence.record(presented: 1 + frame120, interval: frame120, ownSkips: 0) == 0)
     }
+
+    @Test("Activity gate sleeps after quiet periods, ignores HUD self-commits and 1Hz ticks, and wakes on real bursts or scroll")
+    func activityGateSleepsWhenIdleAndIgnoresOwnPublish() {
+        var gate = FrameRateActivityGate(
+            idleTimeout: 0.45,
+            ownCommitWindow: 0.10,
+            burstWindow: 0.25,
+            burstCommitsRequired: 3
+        )
+        #expect(gate.isIdlePaused)
+
+        // Explicit interaction (scroll tracking / tab switch) wakes immediately.
+        gate.wake(at: 10.0)
+        #expect(!gate.isIdlePaused)
+        let earlyCheck = gate.shouldEnterIdle(at: 10.3)
+        #expect(!earlyCheck)
+
+        // External UI activity extends the active window.
+        let activeCommit = gate.recordCommit(at: 10.35)
+        #expect(!activeCommit.isOwnCommit)
+        #expect(!activeCommit.shouldWakeSampling)
+        let extendedCheck = gate.shouldEnterIdle(at: 10.70)
+        #expect(!extendedCheck)
+
+        // Active HUD publish does not extend activeUntil on its own 1-2 commits.
+        gate.markOwnPublish(at: 10.75)
+        let activeOwn1 = gate.recordCommit(at: 10.76)
+        #expect(activeOwn1.isOwnCommit)
+        #expect(abs(gate.activeUntil - 10.80) < 1e-9)
+
+        // Quiet period past idleTimeout enters idle pause once.
+        let idleNow = gate.shouldEnterIdle(at: 10.81)
+        #expect(idleNow)
+        #expect(gate.isIdlePaused)
+        let repeatedIdle = gate.shouldEnterIdle(at: 10.90)
+        #expect(!repeatedIdle)
+
+        // HUD's own snapshot update (layout + canvas commits) must not self-wake 120Hz sampling.
+        gate.markOwnPublish(at: 11.00)
+        let selfCommit1 = gate.recordCommit(at: 11.02)
+        #expect(selfCommit1.isOwnCommit)
+        #expect(!selfCommit1.shouldWakeSampling)
+        let selfCommit2 = gate.recordCommit(at: 11.05)
+        #expect(selfCommit2.isOwnCommit)
+        #expect(!selfCommit2.shouldWakeSampling)
+        let selfCommit3 = gate.recordCommit(at: 11.08)
+        #expect(selfCommit3.isOwnCommit)
+        #expect(!selfCommit3.shouldWakeSampling)
+        #expect(gate.isIdlePaused)
+
+        // Isolated 1Hz playback progress ticks must not wake 120Hz Metal sampling.
+        let tick1 = gate.recordCommit(at: 12.00)
+        #expect(!tick1.isOwnCommit)
+        #expect(!tick1.shouldWakeSampling)
+        #expect(gate.isIdlePaused)
+        let tick2 = gate.recordCommit(at: 13.00)
+        #expect(!tick2.shouldWakeSampling)
+        #expect(gate.isIdlePaused)
+
+        // A real animation burst (3 frames within 0.25s) immediately wakes sampling.
+        _ = gate.recordCommit(at: 14.00)
+        _ = gate.recordCommit(at: 14.01)
+        let burstWake = gate.recordCommit(at: 14.02)
+        #expect(!burstWake.isOwnCommit)
+        #expect(burstWake.shouldWakeSampling)
+        #expect(!gate.isIdlePaused)
+
+        // Forced active (scroll tracking) wakes immediately on frame 1 from idle.
+        gate.resetToIdle()
+        #expect(gate.isIdlePaused)
+        let scrollWake = gate.recordCommit(at: 15.00, forcedActive: true)
+        #expect(scrollWake.shouldWakeSampling)
+        #expect(!gate.isIdlePaused)
+    }
 }

@@ -56,6 +56,7 @@ public enum WordLyricsCoreMLGuardPolicy {
         preferred: String? = nil,
         processToken: String,
         cpuFallbackScope: String? = nil,
+        requiredConsecutiveAborts: Int = 1,
         systemVersion: String = ProcessInfo.processInfo.operatingSystemVersionString,
         isTVOS: Bool = defaultIsTVOS,
         defaults: UserDefaults = .standard,
@@ -65,18 +66,28 @@ public enum WordLyricsCoreMLGuardPolicy {
             return (.cpuOnly, false)
         }
 
+        let threshold = max(1, requiredConsecutiveAborts)
         var downgraded = false
+        var carryAborts = 0
         if let pending = defaults.dictionary(forKey: keys.pendingKey) as? [String: String],
            pending["system"] == systemVersion,
            pending["process"] != processToken,
            defaults.string(forKey: keys.cpuOnlySystemKey) != systemVersion {
-            defaults.set(systemVersion, forKey: keys.cpuOnlySystemKey)
-            downgraded = true
+            let observedAborts = max(1, Int(pending["aborts"] ?? "1") ?? 1)
+            if observedAborts >= threshold {
+                defaults.set(systemVersion, forKey: keys.cpuOnlySystemKey)
+                downgraded = true
+            } else {
+                carryAborts = observedAborts
+            }
         }
 
         let isCPUFallback = defaults.string(forKey: keys.cpuOnlySystemKey) == systemVersion
         let forceCPUOnly = isCPUFallback || preferred == "cpuOnly"
         var pending = ["system": systemVersion, "process": processToken]
+        if carryAborts > 0, !isCPUFallback {
+            pending["aborts"] = String(carryAborts + 1)
+        }
         if isCPUFallback { pending["cpuFallback"] = cpuFallbackScope }
         defaults.set(pending, forKey: keys.pendingKey)
         if flushesPreferences, defaults === UserDefaults.standard {

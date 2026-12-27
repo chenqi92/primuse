@@ -181,15 +181,21 @@ struct FrameRateHUDView: View {
         let snapshot = monitor.snapshot
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(verbatim: "\(Int(snapshot.framesPerSecond.rounded()))")
+                Text(verbatim: snapshot.isIdle ? "–" : "\(Int(snapshot.framesPerSecond.rounded()))")
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                     .foregroundStyle(Self.rateColor(snapshot))
                 Text(verbatim: "fps")
                     .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(snapshot.isIdle ? .white.opacity(0.55) : .white)
                 Spacer(minLength: 4)
-                Text(verbatim: snapshot.refreshRate > 0 ? "\(snapshot.refreshRate) Hz" : "–")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.7))
+                Text(verbatim: "CPU \(snapshot.processCPUPercent)%")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Self.cpuColor(snapshot))
+                if !snapshot.isIdle, snapshot.refreshRate > 0 {
+                    Text(verbatim: "· \(snapshot.refreshRate) Hz")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
             }
             FrameTimeGraph(events: snapshot.recent, end: snapshot.recentEnd, expected: snapshot.expectedInterval)
                 .frame(height: 26)
@@ -222,9 +228,16 @@ struct FrameRateHUDView: View {
     }
 
     private static func rateColor(_ snapshot: FrameRateSnapshot) -> Color {
+        if snapshot.isIdle { return .white.opacity(0.62) }
         guard snapshot.refreshRate > 0 else { return .white }
         let ratio = snapshot.framesPerSecond / Double(snapshot.refreshRate)
         return ratio >= 0.9 ? .green : ratio >= 0.6 ? .yellow : .red
+    }
+
+    private static func cpuColor(_ snapshot: FrameRateSnapshot) -> Color {
+        if snapshot.processCPUPercent >= 80 || snapshot.thermalLevel >= 2 { return .red }
+        if snapshot.processCPUPercent >= 35 || snapshot.thermalLevel == 1 { return .yellow }
+        return .white.opacity(0.75)
     }
 }
 

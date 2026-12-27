@@ -77,7 +77,7 @@ public enum LibraryFavoriteKey {
         return fold(trimmed)
     }
 
-    static func foldedAlbum(_ title: String) -> String { fold(title) }
+    public static func foldedAlbum(_ title: String) -> String { fold(title) }
 
     private static func fold(_ value: String) -> String {
         value

@@ -4095,7 +4095,7 @@ actor AirsonicTagEditorClient {
                     }
                 }
             }
-            if Date() >= deadline { break }
+            if Date().timeIntervalSinceReferenceDate >= deadline.timeIntervalSinceReferenceDate { break }
         }
         throw URLError(.timedOut)
     }

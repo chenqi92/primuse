@@ -217,3 +217,109 @@ public struct OnGlassCadence: Sendable {
         pendingOwnSkips = 0
     }
 }
+
+/// 帧率浮层的按需采样闸门：界面静止或仅有低频状态跳字（如 1Hz 播放进度）时停掉 120Hz `CADisplayLink` 与 Metal 上屏探针，
+/// 让 ProMotion 屏幕自然降回低频休眠，消除浮层自身每帧提交 Metal 命令与唤醒 `UIUpdateLink` 造成的 CPU/GPU 发热；
+/// 同时过滤浮层自身刷新 `snapshot` 触发的事务提交，防止自激唤醒。
+public struct FrameRateActivityGate: Sendable, Equatable {
+    public let idleTimeout: Double
+    public let ownCommitWindow: Double
+    public let burstWindow: Double
+    public let burstCommitsRequired: Int
+    public private(set) var activeUntil: Double = 0
+    public private(set) var isIdlePaused = true
+    private var ownPublishDeadline: Double = -Double.infinity
+    private var ownCommitsRemaining = 0
+    private var recentIdleExternalCommits: [Double] = []
+
+    public init(
+        idleTimeout: Double = 0.45,
+        ownCommitWindow: Double = 0.12,
+        burstWindow: Double = 0.25,
+        burstCommitsRequired: Int = 3
+    ) {
+        self.idleTimeout = max(0.1, idleTimeout)
+        self.ownCommitWindow = max(0.02, ownCommitWindow)
+        self.burstWindow = max(0.05, burstWindow)
+        self.burstCommitsRequired = max(1, burstCommitsRequired)
+    }
+
+    /// 显式交互（如进入列表滚动 tracking 模式、切换标签页）立即打开活跃测量窗口。
+    public mutating func wake(at now: Double) {
+        isIdlePaused = false
+        activeUntil = max(activeUntil, now + idleTimeout)
+        ownPublishDeadline = -Double.infinity
+        ownCommitsRemaining = 0
+        recentIdleExternalCommits.removeAll(keepingCapacity: true)
+    }
+
+    /// 重置回静止监听态（探针默认休眠，等待真实连续帧或交互唤醒）。
+    public mutating func resetToIdle() {
+        isIdlePaused = true
+        activeUntil = 0
+        ownPublishDeadline = -Double.infinity
+        ownCommitsRemaining = 0
+        recentIdleExternalCommits.removeAll(keepingCapacity: true)
+    }
+
+    /// 浮层刚改写 `snapshot` 时记下短暂保护窗：
+    /// - 静止态下忽略保护窗内的全部自绘提交；
+    /// - 活跃态下最多吸收紧随其后的两次提交不顺延 `activeUntil`，但仍允许帧账本正常记帧以避免假丢帧。
+    public mutating func markOwnPublish(at now: Double) {
+        ownPublishDeadline = now + (isIdlePaused ? ownCommitWindow : min(ownCommitWindow, 0.06))
+        ownCommitsRemaining = 2
+    }
+
+    /// `UIUpdateLink` 观察到一次界面提交。
+    /// - `forcedActive`: 当前正处于滚动 tracking 模式或标签页切换测量中，单帧即可唤醒/续期。
+    public mutating func recordCommit(
+        at now: Double,
+        forcedActive: Bool = false
+    ) -> (isOwnCommit: Bool, shouldWakeSampling: Bool) {
+        if !forcedActive {
+            if isIdlePaused {
+                if now <= ownPublishDeadline {
+                    return (isOwnCommit: true, shouldWakeSampling: false)
+                }
+            } else if ownCommitsRemaining > 0, now <= ownPublishDeadline {
+                ownCommitsRemaining -= 1
+                if ownCommitsRemaining == 0 {
+                    ownPublishDeadline = -Double.infinity
+                }
+                return (isOwnCommit: true, shouldWakeSampling: false)
+            }
+        }
+        ownCommitsRemaining = 0
+        ownPublishDeadline = -Double.infinity
+
+        if isIdlePaused {
+            if forcedActive {
+                isIdlePaused = false
+                activeUntil = now + idleTimeout
+                recentIdleExternalCommits.removeAll(keepingCapacity: true)
+                return (isOwnCommit: false, shouldWakeSampling: true)
+            }
+            let cutoff = now - burstWindow
+            recentIdleExternalCommits.removeAll { $0 < cutoff }
+            recentIdleExternalCommits.append(now)
+            guard recentIdleExternalCommits.count >= burstCommitsRequired else {
+                return (isOwnCommit: false, shouldWakeSampling: false)
+            }
+            isIdlePaused = false
+            activeUntil = now + idleTimeout
+            recentIdleExternalCommits.removeAll(keepingCapacity: true)
+            return (isOwnCommit: false, shouldWakeSampling: true)
+        }
+
+        activeUntil = now + idleTimeout
+        return (isOwnCommit: false, shouldWakeSampling: false)
+    }
+
+    /// 连续 `idleTimeout` 没有外部界面更新时进入静止休眠。
+    public mutating func shouldEnterIdle(at now: Double) -> Bool {
+        guard !isIdlePaused, now >= activeUntil else { return false }
+        isIdlePaused = true
+        recentIdleExternalCommits.removeAll(keepingCapacity: true)
+        return true
+    }
+}

@@ -222,8 +222,10 @@ extension AlbumRecommendationService {
         // (同交整库数组的结果),不先取整库音乐;读失败时这一轮照旧走内存。
         let catalogReader = library.catalogHost.flatMap { $0.revisions.isReadable ? $0.reader : nil }
         let favorites = LibraryFavoritesStore.shared
-        let likedAlbumOrder = favorites.hasLikedAlbums ? Self.likedOrder(favorites, .album) : [:]
-        let likedArtistOrder = favorites.hasLikedArtists ? Self.likedOrder(favorites, .artist) : [:]
+        let likedAlbums = favorites.hasLikedAlbums ? favorites.ledger.active(.album) : []
+        let likedArtistKeys = favorites.hasLikedArtists
+            ? Set(favorites.ledger.active(.artist).map { ListeningTextKey.folded($0.artistName) }.filter { !$0.isEmpty })
+            : Set<String>()
         let ranking = RankingInputs(
             moment: moment, now: now, dismissedAlbumIDs: dismissedAlbumIDs,
             pickCount: AlbumPickBatchPolicy.poolSize(visibleCount: visibleCount)
@@ -233,6 +235,7 @@ extension AlbumRecommendationService {
         let releaseCountAtStart = indexReleaseCount
         let parkedIndex = self.parkedIndex
         let disabledSourceIDs = library.disabledSourceIDs
+        let cacheURL = Self.candidateIndexCacheURL()
 
         refreshTask = Task { @MainActor [weak self, weak library] in
             #if os(iOS)
@@ -240,7 +243,7 @@ extension AlbumRecommendationService {
             #endif
             let cancelled = OSAllocatedUnfairLock(initialState: false)
             let isCancelled: @Sendable () -> Bool = { cancelled.withLock { $0 } }
-            var outcome: RefreshResult??
+            var outcome: (result: RefreshResult, source: String)??
             let resolvedReader: LibraryCatalogReader?
             if let catalogReader {
                 resolvedReader = catalogReader
@@ -268,8 +271,23 @@ extension AlbumRecommendationService {
                         }
                     }
                     let unknown = String(localized: "unknown_artist")
-                    // 候选表在手时只重排,不走整库。
-                    let ticket = reusableIndex == nil
+                    let diskCached: (index: AlbumCandidateIndex, builtAt: Date)? = if reusableIndex == nil {
+                        try? await resolvedReader.read(qos: .utility) { catalog in
+                            let rev = try catalog.revision()
+                            return SavedAlbumCandidateIndex.load(
+                                from: cacheURL,
+                                catalogRevision: rev,
+                                disabledSourceIDs: disabledSourceIDs,
+                                libraryGeneration: generation
+                            )
+                        }
+                    } else {
+                        nil
+                    }
+                    let preloadedIndex = reusableIndex ?? diskCached?.index
+                    let indexSource = reusableIndex != nil ? "reused" : (diskCached != nil ? "cached" : "rebuilt")
+                    // 候选表在手（内存或有效磁盘缓存）时只重排,不占整库通道、不扫全库歌曲。
+                    let ticket = preloadedIndex == nil
                         ? await LibraryPasses.gate.admit(self?.recommendations == nil ? .awaited : .refreshing, as: "albums.recommend") : nil
                     defer { if Task.isCancelled, parkedIndex.holdsWalk { ticket?.pause() } else { ticket?.finish() } }
                     // 间隔从真的开始走算起:排队比间隔还久时,不能刚建好又当成过期、接着再走一遍。
@@ -280,53 +298,34 @@ extension AlbumRecommendationService {
                             defer { HeavyJobLedger.end(job) }
                             // 最久的一段先走:停在它半路时留着走到哪儿,停在后面几步时它已经走完。
                             let index: AlbumCandidateIndex
-                            var builtAt = walkedAt
-                            if let reusableIndex {
-                                index = reusableIndex
+                            var builtAt = diskCached?.builtAt ?? walkedAt
+                            if let preloadedIndex {
+                                index = preloadedIndex
                             } else {
+                                let startRevision = try? catalog.revision()
                                 guard let walked = try parkedIndex.run(disabledSourceIDs, in: catalog, shouldStop: isCancelled, start: {
                                     (walkedAt, AlbumCandidateIndex.walk(scope: .visibleMusic, libraryGeneration: generation))
                                 }) else { return nil }
                                 index = walked.output
                                 builtAt = walked.start
-                            }
-                            var likedAlbumIDs = Set<String>()
-                            if !likedAlbumOrder.isEmpty {
-                                let keys = try catalog.albumKeys(visibleOnly: true).keys
-                                var start = 0
-                                while start < keys.count {
-                                    guard !isCancelled() else { return nil }
-                                    let end = min(keys.count, start + LibraryScale.maxMaterializedRows)
-                                    for album in try catalog.albums(keys: keys[start..<end], visibleCounts: true) {
-                                        let key = LibraryFavoriteKey.id(
-                                            kind: .album, albumTitle: album.title, artistName: album.artistName ?? "",
-                                            unknownArtistName: unknown
-                                        )
-                                        if likedAlbumOrder[key] != nil { likedAlbumIDs.insert(album.id) }
-                                    }
-                                    start = end
+                                if let startRevision, (try? catalog.revision()) == startRevision {
+                                    SavedAlbumCandidateIndex.save(
+                                        index: index,
+                                        catalogRevision: startRevision,
+                                        disabledSourceIDs: disabledSourceIDs,
+                                        builtAt: builtAt,
+                                        to: cacheURL
+                                    )
                                 }
                             }
-                            var likedArtistKeys = Set<String>()
-                            if !likedArtistOrder.isEmpty {
-                                let keys = try catalog.artistKeys(visibleOnly: true).keys
-                                var start = 0
-                                while start < keys.count {
-                                    guard !isCancelled() else { return nil }
-                                    let end = min(keys.count, start + LibraryScale.maxMaterializedRows)
-                                    for artist in try catalog.artists(keys: keys[start..<end], visibleCounts: true) {
-                                        let key = LibraryFavoriteKey.id(
-                                            kind: .artist, albumTitle: "", artistName: artist.name,
-                                            unknownArtistName: unknown
-                                        )
-                                        if likedArtistOrder[key] != nil {
-                                            likedArtistKeys.insert(ListeningTextKey.folded(artist.name))
-                                        }
-                                    }
-                                    start = end
-                                }
-                            }
-                            guard !isCancelled() else { return nil }
+                            let likedAlbumIDs = try Self.resolveLikedAlbumIDs(
+                                likedAlbums: likedAlbums,
+                                candidates: index.candidates,
+                                unknownArtistName: unknown,
+                                in: catalog,
+                                isCancelled: isCancelled
+                            )
+                            guard !isCancelled(), let likedAlbumIDs else { return nil }
                             let albumIDs = try LibraryCatalogReader.songsByID(
                                 Array(Set(history.map(\.songID))), scope: .visible, in: catalog
                             ).mapValues(\.albumID)
@@ -340,7 +339,7 @@ extension AlbumRecommendationService {
                     } onCancel: {
                         cancelled.withLock { $0 = true }
                     }
-                    outcome = .some(fromCatalog)
+                    outcome = fromCatalog.map { ($0, indexSource) }
                 } catch {
                     plog("🎯 Album picks catalog read failed (\(error))")
                 }
@@ -353,7 +352,7 @@ extension AlbumRecommendationService {
             self.refreshTask = nil
             let result = Task.isCancelled || self.startupStabilizationDeferred || !self.refreshPauses.isEmpty ? nil : computed
             if let result {
-                let (index, builtAt, set, forYou, order) = result
+                let (index, builtAt, set, forYou, order) = result.result
                 parkedIndex.finishedWalkWasUsed()
                 // 算的这一会儿索引被放掉过(退到后台了): 推荐照常换上, 索引不再留着。
                 if reusableIndex == nil, self.indexReleaseCount == releaseCountAtStart {
@@ -371,7 +370,7 @@ extension AlbumRecommendationService {
                     set.moment.seedKey,
                     set.picks.count,
                     index.candidates.count,
-                    reusableIndex == nil ? "rebuilt" : "reused",
+                    result.source,
                     (ProcessInfo.processInfo.systemUptime - startedAt) * 1000
                 ))
             }
@@ -430,11 +429,61 @@ extension AlbumRecommendationService {
         let pickCount: Int
     }
 
-    private static func likedOrder(_ favorites: LibraryFavoritesStore, _ kind: LibraryFavoriteKind) -> [String: Int] {
-        Dictionary(
-            favorites.ledger.active(kind).enumerated().map { ($0.element.id, $0.offset) },
-            uniquingKeysWith: { first, _ in first }
-        )
+    nonisolated private static func candidateIndexCacheURL() -> URL {
+        FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
+            .appendingPathComponent("Primuse", isDirectory: true)
+            .appendingPathComponent("album-candidate-index-v1.plist")
+    }
+
+    /// 直接利用内存中的候选专辑（必要时辅以 `titleKey` 索引点查少量未命中收藏标题）解析收藏专辑 ID，
+    /// 避免在几十万首曲库上全量分批调用 `catalog.albums(visibleCounts: true)` 触发数万次 `albumSourceStat` 聚合子查询。
+    nonisolated private static func resolveLikedAlbumIDs(
+        likedAlbums: [LibraryFavorite],
+        candidates: [AlbumCandidate],
+        unknownArtistName: String,
+        in catalog: LibraryCatalog,
+        isCancelled: () -> Bool
+    ) throws -> Set<String>? {
+        guard !likedAlbums.isEmpty else { return [] }
+        let wantedFavoriteIDs = Set(likedAlbums.map(\.id))
+        var matchedFavoriteIDs = Set<String>()
+        var likedAlbumIDs = Set<String>()
+        for (offset, candidate) in candidates.enumerated() {
+            if offset.isMultiple(of: 1_024), isCancelled() { return nil }
+            let key = LibraryFavoriteKey.id(
+                kind: .album,
+                albumTitle: candidate.title,
+                artistName: candidate.artistName,
+                unknownArtistName: unknownArtistName
+            )
+            if wantedFavoriteIDs.contains(key) {
+                likedAlbumIDs.insert(candidate.albumID)
+                matchedFavoriteIDs.insert(key)
+            }
+        }
+        let unmatched = likedAlbums.filter { !matchedFavoriteIDs.contains($0.id) }
+        if !unmatched.isEmpty, unmatched.count <= 64 {
+            let candidateAlbumIDs = Set(candidates.map(\.albumID))
+            var queriedTitles = Set<String>()
+            for favorite in unmatched {
+                if isCancelled() { return nil }
+                let foldedTitle = LibraryFavoriteKey.foldedAlbum(favorite.albumTitle)
+                guard !foldedTitle.isEmpty, queriedTitles.insert(foldedTitle).inserted else { continue }
+                for album in try catalog.visibleAlbumCandidates(titled: favorite.albumTitle)
+                where candidateAlbumIDs.contains(album.id) {
+                    let key = LibraryFavoriteKey.id(
+                        kind: .album,
+                        albumTitle: album.title,
+                        artistName: album.artistName ?? "",
+                        unknownArtistName: unknownArtistName
+                    )
+                    if wantedFavoriteIDs.contains(key) {
+                        likedAlbumIDs.insert(album.id)
+                    }
+                }
+            }
+        }
+        return likedAlbumIDs
     }
 
     /// One ranked list: its head is exactly `recommend`'s picks, the rest

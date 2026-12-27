@@ -227,8 +227,9 @@ actor BundledLyricAlignerService {
     private static let idleUnloadSeconds: UInt64 = 120
     private static let guardKeys = WordLyricsCoreMLGuardKeys(
         pendingKey: "bundledLyricAlignerLoadPending",
-        cpuOnlySystemKey: "bundledLyricAlignerCPUOnlySystem"
+        cpuOnlySystemKey: "bundledLyricAlignerCPUOnlySystem.v2"
     )
+    private static let requiredConsecutiveAborts = 2
     private static let processToken = UUID().uuidString
 
     private var loadedModel: MLModel?
@@ -452,8 +453,14 @@ actor BundledLyricAlignerService {
             try Task.checkCancellation()
             return accumulator.finalize()
         } catch is CancellationError {
+            if !completedFirstPrediction {
+                WordLyricsCoreMLGuardPolicy.clearPending(keys: Self.guardKeys, processToken: Self.processToken)
+            }
             return nil
         } catch {
+            if !completedFirstPrediction {
+                WordLyricsCoreMLGuardPolicy.clearPending(keys: Self.guardKeys, processToken: Self.processToken)
+            }
             plog("⚠️ WordAlign: bundled neural aligner fell back to DSP: \(error.localizedDescription)")
             return nil
         }
@@ -495,7 +502,8 @@ actor BundledLyricAlignerService {
         let guardOutcome = WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
             keys: Self.guardKeys,
             preferred: forceCPUOnly ? "cpuOnly" : nil,
-            processToken: Self.processToken
+            processToken: Self.processToken,
+            requiredConsecutiveAborts: Self.requiredConsecutiveAborts
         )
         if guardOutcome.downgradedFromPreviousAbort {
             plog("⚠️ WordAlign: previous bundled model load/prediction aborted; falling back to cpuOnly")
@@ -701,11 +709,13 @@ final class StreamingLyricsProgressRelay {
 enum StreamingLyricsPrefixThrottlePolicy {
     static let minimumRealignIntervalSeconds: TimeInterval = 12.0
     static let minimumAdditionalBytes: Int64 = 4 * 1024 * 1024
+    static let maximumIntermediatePasses = 2
 
     struct SnapshotRecord: Sendable, Equatable {
         let copiedBytes: Int64
         let uptime: TimeInterval
         let isWholeFile: Bool
+        var passCount: Int = 1
     }
 
     static func shouldMaterializeSnapshot(
@@ -723,10 +733,12 @@ enum StreamingLyricsPrefixThrottlePolicy {
         }
         guard let previous else { return true }
         if previous.isWholeFile { return false }
+        if previous.passCount >= maximumIntermediatePasses { return false }
         guard (nowUptime - previous.uptime) >= minimumRealignIntervalSeconds else {
             return false
         }
-        if copyBytes >= previous.copiedBytes + minimumAdditionalBytes {
+        let nextByteThreshold = max(previous.copiedBytes + minimumAdditionalBytes, previous.copiedBytes * 2)
+        if copyBytes >= nextByteThreshold {
             return true
         }
         if copyBytes >= maxBytes && previous.copiedBytes < maxBytes {
@@ -860,9 +872,10 @@ enum StreamingLyricsAudioSnapshot {
                     try? FileManager.default.removeItem(at: cappedURL)
                     return nil
                 }
+                let nextPassCount = (previousRecord?.passCount ?? 0) + 1
                 recordSnapshot(
                     songKey: songKey,
-                    record: .init(copiedBytes: copyBytes, uptime: nowUptime, isWholeFile: isWholeFile)
+                    record: .init(copiedBytes: copyBytes, uptime: nowUptime, isWholeFile: isWholeFile, passCount: nextPassCount)
                 )
                 return KaraokeAudioFile(url: cappedURL, removeAfterDecoding: true)
             } catch {
@@ -872,9 +885,10 @@ enum StreamingLyricsAudioSnapshot {
             }
         }
 
+        let nextPassCount = (previousRecord?.passCount ?? 0) + 1
         recordSnapshot(
             songKey: songKey,
-            record: .init(copiedBytes: copyBytes, uptime: nowUptime, isWholeFile: isWholeFile)
+            record: .init(copiedBytes: copyBytes, uptime: nowUptime, isWholeFile: isWholeFile, passCount: nextPassCount)
         )
         return KaraokeAudioFile(url: tempURL, removeAfterDecoding: true)
     }

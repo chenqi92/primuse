@@ -203,7 +203,7 @@ public struct ListeningMoment: Equatable, Hashable, Sendable {
 // MARK: - Candidates
 
 /// One album as the recommender sees it, aggregated from its songs.
-public struct AlbumCandidate: Equatable, Sendable {
+public struct AlbumCandidate: Codable, Equatable, Sendable {
     public let albumID: String
     public let title: String
     public let artistName: String
@@ -221,9 +221,74 @@ public struct AlbumCandidate: Equatable, Sendable {
     public var primaryArtistKey: String { artistKeys.first ?? ListeningTextKey.folded(artistName) }
 }
 
+/// 整库构建一次的情景推荐专辑候选表（几十万首曲库约两万张专辑，扫描需几十秒）。
+/// 随曲库目录修订号与停用源集合一起落入本地 Caches 二进制文件：冷启动或后台释放后曲库未变时直接秒级复用，不再全库扫盘。
+public struct SavedAlbumCandidateIndex: Codable, Equatable, Sendable {
+    public static let currentSchemaVersion = 1
+
+    public let schemaVersion: Int
+    public let catalogRevision: Int64
+    public let disabledSourceIDs: Set<String>
+    public let builtAt: Date
+    public let candidates: [AlbumCandidate]
+
+    public init(
+        schemaVersion: Int = Self.currentSchemaVersion,
+        catalogRevision: Int64,
+        disabledSourceIDs: Set<String>,
+        builtAt: Date,
+        candidates: [AlbumCandidate]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.catalogRevision = catalogRevision
+        self.disabledSourceIDs = disabledSourceIDs
+        self.builtAt = builtAt
+        self.candidates = candidates
+    }
+
+    public static func load(
+        from url: URL,
+        catalogRevision: Int64,
+        disabledSourceIDs: Set<String>,
+        libraryGeneration: UInt64
+    ) -> (index: AlbumCandidateIndex, builtAt: Date)? {
+        guard let data = try? Data(contentsOf: url),
+              let saved = try? PropertyListDecoder().decode(Self.self, from: data),
+              saved.schemaVersion == currentSchemaVersion,
+              saved.catalogRevision == catalogRevision,
+              saved.disabledSourceIDs == disabledSourceIDs,
+              !saved.candidates.isEmpty else {
+            return nil
+        }
+        let index = AlbumCandidateIndex(candidates: saved.candidates, libraryGeneration: libraryGeneration)
+        return (index, saved.builtAt)
+    }
+
+    public static func save(
+        index: AlbumCandidateIndex,
+        catalogRevision: Int64,
+        disabledSourceIDs: Set<String>,
+        builtAt: Date,
+        to url: URL
+    ) {
+        guard !index.candidates.isEmpty else { return }
+        let payload = Self(
+            catalogRevision: catalogRevision,
+            disabledSourceIDs: disabledSourceIDs,
+            builtAt: builtAt,
+            candidates: index.candidates
+        )
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        guard let data = try? encoder.encode(payload) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+}
+
 /// Whole albums worth recommending, built in one pass over the music library.
 /// Build it off the main actor and keep it until the library changes.
-public struct AlbumCandidateIndex: Sendable {
+public struct AlbumCandidateIndex: Codable, Equatable, Sendable {
     /// A "complete album": at least this many tracks, or a CUE image split
     /// into at least two.
     public static let minimumTrackCount = 4

@@ -84,6 +84,48 @@ struct WordLyricsCoreMLGuardPolicyTests {
         #expect(!osUpdated.downgradedFromPreviousAbort)
     }
 
+    @Test("Multi-strike policy forgives a single interrupted launch and locks cpuOnly only after consecutive aborts")
+    func multiStrikePolicyForgivesSingleInterruption() {
+        let (defaults, suiteName) = Self.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keys = WordLyricsCoreMLGuardKeys(pendingKey: "pending", cpuOnlySystemKey: "cpuOnly.v2")
+        let system = "Version 27.3 (Build 24C69)"
+
+        // 1st process gets killed while pending; 2nd process still gets cpuAndNeuralEngine.
+        _ = WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
+            keys: keys, processToken: "p1", requiredConsecutiveAborts: 2,
+            systemVersion: system, isTVOS: false, defaults: defaults, flushesPreferences: false
+        )
+        let second = WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
+            keys: keys, processToken: "p2", requiredConsecutiveAborts: 2,
+            systemVersion: system, isTVOS: false, defaults: defaults, flushesPreferences: false
+        )
+        #expect(second.choice == .cpuAndNeuralEngine)
+        #expect(!second.downgradedFromPreviousAbort)
+        #expect(defaults.string(forKey: keys.cpuOnlySystemKey) == nil)
+
+        // Completing first prediction clears the strike counter.
+        WordLyricsCoreMLGuardPolicy.completeFirstPrediction(keys: keys, processToken: "p2", defaults: defaults)
+
+        // Another single interruption still keeps cpuAndNeuralEngine; a second consecutive abort downgrades.
+        _ = WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
+            keys: keys, processToken: "p3", requiredConsecutiveAborts: 2,
+            systemVersion: system, isTVOS: false, defaults: defaults, flushesPreferences: false
+        )
+        _ = WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
+            keys: keys, processToken: "p4", requiredConsecutiveAborts: 2,
+            systemVersion: system, isTVOS: false, defaults: defaults, flushesPreferences: false
+        )
+        let fifth = WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
+            keys: keys, processToken: "p5", requiredConsecutiveAborts: 2,
+            systemVersion: system, isTVOS: false, defaults: defaults, flushesPreferences: false
+        )
+        #expect(fifth.choice == .cpuOnly)
+        #expect(fifth.downgradedFromPreviousAbort)
+        #expect(defaults.string(forKey: keys.cpuOnlySystemKey) == system)
+    }
+
     @Test("A failed CPU retry stops the same CTC model from crashing every new process")
     func interruptedCPUFallbackIsScopedToBuildModelAndSystem() {
         let (defaults, suiteName) = Self.makeDefaults()
