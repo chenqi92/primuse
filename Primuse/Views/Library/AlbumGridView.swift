@@ -14,8 +14,8 @@ struct AlbumGridView: View {
     @State private var requestsIntroFill = false
     /// 「补全缺少的简介」要整库专辑:歌曲模型不在内存里时先装回来,装好再交给补全(6c)。
     @State private var introFillReady = false
-    /// 只看喜欢的专辑。有喜欢的专辑时才给这个开关。
-    @State private var showsLikedOnly = false
+    /// 只看喜欢的专辑。有喜欢的专辑时才给这个开关，跨页面与重启保持记忆。
+    @AppStorage(AlbumGridFilterPolicy.favoritesOnlyStorageKey) private var showsLikedOnly = false
     /// 只看离线可用（含本机、已下载与完整缓存）的专辑。
     @State private var showsOfflineOnly = false
     @State private var offlineAlbumIDs: Set<String> = []
