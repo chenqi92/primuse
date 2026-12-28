@@ -21,10 +21,10 @@ final class MacWidgetLyricsPublisher {
         let rateThousandths: Int
     }
 
-    private let state: () -> State?
+    let state: () -> State?
     private let load: (Song) async -> [LyricLine]
-    private let enabled: () -> Bool
-    private let publish: (LyricsSnapshot?) -> Void
+    let enabled: () -> Bool
+    let publish: (LyricsSnapshot?) -> Void
     private let notificationCenter: NotificationCenter
     private var observers: [NSObjectProtocol] = []
     private var task: Task<Void, Never>?
@@ -32,6 +32,7 @@ final class MacWidgetLyricsPublisher {
     private var generation: UInt64 = 0
     private var hasCleared = false
     private var lastEnabled: Bool?
+    var lastPublishedSnapshot: LyricsSnapshot?
 
     init(
         state: @escaping () -> State?,
@@ -83,6 +84,7 @@ final class MacWidgetLyricsPublisher {
         task?.cancel()
         task = nil
         generation &+= 1
+        lastPublishedSnapshot = nil
         for observer in observers { notificationCenter.removeObserver(observer) }
         observers.removeAll()
     }
@@ -95,6 +97,7 @@ final class MacWidgetLyricsPublisher {
             task?.cancel()
             task = nil
             identity = nil
+            lastPublishedSnapshot = nil
             if !hasCleared { publish(nil); hasCleared = true }
             return
         }
@@ -107,6 +110,7 @@ final class MacWidgetLyricsPublisher {
         )
         guard force || requested != identity else { return }
         if identity?.songID != requested.songID, !hasCleared {
+            lastPublishedSnapshot = nil
             publish(nil)
             hasCleared = true
         }
@@ -124,13 +128,14 @@ final class MacWidgetLyricsPublisher {
                   latest.song?.lyricsFileName == requested.lyricsFileName else { return }
             guard !lines.isEmpty else {
                 self.identity = nil
+                self.lastPublishedSnapshot = nil
                 if !self.hasCleared { self.publish(nil); self.hasCleared = true }
                 return
             }
             let widgetLines = lines.map { WidgetLyricLine(time: $0.timestamp, text: $0.text) }
             let playback = PlaybackState.load()
             let latestRate = WidgetPlaybackTimingPolicy.normalizedRate(latest.playbackRate)
-            self.publish(LyricsSnapshot(
+            let snapshot = LyricsSnapshot(
                 songID: song.id, title: latest.title ?? song.title, artist: latest.artist,
                 coverImageName: playback?.currentSongID == song.id ? playback?.coverImageName : nil,
                 lines: widgetLines,
@@ -139,7 +144,9 @@ final class MacWidgetLyricsPublisher {
                 playbackRate: latestRate,
                 isPlaying: latest.isPlaying,
                 writingDirection: LyricWritingDirectionPolicy.resolve(in: lines)
-            ))
+            )
+            self.lastPublishedSnapshot = snapshot
+            self.publish(snapshot)
             self.hasCleared = false
         }
     }

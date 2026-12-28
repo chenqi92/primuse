@@ -67,6 +67,7 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
     /// 想预热但还没登录好、或者还不知道在哪个网络:等登录、等第一次网络回报。
     private var prewarmPending = false
     private var prewarmTask: Task<Void, Never>?
+    private var networkChangedEventCount = 0
 
     /// 换上(或拿掉)登录好的客户端。旧的端点都停掉,正在开的作废。
     func attach(client: ConnectClient?, controlURL: String?, onUnauthorized: (@Sendable () -> Void)?) {
@@ -109,7 +110,8 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
         pathMonitor = monitor
     }
 
-    /// 网络换了(回到前台时也调一次):作废旧网络的预热与 warmUp 状态,开着的隧道重新找直连、换中转。
+    /// 网络换了、回到前台或 macOS 休眠唤醒时调用：先清空陈旧的 `warmedUp` 标记与进行中的预热，
+    /// 再让开着的隧道重新找直连、换中转，并在前台按需重新预热。
     func networkChanged() async {
         warmUpEpoch &+= 1
         for task in warming.values { task.cancel() }
@@ -117,8 +119,22 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
         warmedUp.removeAll()
         prewarmTask?.cancel()
         prewarmTask = nil
+        networkChangedEventCount &+= 1
         guard let client else { return }
         await client.networkChanged()
+        prewarmIfUseful()
+    }
+
+    func markWarmedUpForTesting(_ binding: PalveniConnectBinding) {
+        warmedUp.insert(Key(binding))
+    }
+
+    func isWarmedUpForTesting(_ binding: PalveniConnectBinding) -> Bool {
+        warmedUp.contains(Key(binding))
+    }
+
+    func lifecycleSnapshotForTesting() -> (isActive: Bool, warmedUpCount: Int, networkChangedCount: Int) {
+        (isActive, warmedUp.count, networkChangedEventCount)
     }
 
     func loopbackPort(for binding: PalveniConnectBinding) async throws -> UInt16 {
@@ -320,7 +336,6 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
         directPaths.networkChanged(to: signature)
         if let previous, previous != signature {
             await networkChanged()
-            prewarmIfUseful()
             return
         }
         if prewarmPending { prewarmIfUseful() }

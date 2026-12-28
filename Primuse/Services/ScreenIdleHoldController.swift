@@ -21,16 +21,19 @@ enum ScreenWakeLeases {
     private static var isApplied = false
     #if os(macOS)
     private static var activity: NSObjectProtocol?
+    private(set) static var userActivityAssertionID: IOPMAssertionID = 0
+    static var declareUserActivityHandler: ((String, IOPMAssertionID) -> (IOReturn, IOPMAssertionID))?
+    static var releaseUserActivityHandler: ((IOPMAssertionID) -> IOReturn)?
     #endif
 
-    static func update(owner: String, holds: Bool) {
+    static func update(owner: String, holds: Bool, restartIdleCountdown: Bool = false) {
         let updated = ScreenWakeLeasePolicy.updatedOwners(owners, owner: owner, holds: holds)
         guard updated != owners else { return }
         owners = updated
-        apply(!owners.isEmpty)
+        apply(!owners.isEmpty, restartIdleCountdown: restartIdleCountdown)
     }
 
-    private static func apply(_ hold: Bool) {
+    private static func apply(_ hold: Bool, restartIdleCountdown: Bool) {
         guard hold != isApplied else { return }
         isApplied = hold
         plog("screen wake lease hold=\(hold) owners=\(owners.sorted().joined(separator: ","))")
@@ -38,6 +41,7 @@ enum ScreenWakeLeases {
         UIApplication.shared.isIdleTimerDisabled = hold
         #elseif os(macOS)
         if hold {
+            releaseUserActivityAssertionIfNeeded()
             activity = ProcessInfo.processInfo.beginActivity(
                 options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled],
                 reason: "Primuse keeps the display on while playing"
@@ -45,22 +49,57 @@ enum ScreenWakeLeases {
         } else {
             if let activity { ProcessInfo.processInfo.endActivity(activity) }
             activity = nil
-            restartSystemIdleCountdown()
+            if restartIdleCountdown {
+                restartSystemIdleCountdown()
+            }
         }
         #endif
     }
 
     #if os(macOS)
-    /// 放手的这一刻记一次用户活动：系统的屏保与显示器睡眠从现在起按它自己的时长重新计，
-    /// 和 iPhone、电视把锁屏计时交还系统时一样。不这样的话已经闲了很久，一放手就立刻黑屏，
-    /// 延时档等于没有。断言由系统按显示器睡眠时长自己收回。
+    /// 放手的这一刻（仅限窗口可见下的用户主动暂停或延时档到期）记一次用户活动：
+    /// 系统的屏保与显示器睡眠从现在起按它自己的时长重新计，并按 IOKit `IOPMLib.h`
+    /// 契约复用 `userActivityAssertionID`；锁屏、息屏、窗口遮挡、隐藏或睡眠定时停播
+    /// 绝不调用，免得把刚熄灭/锁上的屏幕重新点亮。
     private static func restartSystemIdleCountdown() {
-        var assertionID: IOPMAssertionID = 0
-        _ = IOPMAssertionDeclareUserActivity(
-            "Primuse returned the display to the system" as CFString,
+        let reason = "Primuse returned the display to the system"
+        if let handler = declareUserActivityHandler {
+            let (status, returnedID) = handler(reason, userActivityAssertionID)
+            if status == kIOReturnSuccess {
+                userActivityAssertionID = returnedID
+            }
+            return
+        }
+        var assertionID = userActivityAssertionID
+        let status = IOPMAssertionDeclareUserActivity(
+            reason as CFString,
             kIOPMUserActiveLocal,
             &assertionID
         )
+        if status == kIOReturnSuccess {
+            userActivityAssertionID = assertionID
+        }
+    }
+
+    private static func releaseUserActivityAssertionIfNeeded() {
+        guard userActivityAssertionID != 0 else { return }
+        let id = userActivityAssertionID
+        userActivityAssertionID = 0
+        if let handler = releaseUserActivityHandler {
+            _ = handler(id)
+        } else {
+            _ = IOPMAssertionRelease(id)
+        }
+    }
+
+    static func resetForTesting() {
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+        owners = []
+        isApplied = false
+        userActivityAssertionID = 0
+        declareUserActivityHandler = nil
+        releaseUserActivityHandler = nil
     }
     #endif
 }
@@ -88,6 +127,8 @@ final class ScreenIdleHoldController {
     @ObservationIgnored private var isPlaying = false
     @ObservationIgnored private var isScanning = false
     @ObservationIgnored private var playbackStoppedAt: Date?
+    @ObservationIgnored private var stoppedBySleepTimer = false
+    @ObservationIgnored private var pendingSleepTimerStopAt: Date?
     @ObservationIgnored private var lastInteractionAt = Date()
     /// 正显示着的沉浸画面，各处一个登记名；有一处就算在沉浸画面上。
     @ObservationIgnored private var immersiveSurfaceOwners: Set<String> = []
@@ -157,8 +198,37 @@ extension ScreenIdleHoldController {
     /// 触摸、遥控、键盘之外的地方（电视全屏页的方向键、遥控播放键）报一次操作。
     func noteUserInteraction() {
         lastInteractionAt = Date()
+        pendingSleepTimerStopAt = nil
         // 正拿着时只记时间，到点的重算会按新时间往后推；已经因为没人操作放手了就马上重新拿。
         if resumesOnInteraction { evaluate() }
+    }
+
+    /// 睡眠定时（曲终 / 本章结束）正要停播前记录一次标记，紧随其后的停播不触发用户活动点亮屏幕。
+    func notePendingSleepTimerStop(at now: Date = Date()) {
+        pendingSleepTimerStopAt = now
+    }
+
+    /// 睡眠定时已触发停播：立刻交还屏幕常亮租约，且不声明用户活动，免得推迟息屏或唤醒已锁屏幕。
+    func noteSleepTimerStop(at now: Date = Date()) {
+        pendingSleepTimerStopAt = now
+        stoppedBySleepTimer = true
+        playbackStoppedAt = nil
+        if holdsForPlayback {
+            evaluate()
+        }
+    }
+
+    static func shouldRestartSystemIdleCountdownOnRelease(
+        isAppActive: Bool,
+        stoppedBySleepTimer: Bool,
+        isPlaying: Bool,
+        playbackStoppedAt: Date?,
+        resumesOnInteraction: Bool
+    ) -> Bool {
+        guard isAppActive, !stoppedBySleepTimer else { return false }
+        let releasedAfterUserPause = !isPlaying && playbackStoppedAt != nil
+        let releasedAfterLingerExpiry = isPlaying && resumesOnInteraction
+        return releasedAfterUserPause || releasedAfterLingerExpiry
     }
 
     /// 一处沉浸画面出现、收起（`ScreenIdleImmersiveSurfaceModifier`）。从没有到有算一次操作：
@@ -260,11 +330,24 @@ extension ScreenIdleHoldController {
             let nextSeconds = deadlines.min().map { Int($0.timeIntervalSince(now)) } ?? -1
             plog("screen idle mode=\(mode.rawValue) outside=\(appliesOutsideImmersive) active=\(isAppActive) immersive=\(context.isImmersivePlayerShown) playing=\(isPlaying) idle=\(idleSeconds)s playbackHold=\(playback.holds) fullscreenHold=\(fullscreenPage.holds) scanHold=\(scan.holds) next=\(nextSeconds)s")
         }
+        let wasHoldingPlayback = holdsForPlayback
         holdsForPlayback = playback.holds
         holdsForFullscreenPage = fullscreenPage.holds
         holdsForScan = scan.holds
         keepsImmersivePresentationAwake = playback.keepsImmersivePresentationAwake
-        ScreenWakeLeases.update(owner: Self.playbackOwner, holds: playback.holds)
+        let restartIdleCountdown = wasHoldingPlayback && !playback.holds
+            && Self.shouldRestartSystemIdleCountdownOnRelease(
+                isAppActive: isAppActive,
+                stoppedBySleepTimer: stoppedBySleepTimer,
+                isPlaying: isPlaying,
+                playbackStoppedAt: playbackStoppedAt,
+                resumesOnInteraction: resumesOnInteraction
+            )
+        ScreenWakeLeases.update(
+            owner: Self.playbackOwner,
+            holds: playback.holds,
+            restartIdleCountdown: restartIdleCountdown
+        )
         ScreenWakeLeases.update(owner: Self.fullscreenPageOwner, holds: fullscreenPage.holds)
         ScreenWakeLeases.update(owner: Self.scanOwner, holds: scan.holds)
 
@@ -339,8 +422,15 @@ extension ScreenIdleHoldController {
             } ?? true
             if resumedAfterBreak { lastInteractionAt = now }
             playbackStoppedAt = nil
+            stoppedBySleepTimer = false
+            pendingSleepTimerStopAt = nil
         } else {
-            playbackStoppedAt = now
+            let triggeredBySleepTimer = pendingSleepTimerStopAt.map {
+                now.timeIntervalSince($0) <= 0.5
+            } ?? false
+            pendingSleepTimerStopAt = nil
+            stoppedBySleepTimer = triggeredBySleepTimer
+            playbackStoppedAt = triggeredBySleepTimer ? nil : now
         }
         evaluate()
     }

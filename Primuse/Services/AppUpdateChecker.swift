@@ -23,19 +23,22 @@ final class AppUpdateChecker {
     private let defaults: UserDefaults
     private let session: URLSession
     private let quotaRegistry: RequestQuotaRegistry
+    private let regionIdentifier: String?
     private let automaticCheckIsAllowed: @MainActor () async -> Bool
     /// 自动检查失败后, 这之前不再自动查。只记在内存里: 下次启动照常查一次。
     private var automaticRetryNotBefore: Date?
 
     init(defaults: UserDefaults = .standard, session: URLSession = .shared,
          quotaRegistry: RequestQuotaRegistry = .shared,
+         bundleInfo: [String: Any]? = nil,
+         regionIdentifier: String? = Locale.current.region?.identifier,
          automaticCheckIsAllowed: @escaping @MainActor () async -> Bool = AppUpdateChecker.networkAllowsAutomaticCheck) {
-        let info = Bundle.main.infoDictionary
+        let info = bundleInfo ?? Bundle.main.infoDictionary
         self.bundleID = info?["CFBundleIdentifier"] as? String ?? "com.welape.yuanyin"
         #if DEBUG
         // 调试构建用 `PRIMUSE_DEBUG_INSTALLED_VERSION=1.9.7` 冒充旧版,在模拟器上走一遍
         // 真实的 App Store 查询和更新页面。
-        self.currentVersion = ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_INSTALLED_VERSION"]
+        self.currentVersion = (bundleInfo == nil ? ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_INSTALLED_VERSION"] : nil)
             ?? info?["CFBundleShortVersionString"] as? String ?? "0"
         #else
         self.currentVersion = info?["CFBundleShortVersionString"] as? String ?? "0"
@@ -50,11 +53,13 @@ final class AppUpdateChecker {
         self.defaults = defaults
         self.session = session
         self.quotaRegistry = quotaRegistry
+        self.regionIdentifier = regionIdentifier
         self.automaticCheckIsAllowed = automaticCheckIsAllowed
         let language = Bundle.main.preferredLocalizations.first ?? "en"
-        let region = Locale.current.region?.identifier ?? ""
+        let region = regionIdentifier ?? ""
+        let buildNumber = Self.cleanInfoString(info?["CFBundleVersion"] as? String) ?? Bundle.main.appBuildNumber
         let key = ["primuse.store", bundleID, explicitAppStoreID ?? "", language, region, currentVersion,
-                   Bundle.main.appBuildNumber].joined(separator: ".")
+                   buildNumber].joined(separator: ".")
         self.cacheKey = key
         if let data = defaults.data(forKey: Self.cacheStorageKey),
            let cached = try? JSONDecoder().decode(CachedLookup.self, from: data),
@@ -222,21 +227,34 @@ extension AppUpdateChecker {
     /// `country=CN` 与 `country=US` 仍返回 1.9.7,只有不带地区的查询是 1.9.8。
     /// 只信地区结果就会把「已是最新」报给还停在旧版的用户。
     private func fetchLatest() async throws -> UpdateInfo? {
-        let countryCode = Locale.current.region?.identifier.uppercased()
+        let countryCode = regionIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         var regional: UpdateInfo?
         var fallback: UpdateInfo?
         var firstError: Error?
-        do {
-            if let countryCode {
-                regional = try await fetchLatest(countryCode: countryCode)
+        if let countryCode, !countryCode.isEmpty {
+            async let regionalFetch: Result<UpdateInfo?, Error> = {
+                do { return .success(try await self.fetchLatest(countryCode: countryCode)) }
+                catch { return .failure(error) }
+            }()
+            async let fallbackFetch: Result<UpdateInfo?, Error> = {
+                do { return .success(try await self.fetchLatest(countryCode: nil)) }
+                catch { return .failure(error) }
+            }()
+            let (regionalOutcome, fallbackOutcome) = await (regionalFetch, fallbackFetch)
+            switch regionalOutcome {
+            case .success(let info): regional = info
+            case .failure(let error): firstError = error
             }
-        } catch {
-            firstError = error
-        }
-        do {
-            fallback = try await fetchLatest(countryCode: nil)
-        } catch {
-            firstError = firstError ?? error
+            switch fallbackOutcome {
+            case .success(let info): fallback = info
+            case .failure(let error): firstError = firstError ?? error
+            }
+        } else {
+            do {
+                fallback = try await fetchLatest(countryCode: nil)
+            } catch {
+                firstError = error
+            }
         }
 
         guard let regional else {
@@ -351,9 +369,113 @@ extension AppUpdateChecker {
         return ISO8601DateFormatter().date(from: value)
     }
 
-    /// Numeric semantic compare — "1.10.0" > "1.2.0" (which the default
-    /// lexicographic compare would get wrong).
-    private func isVersion(_ candidate: String, newerThan current: String) -> Bool {
-        candidate.compare(current, options: .numeric) == .orderedDescending
+    func acceptsLookupResult(
+        version: String = "1.0.0",
+        trackViewUrl: String = "https://apps.apple.com/app/id1",
+        kind: String?,
+        bundleId: String?,
+        trackId: Int? = nil
+    ) -> Bool {
+        isResultForCurrentPlatform(LookupResponse.Result(
+            version: version,
+            trackViewUrl: trackViewUrl,
+            kind: kind,
+            bundleId: bundleId,
+            trackId: trackId,
+            releaseNotes: nil,
+            currentVersionReleaseDate: nil,
+            releaseDate: nil,
+            minimumOsVersion: nil,
+            trackName: nil
+        ))
+    }
+
+    /// Segmented SemVer 2.0.0 comparison:
+    /// - `"1.10.0" > "1.2.0"`
+    /// - `"1.15.0" == "1.15"` (missing trailing core segments normalize to `0`)
+    /// - `"2.0.0-beta.1" < "2.0.0"` (pre-release precedes its normal release)
+    /// - `"2.0.0-alpha.10" > "2.0.0-alpha.2"` and build metadata `+...` is ignored.
+    func isVersion(_ candidate: String, newerThan current: String) -> Bool {
+        Self.isVersion(candidate, newerThan: current)
+    }
+
+    nonisolated static func isVersion(_ candidate: String, newerThan current: String) -> Bool {
+        compareSemanticVersions(candidate, current) == .orderedDescending
+    }
+
+    private nonisolated static func compareSemanticVersions(_ lhsRaw: String, _ rhsRaw: String) -> ComparisonResult {
+        let lhs = parseSemanticVersion(lhsRaw)
+        let rhs = parseSemanticVersion(rhsRaw)
+        let coreCount = max(lhs.core.count, rhs.core.count)
+        for index in 0..<coreCount {
+            let lSeg = index < lhs.core.count ? lhs.core[index] : "0"
+            let rSeg = index < rhs.core.count ? rhs.core[index] : "0"
+            let cmp = compareIdentifier(lSeg, rSeg, normalizeEmptyToZero: true)
+            if cmp != .orderedSame { return cmp }
+        }
+        switch (lhs.prerelease, rhs.prerelease) {
+        case (nil, nil):
+            return .orderedSame
+        case (nil, .some):
+            return .orderedDescending
+        case (.some, nil):
+            return .orderedAscending
+        case let (lPre?, rPre?):
+            let count = min(lPre.count, rPre.count)
+            for index in 0..<count {
+                let cmp = compareIdentifier(lPre[index], rPre[index], normalizeEmptyToZero: false)
+                if cmp != .orderedSame { return cmp }
+            }
+            if lPre.count == rPre.count { return .orderedSame }
+            return lPre.count < rPre.count ? .orderedAscending : .orderedDescending
+        }
+    }
+
+    private nonisolated static func parseSemanticVersion(_ raw: String) -> (core: [String], prerelease: [String]?) {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.first == "v" || cleaned.first == "V" {
+            cleaned.removeFirst()
+        }
+        if let plusIndex = cleaned.firstIndex(of: "+") {
+            cleaned = String(cleaned[..<plusIndex])
+        }
+        let corePart: Substring
+        let prerelease: [String]?
+        if let dashIndex = cleaned.firstIndex(of: "-") {
+            corePart = cleaned[..<dashIndex]
+            let prePart = cleaned[cleaned.index(after: dashIndex)...]
+            prerelease = prePart.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        } else {
+            corePart = Substring(cleaned)
+            prerelease = nil
+        }
+        let core = corePart.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        return (core.isEmpty ? ["0"] : core, prerelease)
+    }
+
+    private nonisolated static func compareIdentifier(
+        _ lhs: String,
+        _ rhs: String,
+        normalizeEmptyToZero: Bool
+    ) -> ComparisonResult {
+        let l = (normalizeEmptyToZero && lhs.isEmpty) ? "0" : lhs
+        let r = (normalizeEmptyToZero && rhs.isEmpty) ? "0" : rhs
+        let lNumeric = !l.isEmpty && l.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
+        let rNumeric = !r.isEmpty && r.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
+        if lNumeric && rNumeric {
+            let lDigits = l.drop { $0 == "0" }
+            let rDigits = r.drop { $0 == "0" }
+            if lDigits.count != rDigits.count {
+                return lDigits.count < rDigits.count ? .orderedAscending : .orderedDescending
+            }
+            if lDigits == rDigits { return .orderedSame }
+            return lDigits < rDigits ? .orderedAscending : .orderedDescending
+        }
+        if !normalizeEmptyToZero && lNumeric != rNumeric {
+            // SemVer 2.0.0 §11.4.3: Numeric pre-release identifiers have lower precedence than non-numeric.
+            return lNumeric ? .orderedAscending : .orderedDescending
+        }
+        if l == r { return .orderedSame }
+        return l < r ? .orderedAscending : .orderedDescending
     }
 }

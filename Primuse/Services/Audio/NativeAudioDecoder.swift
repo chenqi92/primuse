@@ -31,16 +31,6 @@ private final class InputSourceBox: @unchecked Sendable {
 }
 
 /// Per-session serial lane for SFBAudioEngine's synchronous InputSource calls.
-///
-/// `decode(from inputSource:)` is nonisolated, so its `Task` runs on the
-/// default cooperative executor. SFB then serves every byte read through
-/// `CloudPlaybackSource.serve`, which parks the calling thread on a semaphore
-/// until the asynchronous range fetch returns. Doing that on the cooperative
-/// pool takes a thread away from the very fetch it is waiting for, so the
-/// blocking SFB calls hop onto a dedicated queue instead — the same shape
-/// `MusicVideoStreamingLoader` and `FFmpegAudioDecoder` already use. One lane
-/// per session, so the current pump, gapless and crossfade preparation never
-/// serialize against each other.
 private struct SFBInputSourceDecodeLane: Sendable {
     let queue: DispatchQueue
     let source: InputSourceBox
@@ -91,6 +81,30 @@ private struct SFBInputSourceDecodeLane: Sendable {
     }
 }
 
+private final class LocalDecoderCloseBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var decoder: (any SFBAudioEngine.PCMDecoding)?
+
+    init(_ decoder: any SFBAudioEngine.PCMDecoding) {
+        self.decoder = decoder
+    }
+
+    func decodeChunk(into buffer: AVAudioPCMBuffer, length: AVAudioFrameCount) throws {
+        try lock.withLock {
+            guard let decoder else { throw CancellationError() }
+            try decoder.decode(into: buffer, length: length)
+        }
+    }
+
+    func close() {
+        lock.withLock {
+            guard let active = decoder else { return }
+            decoder = nil
+            try? active.close()
+        }
+    }
+}
+
 final class NativeAudioDecoder: PrimuseAudioDecoder {
     private let bufferFrameCount: AVAudioFrameCount = 8192
 
@@ -102,11 +116,55 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
 
     func canDecode(url: URL) -> Bool {
         guard url.isFileURL else { return false }
-        // SFBAudioEngine supports a huge range of formats
         let ext = url.pathExtension.lowercased()
         guard ext != "tta" else { return false }
-        return SFBAudioEngine.AudioDecoder.handlesPaths(withExtension: ext)
-            || SFBAudioEngine.DSDDecoder.handlesPaths(withExtension: ext)
+        if SFBAudioEngine.AudioDecoder.handlesPaths(withExtension: ext)
+            || SFBAudioEngine.DSDDecoder.handlesPaths(withExtension: ext) {
+            return true
+        }
+        guard Self.isGenericOrMissingExtension(ext),
+              let detected = Self.sniffNativeContainerExtension(at: url) else {
+            return false
+        }
+        return SFBAudioEngine.AudioDecoder.handlesPaths(withExtension: detected)
+            || SFBAudioEngine.DSDDecoder.handlesPaths(withExtension: detected)
+    }
+
+    private static func isGenericOrMissingExtension(_ ext: String) -> Bool {
+        if ext.isEmpty || ext == "bin" || ext == "raw" || ext == "dat" || ext == "tmp" {
+            return true
+        }
+        return AudioFormat.from(fileExtension: ext) == nil
+    }
+
+    static func sniffNativeContainerExtension(at url: URL) -> String? {
+        guard url.isFileURL,
+              let handle = try? FileHandle(forReadingFrom: url) else {
+            return nil
+        }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 64 * 1_024), !head.isEmpty else {
+            return nil
+        }
+        var signature = AudioFileSignaturePolicy.inspect(head)
+        if signature == .unknown,
+           let id3Bytes = EmbeddedTagMetadataParser.id3TagByteCount(in: head),
+           id3Bytes > head.count,
+           (try? handle.seek(toOffset: UInt64(id3Bytes))) != nil,
+           let postID3 = try? handle.read(upToCount: 64 * 1_024),
+           !postID3.isEmpty {
+            signature = AudioFileSignaturePolicy.inspect(postID3)
+        }
+        // Never allow NativeAudioDecoder to claim a DTS-in-WAV image or an
+        // FFmpeg-preferred container disguised under an empty / .bin extension.
+        guard signature != .unknown,
+              signature != .dtsInWave,
+              let ext = signature.parserFileExtension,
+              ext != "tta",
+              AudioFormat.from(fileExtension: ext)?.prefersFFmpegDecoder != true else {
+            return nil
+        }
+        return ext
     }
 
     func fileInfo(for url: URL) async throws -> AudioFileInfo {
@@ -147,20 +205,7 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
         )
     }
 
-    /// Decode by streaming from a custom `InputSource`. Used by cloud
-    /// playback where bytes are fetched via HTTP Range and cached lazily —
-    /// see `CloudPlaybackSource`. Same decoding pipeline as URL-based, just
-    /// constructed differently.
-    /// `onResolveSourceLength` fires once per decode session as soon as
-    /// SFB reports the source's PCM frame count. For cloud-streamed
-    /// MP3s without an XING/LAME header, SFB's value is the only
-    /// trustworthy duration we'll ever get (backfill saw a truncated
-    /// 256KB head and had to guess). The caller writes it back to the
-    /// library so the next render shows the real time.
-    /// `onDecoderOpened` fires once the decoder has opened the source, before
-    /// the first buffer is decoded; playback logs it as a start-up stage.
-    /// `lengthCanWait` says the caller already knows roughly how long the
-    /// song is, so an MP3's exact length may arrive when decoding ends.
+    /// Decode by streaming from a custom `InputSource` backed by `CloudPlaybackSource`.
     func decode(
         from inputSource: InputSource,
         outputFormat: AVAudioFormat,
@@ -202,7 +247,20 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
                         blockingLane: lane,
                         defersLength: prepared.defersLength
                     )
+                    if let lane {
+                        await lane.closeDecoder()
+                    } else if let opened = inputBox.decoder {
+                        try? opened.close()
+                        inputBox.decoder = nil
+                    }
+                    continuation.finish()
                 } catch {
+                    if let lane {
+                        await lane.closeDecoder()
+                    } else if let opened = inputBox.decoder {
+                        try? opened.close()
+                        inputBox.decoder = nil
+                    }
                     if let sourceError = (inputBox.value as? CloudInputSourceObjC)?.lastReadError,
                        SourceManager.isMissingFileError(sourceError) {
                         continuation.finish(throwing: sourceError)
@@ -211,7 +269,12 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
                     }
                 }
             }
-            continuation.onTermination = { _ in task.cancel() }
+            continuation.onTermination = { _ in
+                task.cancel()
+                if let lane {
+                    Task { await lane.closeDecoder() }
+                }
+            }
         }
     }
 
@@ -247,12 +310,7 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
         }
     }
 
-    /// Protocol-witness signature for `PrimuseAudioDecoder.decode`. The
-    /// extended overload below adds the optional length callback used by
-    /// `AudioPlayerService` to write back real durations — kept as a
-    /// separate method (not just a default arg) so the protocol witness
-    /// matches exactly and no other decoder implementation has to be
-    /// modified.
+    /// Protocol-witness signature for `PrimuseAudioDecoder.decode`.
     func decode(from url: URL, outputFormat: AVAudioFormat) -> AudioBufferStream {
         decode(from: url, outputFormat: outputFormat, dsdMode: .pcm, onResolveSourceLength: nil)
     }
@@ -285,10 +343,21 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
         outputFormat: AVAudioFormat,
         dsdMode: DSDPlaybackMode,
         startingAt startTime: TimeInterval? = nil,
-        onResolveSourceLength: (@Sendable (TimeInterval) -> Void)?
+        onResolveSourceLength: (@Sendable (TimeInterval) -> Void)?,
+        onLocalDecoderOpened: (@Sendable (@escaping @Sendable () -> Void) -> Void)? = nil
     ) -> AudioBufferStream {
         AudioBufferStreamFactory.make { continuation in
+            let closeLock = NSLock()
+            nonisolated(unsafe) var activeCloseBox: LocalDecoderCloseBox?
+            @Sendable func closeActiveDecoder() {
+                let box = closeLock.withLock { () -> LocalDecoderCloseBox? in
+                    defer { activeCloseBox = nil }
+                    return activeCloseBox
+                }
+                box?.close()
+            }
             let task = Task {
+                defer { closeActiveDecoder() }
                 do {
                     try Self.requireFileURL(url)
                     let prepared = try self.prepareDecoder(
@@ -314,19 +383,37 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
                         }
                         return try Self.makeSafeDecoder(url: url)
                     }
+                    let box = LocalDecoderCloseBox(prepared.decoder)
+                    let cancelledBeforeInstall = closeLock.withLock { () -> Bool in
+                        if Task.isCancelled { return true }
+                        activeCloseBox = box
+                        return false
+                    }
+                    if cancelledBeforeInstall {
+                        box.close()
+                        throw CancellationError()
+                    }
+                    onLocalDecoderOpened?({ closeActiveDecoder() })
                     plog("🎵 SFBDecoder: file=\(url.lastPathComponent)")
                     try await self.runDecode(
                         decoder: prepared.decoder,
                         outputFormat: outputFormat,
                         framesToDiscard: prepared.framesToDiscard,
                         continuation: continuation,
-                        onResolveSourceLength: onResolveSourceLength
+                        onResolveSourceLength: onResolveSourceLength,
+                        localCloseBox: box
                     )
+                    closeActiveDecoder()
+                    continuation.finish()
                 } catch {
+                    closeActiveDecoder()
                     continuation.finish(throwing: error)
                 }
             }
-            continuation.onTermination = { _ in task.cancel() }
+            continuation.onTermination = { _ in
+                closeActiveDecoder()
+                task.cancel()
+            }
         }
     }
 
@@ -339,6 +426,16 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
             input = memoryLoaded
         } else {
             input = try InputSource(for: url)
+        }
+        let ext = url.pathExtension.lowercased()
+        if isGenericOrMissingExtension(ext),
+           let detected = sniffNativeContainerExtension(at: url) {
+            if detected == "flac" {
+                return try SFBAudioEngine.AudioDecoder(inputSource: input, decoderName: .FLAC)
+            }
+            if ["mp3", "wav", "aiff", "caf", "m4a", "au"].contains(detected) {
+                return try SFBAudioEngine.AudioDecoder(inputSource: input, decoderName: .coreAudio)
+            }
         }
         return try makeSafeDecoder(inputSource: input, usesCoreAudio: prefersCoreAudio(for: input))
     }
@@ -396,18 +493,7 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
         return decoder
     }
 
-    /// Shared decode loop. Reads PCM from the open `decoder`, converts to
-    /// `outputFormat` if needed, yields buffers via the continuation.
-    /// `blockingLane` is non-nil only for InputSource-backed sessions, whose
-    /// reads block; every other part of the loop stays on the caller's
-    /// executor either way. Frame positions are read between two awaited lane
-    /// operations, never while one is in flight.
-    /// - Parameter defersLength: decode without asking for the length, which
-    ///   would make Core Audio scan a streamed MP3 end to end first. Reads on
-    ///   such a source block until their bytes arrive or fail, so a read that
-    ///   yields no frames is the end of the file; the frame count reached
-    ///   there is reported as the length. A session that decodes nothing
-    ///   reports none: after a seek past the end the position is the target.
+    /// Shared decode loop reading PCM from `decoder` and yielding `outputFormat` buffers.
     private func runDecode(
         decoder: any SFBAudioEngine.PCMDecoding,
         outputFormat: AVAudioFormat,
@@ -415,6 +501,7 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
         continuation: AudioBufferStream.Continuation,
         onResolveSourceLength: (@Sendable (TimeInterval) -> Void)? = nil,
         blockingLane: SFBInputSourceDecodeLane? = nil,
+        localCloseBox: LocalDecoderCloseBox? = nil,
         defersLength: Bool = false
     ) async throws {
         let sourceFormat = decoder.processingFormat
@@ -428,11 +515,6 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
 
         plog("🎵 SFBDecoder: sourceFormat=sr\(sourceFormat.sampleRate)/ch\(sourceFormat.channelCount) length=\(defersLength ? "at end" : String(totalFrames)) outputFormat=sr\(outputFormat.sampleRate)/ch\(outputFormat.channelCount)")
 
-        // Surface the resolved duration so the caller (AudioPlayerService)
-        // can write it back to the library, replacing whatever placeholder
-        // backfill stuffed in there from its 256KB-head estimate. Guarded
-        // against zero sample rate (some malformed files) — caller's
-        // closure ignores zero anyway.
         if let onResolveSourceLength, sourceFormat.sampleRate > 0, totalFrames > 0 {
             let durationSeconds = Double(totalFrames) / sourceFormat.sampleRate
             onResolveSourceLength(durationSeconds)
@@ -445,9 +527,6 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
                   totalFrames < 0 || decoder.position < totalFrames {
                 let framesToRead: AVAudioFrameCount
                 if totalFrames >= 0 {
-                    // Narrow only after the min: a single file longer than
-                    // UInt32.max frames (about 27 h at 44.1 kHz — a long
-                    // audiobook) would otherwise trap here.
                     framesToRead = AVAudioFrameCount(
                         min(Int64(bufferFrameCount), totalFrames - decoder.position)
                     )
@@ -455,12 +534,13 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
                     framesToRead = bufferFrameCount
                 }
                 guard var buffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: framesToRead) else {
-                    continuation.finish(throwing: AudioDecoderError.bufferAllocationFailed)
-                    return
+                    throw AudioDecoderError.bufferAllocationFailed
                 }
                 let positionBefore = decoder.position
                 if let blockingLane {
                     try await blockingLane.decodeChunk(into: buffer, length: framesToRead)
+                } else if let localCloseBox {
+                    try localCloseBox.decodeChunk(into: buffer, length: framesToRead)
                 } else {
                     try decoder.decode(into: buffer, length: framesToRead)
                 }
@@ -487,10 +567,6 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
                 } else if defersLength, decoder.position <= positionBefore {
                     break
                 } else if decoder.position <= positionBefore {
-                    // 0 帧且 position 没前进: 要么是 HTTP 流式源在等下一段 Range
-                    // 数据(瞬时, 数据到了就恢复), 要么是截断/损坏文件卡死(永不前进)。
-                    // 退避 sleep 既消除原来的 100% CPU 空转, 又不会把还在缓冲的流过早
-                    // 掐断; 长时间(Self.maxDecodeStallNanos)无任何进度才判定为死流并退出。
                     stallNanos += Self.decodeStallBackoffNanos
                     if stallNanos >= Self.maxDecodeStallNanos { break }
                     try await Task.sleep(nanoseconds: Self.decodeStallBackoffNanos)
@@ -498,8 +574,7 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
             }
         } else {
             guard let converter = AVAudioConverter(from: sourceFormat, to: outputFormat) else {
-                continuation.finish(throwing: AudioDecoderError.converterCreationFailed)
-                return
+                throw AudioDecoderError.converterCreationFailed
             }
             if decoder is SFBAudioEngine.DoPDecoder { converter.dither = false }
             converter.usePlaybackResampling()
@@ -522,12 +597,13 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
                     framesToRead = bufferFrameCount
                 }
                 guard var inputBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: framesToRead) else {
-                    continuation.finish(throwing: AudioDecoderError.bufferAllocationFailed)
-                    return
+                    throw AudioDecoderError.bufferAllocationFailed
                 }
                 let positionBefore = decoder.position
                 if let blockingLane {
                     try await blockingLane.decodeChunk(into: inputBuffer, length: framesToRead)
+                } else if let localCloseBox {
+                    try localCloseBox.decodeChunk(into: inputBuffer, length: framesToRead)
                 } else {
                     try decoder.decode(into: inputBuffer, length: framesToRead)
                 }
@@ -563,8 +639,7 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
                     Double(inputBuffer.frameLength) * outputFormat.sampleRate / sourceFormat.sampleRate
                 ) + 64
                 guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outputFrameCapacity) else {
-                    continuation.finish(throwing: AudioDecoderError.bufferAllocationFailed)
-                    return
+                    throw AudioDecoderError.bufferAllocationFailed
                 }
                 var error: NSError?
                 converter.convert(to: outputBuffer, error: &error) { _, outStatus in
@@ -576,8 +651,7 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
                     return nil
                 }
                 if let error {
-                    continuation.finish(throwing: error)
-                    return
+                    throw error
                 }
                 if outputBuffer.frameLength > 0 {
                     try await AudioBufferStreamFactory.yieldWithBackpressure(
@@ -597,12 +671,6 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
            sourceFormat.sampleRate > 0, decoder.position > startPosition {
             onResolveSourceLength(Double(decoder.position) / sourceFormat.sampleRate)
         }
-        if let blockingLane {
-            await blockingLane.closeDecoder()
-        } else {
-            try? decoder.close()
-        }
-        continuation.finish()
     }
 
     private struct PreparedDecoder {
@@ -635,6 +703,7 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
 
         guard decoder.supportsSeeking else {
             guard allowDecodeAndDiscardFallback else {
+                if reopenAfterFailedSeek { try? decoder.close() }
                 throw AudioDecoderError.seekUnavailable
             }
             plog("⚠️ SFBDecoder: decoder is not seekable; falling back to decode-and-discard through frame \(target)")
@@ -657,8 +726,12 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
             }
 
             let currentPosition = max(0, decoder.position)
-            guard currentPosition <= target else { throw seekError }
+            guard currentPosition <= target else {
+                if reopenAfterFailedSeek { try? decoder.close() }
+                throw seekError
+            }
             guard allowDecodeAndDiscardFallback else {
+                if reopenAfterFailedSeek { try? decoder.close() }
                 plog("⚠️ SFBDecoder: remote native seek failed; refusing unbounded decode-and-discard through frame \(target)")
                 throw AudioDecoderError.seekUnavailable
             }
@@ -789,7 +862,7 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
         if let layout = carrier.channelLayout {
             return AVAudioFormat(standardFormatWithSampleRate: carrier.sampleRate, channelLayout: layout)
         }
-        return AVAudioFormat(standardFormatWithSampleRate: carrier.sampleRate, channels: carrier.channelCount)
+        return AVAudioFormat.standardFloatPCM(sampleRate: carrier.sampleRate, channels: carrier.channelCount)
         #else
         return carrier
         #endif
@@ -811,15 +884,7 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
         return mode == .dop ? Self.dopPlaybackFormat(for: format) : format
     }
 
-    /// Same probe, off the caller's executor. Opening a DSD decoder reads the
-    /// file header synchronously, which on a network mount or a Files
-    /// provider is a real I/O wait — the callers negotiating the output
-    /// pipeline are on the main actor.
-    ///
-    /// `AVAudioFormat` is only `Sendable` from iOS / macOS 26, so it cannot be a
-    /// `Task` result on the older systems we support. Each probe creates a fresh
-    /// format that nothing else references, so it is handed back as a `sending`
-    /// value through a continuation instead, still on a global queue.
+    /// Probe DSD output format off the caller's executor.
     nonisolated func dsdOutputFormatOffMain(
         for url: URL,
         mode: DSDPlaybackMode
@@ -833,7 +898,10 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
 
     func isDSD(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
-        return ext == "dsf" || ext == "dff"
+        if ext == "dsf" || ext == "dff" { return true }
+        guard Self.isGenericOrMissingExtension(ext),
+              let detected = Self.sniffNativeContainerExtension(at: url) else { return false }
+        return detected == "dsf" || detected == "dff"
     }
 
     /// SFBAudioEngine's URL initializers assert instead of returning an error

@@ -528,9 +528,8 @@ extension AudioPlayerService {
             names: spokenWordNames,
             playbackRate: widgetPlaybackClockRate
         )
-        Task {
-            await MacWidgetPlaybackPublisher.shared.enqueue(request)
-        }
+        let lyricsPublisher = widgetLyricsPublisher
+        Task { await MacWidgetPlaybackPublisher.shared.enqueue(request, lyricsPublisher: lyricsPublisher) }
         return
         #else
         persistPlaybackSession(clearWhenEmpty: currentSong == nil)

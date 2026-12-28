@@ -10,6 +10,64 @@ struct TranscodedPayloadRejectedError: Error, Sendable, Equatable, CustomStringC
 }
 
 extension StreamingDownloadDecoder {
+    enum MediaStreamRedirectResolution {
+        case sessionStream(URLSession.AsyncBytes, HTTPURLResponse)
+        case cleartextHandoff(URLRequest, redirectCount: Int)
+    }
+
+    private struct CleartextStreamRedirectSignal: Error {
+        let redirectedRequest: URLRequest
+    }
+
+    /// Follows HTTP `301/302/303/307/308` redirects for `URLSession.bytes`,
+    /// enforcing `HTTPMediaRedirectRequestPolicy` credential/header stripping
+    /// and handing off to `TrustedHTTPTransport.streamCleartextBody` whenever a
+    /// redirect lands on an approved public cleartext HTTP endpoint.
+    static func followMediaRedirectsForStream(
+        initialRequest: URLRequest,
+        session: SourceRequestSession,
+        startingRedirectCount: Int = 0
+    ) async throws -> MediaStreamRedirectResolution {
+        var currentRequest = SourceCustomHeaderStore.shared.normalizing(initialRequest)
+        currentRequest.httpShouldHandleCookies = false
+
+        for redirectCount in startingRedirectCount...HTTPMediaRedirectRequestPolicy.maximumRedirects {
+            try Task.checkCancellation()
+            guard let hopURL = currentRequest.url else {
+                throw URLError(.badURL)
+            }
+            if TrustedHTTPTransport.requiresPlainSocket(for: hopURL) {
+                return .cleartextHandoff(currentRequest, redirectCount: redirectCount)
+            }
+            let normalizedHop = SourceCustomHeaderStore.shared.normalizing(currentRequest)
+            let (bytes, response) = try await session.withSession {
+                try await $0.bytes(for: normalizedHop)
+            }
+            guard let http = response as? HTTPURLResponse else {
+                bytes.task.cancel()
+                throw URLError(.badServerResponse)
+            }
+            if var redirected = HTTPMediaRedirectRequestPolicy.redirectedRequest(
+                from: normalizedHop,
+                response: http
+            ) {
+                bytes.task.cancel()
+                guard redirectCount < HTTPMediaRedirectRequestPolicy.maximumRedirects else {
+                    throw URLError(.httpTooManyRedirects)
+                }
+                redirected.httpShouldHandleCookies = false
+                if let destURL = redirected.url,
+                   TrustedHTTPTransport.requiresPlainSocket(for: destURL) {
+                    return .cleartextHandoff(redirected, redirectCount: redirectCount + 1)
+                }
+                currentRequest = redirected
+                continue
+            }
+            return .sessionStream(bytes, http)
+        }
+        throw URLError(.httpTooManyRedirects)
+    }
+
     /// 服务端在响应头或前导魔数里暴露出「未转码直出原无损容器 / JSON 错误体」时当场抛错断流。
     static func verifyTranscodeStreamPrefixOrThrow(
         contentType: String?,
@@ -88,8 +146,9 @@ extension StreamingDownloadDecoder {
             var closeWriter: (() -> Void)? = { try? writer.close() }
             defer { closeWriter?() }
 
-            var request = URLRequest(url: url)
-            request.setValue(
+            var currentRequest = URLRequest(url: url)
+            currentRequest.httpShouldHandleCookies = false
+            currentRequest.setValue(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
                 forHTTPHeaderField: "User-Agent"
             )
@@ -98,31 +157,106 @@ extension StreamingDownloadDecoder {
             nonisolated(unsafe) var sniffBuffer: [UInt8] = []
             nonisolated(unsafe) var prefixVerified = false
             nonisolated(unsafe) var totalWritten: Int64 = 0
+            var redirectCount = 0
 
-            if TrustedHTTPTransport.requiresPlainSocket(for: url) {
-                request.timeoutInterval = 600
-                try await TrustedHTTPTransport.streamCleartextBody(
-                    for: request,
-                    timeout: 600,
-                    maximumBodyBytes: maximumDownloadBytes,
-                    onResponse: { http in
-                        _ = try validatedDownloadResponse(http)
-                        if let maximumDownloadBytes, http.expectedContentLength > Int64(maximumDownloadBytes) {
-                            throw URLError(.dataLengthExceedsMaximum)
-                        }
-                        contentType = http.value(forHTTPHeaderField: "Content-Type")
-                        try verifyTranscodeStreamPrefixOrThrow(
-                            contentType: contentType,
-                            leadingBytes: [],
-                            expectedFormat: expectedFormat
+            redirectLoop: while true {
+                try Task.checkCancellation()
+                try ensureCurrentStreamEpoch(sourceID: sourceID, streamEpoch: streamEpoch)
+                guard redirectCount <= HTTPMediaRedirectRequestPolicy.maximumRedirects else {
+                    throw URLError(.httpTooManyRedirects)
+                }
+
+                let resolution = try await followMediaRedirectsForStream(
+                    initialRequest: currentRequest,
+                    session: session,
+                    startingRedirectCount: redirectCount
+                )
+
+                switch resolution {
+                case .cleartextHandoff(let incomingPlainRequest, let hopCount):
+                    var configuredPlainRequest = incomingPlainRequest
+                    configuredPlainRequest.timeoutInterval = 600
+                    let plainRequest = configuredPlainRequest
+                    do {
+                        try await TrustedHTTPTransport.streamCleartextBody(
+                            for: plainRequest,
+                            timeout: 600,
+                            maximumBodyBytes: maximumDownloadBytes,
+                            onResponse: { http in
+                                if var redirected = HTTPMediaRedirectRequestPolicy.redirectedRequest(
+                                    from: plainRequest,
+                                    response: http
+                                ) {
+                                    guard hopCount < HTTPMediaRedirectRequestPolicy.maximumRedirects else {
+                                        throw URLError(.httpTooManyRedirects)
+                                    }
+                                    redirected.httpShouldHandleCookies = false
+                                    throw CleartextStreamRedirectSignal(redirectedRequest: redirected)
+                                }
+                                _ = try validatedDownloadResponse(http)
+                                if let maximumDownloadBytes, http.expectedContentLength > Int64(maximumDownloadBytes) {
+                                    throw URLError(.dataLengthExceedsMaximum)
+                                }
+                                contentType = http.value(forHTTPHeaderField: "Content-Type")
+                                try verifyTranscodeStreamPrefixOrThrow(
+                                    contentType: contentType,
+                                    leadingBytes: [],
+                                    expectedFormat: expectedFormat
+                                )
+                                if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
+                            },
+                            onChunk: { chunk in
+                                if !prefixVerified {
+                                    let needed = AdaptiveStreamQualityPolicy.payloadSniffPrefixLength - sniffBuffer.count
+                                    if needed > 0 {
+                                        sniffBuffer.append(contentsOf: chunk.prefix(needed))
+                                    }
+                                    if sniffBuffer.count >= 16 {
+                                        try verifyTranscodeStreamPrefixOrThrow(
+                                            contentType: contentType,
+                                            leadingBytes: sniffBuffer,
+                                            expectedFormat: expectedFormat
+                                        )
+                                        prefixVerified = true
+                                    }
+                                }
+                                totalWritten += Int64(chunk.count)
+                                if let maximumDownloadBytes, totalWritten > Int64(maximumDownloadBytes) {
+                                    throw URLError(.dataLengthExceedsMaximum)
+                                }
+                                try writer.write(contentsOf: chunk)
+                                if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
+                            }
                         )
-                        if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
-                    },
-                    onChunk: { chunk in
+                        break redirectLoop
+                    } catch let redirect as CleartextStreamRedirectSignal {
+                        currentRequest = redirect.redirectedRequest
+                        redirectCount = hopCount + 1
+                        continue redirectLoop
+                    }
+
+                case .sessionStream(let bytes, let httpResponse):
+                    defer { bytes.task.cancel() }
+                    let http = try validatedDownloadResponse(httpResponse)
+                    if let maximumDownloadBytes, http.expectedContentLength > Int64(maximumDownloadBytes) {
+                        throw URLError(.dataLengthExceedsMaximum)
+                    }
+                    contentType = http.value(forHTTPHeaderField: "Content-Type")
+                    try verifyTranscodeStreamPrefixOrThrow(
+                        contentType: contentType,
+                        leadingBytes: [],
+                        expectedFormat: expectedFormat
+                    )
+                    if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
+
+                    var pending: [UInt8] = []
+                    pending.reserveCapacity(16 * 1_024)
+                    func flushPending() throws {
+                        guard !pending.isEmpty else { return }
                         if !prefixVerified {
                             let needed = AdaptiveStreamQualityPolicy.payloadSniffPrefixLength - sniffBuffer.count
                             if needed > 0 {
-                                sniffBuffer.append(contentsOf: chunk.prefix(needed))
+                                sniffBuffer.append(contentsOf: pending.prefix(needed))
                             }
                             if sniffBuffer.count >= 16 {
                                 try verifyTranscodeStreamPrefixOrThrow(
@@ -133,62 +267,23 @@ extension StreamingDownloadDecoder {
                                 prefixVerified = true
                             }
                         }
-                        totalWritten += Int64(chunk.count)
+                        totalWritten += Int64(pending.count)
                         if let maximumDownloadBytes, totalWritten > Int64(maximumDownloadBytes) {
                             throw URLError(.dataLengthExceedsMaximum)
                         }
-                        try writer.write(contentsOf: chunk)
+                        try writer.write(contentsOf: pending)
                         if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
+                        pending.removeAll(keepingCapacity: true)
                     }
-                )
-            } else {
-                let opening = SourceCustomHeaderStore.shared.normalizing(request)
-                let (bytes, response) = try await session.withSession { try await $0.bytes(for: opening) }
-                let http = try validatedDownloadResponse(response)
-                if let maximumDownloadBytes, http.expectedContentLength > Int64(maximumDownloadBytes) {
-                    throw URLError(.dataLengthExceedsMaximum)
-                }
-                contentType = http.value(forHTTPHeaderField: "Content-Type")
-                try verifyTranscodeStreamPrefixOrThrow(
-                    contentType: contentType,
-                    leadingBytes: [],
-                    expectedFormat: expectedFormat
-                )
-                if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
-
-                var pending: [UInt8] = []
-                pending.reserveCapacity(16 * 1_024)
-                func flushPending() throws {
-                    guard !pending.isEmpty else { return }
-                    if !prefixVerified {
-                        let needed = AdaptiveStreamQualityPolicy.payloadSniffPrefixLength - sniffBuffer.count
-                        if needed > 0 {
-                            sniffBuffer.append(contentsOf: pending.prefix(needed))
-                        }
-                        if sniffBuffer.count >= 16 {
-                            try verifyTranscodeStreamPrefixOrThrow(
-                                contentType: contentType,
-                                leadingBytes: sniffBuffer,
-                                expectedFormat: expectedFormat
-                            )
-                            prefixVerified = true
+                    for try await byte in bytes {
+                        pending.append(byte)
+                        if pending.count >= 16 * 1_024 {
+                            try flushPending()
                         }
                     }
-                    totalWritten += Int64(pending.count)
-                    if let maximumDownloadBytes, totalWritten > Int64(maximumDownloadBytes) {
-                        throw URLError(.dataLengthExceedsMaximum)
-                    }
-                    try writer.write(contentsOf: pending)
-                    if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
-                    pending.removeAll(keepingCapacity: true)
+                    try flushPending()
+                    break redirectLoop
                 }
-                for try await byte in bytes {
-                    pending.append(byte)
-                    if pending.count >= 16 * 1_024 {
-                        try flushPending()
-                    }
-                }
-                try flushPending()
             }
 
             try writer.close()

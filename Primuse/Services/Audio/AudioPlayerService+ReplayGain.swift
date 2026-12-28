@@ -81,7 +81,7 @@ extension AudioPlayerService {
     }
 
     var isEqualizerBypassedByOutput: Bool {
-        directProcessingBypassReason != nil
+        directProcessingBypassReason != nil || audioEngine.isDirectHALActive
     }
 
     var directProcessingBypassTitle: String? {
@@ -93,7 +93,7 @@ extension AudioPlayerService {
         case .pendingHighFidelityOptIn:
             return String(localized: "eq_high_fidelity_alert_title")
         case nil:
-            return nil
+            return audioEngine.isDirectHALActive ? String(localized: "coreaudio_direct_hal_title") : nil
         }
     }
 
@@ -105,7 +105,7 @@ extension AudioPlayerService {
         if audioEngine.directProcessorFormatUnsupported {
             return String(localized: "output_mode_high_fidelity_dsp_unsupported_format")
         }
-        guard !audioEngine.usesDSDCarrier else { return nil }
+        guard !audioEngine.usesDSDCarrier, !audioEngine.isDirectHALActive else { return nil }
         if !playbackSettings.highFidelityDirectDSPOptIn,
            (equalizerService.isEnabled || playbackSettings.replayGainEnabled) {
             return String(localized: "output_mode_high_fidelity_dsp_optin_notice")
@@ -133,12 +133,13 @@ extension AudioPlayerService {
         case .pendingHighFidelityOptIn:
             return String(localized: "output_mode_high_fidelity_dsp_optin_notice")
         case nil:
-            return nil
+            return audioEngine.isDirectHALActive ? String(localized: "coreaudio_direct_hal_dsp_inactive") : nil
         }
     }
 
     var needsHighFidelityDirectDSPOptIn: Bool {
         playbackSettings.outputMode == .highFidelity
+            && !audioEngine.isDirectHALActive
             && !playbackSettings.highFidelityDirectDSPOptIn
             && (equalizerService.isEnabled || playbackSettings.replayGainEnabled)
     }
@@ -170,14 +171,81 @@ extension AudioPlayerService {
         return graphMode == .highFidelity || settings.exclusiveOutputInEffectsOptIn
     }
 
-    func shouldIncludeDirectProcessor(graphMode: AudioOutputMode, settings: PlaybackSettings) -> Bool {
-        HighFidelityOutputPolicy.requiresDirectProcessor(
+    func shouldIncludeDirectProcessor(
+        graphMode: AudioOutputMode,
+        settings: PlaybackSettings,
+        targetSampleRate: Double? = nil,
+        wantsAirPlaySampleBuffer: Bool = false
+    ) -> Bool {
+        #if os(macOS)
+        if audioEngine.directHALBypassesDirectDSP(
+            outputMode: graphMode,
+            directHALEnabled: settings.coreAudioDirectHALEnabled,
+            targetSampleRate: targetSampleRate,
+            wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer
+        ) {
+            return false
+        }
+        #endif
+        return HighFidelityOutputPolicy.requiresDirectProcessor(
             outputModeIsHighFidelity: graphMode == .highFidelity,
             isDSDCarrier: false,
             equalizerEnabled: equalizerService.isEnabled,
             replayGainEnabled: settings.replayGainEnabled,
             highFidelityDirectDSPAllowed: settings.highFidelityDirectDSPOptIn
         )
+    }
+
+    func preparePCMOutputFormatAndBitDepth(
+        sourceSampleRate: Double?,
+        shouldNegotiateRate: Bool,
+        hasToneHint: Bool,
+        sourceBitDepth: Int?,
+        carriesDSD: Bool,
+        graphMode: AudioOutputMode,
+        settings: PlaybackSettings,
+        wantsAirPlaySampleBuffer: Bool,
+        expectedPlayID: UUID
+    ) async throws -> (directPCMFormat: AVAudioFormat?, includeDirectProcessor: Bool) {
+        let includeDirectProcessor = shouldIncludeDirectProcessor(
+            graphMode: graphMode,
+            settings: settings,
+            targetSampleRate: sourceSampleRate,
+            wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer
+        )
+        let preservesHeadroom = graphMode == .effects || includeDirectProcessor
+        let pcmMaxRate = audioEngine.activeMaximumPCMSampleRate(
+            hasDirectDSPProcessing: includeDirectProcessor || hasToneHint
+        )
+        if shouldNegotiateRate, let sourceSampleRate, sourceSampleRate > 0 {
+            try await prepareHardwareSampleRate(
+                sourceSampleRate,
+                maximumSampleRate: pcmMaxRate,
+                expectedPlayID: expectedPlayID
+            )
+        }
+        let directPCMFormat = safeDirectPCMFormat(
+            requestedSourceSampleRate: sourceSampleRate,
+            outputMode: graphMode,
+            maximumSampleRate: pcmMaxRate
+        )
+        let hasDirectDSP = includeDirectProcessor || audioEngine.canInsertDirectToneNode(
+            outputMode: graphMode,
+            isDSDCarrier: false,
+            format: directPCMFormat
+        )
+        try await matchExclusiveOutputBitDepth(
+            sourceBitDepth: sourceBitDepth,
+            carriesDSD: carriesDSD,
+            isDSDCarrier: false,
+            preservesProcessingHeadroom: preservesHeadroom,
+            graphMode: graphMode,
+            directSourceFormat: directPCMFormat,
+            wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
+            hasDirectDSPProcessing: hasDirectDSP,
+            expectedPlayID: expectedPlayID
+        )
+        return (directPCMFormat, includeDirectProcessor)
     }
 
     /// Mac 独占输出时让设备的物理位深跟随这首歌；要在采样率协商之后、配图之前做。
@@ -222,7 +290,16 @@ extension AudioPlayerService {
         isDSDCarrier: Bool,
         directProcessorFormatUnsupported: Bool
     ) -> Bool {
-        HighFidelityOutputPolicy.allowsReplayGain(
+        #if os(macOS)
+        if audioEngine.isDirectHALActive || audioEngine.directHALBypassesDirectDSP(
+            outputMode: settings.outputMode,
+            directHALEnabled: settings.coreAudioDirectHALEnabled,
+            isDSDCarrier: isDSDCarrier
+        ) {
+            return false
+        }
+        #endif
+        return HighFidelityOutputPolicy.allowsReplayGain(
             outputModeIsHighFidelity: settings.outputMode == .highFidelity,
             replayGainEnabled: settings.replayGainEnabled,
             isDSDCarrier: isDSDCarrier,

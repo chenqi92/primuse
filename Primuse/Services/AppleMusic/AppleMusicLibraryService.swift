@@ -56,7 +56,7 @@ final class AppleMusicLibraryService {
     @ObservationIgnored private var catalogSaveTasks: [String: Task<PrimuseKit.Song, Error>] = [:]
     /// 点了喜欢、还在等同步进曲库的 Apple Music 目录歌（MusicKit 条目 ID）。红心先亮着，行到了再写进「我喜欢」。
     private(set) var pendingLikedItemIDs: Set<String> = []
-    private var syncGeneration = UUID()
+    var syncGeneration = UUID()
     /// 网络分页和本机媒体库的分批处理都算进度。
     private var lastSyncProgressAt: Date = .distantPast
     /// in-memory cache: PrimuseKit.Song.filePath (= MusicItemID.rawValue)
@@ -211,7 +211,7 @@ extension AppleMusicLibraryService {
     }
 
     /// 云端资料库逐页逐条解出来的结果。解不出的条目记下资源 id（连 id 都没有的记 nil）。
-    private struct CloudLibraryItems<Item> {
+    struct CloudLibraryItems<Item> {
         var items: [Item]
         var unreadableIDs: [String?]
     }
@@ -1606,7 +1606,7 @@ extension AppleMusicLibraryService {
         lastSyncProgressAt = Date()
     }
 
-    private func markSyncProgress(generation: UUID) {
+    func markSyncProgress(generation: UUID) {
         guard syncGeneration == generation, !Task.isCancelled else { return }
         markSyncProgress()
     }
@@ -1733,19 +1733,22 @@ extension AppleMusicLibraryService {
             // .with([.tracks]) 延迟加载关系; 任一歌单抓取失败则保留它的旧镜像,
             // 其余照常落库, 本轮同步标记为失败并允许用户重试。
             let librarySongIDs = Set(songs.map(\.id))
-            let userPlaylists: UserPlaylistSnapshot?
-            if fetchResult.syncMode == .authoritative {
-                userPlaylists = try await fetchUserPlaylists(
+            let (userPlaylists, deferredPlaylistError) = try await Self.capturePlaylistSyncOutcome {
+                try await self.fetchUserPlaylists(
                     access: access,
-                    librarySongIDs: librarySongIDs
+                    librarySongIDs: librarySongIDs,
+                    prefersDeviceLibraryOnly: fetchResult.syncMode != .authoritative
                 )
-            } else {
-                userPlaylists = nil
             }
             guard syncGeneration == generation, !Task.isCancelled else { return }
-            let playlistOnlySongs = userPlaylists.map {
-                collectionOnlySongs(for: $0, librarySongIDs: librarySongIDs)
-            } ?? []
+            let playlistOnlySongs: [PrimuseKit.Song]
+            if let userPlaylists {
+                playlistOnlySongs = collectionOnlySongs(for: userPlaylists, librarySongIDs: librarySongIDs)
+            } else if fetchResult.syncMode.shouldPruneMissingSongs {
+                playlistOnlySongs = retainedCollectionOnlySongs(librarySongIDs: librarySongIDs)
+            } else {
+                playlistOnlySongs = []
+            }
             // 没订阅时放不了的行(只在云端、带版权保护)照样入库，只记下来给列表置灰、播放跳过。
             var restrictions = projection.restrictions
             if update == .recompute, !playlistOnlySongs.isEmpty {
@@ -1814,6 +1817,7 @@ extension AppleMusicLibraryService {
                 if let failure = userPlaylists.firstFailure { throw failure }
             } else {
                 syncedUserPlaylistCount = 0
+                if let deferredPlaylistError { throw deferredPlaylistError }
             }
             guard syncGeneration == generation else { return }
 
@@ -2350,7 +2354,7 @@ extension AppleMusicLibraryService {
     /// Loads a complete Apple Music API collection with MusicKit-managed
     /// developer and music-user tokens. Pagination URLs are validated by
     /// PrimuseKit before another authenticated request is issued.
-    private func fetchCloudLibraryItems<Item>(
+    func fetchCloudLibraryItems<Item>(
         endpoint: AppleMusicLibraryAPI.Endpoint
     ) async throws -> CloudLibraryItems<Item> where Item: MusicKit.MusicItem & Decodable {
         var nextURL: URL? = AppleMusicLibraryAPI.initialURL(for: endpoint)
@@ -2414,13 +2418,17 @@ extension AppleMusicLibraryService {
     /// 拉过来。这里只读不写镜像, 由 `commitUserPlaylists` 在资料库快照落库后提交。
     private func fetchUserPlaylists(
         access: AppleMusicLibraryAccess,
-        librarySongIDs: Set<String>
+        librarySongIDs: Set<String>,
+        prefersDeviceLibraryOnly: Bool = false
     ) async throws -> UserPlaylistSnapshot {
-        let listed = try await fetchLibraryPlaylists()
+        let listed = try await fetchLibraryPlaylists(prefersDeviceLibraryOnly: prefersDeviceLibraryOnly)
         let allPlaylists = listed.playlists
-        plog("🎵 Apple Music user playlists: \(allPlaylists.count)")
+        plog("🎵 Apple Music user playlists: \(allPlaylists.count) authoritative=\(listed.isAuthoritative)")
 
         var snapshot = UserPlaylistSnapshot()
+        if !listed.isAuthoritative {
+            snapshot.isIndexComplete = false
+        }
         // 列表里解不出的歌单不拖累别的歌单：有 id 就原样保留它的旧镜像，连 id 都没有就这轮不清理镜像。
         for id in listed.unreadableIDs {
             if let id {
@@ -2541,34 +2549,15 @@ extension AppleMusicLibraryService {
         return mirrorsToKeep.count
     }
 
-    private func fetchLibraryPlaylists() async throws -> (playlists: [MusicKit.Playlist], unreadableIDs: [String?]) {
-        #if os(macOS)
-        let listed: CloudLibraryItems<MusicKit.Playlist> = try await fetchCloudLibraryItems(endpoint: .playlists)
-        return (listed.items, listed.unreadableIDs)
-        #else
-        let generation = syncGeneration
-        return try await AppleMusicMediaLibraryGate.run {
-            try Task.checkCancellation()
-            var request = MusicLibraryRequest<MusicKit.Playlist>()
-            request.limit = 100
-            let response = try await request.response()
-            try Task.checkCancellation()
-            await self.markSyncProgress(generation: generation)
-            var playlists = Array(response.items)
-            var currentBatch = response.items
-            while currentBatch.hasNextBatch {
-                try Task.checkCancellation()
-                guard let next = try await currentBatch.nextBatch() else {
-                    throw URLError(.cannotParseResponse)
-                }
-                try Task.checkCancellation()
-                playlists.append(contentsOf: next)
-                currentBatch = next
-                await self.markSyncProgress(generation: generation)
-            }
-            return (Self.uniquedMusicItems(playlists), [])
+    private func retainedCollectionOnlySongs(librarySongIDs: Set<String>) -> [PrimuseKit.Song] {
+        var seen = librarySongIDs
+        var retained: [PrimuseKit.Song] = []
+        for songID in CollectionOnlySongStore.shared.songIDs(forSourceID: Self.systemSourceID).sorted()
+        where seen.insert(songID).inserted {
+            guard let song = library.song(id: songID), song.sourceID == Self.systemSourceID else { continue }
+            retained.append(song)
         }
-        #endif
+        return retained
     }
 
     private func fetchUserPlaylistMirror(
@@ -2688,7 +2677,7 @@ extension AppleMusicLibraryService {
             : trimmed
     }
 
-    nonisolated private static func uniquedMusicItems<Item: MusicKit.MusicItem>(_ items: [Item]) -> [Item] {
+    nonisolated static func uniquedMusicItems<Item: MusicKit.MusicItem>(_ items: [Item]) -> [Item] {
         var seen = Set<MusicItemID>()
         return items.filter { seen.insert($0.id).inserted }
     }

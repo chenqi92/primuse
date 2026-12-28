@@ -88,6 +88,21 @@ final class ExclusiveOutputDeviceController {
     private var sampleRateOverrides: [AudioDeviceID: SampleRateOverride] = [:]
     var onRestorePhysicalFormatsForTesting: ((_ restoringSampleRate: Bool) -> Void)?
 
+    struct HardwareBridge {
+        var deviceIsAlive: @MainActor (AudioDeviceID) -> Bool = ExclusiveOutputDeviceController.deviceIsAlive
+        var physicalFormat: @MainActor (AudioStreamID) -> AudioStreamBasicDescription? = ExclusiveOutputDeviceController.physicalFormat
+        var availablePhysicalFormats: @MainActor (AudioStreamID) -> [AudioStreamRangedDescription] = ExclusiveOutputDeviceController.availablePhysicalFormats
+        var setPhysicalFormat: @MainActor (AudioStreamBasicDescription, AudioStreamID) -> OSStatus = ExclusiveOutputDeviceController.setPhysicalFormat
+        var nominalSampleRate: @MainActor (AudioDeviceID) -> Double = ExclusiveOutputDeviceController.nominalSampleRate
+        var setNominalSampleRate: @MainActor (Double, AudioDeviceID) -> OSStatus = ExclusiveOutputDeviceController.setNominalSampleRate
+    }
+
+    var hardwareBridge = HardwareBridge()
+
+    var hasFormatOverride: Bool {
+        !formatOverrides.isEmpty
+    }
+
     var hasNonMixableOverride: Bool {
         formatOverrides.values.contains {
             $0.applied.mFormatFlags & kAudioFormatFlagIsNonMixable != 0
@@ -118,6 +133,7 @@ final class ExclusiveOutputDeviceController {
 
     func registerOverridesForTesting(
         deviceID: AudioDeviceID,
+        streamID: AudioStreamID = AudioStreamID(kAudioObjectUnknown),
         nonMixable: Bool,
         originalSampleRate: Double,
         appliedSampleRate: Double
@@ -126,13 +142,16 @@ final class ExclusiveOutputDeviceController {
         original.mSampleRate = originalSampleRate
         original.mFormatID = kAudioFormatLinearPCM
         original.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked
+        original.mBitsPerChannel = 24
+        original.mChannelsPerFrame = 2
+        original.mBytesPerFrame = 6
         var applied = original
         applied.mSampleRate = appliedSampleRate
         if nonMixable {
             applied.mFormatFlags |= kAudioFormatFlagIsNonMixable
         }
         formatOverrides[deviceID] = FormatOverride(
-            streamID: AudioStreamID(kAudioObjectUnknown),
+            streamID: streamID,
             original: original,
             applied: applied
         )
@@ -280,18 +299,17 @@ final class ExclusiveOutputDeviceController {
     func restorePhysicalFormats(restoringSampleRate: Bool = false) -> Bool {
         onRestorePhysicalFormatsForTesting?(restoringSampleRate)
         let overrides = formatOverrides
-        formatOverrides.removeAll()
         let rateOverrides = sampleRateOverrides
-        if restoringSampleRate {
-            sampleRateOverrides.removeAll()
-        }
         var didRestore = false
 
         for (deviceID, override) in overrides {
-            guard Self.deviceIsAlive(deviceID),
-                  let now = Self.physicalFormat(streamID: override.streamID),
-                  Self.sameLayout(now, override.applied, ignoringSampleRate: true) else { continue }
-            let available = Self.availablePhysicalFormats(streamID: override.streamID)
+            guard hardwareBridge.deviceIsAlive(deviceID),
+                  let now = hardwareBridge.physicalFormat(override.streamID),
+                  Self.sameLayout(now, override.applied, ignoringSampleRate: true) else {
+                formatOverrides.removeValue(forKey: deviceID)
+                continue
+            }
+            let available = hardwareBridge.availablePhysicalFormats(override.streamID)
             var candidateRates: [Double] = []
             if restoringSampleRate {
                 if let rateOverride = rateOverrides[deviceID],
@@ -312,39 +330,51 @@ final class ExclusiveOutputDeviceController {
                             || (rate >= ranged.mSampleRateRange.mMinimum - 1
                                 && rate <= ranged.mSampleRateRange.mMaximum + 1))
                 }
-            }) else { continue }
+            }) else {
+                plog("⚠️ Exclusive output kept format override device=\(deviceID): no matching restore rate")
+                continue
+            }
 
             var restored = override.original
             restored.mSampleRate = targetRate
-            var address = Self.physicalFormatAddress
-            var status = AudioObjectSetPropertyData(
-                override.streamID, &address, 0, nil,
-                UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &restored
-            )
+            var status = hardwareBridge.setPhysicalFormat(restored, override.streamID)
             if status != noErr, abs(now.mSampleRate - targetRate) >= 1 {
-                _ = Self.setNominalSampleRate(targetRate, deviceID: deviceID)
-                status = AudioObjectSetPropertyData(
-                    override.streamID, &address, 0, nil,
-                    UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &restored
-                )
+                _ = hardwareBridge.setNominalSampleRate(targetRate, deviceID)
+                status = hardwareBridge.setPhysicalFormat(restored, override.streamID)
             }
             if status == noErr {
+                formatOverrides.removeValue(forKey: deviceID)
                 didRestore = true
                 if abs(now.mSampleRate - targetRate) >= 1,
-                   abs(Self.nominalSampleRate(deviceID: deviceID) - targetRate) >= 1 {
-                    _ = Self.setNominalSampleRate(targetRate, deviceID: deviceID)
+                   abs(hardwareBridge.nominalSampleRate(deviceID) - targetRate) >= 1 {
+                    _ = hardwareBridge.setNominalSampleRate(targetRate, deviceID)
                 }
+            } else {
+                plog("⚠️ Exclusive output failed to restore bit depth device=\(deviceID) to=\(restored.mBitsPerChannel) sr=\(Int(targetRate)) status=\(status); retaining override")
+                continue
             }
             plog("🎧 Exclusive output restored bit depth device=\(deviceID) to=\(restored.mBitsPerChannel) sr=\(Int(targetRate)) status=\(status)")
         }
 
         if restoringSampleRate {
             for (deviceID, rateOverride) in rateOverrides {
-                guard Self.deviceIsAlive(deviceID) else { continue }
-                let liveRate = Self.nominalSampleRate(deviceID: deviceID)
-                guard liveRate > 0, abs(liveRate - rateOverride.applied) < 1 else { continue }
-                let status = Self.setNominalSampleRate(rateOverride.original, deviceID: deviceID)
-                if status == noErr { didRestore = true }
+                guard hardwareBridge.deviceIsAlive(deviceID) else {
+                    sampleRateOverrides.removeValue(forKey: deviceID)
+                    continue
+                }
+                let liveRate = hardwareBridge.nominalSampleRate(deviceID)
+                guard liveRate > 0, abs(liveRate - rateOverride.applied) < 1 else {
+                    sampleRateOverrides.removeValue(forKey: deviceID)
+                    continue
+                }
+                let status = hardwareBridge.setNominalSampleRate(rateOverride.original, deviceID)
+                if status == noErr {
+                    sampleRateOverrides.removeValue(forKey: deviceID)
+                    didRestore = true
+                } else {
+                    plog("⚠️ Exclusive output failed to restore sample rate device=\(deviceID) from=\(Int(liveRate)) to=\(Int(rateOverride.original)) status=\(status); retaining override")
+                    continue
+                }
                 plog("🎧 Exclusive output restored sample rate device=\(deviceID) from=\(Int(liveRate)) to=\(Int(rateOverride.original)) status=\(status)")
             }
         }
@@ -493,6 +523,16 @@ final class ExclusiveOutputDeviceController {
         var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         let status = AudioObjectGetPropertyData(streamID, &address, 0, nil, &size, &format)
         return status == noErr ? format : nil
+    }
+
+    @discardableResult
+    private static func setPhysicalFormat(_ format: AudioStreamBasicDescription, streamID: AudioStreamID) -> OSStatus {
+        var address = physicalFormatAddress
+        var mutableFormat = format
+        return AudioObjectSetPropertyData(
+            streamID, &address, 0, nil,
+            UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &mutableFormat
+        )
     }
 
     private static func physicalFormatIsSettable(streamID: AudioStreamID) -> Bool {

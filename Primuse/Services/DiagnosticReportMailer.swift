@@ -328,21 +328,45 @@ nonisolated enum DiagnosticReportPackager {
     }
 
     /// 上次没删掉(进程中途被杀)的工作目录,一小时以上的清掉。
-    nonisolated static func removeStaleWorkDirectories() {
+    @discardableResult
+    nonisolated static func scheduleStaleWorkDirectoryCleanup(
+        in temporary: URL = FileManager.default.temporaryDirectory,
+        olderThan age: TimeInterval = 3_600
+    ) -> Task<(removedCount: Int, ranOnMainThread: Bool), Never> {
+        Task.detached(priority: .utility) {
+            runStaleWorkDirectoryCleanup(in: temporary, olderThan: age)
+        }
+    }
+
+    private nonisolated static func runStaleWorkDirectoryCleanup(
+        in temporary: URL,
+        olderThan age: TimeInterval
+    ) -> (removedCount: Int, ranOnMainThread: Bool) {
+        let onMain = Thread.isMainThread
+        let removed = removeStaleWorkDirectories(in: temporary, olderThan: age)
+        return (removed, onMain)
+    }
+
+    @discardableResult
+    nonisolated static func removeStaleWorkDirectories(
+        in temporary: URL = FileManager.default.temporaryDirectory,
+        olderThan age: TimeInterval = 3_600
+    ) -> Int {
         let fm = FileManager.default
-        let temporary = fm.temporaryDirectory
         guard let entries = try? fm.contentsOfDirectory(
             at: temporary,
             includingPropertiesForKeys: [.contentModificationDateKey]
-        ) else { return }
-        let cutoff = Date().addingTimeInterval(-3_600)
+        ) else { return 0 }
+        let cutoff = Date().addingTimeInterval(-age)
+        var removedCount = 0
         for url in entries where url.lastPathComponent.hasPrefix(workDirectoryPrefix) {
             let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
                 .contentModificationDate
-            if let modified, modified < cutoff {
-                try? fm.removeItem(at: url)
+            if let modified, modified < cutoff, (try? fm.removeItem(at: url)) != nil {
+                removedCount += 1
             }
         }
+        return removedCount
     }
 
     private nonisolated static func makeWorkDirectory() throws -> URL {
@@ -561,7 +585,7 @@ extension DiagnosticReportUploader {
         cleanupError = nil
         defer { phase = nil }
         let (input, logSnapshot) = await Self.packagerInput(selection, preparingUpload: true)
-        DiagnosticReportPackager.removeStaleWorkDirectories()
+        DiagnosticReportPackager.scheduleStaleWorkDirectoryCleanup()
         let archive = try await Task.detached(priority: .userInitiated) {
             try DiagnosticReportPackager.buildWithinLimit(input)
         }.value
@@ -676,7 +700,7 @@ extension DiagnosticReportUploader {
     /// 没配邮件账户时交给系统分享面板的同一个包。不设上限:AirDrop、存到「文件」不在乎大小。
     static func shareableArchive(_ selection: Selection) async throws -> DiagnosticReportPackager.Archive {
         let (input, _) = await packagerInput(selection)
-        DiagnosticReportPackager.removeStaleWorkDirectories()
+        DiagnosticReportPackager.scheduleStaleWorkDirectoryCleanup()
         return try await Task.detached(priority: .userInitiated) {
             try DiagnosticReportPackager.build(input)
         }.value

@@ -254,7 +254,7 @@ extension AudioEngine {
         let channels: AVAudioChannelCount = outputMode == .highFidelity
             ? max(1, directSourceFormat?.channelCount ?? 2)
             : 2
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: resolvedRate, channels: channels) else {
+        guard let format = AVAudioFormat.standardFloatPCM(sampleRate: resolvedRate, channels: channels) else {
             throw NSError(domain: "PrimuseAudioEngine", code: 10)
         }
         let backend = AirPlaySampleBufferBackend(

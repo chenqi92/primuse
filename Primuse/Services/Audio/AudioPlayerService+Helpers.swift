@@ -18,24 +18,14 @@ import WidgetKit
 extension AudioPlayerService {
     // MARK: - Helpers
 
-    /// Run after a non-recoverable playback failure (unsupported format,
-    /// empty stream, decode error, URL resolve fail, fallback
-    /// exhausted, mid-stream decode crash). Centralises the "what
-    /// happens after failure" rule so every error path stays
-    /// consistent:
-    /// - Under `repeatMode == .one`, `nextSongInQueue()` returns the
-    ///   current song. Calling `next()` from there would either loop the
-    ///   broken file forever (single-song queue) or jump to a different
-    ///   track and silently violate repeat-one (multi-song queue). So
-    ///   we suspend the transport and let the user see the error toast that
-    ///   the caller already raised, while preserving the selected item.
-    /// - Otherwise advance if there's a real successor; if not (last
-    ///   track failed, repeat-off), suspend the broken transport while keeping
-    ///   the current item and queue available for an explicit retry.
+    /// Centralizes post-failure recovery: suspends under repeat-one (avoiding
+    /// infinite broken-track loops) and otherwise advances up to
+    /// `maxConsecutiveFailureAdvances` before suspending the queue.
     func autoAdvanceAfterFailure(
         skippingSourceID failedSourceID: String? = nil,
         trigger: String = #function
     ) async {
+        activePlayStartup = nil
         guard let advanceTicket = localPipelineAdvanceTicket else {
             plog("🛡️ dropped failure advance trigger=\(trigger) reason=noActiveTicket")
             return
@@ -92,21 +82,21 @@ extension AudioPlayerService {
             return
         }
 
+        activePlayStartup = nil
         let startsChain = !isFailureAdvanceChainActive
         if startsChain {
             isFailureAdvanceChainActive = true
-            consecutiveFailureAdvanceCount = 0
         }
         defer {
             if startsChain {
                 isFailureAdvanceChainActive = false
-                consecutiveFailureAdvanceCount = 0
             }
         }
 
         consecutiveFailureAdvanceCount += 1
         guard consecutiveFailureAdvanceCount <= Self.maxConsecutiveFailureAdvances else {
             plog("⏸️ Suspended after \(Self.maxConsecutiveFailureAdvances) consecutive playback failures")
+            consecutiveFailureAdvanceCount = 0
             suspendPlaybackAfterFailure(
                 reason: "consecutive-playback-failures",
                 message: lastPlaybackError ?? String(localized: "playback_error_decode")
@@ -164,6 +154,11 @@ extension AudioPlayerService {
     /// justify skipping other uncached songs from that provider.
     func isSourceWideResolutionFailure(_ error: Error, sourceID: String) async -> Bool {
         if sourceManager?.isSourceKnownUnavailableForPlayback(sourceID) == true { return true }
+        #if os(macOS)
+        if Self.unmountedExternalVolumeRoot(for: error, sourceID: sourceID, song: currentSong) != nil {
+            return true
+        }
+        #endif
         // FN discovery and service probes apply to the entire Music source,
         // and vendor routes have no endpoint for the generic TCP preflight.
         if error is FnConnectError || error is FnMusicSource.LoginTimeoutError {

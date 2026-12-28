@@ -2,9 +2,11 @@ import Foundation
 import PrimuseKit
 
 final class HTTPRangeFetcher: @unchecked Sendable {
-    private let url: URL
+    private let urlLock = NSLock()
+    private var currentURL: URL
     private let totalLength: Int64
     private let allowsCredentialFreeDLNAMediaCleartext: Bool
+    private let refreshURL: (@Sendable () async throws -> URL?)?
 
     /// One session for every direct HTTP playback source and queue seed, so
     /// the next song reuses the connection (and TLS session) the current one
@@ -30,17 +32,28 @@ final class HTTPRangeFetcher: @unchecked Sendable {
         url: URL,
         totalLength: Int64,
         session: URLSession? = nil,
-        allowsCredentialFreeDLNAMediaCleartext: Bool = false
+        allowsCredentialFreeDLNAMediaCleartext: Bool = false,
+        refreshURL: (@Sendable () async throws -> URL?)? = nil
     ) {
-        self.url = url
+        self.currentURL = url
         self.totalLength = totalLength
         self.session = session ?? Self.sharedSession
         self.allowsCredentialFreeDLNAMediaCleartext = allowsCredentialFreeDLNAMediaCleartext
+        self.refreshURL = refreshURL
+    }
+
+    var activeURL: URL {
+        urlLock.withLock { currentURL }
+    }
+
+    private func updateActiveURL(_ freshURL: URL) {
+        urlLock.withLock { currentURL = freshURL }
     }
 
     func fetch(offset: Int64, length: Int64) async throws -> Data {
+        let initial = activeURL
         if allowsCredentialFreeDLNAMediaCleartext {
-            return try await TrustedHTTPTransport.withCredentialFreeDLNAMediaAccess(initialURL: url) {
+            return try await TrustedHTTPTransport.withCredentialFreeDLNAMediaAccess(initialURL: initial) {
                 try await performFetch(offset: offset, length: length)
             }
         }
@@ -48,6 +61,23 @@ final class HTTPRangeFetcher: @unchecked Sendable {
     }
 
     private func performFetch(offset: Int64, length: Int64) async throws -> Data {
+        let initial = activeURL
+        do {
+            return try await performSingleFetch(url: initial, offset: offset, length: length)
+        } catch let httpError as RemoteMediaHTTPError
+            where (httpError.statusCode == 401 || httpError.statusCode == 403) && refreshURL != nil {
+            guard let refreshURL,
+                  let refreshed = try await refreshURL(),
+                  let scheme = refreshed.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else {
+                throw httpError
+            }
+            updateActiveURL(refreshed)
+            return try await performSingleFetch(url: refreshed, offset: offset, length: length)
+        }
+    }
+
+    private func performSingleFetch(url: URL, offset: Int64, length: Int64) async throws -> Data {
         guard let rangeHeader = SafeByteRange.httpHeader(offset: offset, length: length) else {
             return Data()
         }

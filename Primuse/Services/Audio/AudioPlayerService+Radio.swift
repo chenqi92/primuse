@@ -142,7 +142,7 @@ extension AudioPlayerService {
         cancelGaplessTasks()
         cancelCrossfadeAttempt()
         sourceManager?.cancelBackgroundAudioCaching(keeping: [])
-        audioEngine.stopPlayback()
+        audioEngine.releaseHardwareForExternalPlayback()
         hasPreparedLocalPlayback = false
         stopMusicVideoPlayback(clearPlayer: true)
         stopTimeUpdater()
@@ -186,6 +186,32 @@ extension AudioPlayerService {
         // 正在听的这个台最值得有一张图。发现全程在后台，起播不等它。
         RadioLogoDiscoveryService.shared.discoverIfNeeded(for: [station])
         return true
+    }
+
+    func prepareExternalAVPlayerHandoff() {
+        audioEngine.releaseHardwareForExternalPlayback()
+        _ = AudioSessionManager.shared.activatePlaybackSession()
+        stopMusicVideoPlayback(clearPlayer: true)
+    }
+
+    func handleSleepTimerEndDateCleared(previous: Date?) {
+        if let previous, sleepTimerEndDate == nil, !isPlaying, previous.timeIntervalSinceNow <= 2 {
+            ScreenIdleHoldController.shared.noteSleepTimerStop()
+        }
+    }
+
+    func handleSleepStopAfterSongIDChanged(previous: String?) {
+        if let previous, sleepStopAfterSongID == nil {
+            if selectedChapterSleep?.chapter.songID == previous { selectedChapterSleep = nil }
+            if previous == currentSong?.id { ScreenIdleHoldController.shared.notePendingSleepTimerStop() }
+        }
+        if sleepStopAfterSongID != previous { synchronizeAppleMusicQueue() }
+    }
+
+    func handleSleepStopAfterChapterCleared(previous: SpokenWordChapterSleepLock?) {
+        if let previous, sleepStopAfterChapter == nil, previous.songID == currentSong?.id {
+            ScreenIdleHoldController.shared.notePendingSleepTimerStop()
+        }
     }
 
     func probeImportedRadioStations(_ stations: [RadioStation]) async {
@@ -262,12 +288,13 @@ extension AudioPlayerService {
         radioLiveStreamSource = nil
         decodingTask?.cancel()
         decodingTask = nil
-        audioEngine.stopPlayback()
 
         if radioPrefersDecodedTransport {
+            audioEngine.stopPlayback()
             startDecodedRadioTransport(station: station, url: url, playID: id)
             return
         }
+        audioEngine.releaseHardwareForExternalPlayback()
         radioUsesDecodedTransport = false
         radioPlaybackController.start(url: url, volume: audioEngine.userVolume) { [weak self] event in
             guard let self, self.playID == id, self.currentRadioStation?.id == station.id else { return }
