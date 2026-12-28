@@ -7535,7 +7535,7 @@
 
 "home_artist_style_title" = "कलाकारों की दिखावट";
 "home_artist_style_round" = "गोल फ़ोटो";
-"home_artist_style_portraitCard" = "पोर्ट्रेट कार्ड";
+"home_artist_style_portraitCard" = "तिरछा कटआउट";
 "home_hero_style_title" = "कार्ड शैली";
 "home_hero_style_carousel" = "3D कैरोसेल";
 "home_hero_style_featured" = "चुनिंदा कार्ड";
@@ -9480,3 +9480,19 @@
 "inspection_collapse_chart" = "चार्ट छोटा करें";
 
 "fanart_configure_action" = "कॉन्फ़िगर करें";
+"home_artist_style_brandBand" = "ब्रांड हेडर";
+"home_artist_style_thisIs" = "THIS IS पोस्टर";
+"player_airplay_airpods_glyph_title" = "AirPods मॉडल आइकन";
+"player_airplay_airpods_gen1_2" = "AirPods (1ली–2री पीढ़ी)";
+"player_airplay_airpods_gen3" = "AirPods (3री पीढ़ी)";
+"player_airplay_airpods_gen4" = "AirPods 4";
+"player_airplay_airpods_pro" = "AirPods Pro";
+"player_airplay_airpods_max" = "AirPods Max";
+
+"developer_tips_badges_section" = "समर्थक बैज";
+"developer_tips_badges_footer" = "App Store के वास्तविक टिप से स्मारक बैज अनलॉक होते हैं और iCloud के माध्यम से सभी डिवाइस पर जुड़ते हैं। TestFlight के परीक्षण भुगतान नहीं गिने जाते।";
+"developer_tips_badge_unlocked_format" = "“%@” बैज अनलॉक हुआ";
+"developer_tip_badge_first_note" = "प्रथम स्वर";
+"developer_tip_badge_resonance" = "अनुनाद";
+"developer_tip_badge_golden_vinyl" = "गोल्डन विनाइल";
+"developer_tip_badge_master_studio" = "मास्टर रील";

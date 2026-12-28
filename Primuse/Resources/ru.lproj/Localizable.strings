@@ -7535,7 +7535,7 @@
 
 "home_artist_style_title" = "Стиль исполнителей";
 "home_artist_style_round" = "Круглые фото";
-"home_artist_style_portraitCard" = "Карточки с портретом";
+"home_artist_style_portraitCard" = "Косой срез";
 "home_hero_style_title" = "Стиль карточек";
 "home_hero_style_carousel" = "3D-карусель";
 "home_hero_style_featured" = "Карточки подборки";
@@ -9480,3 +9480,19 @@
 "inspection_collapse_chart" = "Свернуть график";
 
 "fanart_configure_action" = "Настроить";
+"home_artist_style_brandBand" = "Фирменная шапка";
+"home_artist_style_thisIs" = "Постер THIS IS";
+"player_airplay_airpods_glyph_title" = "Значок модели AirPods";
+"player_airplay_airpods_gen1_2" = "AirPods (1–2‑го пок.)";
+"player_airplay_airpods_gen3" = "AirPods (3‑го пок.)";
+"player_airplay_airpods_gen4" = "AirPods 4";
+"player_airplay_airpods_pro" = "AirPods Pro";
+"player_airplay_airpods_max" = "AirPods Max";
+
+"developer_tips_badges_section" = "Значки поддержки";
+"developer_tips_badges_footer" = "Реальные чаевые в App Store открывают и суммируют памятные значки на всех ваших устройствах через iCloud. Тестовые платежи TestFlight не учитываются.";
+"developer_tips_badge_unlocked_format" = "Открыт значок «%@»";
+"developer_tip_badge_first_note" = "Первая нота";
+"developer_tip_badge_resonance" = "Резонанс";
+"developer_tip_badge_golden_vinyl" = "Золотой винил";
+"developer_tip_badge_master_studio" = "Мастер-лента";

@@ -61,7 +61,17 @@ struct DeveloperTipView: View {
 
     private func outcome(_ message: LocalizedStringKey, icon: String) -> some View {
         VStack(spacing: 20) {
-            Image(systemName: icon).font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
+            if let unlocked = store.newlyUnlockedBadge {
+                DeveloperTipBadgeMedallion(badge: unlocked, isUnlocked: true, size: 76)
+                Text(String(
+                    format: String(localized: "developer_tips_badge_unlocked_format"),
+                    String(localized: String.LocalizationValue(unlocked.localizationKey))
+                ))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tint)
+            } else {
+                Image(systemName: icon).font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
+            }
             Text(message).font(.headline).multilineTextAlignment(.center)
             Button("done") { dismiss() }
         }
@@ -79,6 +89,14 @@ extension DeveloperTipView {
                 Text("developer_tips_note").foregroundStyle(.secondary)
                 VStack(spacing: 16) { offers }
                 footnote.font(.footnote).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 14) {
+                    badgeSectionHeader
+                    DeveloperTipBadgeShowcase(ledger: store.badgeLedger)
+                    Text("developer_tips_badges_footer")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 12)
             }
             .frame(maxWidth: 910)
             .padding(.vertical, 60)
@@ -100,10 +118,31 @@ extension DeveloperTipView {
             } footer: {
                 footnote
             }
+
+            Section {
+                DeveloperTipBadgeShowcase(ledger: store.badgeLedger)
+            } header: {
+                badgeSectionHeader
+            } footer: {
+                Text("developer_tips_badges_footer")
+            }
         }
         .formStyle(.grouped)
     }
     #endif
+
+    private var badgeSectionHeader: some View {
+        HStack {
+            Text("developer_tips_badges_section")
+            Spacer()
+            let unlockedCount = store.badgeLedger.unlockedBadges.count
+            if unlockedCount > 0 {
+                Text(verbatim: "\(unlockedCount) / \(DeveloperTipBadge.allCases.count)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
 
     private var quotaOverview: BuiltInAIQuotaOverview? {
         intelligence?.builtInQuota.overview

@@ -7722,7 +7722,7 @@
 
 "home_artist_style_title" = "艺术家样式";
 "home_artist_style_round" = "圆形头像";
-"home_artist_style_portraitCard" = "人像卡片";
+"home_artist_style_portraitCard" = "折影斜切";
 "home_hero_style_title" = "卡片样式";
 "home_hero_style_carousel" = "立体轮播";
 "home_hero_style_featured" = "精选卡片";
@@ -9667,3 +9667,19 @@
 "inspection_collapse_chart" = "收起视图";
 
 "fanart_configure_action" = "配置";
+"home_artist_style_brandBand" = "品牌顶栏";
+"home_artist_style_thisIs" = "THIS IS 撞色";
+"player_airplay_airpods_glyph_title" = "AirPods 型号图标";
+"player_airplay_airpods_gen1_2" = "AirPods（第 1–2 代）";
+"player_airplay_airpods_gen3" = "AirPods（第 3 代）";
+"player_airplay_airpods_gen4" = "AirPods 4";
+"player_airplay_airpods_pro" = "AirPods Pro";
+"player_airplay_airpods_max" = "AirPods Max";
+
+"developer_tips_badges_section" = "支持者徽章";
+"developer_tips_badges_footer" = "App Store 正式版真实打赏可点亮并累计解锁纪念徽章，经 iCloud 跨设备同步；TestFlight 测试付款不计入。";
+"developer_tips_badge_unlocked_format" = "已解锁「%@」徽章";
+"developer_tip_badge_first_note" = "拾音";
+"developer_tip_badge_resonance" = "共鸣";
+"developer_tip_badge_golden_vinyl" = "金胶";
+"developer_tip_badge_master_studio" = "母带";

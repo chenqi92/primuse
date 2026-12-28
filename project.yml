@@ -1009,6 +1009,7 @@ targets:
       - path: Primuse/Views/Settings/ListeningHistoryCacheRow.swift
       - path: Primuse/Services/Settings/DeveloperTipStore.swift
       - path: Primuse/Views/Settings/DeveloperTipView.swift
+      - path: Primuse/Views/Settings/DeveloperTipBadgeSection.swift
       - path: Primuse/Services/Library/ShuffleWeighting.swift
       # 情景推荐专辑:电视首页主视觉与手机、Mac 首页同一份推荐。
       - path: Primuse/Services/Library/AlbumRecommendationService.swift

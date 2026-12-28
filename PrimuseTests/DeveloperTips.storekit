@@ -61,6 +61,26 @@
       "productID": "com.welape.yuanyin.tip.large",
       "referenceName": "Primuse Tip - Large",
       "type": "Consumable"
+    },
+    {
+      "displayPrice": "68",
+      "familyShareable": false,
+      "internalID": "4",
+      "localizations": [
+        {
+          "description": "自愿打赏 Primuse 开发者。一次性付款，不解锁额外功能。",
+          "displayName": "鼎力支持",
+          "locale": "zh_CN"
+        },
+        {
+          "description": "One-time tip for Primuse. No extra features.",
+          "displayName": "Supporter Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.welape.yuanyin.tip.xlarge",
+      "referenceName": "Primuse Tip - Extra Large",
+      "type": "Consumable"
     }
   ],
   "settings": {

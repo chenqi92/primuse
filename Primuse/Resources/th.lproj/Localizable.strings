@@ -7535,7 +7535,7 @@
 
 "home_artist_style_title" = "รูปแบบศิลปิน";
 "home_artist_style_round" = "รูปวงกลม";
-"home_artist_style_portraitCard" = "การ์ดภาพศิลปิน";
+"home_artist_style_portraitCard" = "ตัดเฉียงทะลุกรอบ";
 "home_hero_style_title" = "รูปแบบการ์ด";
 "home_hero_style_carousel" = "แกลเลอรี 3 มิติ";
 "home_hero_style_featured" = "การ์ดแนะนำ";
@@ -9480,3 +9480,19 @@
 "inspection_collapse_chart" = "ย่อกราฟ";
 
 "fanart_configure_action" = "ตั้งค่า";
+"home_artist_style_brandBand" = "แถบแบรนด์ด้านบน";
+"home_artist_style_thisIs" = "โปสเตอร์ THIS IS";
+"player_airplay_airpods_glyph_title" = "ไอคอนรุ่น AirPods";
+"player_airplay_airpods_gen1_2" = "AirPods (รุ่นที่ 1–2)";
+"player_airplay_airpods_gen3" = "AirPods (รุ่นที่ 3)";
+"player_airplay_airpods_gen4" = "AirPods 4";
+"player_airplay_airpods_pro" = "AirPods Pro";
+"player_airplay_airpods_max" = "AirPods Max";
+
+"developer_tips_badges_section" = "ตราผู้สนับสนุน";
+"developer_tips_badges_footer" = "การให้ทิปจริงผ่าน App Store จะปลดล็อกและสะสมตราที่ระลึกข้ามอุปกรณ์ผ่าน iCloud การชำระเงินทดสอบบน TestFlight จะไม่ถูกนับ";
+"developer_tips_badge_unlocked_format" = "ปลดล็อกตรา “%@” แล้ว";
+"developer_tip_badge_first_note" = "โน้ตแรก";
+"developer_tip_badge_resonance" = "ก้องกังวาน";
+"developer_tip_badge_golden_vinyl" = "แผ่นเสียงทองคำ";
+"developer_tip_badge_master_studio" = "มาสเตอร์รีล";

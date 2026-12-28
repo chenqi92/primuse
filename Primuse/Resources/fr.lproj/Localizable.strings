@@ -7629,7 +7629,7 @@
 
 "home_artist_style_title" = "Affichage des artistes";
 "home_artist_style_round" = "Photos rondes";
-"home_artist_style_portraitCard" = "Cartes portrait";
+"home_artist_style_portraitCard" = "Découpe oblique";
 "home_hero_style_title" = "Style des cartes";
 "home_hero_style_carousel" = "Carrousel 3D";
 "home_hero_style_featured" = "Cartes à la une";
@@ -9574,3 +9574,19 @@
 "inspection_collapse_chart" = "Réduire le graphique";
 
 "fanart_configure_action" = "Configurer";
+"home_artist_style_brandBand" = "Bandeau Primuse";
+"home_artist_style_thisIs" = "Affiche THIS IS";
+"player_airplay_airpods_glyph_title" = "Icône de modèle d’AirPods";
+"player_airplay_airpods_gen1_2" = "AirPods (1re–2e gén.)";
+"player_airplay_airpods_gen3" = "AirPods (3e gén.)";
+"player_airplay_airpods_gen4" = "AirPods 4";
+"player_airplay_airpods_pro" = "AirPods Pro";
+"player_airplay_airpods_max" = "AirPods Max";
+
+"developer_tips_badges_section" = "Badges de soutien";
+"developer_tips_badges_footer" = "Les vrais pourboires sur l’App Store débloquent et cumulent des badges commémoratifs sur vos appareils via iCloud. Les paiements de test TestFlight ne comptent pas.";
+"developer_tips_badge_unlocked_format" = "Badge « %@ » débloqué";
+"developer_tip_badge_first_note" = "Première note";
+"developer_tip_badge_resonance" = "Résonance";
+"developer_tip_badge_golden_vinyl" = "Vinyle d’or";
+"developer_tip_badge_master_studio" = "Bande master";

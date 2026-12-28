@@ -7535,7 +7535,7 @@
 
 "home_artist_style_title" = "Estilo de artistas";
 "home_artist_style_round" = "Fotos redondas";
-"home_artist_style_portraitCard" = "Tarjetas con retrato";
+"home_artist_style_portraitCard" = "Corte diagonal";
 "home_hero_style_title" = "Estilo de tarjetas";
 "home_hero_style_carousel" = "Carrusel 3D";
 "home_hero_style_featured" = "Tarjetas destacadas";
@@ -9480,3 +9480,19 @@
 "inspection_collapse_chart" = "Contraer gráfica";
 
 "fanart_configure_action" = "Configurar";
+"home_artist_style_brandBand" = "Franja de marca";
+"home_artist_style_thisIs" = "Póster THIS IS";
+"player_airplay_airpods_glyph_title" = "Ícono de modelo de AirPods";
+"player_airplay_airpods_gen1_2" = "AirPods (1.ª–2.ª gen.)";
+"player_airplay_airpods_gen3" = "AirPods (3.ª gen.)";
+"player_airplay_airpods_gen4" = "AirPods 4";
+"player_airplay_airpods_pro" = "AirPods Pro";
+"player_airplay_airpods_max" = "AirPods Max";
+
+"developer_tips_badges_section" = "Insignias de apoyo";
+"developer_tips_badges_footer" = "Las propinas reales del App Store desbloquean y acumulan insignias conmemorativas entre tus dispositivos mediante iCloud. Los pagos de prueba de TestFlight no cuentan.";
+"developer_tips_badge_unlocked_format" = "Insignia «%@» desbloqueada";
+"developer_tip_badge_first_note" = "Primera nota";
+"developer_tip_badge_resonance" = "Resonancia";
+"developer_tip_badge_golden_vinyl" = "Vinilo dorado";
+"developer_tip_badge_master_studio" = "Cinta máster";

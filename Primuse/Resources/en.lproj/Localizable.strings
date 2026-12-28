@@ -7398,7 +7398,7 @@
 
 "home_artist_style_title" = "Artist Style";
 "home_artist_style_round" = "Round Photos";
-"home_artist_style_portraitCard" = "Portrait Cards";
+"home_artist_style_portraitCard" = "Angled Cutout";
 "home_hero_style_title" = "Card Style";
 "home_hero_style_carousel" = "3D Carousel";
 "home_hero_style_featured" = "Featured Cards";
@@ -9343,3 +9343,19 @@
 "inspection_collapse_chart" = "Collapse Chart";
 
 "fanart_configure_action" = "Configure";
+"home_artist_style_brandBand" = "Brand Header";
+"home_artist_style_thisIs" = "THIS IS Poster";
+"player_airplay_airpods_glyph_title" = "AirPods Model Icon";
+"player_airplay_airpods_gen1_2" = "AirPods (1st–2nd Gen)";
+"player_airplay_airpods_gen3" = "AirPods (3rd Gen)";
+"player_airplay_airpods_gen4" = "AirPods 4";
+"player_airplay_airpods_pro" = "AirPods Pro";
+"player_airplay_airpods_max" = "AirPods Max";
+
+"developer_tips_badges_section" = "Supporter Badges";
+"developer_tips_badges_footer" = "Real App Store tips unlock and accumulate towards commemorative badges across your devices via iCloud. TestFlight test payments aren’t counted.";
+"developer_tips_badge_unlocked_format" = "Unlocked “%@” Badge";
+"developer_tip_badge_first_note" = "First Note";
+"developer_tip_badge_resonance" = "Resonance";
+"developer_tip_badge_golden_vinyl" = "Golden Vinyl";
+"developer_tip_badge_master_studio" = "Master Reel";

@@ -51,7 +51,7 @@ final class DeveloperTipStoreTests: XCTestCase {
         store.start()
         XCTAssertFalse(store.isAvailable)
         await store.refresh()
-        XCTAssertEqual(store.products.map(\.price), [6, 18, 30])
+        XCTAssertEqual(store.products.map(\.price), [6, 18, 30, 68])
         XCTAssertEqual(store.products.map(\.id), DeveloperTip.allCases.map(\.rawValue))
         XCTAssertTrue(store.products.allSatisfy { !$0.displayName.isEmpty && !$0.displayPrice.isEmpty })
         for tier in DeveloperTip.allCases + [.small] {
@@ -60,7 +60,10 @@ final class DeveloperTipStoreTests: XCTestCase {
             XCTAssertEqual(store.payment, .thanked(tier))
             store.resetFeedback()
         }
-        XCTAssertEqual(session.allTransactions().count, 4)
+        XCTAssertEqual(session.allTransactions().count, 5)
+        // StoreKit 测试 / TestFlight 沙盒虚拟付款不发放纪念徽章。
+        XCTAssertTrue(store.badgeLedger.unlockedBadges.isEmpty)
+        XCTAssertEqual(store.badgeLedger.totalUnits, 0)
         // StoreKit 测试环境在 finish 返回后仍可能短暂保留旧的未完成交易快照。
         for _ in 0..<50 {
             var hasUnfinishedTip = false
@@ -198,4 +201,80 @@ final class DeveloperTipStoreTests: XCTestCase {
         confirmedTestFlight.resetFeedback()
         XCTAssertFalse(confirmedTestFlight.showsTestFlightThankYou())
     }
+
+    func testProductionTipsUnlockAndAccumulateBadgesAcrossDevicesViaCloudKVS() async throws {
+        let session = try await session()
+        defer { session.clearTransactions(); session.resetToDefaultState() }
+
+        let macSuite = "TipBadgeMac-\(UUID().uuidString)"
+        let iosSuite = "TipBadgeIOS-\(UUID().uuidString)"
+        let macDefaults = try XCTUnwrap(UserDefaults(suiteName: macSuite))
+        let iosDefaults = try XCTUnwrap(UserDefaults(suiteName: iosSuite))
+        defer {
+            macDefaults.removePersistentDomain(forName: macSuite)
+            iosDefaults.removePersistentDomain(forName: iosSuite)
+        }
+        for defaults in [macDefaults, iosDefaults] {
+            defaults.set(true, forKey: CloudSyncChannel.masterDefaultsKey)
+            defaults.set(true, forKey: CloudSyncChannel.settings.defaultsKey)
+        }
+
+        let sharedKVS = TipTestCloudKVStore()
+        let macCloud = CloudKVSSync(store: sharedKVS, defaults: macDefaults, observing: nil)
+        let iosCloud = CloudKVSSync(store: sharedKVS, defaults: iosDefaults, observing: nil)
+
+        let macStore = DeveloperTipStore(
+            badgeDefaults: macDefaults,
+            cloudSync: macCloud,
+            syncsBadgesWithCloud: true,
+            countsAsProduction: { _ in true }
+        )
+        let iosStore = DeveloperTipStore(
+            badgeDefaults: iosDefaults,
+            cloudSync: iosCloud,
+            syncsBadgesWithCloud: true,
+            countsAsProduction: { _ in true }
+        )
+
+        await macStore.refresh()
+        await iosStore.refresh()
+
+        let mediumOnMac = try XCTUnwrap(macStore.products.first { $0.id == DeveloperTip.medium.rawValue })
+        await macStore.purchase(mediumOnMac) { try await $0.purchase() }
+        XCTAssertEqual(macStore.badgeLedger.unlockedBadges, [.firstNote, .resonance])
+        XCTAssertEqual(macStore.newlyUnlockedBadge, .resonance)
+        macStore.resetFeedback()
+
+        // iOS 拉取 Mac 端同步的徽章记录后再打赏 large + medium，跨端累计解锁全部 4 枚徽章。
+        iosCloud.catchUp()
+        XCTAssertEqual(iosStore.badgeLedger.unlockedBadges, [.firstNote, .resonance])
+
+        let largeOnIOS = try XCTUnwrap(iosStore.products.first { $0.id == DeveloperTip.large.rawValue })
+        await iosStore.purchase(largeOnIOS) { try await $0.purchase() }
+        XCTAssertEqual(iosStore.badgeLedger.unlockedBadges, [.firstNote, .resonance, .goldenVinyl])
+        iosStore.resetFeedback()
+
+        let mediumOnIOS = try XCTUnwrap(iosStore.products.first { $0.id == DeveloperTip.medium.rawValue })
+        await iosStore.purchase(mediumOnIOS) { try await $0.purchase() }
+        XCTAssertEqual(iosStore.badgeLedger.unlockedBadges, Set(DeveloperTipBadge.allCases))
+        XCTAssertEqual(iosStore.newlyUnlockedBadge, .masterStudio)
+
+        // Mac 端同步回拉后同样累计解锁全部 4 枚徽章。
+        macCloud.catchUp()
+        XCTAssertEqual(macStore.badgeLedger.unlockedBadges, Set(DeveloperTipBadge.allCases))
+        XCTAssertEqual(macStore.badgeLedger.totalUnits, 11)
+    }
+}
+
+private final class TipTestCloudKVStore: CloudKeyValueStore, @unchecked Sendable {
+    var dictionaryRepresentation: [String: Any] = [:]
+    func object(forKey key: String) -> Any? { dictionaryRepresentation[key] }
+    func set(_ value: Any?, forKey key: String) {
+        if let value { dictionaryRepresentation[key] = value }
+        else { dictionaryRepresentation.removeValue(forKey: key) }
+    }
+    func removeObject(forKey key: String) { dictionaryRepresentation.removeValue(forKey: key) }
+    func double(forKey key: String) -> Double { dictionaryRepresentation[key] as? Double ?? 0 }
+    func string(forKey key: String) -> String? { dictionaryRepresentation[key] as? String }
+    func synchronize() -> Bool { true }
 }

@@ -3,11 +3,7 @@ import Observation
 import PrimuseKit
 import StoreKit
 
-enum DeveloperTip: String, CaseIterable, Sendable {
-    case small = "com.welape.yuanyin.tip.small"
-    case medium = "com.welape.yuanyin.tip.medium"
-    case large = "com.welape.yuanyin.tip.large"
-}
+typealias DeveloperTip = DeveloperTipTier
 
 enum TipPayment: Equatable {
     case idle
@@ -46,14 +42,23 @@ struct DeveloperTipTestFlightProbe: Sendable {
 final class DeveloperTipStore {
     private let isEnabled: Bool
     @ObservationIgnored private let testFlightProbe: DeveloperTipTestFlightProbe
+    @ObservationIgnored private let badgeDefaults: UserDefaults?
+    @ObservationIgnored private let cloudSync: CloudKVSSync?
+    @ObservationIgnored private let syncsBadgesWithCloud: Bool
+    @ObservationIgnored private let reconcilesHistoryOnStart: Bool
+    @ObservationIgnored private let countsAsProduction: @Sendable (StoreKit.Transaction) -> Bool
     private(set) var products: [Product] = []
     private(set) var loading = false
     private(set) var payment = TipPayment.idle
     private(set) var isLocalTestFlightSandbox = false
     private(set) var remoteTestFlightOnlyBuild: Bool?
     private(set) var lastThankedWasNonProduction = false
+    private(set) var badgeLedger = DeveloperTipBadgeLedger()
+    private(set) var newlyUnlockedBadge: DeveloperTipBadge?
+    @ObservationIgnored private var isRegisteredWithCloud = false
     @ObservationIgnored private var checkedLocalTestFlight = false
     @ObservationIgnored private var testFlightNoticeTask: Task<Void, Never>?
+    @ObservationIgnored private var historyReconcileTask: Task<Void, Never>?
     @ObservationIgnored private var requestedProducts = false
     @ObservationIgnored private var productRequest: Task<Void, Never>?
     @ObservationIgnored private var transactionListener: Task<Void, Never>?
@@ -61,14 +66,39 @@ final class DeveloperTipStore {
 
     init(
         isEnabled: Bool = DeveloperTipStore.enabledForBuild,
-        testFlightProbe: DeveloperTipTestFlightProbe = .live
+        testFlightProbe: DeveloperTipTestFlightProbe = .live,
+        badgeDefaults: UserDefaults? = nil,
+        cloudSync: CloudKVSSync? = nil,
+        syncsBadgesWithCloud: Bool = false,
+        reconcilesHistoryOnStart: Bool = false,
+        countsAsProduction: @escaping @Sendable (StoreKit.Transaction) -> Bool = { $0.environment == .production }
     ) {
         self.isEnabled = isEnabled
         self.testFlightProbe = testFlightProbe
+        self.badgeDefaults = badgeDefaults
+        self.cloudSync = cloudSync
+        self.syncsBadgesWithCloud = syncsBadgesWithCloud
+        self.reconcilesHistoryOnStart = reconcilesHistoryOnStart
+        self.countsAsProduction = countsAsProduction
+        if let local = DeveloperTipBadgeLedger.decode(badgeDefaults?.data(forKey: DeveloperTipBadgeLedger.localStorageKey)) {
+            self.badgeLedger = local
+        }
+        if syncsBadgesWithCloud, let cloudSync {
+            cloudSync.registerMerging(key: DeveloperTipBadgeLedger.cloudStorageKey) { [weak self] in
+                guard let self else { return }
+                if self.isRegisteredWithCloud {
+                    self.mergeCloudBadges()
+                } else {
+                    Task { @MainActor [weak self] in self?.mergeCloudBadges() }
+                }
+            }
+            self.isRegisteredWithCloud = true
+        }
     }
 
     deinit {
         testFlightNoticeTask?.cancel()
+        historyReconcileTask?.cancel()
         productRequest?.cancel()
         transactionListener?.cancel()
         storefrontListener?.cancel()
@@ -83,7 +113,12 @@ extension DeveloperTipStore {
     nonisolated static let enabledForBuild = false
     #endif
 
-    static let shared = DeveloperTipStore()
+    static let shared = DeveloperTipStore(
+        badgeDefaults: .standard,
+        cloudSync: .shared,
+        syncsBadgesWithCloud: true,
+        reconcilesHistoryOnStart: true
+    )
 
     var isAvailable: Bool { !products.isEmpty }
 
@@ -149,6 +184,11 @@ extension DeveloperTipStore {
                 self.beginLoading()
             }
         }
+        if reconcilesHistoryOnStart, historyReconcileTask == nil {
+            historyReconcileTask = Task { [weak self] in
+                await self?.reconcileHistoricalTransactions()
+            }
+        }
     }
 
     func refresh() async {
@@ -187,6 +227,7 @@ extension DeveloperTipStore {
               current.priceFormatStyle.currencyCode == product.priceFormatStyle.currencyCode,
               AppStore.canMakePayments else { return }
         lastThankedWasNonProduction = false
+        newlyUnlockedBadge = nil
         payment = .purchasing(tier)
         do {
             switch try await action(current) {
@@ -206,7 +247,59 @@ extension DeveloperTipStore {
     func resetFeedback() {
         if case .purchasing = payment { return }
         lastThankedWasNonProduction = false
+        newlyUnlockedBadge = nil
         payment = .idle
+    }
+
+    func mergeCloudBadges() {
+        let remote = DeveloperTipBadgeLedger.decode(
+            badgeDefaults?.data(forKey: DeveloperTipBadgeLedger.cloudStorageKey)
+        ) ?? DeveloperTipBadgeLedger()
+        let outcome = DeveloperTipBadgeLedger.merge(badgeLedger, remote)
+        if outcome.localChanged {
+            badgeLedger = outcome.merged
+            persistLocalBadgeLedger()
+        }
+        guard syncsBadgesWithCloud,
+              let cloudSync,
+              let badgeDefaults,
+              outcome.needsCloudPush,
+              let data = outcome.merged.encoded() else { return }
+        badgeDefaults.set(data, forKey: DeveloperTipBadgeLedger.cloudStorageKey)
+        cloudSync.markChanged(key: DeveloperTipBadgeLedger.cloudStorageKey)
+    }
+
+    private func persistLocalBadgeLedger() {
+        guard let badgeDefaults, let data = badgeLedger.encoded() else { return }
+        badgeDefaults.set(data, forKey: DeveloperTipBadgeLedger.localStorageKey)
+    }
+
+    private func applyBadgeTransaction(_ transaction: StoreKit.Transaction, isCurrentPayment: Bool) {
+        let outcome = badgeLedger.recordVerifiedTransaction(
+            id: transaction.id,
+            productID: transaction.productID,
+            purchasedAt: Int64(transaction.purchaseDate.timeIntervalSince1970),
+            isProductionEnvironment: countsAsProduction(transaction),
+            isRevoked: transaction.revocationDate != nil
+        )
+        if isCurrentPayment {
+            newlyUnlockedBadge = outcome.newlyUnlocked.last
+        }
+        guard outcome.changed else { return }
+        persistLocalBadgeLedger()
+        if syncsBadgesWithCloud {
+            mergeCloudBadges()
+        }
+    }
+
+    private func reconcileHistoricalTransactions() async {
+        for await result in StoreKit.Transaction.all {
+            guard !Task.isCancelled else { return }
+            guard case .verified(let transaction) = result,
+                  DeveloperTip(rawValue: transaction.productID) != nil,
+                  transaction.productType == .consumable else { continue }
+            applyBadgeTransaction(transaction, isCurrentPayment: false)
+        }
     }
 
     private func receive(_ result: VerificationResult<StoreKit.Transaction>, expected: DeveloperTip? = nil) async {
@@ -218,12 +311,14 @@ extension DeveloperTipStore {
             return
         }
         let isCurrentPayment = expected == tier || payment == .pending(tier)
+        applyBadgeTransaction(transaction, isCurrentPayment: isCurrentPayment)
         if isCurrentPayment {
             if transaction.revocationDate == nil {
                 lastThankedWasNonProduction = transaction.environment != .production
                 payment = .thanked(tier)
             } else {
                 lastThankedWasNonProduction = false
+                newlyUnlockedBadge = nil
                 payment = .failed
             }
         }

@@ -7629,7 +7629,7 @@
 
 "home_artist_style_title" = "아티스트 스타일";
 "home_artist_style_round" = "원형 사진";
-"home_artist_style_portraitCard" = "인물 카드";
+"home_artist_style_portraitCard" = "사선 컷아웃";
 "home_hero_style_title" = "카드 스타일";
 "home_hero_style_carousel" = "3D 캐러셀";
 "home_hero_style_featured" = "추천 카드";
@@ -9574,3 +9574,19 @@
 "inspection_collapse_chart" = "차트 축소";
 
 "fanart_configure_action" = "설정";
+"home_artist_style_brandBand" = "브랜드 상단바";
+"home_artist_style_thisIs" = "THIS IS 포스터";
+"player_airplay_airpods_glyph_title" = "AirPods 모델 아이콘";
+"player_airplay_airpods_gen1_2" = "AirPods(1~2세대)";
+"player_airplay_airpods_gen3" = "AirPods(3세대)";
+"player_airplay_airpods_gen4" = "AirPods 4";
+"player_airplay_airpods_pro" = "AirPods Pro";
+"player_airplay_airpods_max" = "AirPods Max";
+
+"developer_tips_badges_section" = "후원 배지";
+"developer_tips_badges_footer" = "App Store의 실제 후원으로 기념 배지가 해금되며 iCloud를 통해 기기 간 누적됩니다. TestFlight 테스트 결제는 포함되지 않습니다.";
+"developer_tips_badge_unlocked_format" = "‘%@’ 배지 획득";
+"developer_tip_badge_first_note" = "첫 음표";
+"developer_tip_badge_resonance" = "공명";
+"developer_tip_badge_golden_vinyl" = "골든 바이닐";
+"developer_tip_badge_master_studio" = "마스터 릴";

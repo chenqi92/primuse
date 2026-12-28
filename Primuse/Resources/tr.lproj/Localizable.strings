@@ -7535,7 +7535,7 @@
 
 "home_artist_style_title" = "Sanatçı stili";
 "home_artist_style_round" = "Yuvarlak fotoğraflar";
-"home_artist_style_portraitCard" = "Portre kartlar";
+"home_artist_style_portraitCard" = "Eğik Kesim";
 "home_hero_style_title" = "Kart stili";
 "home_hero_style_carousel" = "3B Karusel";
 "home_hero_style_featured" = "Öne çıkan kartlar";
@@ -9480,3 +9480,19 @@
 "inspection_collapse_chart" = "Grafiği Daralt";
 
 "fanart_configure_action" = "Yapılandır";
+"home_artist_style_brandBand" = "Marka Şeridi";
+"home_artist_style_thisIs" = "THIS IS Posteri";
+"player_airplay_airpods_glyph_title" = "AirPods Model Simgesi";
+"player_airplay_airpods_gen1_2" = "AirPods (1.–2. Nesil)";
+"player_airplay_airpods_gen3" = "AirPods (3. Nesil)";
+"player_airplay_airpods_gen4" = "AirPods 4";
+"player_airplay_airpods_pro" = "AirPods Pro";
+"player_airplay_airpods_max" = "AirPods Max";
+
+"developer_tips_badges_section" = "Destekçi Rozetleri";
+"developer_tips_badges_footer" = "Gerçek App Store bahşişleri hatıra rozetlerini açar ve iCloud üzerinden cihazlarınızda birikir. TestFlight test ödemeleri sayılmaz.";
+"developer_tips_badge_unlocked_format" = "“%@” rozeti açıldı";
+"developer_tip_badge_first_note" = "İlk Nota";
+"developer_tip_badge_resonance" = "Rezonans";
+"developer_tip_badge_golden_vinyl" = "Altın Plak";
+"developer_tip_badge_master_studio" = "Master Bant";

@@ -7535,7 +7535,7 @@
 
 "home_artist_style_title" = "Стиль виконавців";
 "home_artist_style_round" = "Круглі фото";
-"home_artist_style_portraitCard" = "Картки з портретом";
+"home_artist_style_portraitCard" = "Косий зріз";
 "home_hero_style_title" = "Стиль карток";
 "home_hero_style_carousel" = "3D-карусель";
 "home_hero_style_featured" = "Картки добірки";
@@ -9480,3 +9480,19 @@
 "inspection_collapse_chart" = "Згорнути графік";
 
 "fanart_configure_action" = "Налаштувати";
+"home_artist_style_brandBand" = "Фірмова шапка";
+"home_artist_style_thisIs" = "Постер THIS IS";
+"player_airplay_airpods_glyph_title" = "Іконка моделі AirPods";
+"player_airplay_airpods_gen1_2" = "AirPods (1–2‑го пок.)";
+"player_airplay_airpods_gen3" = "AirPods (3‑го пок.)";
+"player_airplay_airpods_gen4" = "AirPods 4";
+"player_airplay_airpods_pro" = "AirPods Pro";
+"player_airplay_airpods_max" = "AirPods Max";
+
+"developer_tips_badges_section" = "Значки підтримки";
+"developer_tips_badges_footer" = "Реальні чайові в App Store відкривають і підсумовують пам’ятні значки на всіх ваших пристроях через iCloud. Тестові платежі TestFlight не враховуються.";
+"developer_tips_badge_unlocked_format" = "Відкрито значок «%@»";
+"developer_tip_badge_first_note" = "Перша нота";
+"developer_tip_badge_resonance" = "Резонанс";
+"developer_tip_badge_golden_vinyl" = "Золотий вініл";
+"developer_tip_badge_master_studio" = "Майстер-стрічка";
