@@ -274,4 +274,51 @@ struct LibraryFolderCatalogSongOrderTests {
             #expect(answered.rowids.count == count)
         }
     }
+
+    @Test("Oversized bucket skips single-book chapter path heuristic and keeps disc/track order")
+    func oversizedBucketSkipsChapterPathHeuristic() throws {
+        let sourceID = "oversized-mixed"
+        let count = LibraryScale.maxMaterializedRows + 24
+        var songs: [Song] = []
+        songs.reserveCapacity(count)
+        // Two songs that would otherwise satisfy `agrees && renamed` in `pathsIfRenamed`
+        songs.append(Song(
+            id: "s-agree", title: "第1章 序幕", trackNumber: 2, discNumber: 1,
+            duration: 120, fileFormat: .flac, filePath: "/music/第1章.flac", sourceID: sourceID
+        ))
+        songs.append(Song(
+            id: "s-renamed", title: "第2章 尾声", trackNumber: 1, discNumber: 1,
+            duration: 120, fileFormat: .flac, filePath: "/music/000_zzz.flac", sourceID: sourceID
+        ))
+        for index in 2..<count {
+            songs.append(Song(
+                id: String(format: "s-%05d", index),
+                title: "Track \(index)",
+                trackNumber: 10 + (index % 20),
+                discNumber: 1,
+                duration: 180,
+                fileFormat: .mp3,
+                filePath: "/music/\(String(format: "%05d", count - index)).mp3",
+                sourceID: sourceID
+            ))
+        }
+        let descriptors = [
+            LibraryFolderSourceDescriptor(sourceID: sourceID, displayName: "Huge", scanRoots: [], pathSemantics: .opaque)
+        ]
+        let temporary = try TemporaryCatalog()
+        try temporary.catalog.apply(upserts: songs)
+        let index = try LibraryFolderIndexBuilder.build(
+            sources: descriptors,
+            catalog: LibraryFolderCatalogInput(catalog: temporary.catalog, kinds: nil, ordersSpokenWordLikeShelf: false)
+        )
+        let rootID = try #require(index.sourceNode(for: sourceID)?.id)
+        let ordered = try #require(try LibraryFolderCatalogSongOrder.ordered(
+            in: rootID, scope: .displayed, index: index, order: .trackOrder,
+            spokenWordSongIDs: [], catalog: temporary.catalog
+        ))
+        #expect(ordered.ids.count == count)
+        // Track 1 (`s-renamed`, path `/music/000_zzz.flac`) precedes Track 2 (`s-agree`, path `/music/第1章.flac`) by track order.
+        #expect(ordered.ids.first == "s-renamed")
+        #expect(ordered.ids[1] == "s-agree")
+    }
 }

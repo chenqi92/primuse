@@ -400,13 +400,13 @@ enum LibraryFolderCatalogTrackOrder {
         let track: Int
     }
 
-    /// 与 `LibraryFolderTrackOrder.pathsIfNamed` 相同。
+    /// 与 `LibraryFolderTrackOrder.pathsIfNamed` 相同；单夹超过物化上限的大桶（如数十万首单源未分类桶）跳过单本有声书章节重命名推断，直接走分桶曲目序。
     private static func pathsIfNamed(
         _ records: [LibraryCatalogFolderOrderRecord],
         sourceID: String,
         catalogSourceIDs: Set<String>
     ) -> [String?]? {
-        guard records.count > 1 else { return nil }
+        guard records.count > 1, records.count <= LibraryScale.maxMaterializedRows else { return nil }
         if let paths = pathsIfRenamed(records, sourceID: sourceID) { return paths.map(Optional.some) }
         let namesFolders = !catalogSourceIDs.contains(sourceID)
         func path(of record: LibraryCatalogFolderOrderRecord) -> String? {

@@ -625,4 +625,58 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertNil(rows.cachedItem(at: 0), "sliding window trims distant early pages once budget is exceeded")
         assertNoLoadAndNoArrayRead(library, since: before, "seamless large folder paging while released")
     }
+
+    func testEmptyLoadingFolderDetailExpandsToFullWidthAndCachesIndexWithCloudDirectoryNames() throws {
+        let source = LibraryFolderSourceDescriptor(
+            sourceID: "cloud-115", displayName: "115", scanRoots: [], pathSemantics: .opaque
+        )
+        let index = LibraryFolderIndexBuilder.build(
+            sources: [source],
+            songs: [Song(id: "s1", title: "Track", fileFormat: .flac, filePath: "pick://1", sourceID: "cloud-115")]
+        )
+        let root = try XCTUnwrap(index.sourceNode(for: "cloud-115"))
+        let reuseKey = LibraryFolderIndexReuseKey(
+            songsRevision: 1, collectionRevision: 1, replacementToken: UUID(),
+            virtualCollectionRevision: 0, hierarchyRevision: 0, sources: [source], catalogRevision: 1
+        )
+        let names = ["cloud-115": ["dir-1": "我的音乐"]]
+        HomeDiscoveryFolderIndexCache.shared.releaseAll()
+        HomeDiscoveryFolderIndexCache.shared.store(
+            index, for: reuseKey, spokenWordSongIDs: [], directoryNames: names, sharesLibraryIndex: false
+        )
+        XCTAssertTrue(
+            HomeDiscoveryFolderIndexCache.shared.index(
+                for: reuseKey, spokenWordSongIDs: [], directoryNames: names, sharesLibraryIndex: false
+            ) === index
+        )
+        XCTAssertNil(
+            HomeDiscoveryFolderIndexCache.shared.index(
+                for: reuseKey, spokenWordSongIDs: [], directoryNames: ["cloud-115": ["dir-1": "改名"]], sharesLibraryIndex: false
+            )
+        )
+
+        let model = HomeDiscoveryModel()
+        let services = AppServices.shared
+        let window = try host(
+            NavigationStack {
+                HomeFolderDetailScrollView(
+                    nodeID: root.id, order: .trackOrder, songList: HomeFolderSongList(),
+                    songLocation: SongListLocation(), childContextMenu: { _ in EmptyView() },
+                    pinButton: { _ in EmptyView() }
+                )
+            }
+            .environment(model).environment(services.musicLibrary).environment(services.playerService)
+        )
+        defer { unhost(window) }
+        window.layoutIfNeeded()
+        func findScrollView(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView { return scroll }
+            for subview in view.subviews {
+                if let found = findScrollView(subview) { return found }
+            }
+            return nil
+        }
+        let scroll = try XCTUnwrap(findScrollView(window))
+        XCTAssertGreaterThan(scroll.bounds.width, window.bounds.width * 0.8)
+    }
 }

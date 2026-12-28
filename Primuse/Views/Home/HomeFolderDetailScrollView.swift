@@ -131,9 +131,11 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
                         .accessibilityHidden(true)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.bottom, bottomPadding)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.songListLocation, songLocation)
         .scrollPosition($scrollPosition)
         .onScrollPhaseChange { _, phase in

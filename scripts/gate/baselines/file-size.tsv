@@ -139,7 +139,7 @@ PrimuseKit/Sources/PrimuseKit/Integrations/SiriMediaSearchResolver.swift	1156
 PrimuseKit/Sources/PrimuseKit/Interface/HomeSectionLayout.swift	1004
 PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveKineticDirectionPolicy.swift	1082
 PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveTheaterPerformer.swift	1004
-PrimuseKit/Sources/PrimuseKit/Library/LibraryFolderIndex.swift	2408
+PrimuseKit/Sources/PrimuseKit/Library/LibraryFolderIndex.swift	2406
 PrimuseKit/Sources/PrimuseKit/Library/SongListSnapshot.swift	1252
 PrimuseKit/Sources/PrimuseKit/Listening/ListeningIntent.swift	1108
 PrimuseKit/Sources/PrimuseKit/Lyrics/AudioWordTimingAligner.swift	1058

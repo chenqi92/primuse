@@ -169,13 +169,12 @@ struct HomeDiscoveryObserver: View {
         if !requiresIndex { await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 3) }
         guard !Task.isCancelled else { return }
         #endif
-        let canUseCachedIndex = directoryNames.values.allSatisfy(\.isEmpty)
-        if canUseCachedIndex, await publishCachedIndexIfAvailable(request: request, directoryNames: directoryNames) { return }
+        if await publishCachedIndexIfAvailable(request: request, directoryNames: directoryNames) { return }
         if model.index != nil, !requiresIndex {
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
         }
         guard !Task.isCancelled else { return }
-        if canUseCachedIndex, await publishCachedIndexIfAvailable(request: request, directoryNames: directoryNames) { return }
+        if await publishCachedIndexIfAvailable(request: request, directoryNames: directoryNames) { return }
         guard model.needsRebuild(for: request, metadataToken: library.songReplacementToken, directoryNames: directoryNames) else {
             model.refreshHistory()
             return
@@ -183,7 +182,7 @@ struct HomeDiscoveryObserver: View {
 
         let metadataToken = library.songReplacementToken
         let spokenWordSongIDs = library.spokenWordSongIDs
-        let sharesLibraryIndex = library.nonMusicSongIDs.isEmpty
+        let sharesLibraryIndex = library.nonMusicSongIDs.isEmpty && directoryNames.values.allSatisfy(\.isEmpty)
         let reuseKey = folderIndexReuseKey(replacementToken: metadataToken, request: request)
         guard let catalogReader = library.readableCatalogReader else { return }
         let passKey = HomeFolderIndexPass.Key(
@@ -211,11 +210,12 @@ struct HomeDiscoveryObserver: View {
         }
         if model.needsRebuild(for: request, metadataToken: metadataToken, directoryNames: directoryNames) {
             HomeFolderIndexPass.parked.finishedWalkWasUsed()
-            if canUseCachedIndex, self.request == request {
+            if self.request == request {
                 HomeDiscoveryFolderIndexCache.shared.store(
                     builtIndex,
                     for: reuseKey,
                     spokenWordSongIDs: spokenWordSongIDs,
+                    directoryNames: directoryNames,
                     sharesLibraryIndex: sharesLibraryIndex
                 )
             }
@@ -381,7 +381,8 @@ struct HomeDiscoveryObserver: View {
         guard let cachedIndex = HomeDiscoveryFolderIndexCache.shared.index(
             for: folderIndexReuseKey(replacementToken: metadataToken, request: request),
             spokenWordSongIDs: spokenWordSongIDs,
-            sharesLibraryIndex: library.nonMusicSongIDs.isEmpty
+            directoryNames: directoryNames,
+            sharesLibraryIndex: library.nonMusicSongIDs.isEmpty && directoryNames.values.allSatisfy(\.isEmpty)
         ) else { return false }
         pendingMetadataIDs.removeAll()
         let coverCatalog = library.catalogHost?.mirror.readableCatalog

@@ -117,6 +117,7 @@ final class HomeDiscoveryFolderIndexCache: @unchecked Sendable {
     private let lock = NSLock()
     private var privateKey: LibraryFolderIndexReuseKey?
     private var privateSpokenWordIDs: Set<String> = []
+    private var privateDirectoryNames: [String: [String: String]] = [:]
     private var privateIndex: LibraryFolderIndex?
 
     private init() {
@@ -142,13 +143,17 @@ final class HomeDiscoveryFolderIndexCache: @unchecked Sendable {
     func index(
         for key: LibraryFolderIndexReuseKey,
         spokenWordSongIDs: Set<String>,
+        directoryNames: [String: [String: String]] = [:],
         sharesLibraryIndex: Bool
     ) -> LibraryFolderIndex? {
-        if sharesLibraryIndex {
+        if sharesLibraryIndex && directoryNames.values.allSatisfy(\.isEmpty) {
             return LibraryFolderIndexReuseCache.shared.index(for: key)
         }
         return lock.withLock {
-            privateKey == key && privateSpokenWordIDs == spokenWordSongIDs ? privateIndex : nil
+            privateKey == key
+                && privateSpokenWordIDs == spokenWordSongIDs
+                && privateDirectoryNames == directoryNames
+                ? privateIndex : nil
         }
     }
 
@@ -156,16 +161,18 @@ final class HomeDiscoveryFolderIndexCache: @unchecked Sendable {
         _ index: LibraryFolderIndex,
         for key: LibraryFolderIndexReuseKey,
         spokenWordSongIDs: Set<String>,
+        directoryNames: [String: [String: String]] = [:],
         sharesLibraryIndex: Bool
     ) {
         let displaced: LibraryFolderIndex?
-        if sharesLibraryIndex {
+        if sharesLibraryIndex && directoryNames.values.allSatisfy(\.isEmpty) {
             displaced = LibraryFolderIndexReuseCache.shared.store(index, for: key)
         } else {
             displaced = lock.withLock {
                 let previous = privateIndex
                 privateKey = key
                 privateSpokenWordIDs = spokenWordSongIDs
+                privateDirectoryNames = directoryNames
                 privateIndex = index
                 return previous === index ? nil : previous
             }
@@ -193,6 +200,7 @@ final class HomeDiscoveryFolderIndexCache: @unchecked Sendable {
             let previous = privateIndex
             privateKey = nil
             privateSpokenWordIDs = []
+            privateDirectoryNames = [:]
             privateIndex = nil
             return previous
         }

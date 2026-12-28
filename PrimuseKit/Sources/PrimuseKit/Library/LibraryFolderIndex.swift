@@ -990,28 +990,26 @@ public final class LibraryFolderIndex: Sendable {
     /// 目录版找封面时每次从目录换多少个 id。
     static let catalogLookupChunk = 64
 
-    /// 同 `firstSongIDs(in:limit:where:)` 的先后,条件是「曲库目录里这首有封面」(同内存里的 `coverArtFileName != nil`),
-    /// 一段一条查询(`LibraryCatalog.coverSongIDs`):目录版分区按行号,内存版分区(Apple Music 虚拟集合)按 id。
-    /// 段从 32 首起每次翻倍、至多 1,024 首:封面多的文件夹一条查询就挑满,一张封面都没有的大文件夹也只按段走完,
-    /// 不逐首查。歌曲模型不在内存里时文件夹卡片挑封面用;目录读失败时抛出(调用方当答不了,不当没有封面)。
+    /// 按文件夹先后从曲库目录分段挑有封面的歌(`LibraryCatalog.coverSongIDs`)；超过 `maxInspectedRows` 仍未凑齐即停，防止无封面大源阻塞首次索引发布。
     public func firstSongIDsWithCover(
-        in id: LibraryFolderNodeID,
-        limit: Int,
-        catalog: LibraryCatalog,
-        isCancelled: () -> Bool = { false }
+        in id: LibraryFolderNodeID, limit: Int, catalog: LibraryCatalog,
+        maxInspectedRows: Int = 4_096, isCancelled: () -> Bool = { false }
     ) throws -> [String] {
         guard limit > 0, let partition = partitions[id.sourceID] else { return [] }
         let resolved = partition.resolve(id)
         guard partition.nodes[resolved] != nil else { return [] }
         var result: [String] = []
         var chunk = 32
+        var inspected = 0
         func scan<Values: RandomAccessCollection>(
             _ values: Values, _ covered: (Values.SubSequence) throws -> [String]
         ) throws -> Bool where Values.Index == Int {
             var start = values.startIndex
             while start < values.endIndex {
-                if isCancelled() { return true }
-                let end = min(start + chunk, values.endIndex)
+                if isCancelled() || (maxInspectedRows > 0 && inspected >= maxInspectedRows) { return true }
+                let remaining = maxInspectedRows > 0 ? max(1, maxInspectedRows - inspected) : chunk
+                let end = min(start + min(chunk, remaining), values.endIndex)
+                inspected += end - start
                 result.append(contentsOf: try covered(values[start..<end]).prefix(limit - result.count))
                 if result.count == limit { return true }
                 start = end

@@ -117,4 +117,39 @@ struct LibraryFolderCoverPickTests {
             #expect(try built.firstSongIDsWithCover(in: id, limit: 4, catalog: temporary.catalog, isCancelled: { true }).isEmpty)
         }
     }
+
+    @Test("Coverless prefix stops at maxInspectedRows instead of scanning entire huge folder")
+    func boundedInspectionBudgetStopsEarly() throws {
+        let sourceID = "huge-coverless"
+        let songs: [Song] = (0..<120).map { index in
+            var song = Song(
+                id: String(format: "s-%03d", index),
+                title: String(format: "Track %03d", index),
+                trackNumber: index + 1,
+                discNumber: 1,
+                duration: 180,
+                fileFormat: .mp3,
+                filePath: "opaque://\(index)",
+                sourceID: sourceID
+            )
+            if index >= 90 {
+                song.coverArtFileName = "cover-\(index).jpg"
+            }
+            return song
+        }
+        let descriptors = [
+            LibraryFolderSourceDescriptor(sourceID: sourceID, displayName: "Huge", scanRoots: [], pathSemantics: .opaque)
+        ]
+        let temporary = try TemporaryCatalog()
+        try temporary.catalog.apply(upserts: songs)
+        let built = try LibraryFolderIndexBuilder.build(
+            sources: descriptors,
+            catalog: LibraryFolderCatalogInput(catalog: temporary.catalog, kinds: nil, ordersSpokenWordLikeShelf: false)
+        )
+        let rootID = try #require(built.sourceNode(for: sourceID)?.id)
+        let bounded = try built.firstSongIDsWithCover(in: rootID, limit: 4, catalog: temporary.catalog, maxInspectedRows: 64)
+        #expect(bounded.isEmpty)
+        let enough = try built.firstSongIDsWithCover(in: rootID, limit: 4, catalog: temporary.catalog, maxInspectedRows: 120)
+        #expect(enough == ["s-090", "s-091", "s-092", "s-093"])
+    }
 }
