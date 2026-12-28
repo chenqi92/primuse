@@ -9557,3 +9557,10 @@
 "playlist_hide_header_comments" = "Masquer la description et les commentaires";
 "folder_search_placeholder" = "Rechercher dans ce dossier";
 "folder_search_subfolders_section" = "Dans les sous-dossiers";
+
+"listen_rule_seconds_cap" = "Seuil de durée";
+"listen_rule_match_mode" = "Condition de déclenchement";
+"listen_rule_match_either" = "Au premier atteint";
+"listen_rule_match_both" = "Les deux requis";
+"scrobble_sources_section" = "Envoyer par source";
+"scrobble_sources_footer" = "Désactiver une source arrête l’envoi de ses morceaux vers Last.fm et ListenBrainz sans affecter le suivi sur le serveur.";

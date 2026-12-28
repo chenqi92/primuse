@@ -108,9 +108,9 @@ struct ListenCountRuleTests {
             .requiredListenSeconds(forDuration: 600) == 300)
     }
 
-    @Test("存下来的比例超出范围时拉回 50–90")
+    @Test("存下来的比例超出范围时拉回 10–90")
     func outOfRangePercentIsClamped() {
-        #expect(ListenCountRule(percent: 10).effectivePercent == 50)
+        #expect(ListenCountRule(percent: 5).effectivePercent == 10)
         #expect(ListenCountRule(percent: 100, countsAfterFourMinutes: false)
             .requiredListenSeconds(forDuration: 200) == 180)
         #expect(ListenCountRule.percentChoices.first == ListenCountRule.minimumPercent)

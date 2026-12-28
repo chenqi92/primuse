@@ -9463,3 +9463,10 @@
 "playlist_hide_header_comments" = "إخفاء التعليقات والوصف";
 "folder_search_placeholder" = "البحث في هذا المجلد";
 "folder_search_subfolders_section" = "في المجلدات الفرعية";
+
+"listen_rule_seconds_cap" = "حد المدة";
+"listen_rule_match_mode" = "شرط التسجيل";
+"listen_rule_match_either" = "أيهما يتحقق أولاً";
+"listen_rule_match_both" = "كلاهما مطلوب";
+"scrobble_sources_section" = "الإرسال حسب المصدر";
+"scrobble_sources_footer" = "يؤدي إيقاف مصدر إلى إيقاف إرسال مقاطعه إلى Last.fm وListenBrainz مع الإبقاء على تقارير التشغيل للخادم.";

@@ -9463,3 +9463,10 @@
 "playlist_hide_header_comments" = "ซ่อนคำอธิบายและความคิดเห็น";
 "folder_search_placeholder" = "ค้นหาในโฟลเดอร์นี้";
 "folder_search_subfolders_section" = "ในโฟลเดอร์ย่อย";
+
+"listen_rule_seconds_cap" = "เกณฑ์ระยะเวลา";
+"listen_rule_match_mode" = "เงื่อนไขการบันทึก";
+"listen_rule_match_either" = "ถึงเงื่อนไขใดก่อน";
+"listen_rule_match_both" = "ต้องครบทั้งสองอย่าง";
+"scrobble_sources_section" = "ส่งข้อมูลตามแหล่งเพลง";
+"scrobble_sources_footer" = "การปิดแหล่งเพลงจะหยุดส่งเพลงจากแหล่งนั้นไปยัง Last.fm และ ListenBrainz โดยไม่กระทบการส่งประวัติเล่นกลับเซิร์ฟเวอร์";

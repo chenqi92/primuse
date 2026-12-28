@@ -9534,3 +9534,10 @@
 "playlist_hide_header_comments" = "隱藏簡介與備註";
 "folder_search_placeholder" = "在目前資料夾中搜尋";
 "folder_search_subfolders_section" = "子資料夾中的結果";
+
+"listen_rule_seconds_cap" = "時長門檻";
+"listen_rule_match_mode" = "觸發條件";
+"listen_rule_match_either" = "先達到任一條件";
+"listen_rule_match_both" = "同時滿足比例與時長";
+"scrobble_sources_section" = "按音源上報";
+"scrobble_sources_footer" = "關閉某個音源後，該音源的歌曲不會上報到 Last.fm 或 ListenBrainz，伺服器自身的播放紀錄回傳不受影響。";

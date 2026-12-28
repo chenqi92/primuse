@@ -62,13 +62,24 @@ public enum ServerPlaybackReportMoment: Sendable, Equatable {
 
 /// 一首歌听够多少才算「听过」。服务器回传与 Last.fm / ListenBrainz 都按它，本机听歌记录可选跟随。
 ///
-/// 默认听够一半、长歌听满 4 分钟也算，即 Last.fm 的提交规矩；可选的档位只会比它严：
-/// 不给低于一半的档，也不给 100%（淡入淡出、无缝衔接会让结尾几秒判不准）。
+/// 默认听够一半、长歌听满 4 分钟也算，即 Last.fm 的提交规矩；支持自定义比例、自定义时长阈值
+/// 与「先达到任一 / 同时满足」匹配方式。不给 100%（淡入淡出、无缝衔接会让结尾几秒判不准）。
 public struct ListenCountRule: Codable, Equatable, Sendable {
-    public static let percentChoices = [50, 60, 70, 80, 90]
-    public static let minimumPercent = 50
+    public enum ThresholdMatchMode: String, Codable, Equatable, Sendable, CaseIterable {
+        /// 达到比例阈值或时长阈值中的任意一个即计入。
+        case whicheverComesFirst
+        /// 同时满足比例阈值与时长阈值才计入（受曲目总时长封顶）。
+        case bothRequired
+    }
+
+    public static let defaultPercent = 50
+    public static let percentChoices = [10, 25, 35, 50, 60, 70, 80, 90]
+    public static let secondsCapChoices = [30, 60, 120, 180, 240]
+    public static let minimumPercent = 10
     public static let maximumPercent = 90
-    /// 「长歌听满这么久也算」的时长。
+    public static let minimumCustomSeconds = 30
+    public static let maximumCustomSeconds = 600
+    /// 「长歌听满这么久也算」的默认时长。
     public static let longTrackSeconds: TimeInterval = 240
     /// 短于这个长度的歌不算。
     public static let minimumTrackSeconds: TimeInterval = 30
@@ -76,31 +87,68 @@ public struct ListenCountRule: Codable, Equatable, Sendable {
 
     public var percent: Int
     public var countsAfterFourMinutes: Bool
+    /// 自定义时长阈值（秒）；`nil` 表示沿用默认 240 秒（4 分钟）。仅在 `countsAfterFourMinutes == true` 时生效。
+    public var customSecondsThreshold: Int?
+    /// 同时启用比例和时长阈值时的判定方式。
+    public var thresholdMatchMode: ThresholdMatchMode
 
-    public init(percent: Int = 50, countsAfterFourMinutes: Bool = true) {
+    public init(
+        percent: Int = 50,
+        countsAfterFourMinutes: Bool = true,
+        customSecondsThreshold: Int? = nil,
+        thresholdMatchMode: ThresholdMatchMode = .whicheverComesFirst
+    ) {
         self.percent = percent
         self.countsAfterFourMinutes = countsAfterFourMinutes
+        self.customSecondsThreshold = customSecondsThreshold
+        self.thresholdMatchMode = thresholdMatchMode
     }
 
-    private enum CodingKeys: String, CodingKey { case percent, countsAfterFourMinutes }
+    private enum CodingKeys: String, CodingKey {
+        case percent
+        case countsAfterFourMinutes
+        case customSecondsThreshold
+        case thresholdMatchMode
+    }
 
     /// 缺哪项按默认补：它跟别的设置存在一起，解不开会连累整份设置回到默认。
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        percent = (try? container.decodeIfPresent(Int.self, forKey: .percent)) ?? Self.minimumPercent
+        percent = (try? container.decodeIfPresent(Int.self, forKey: .percent)) ?? Self.defaultPercent
         countsAfterFourMinutes = (try? container.decodeIfPresent(Bool.self, forKey: .countsAfterFourMinutes)) ?? true
+        customSecondsThreshold = try? container.decodeIfPresent(Int.self, forKey: .customSecondsThreshold)
+        thresholdMatchMode = (try? container.decodeIfPresent(ThresholdMatchMode.self, forKey: .thresholdMatchMode))
+            ?? .whicheverComesFirst
     }
 
-    /// 实际生效的比例：存下来的值超出可选范围时拉回 50–90。
+    /// 实际生效的比例：存下来的值超出可选范围时拉回 10–90。
     public var effectivePercent: Int {
         min(max(percent, Self.minimumPercent), Self.maximumPercent)
+    }
+
+    /// 实际生效的时长阈值（秒）；关闭时长阈值时返回 `nil`。
+    public var effectiveSecondsThreshold: TimeInterval? {
+        guard countsAfterFourMinutes else { return nil }
+        guard let custom = customSecondsThreshold else { return Self.longTrackSeconds }
+        return TimeInterval(min(max(custom, Self.minimumCustomSeconds), Self.maximumCustomSeconds))
+    }
+
+    /// 设置页选单对应的整数秒值（未自定义时为 240）。
+    public var effectiveSecondsChoice: Int {
+        Int(effectiveSecondsThreshold ?? Self.longTrackSeconds)
     }
 
     /// 这首歌要实听多少秒才算听过。时长不明或短于 30 秒的歌返回 nil：这首不算。
     public func requiredListenSeconds(forDuration duration: TimeInterval) -> TimeInterval? {
         guard duration.isFinite, duration >= Self.minimumTrackSeconds else { return nil }
         let byRatio = duration * Double(effectivePercent) / 100
-        return countsAfterFourMinutes ? min(byRatio, Self.longTrackSeconds) : byRatio
+        guard let byTime = effectiveSecondsThreshold else { return byRatio }
+        switch thresholdMatchMode {
+        case .whicheverComesFirst:
+            return min(byRatio, byTime)
+        case .bothRequired:
+            return min(duration, max(byRatio, byTime))
+        }
     }
 
     /// 本机听歌记录记不记这一次。总要听满 `minimumListenSeconds`；`followsRule` 打开时还要过这条规则，

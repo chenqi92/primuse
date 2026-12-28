@@ -120,7 +120,6 @@ Primuse/Views/Settings/NowPlayingControlsEditorView.swift	2410
 Primuse/Views/Settings/NowPlayingStylePreview.swift	1158
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1192
 Primuse/Views/Settings/PlaylistImportView.swift	3811
-Primuse/Views/Settings/ScrobbleSettingsView.swift	1032
 Primuse/Views/Settings/SettingsView.swift	3864
 Primuse/Views/Settings/ThemeColorSettingsView.swift	1074
 Primuse/Views/Sharing/LyricPoster/LyricPosterShareSheet.swift	1188

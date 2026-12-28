@@ -9463,3 +9463,10 @@
 "playlist_hide_header_comments" = "Приховати опис і коментарі";
 "folder_search_placeholder" = "Пошук у цій папці";
 "folder_search_subfolders_section" = "У підпапках";
+
+"listen_rule_seconds_cap" = "Поріг тривалості";
+"listen_rule_match_mode" = "Умова надсилання";
+"listen_rule_match_either" = "Що настане раніше";
+"listen_rule_match_both" = "Обидві умови";
+"scrobble_sources_section" = "Надсилати за джерелом";
+"scrobble_sources_footer" = "Вимкнення джерела припиняє надсилання його треків до Last.fm і ListenBrainz, не впливаючи на облік на сервері.";

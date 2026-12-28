@@ -40,6 +40,12 @@ final class ScrobbleSettingsStore {
         didSet { persist() }
     }
 
+    /// 按音源排除 Last.fm / ListenBrainz 上报的音源 ID 集合；默认空集表示所有音源均上报。
+    /// 服务端自身播放记录回传（Navidrome / Subsonic / Jellyfin 等）不受此集合影响。
+    var disabledSourceIDs: Set<String> {
+        didSet { persist(); ScrobbleSettingsStore.notifyChanged() }
+    }
+
     private init() {
         if let data = UserDefaults.standard.data(forKey: Self.userDefaultsKey),
            let decoded = try? JSONDecoder().decode(Persisted.self, from: data) {
@@ -49,6 +55,7 @@ final class ScrobbleSettingsStore {
             self.sendNowPlaying = decoded.sendNowPlaying
             self.listenCountRule = decoded.listenCountRule ?? .default
             self.countsListeningHistoryByRule = decoded.countsListeningHistoryByRule ?? false
+            self.disabledSourceIDs = Set(decoded.disabledSourceIDs ?? [])
         } else {
             self.reportPlaybackToServer = true
             self.isEnabled = false
@@ -56,6 +63,7 @@ final class ScrobbleSettingsStore {
             self.sendNowPlaying = true
             self.listenCountRule = .default
             self.countsListeningHistoryByRule = false
+            self.disabledSourceIDs = []
         }
     }
 
@@ -68,6 +76,7 @@ final class ScrobbleSettingsStore {
         sendNowPlaying = loaded.sendNowPlaying
         listenCountRule = loaded.listenCountRule
         countsListeningHistoryByRule = loaded.countsListeningHistoryByRule
+        disabledSourceIDs = loaded.disabledSourceIDs
         suppressPersist = false
         ScrobbleSettingsStore.notifyChanged()
     }
@@ -80,7 +89,8 @@ final class ScrobbleSettingsStore {
             enabledProviders: enabledProviders.map(\.rawValue),
             sendNowPlaying: sendNowPlaying,
             listenCountRule: listenCountRule,
-            countsListeningHistoryByRule: countsListeningHistoryByRule
+            countsListeningHistoryByRule: countsListeningHistoryByRule,
+            disabledSourceIDs: Array(disabledSourceIDs).sorted()
         )
         if let data = try? JSONEncoder().encode(p) {
             UserDefaults.standard.set(data, forKey: Self.userDefaultsKey)
@@ -99,6 +109,21 @@ final class ScrobbleSettingsStore {
         let sendNowPlaying: Bool
         let listenCountRule: ListenCountRule?
         let countsListeningHistoryByRule: Bool?
+        let disabledSourceIDs: [String]?
+    }
+}
+
+extension ScrobbleSettingsStore {
+    func isSourceScrobbleEnabled(_ sourceID: String) -> Bool {
+        !disabledSourceIDs.contains(sourceID)
+    }
+
+    func setSourceScrobbleEnabled(_ enabled: Bool, for sourceID: String) {
+        if enabled {
+            disabledSourceIDs.remove(sourceID)
+        } else {
+            disabledSourceIDs.insert(sourceID)
+        }
     }
 }
 

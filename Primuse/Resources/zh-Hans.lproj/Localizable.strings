@@ -9650,3 +9650,10 @@
 "playlist_hide_header_comments" = "隐藏简介与备注";
 "folder_search_placeholder" = "在当前文件夹中搜索";
 "folder_search_subfolders_section" = "子文件夹中的匹配";
+
+"listen_rule_seconds_cap" = "时长阈值";
+"listen_rule_match_mode" = "触发条件";
+"listen_rule_match_either" = "先达到任一条件";
+"listen_rule_match_both" = "同时满足比例与时长";
+"scrobble_sources_section" = "按音源上报";
+"scrobble_sources_footer" = "关闭某个音源后，该音源的歌曲不会上报到 Last.fm 或 ListenBrainz，服务器自身的播放记录回传不受影响。";

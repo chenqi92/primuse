@@ -9326,3 +9326,10 @@
 "playlist_hide_header_comments" = "Hide Description & Comments";
 "folder_search_placeholder" = "Search in this folder";
 "folder_search_subfolders_section" = "In Subfolders";
+
+"listen_rule_seconds_cap" = "Duration Threshold";
+"listen_rule_match_mode" = "Trigger Condition";
+"listen_rule_match_either" = "Whichever comes first";
+"listen_rule_match_both" = "Both required";
+"scrobble_sources_section" = "Report by Source";
+"scrobble_sources_footer" = "Disabling a source stops reporting its tracks to Last.fm and ListenBrainz while keeping server playback reporting intact.";

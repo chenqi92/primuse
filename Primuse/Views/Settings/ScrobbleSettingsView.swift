@@ -10,7 +10,8 @@ import PrimuseKit
 /// Last.fm 走 desktop auth flow (in-app Safari + 内置 API key);
 /// ListenBrainz 走用户 token 直接粘贴。
 struct ScrobbleSettingsView: View {
-    @State private var settings = ScrobbleSettingsStore.shared
+    @Environment(SourcesStore.self) var sourcesStore: SourcesStore?
+    @State var settings = ScrobbleSettingsStore.shared
     @State private var service = ScrobbleService.shared
 
     @State private var listenBrainzDraft = ListenBrainzConnectionDraft()
@@ -142,6 +143,8 @@ struct ScrobbleSettingsView: View {
                     .pmFadeTransition()
                 lastFmSection
                     .pmFadeTransition()
+                sourceFilterSection
+                    .pmFadeTransition()
                 queueSection
                     .pmFadeTransition()
             }
@@ -165,6 +168,8 @@ struct ScrobbleSettingsView: View {
                 macLastFmSection
                     .pmAppearFade(.contentAppear)
                 macListenBrainzSection
+                    .pmAppearFade(.contentAppear)
+                macSourceFilterSection
                     .pmAppearFade(.contentAppear)
                 macQueueSection
                     .pmAppearFade(.contentAppear)
@@ -195,49 +200,6 @@ struct ScrobbleSettingsView: View {
         let n = service.recentReports.count
         if n == 0 { return String(localized: "scrobble_mac_footer_empty") }
         return String(format: String(localized: "scrobble_mac_footer_success_format"), n)
-    }
-
-    private var macRulesSection: some View {
-        MacSTSection(String(localized: "listen_rule_section")) {
-            MacSTGroup {
-                MacSTRow(
-                    String(localized: "listen_rule_percent"),
-                    help: String(localized: "listen_rule_percent_info"),
-                    divider: false
-                ) {
-                    MacSTPicker(
-                        selection: listenPercentBinding,
-                        options: ListenCountRule.percentChoices.map { ($0, Self.percentText($0)) },
-                        width: 110
-                    )
-                }
-                .settingsAnchor("scrobble.listenPercent")
-
-                MacSTRow(
-                    String(localized: "listen_rule_long_track"),
-                    help: String(localized: "listen_rule_long_track_info")
-                ) {
-                    MacSTToggle(isOn: $settings.listenCountRule.countsAfterFourMinutes)
-                }
-                .settingsAnchor("scrobble.listenLongTrack")
-
-                MacSTRow(
-                    String(localized: "listen_rule_local_history"),
-                    help: String(localized: "listen_rule_local_history_info")
-                ) {
-                    MacSTToggle(isOn: $settings.countsListeningHistoryByRule)
-                }
-                .settingsAnchor("scrobble.listenLocalHistory")
-
-                MacSTRow(
-                    String(localized: "scrobble_report_to_server"),
-                    help: String(localized: "scrobble_report_to_server_footer")
-                ) {
-                    MacSTToggle(isOn: $settings.reportPlaybackToServer)
-                }
-                .settingsAnchor("scrobble.server")
-            }
-        }
     }
 
     private var macMasterSection: some View {
@@ -807,38 +769,6 @@ struct ScrobbleSettingsView: View {
         }
     }
 
-    // MARK: - 计入规则
-
-    /// 一首歌听够多少算听过：服务器回传、Last.fm / ListenBrainz 都按它，本机记录可选跟随。
-    private var listenRuleSection: some View {
-        Section {
-            Picker(selection: listenPercentBinding) {
-                ForEach(ListenCountRule.percentChoices, id: \.self) { percent in
-                    Text(verbatim: Self.percentText(percent)).tag(percent)
-                }
-            } label: {
-                SettingsInfoLabel("listen_rule_percent") {
-                    Text("listen_rule_percent_info")
-                }
-            }
-            .settingsAnchor("scrobble.listenPercent")
-            Toggle(isOn: $settings.listenCountRule.countsAfterFourMinutes) {
-                SettingsInfoLabel("listen_rule_long_track") {
-                    Text("listen_rule_long_track_info")
-                }
-            }
-            .settingsAnchor("scrobble.listenLongTrack")
-            Toggle(isOn: $settings.countsListeningHistoryByRule) {
-                SettingsInfoLabel("listen_rule_local_history") {
-                    Text("listen_rule_local_history_info")
-                }
-            }
-            .settingsAnchor("scrobble.listenLocalHistory")
-        } header: {
-            Text("listen_rule_section")
-        }
-    }
-
     // MARK: - Failed queue
 
     private var queueSection: some View {
@@ -884,18 +814,6 @@ struct ScrobbleSettingsView: View {
     }
 
     // MARK: - Helpers
-
-    /// 按生效值显示：存下来的比例超出可选范围时，选单上落在拉回后的那一档。
-    private var listenPercentBinding: Binding<Int> {
-        Binding(
-            snapshot: settings.listenCountRule.effectivePercent,
-            set: { settings.listenCountRule.percent = $0 }
-        )
-    }
-
-    static func percentText(_ percent: Int) -> String {
-        percent.formatted(.percent)
-    }
 
     private func providerToggleBinding(_ pid: ScrobbleProviderID) -> Binding<Bool> {
         Binding(

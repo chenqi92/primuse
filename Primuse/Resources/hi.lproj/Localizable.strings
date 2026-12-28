@@ -9463,3 +9463,10 @@
 "playlist_hide_header_comments" = "विवरण और टिप्पणियाँ छिपाएँ";
 "folder_search_placeholder" = "इस फ़ोल्डर में खोजें";
 "folder_search_subfolders_section" = "उप-फ़ोल्डरों में";
+
+"listen_rule_seconds_cap" = "अवधि सीमा";
+"listen_rule_match_mode" = "ट्रिगर शर्त";
+"listen_rule_match_either" = "जो पहले पूरा हो";
+"listen_rule_match_both" = "दोनों आवश्यक";
+"scrobble_sources_section" = "स्रोत के अनुसार रिपोर्ट करें";
+"scrobble_sources_footer" = "किसी स्रोत को बंद करने पर उसके ट्रैक Last.fm और ListenBrainz को नहीं भेजे जाते, जबकि सर्वर प्लेबैक रिपोर्ट जारी रहती है।";

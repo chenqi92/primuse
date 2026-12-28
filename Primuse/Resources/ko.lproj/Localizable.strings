@@ -9557,3 +9557,10 @@
 "playlist_hide_header_comments" = "설명 및 댓글 숨기기";
 "folder_search_placeholder" = "이 폴더에서 검색";
 "folder_search_subfolders_section" = "하위 폴더";
+
+"listen_rule_seconds_cap" = "재생 시간 기준";
+"listen_rule_match_mode" = "기록 조건";
+"listen_rule_match_either" = "먼저 충족되는 조건";
+"listen_rule_match_both" = "모두 충족 필요";
+"scrobble_sources_section" = "소스별 기록";
+"scrobble_sources_footer" = "소스를 끄면 해당 소스의 트랙은 Last.fm 및 ListenBrainz로 전송되지 않지만, 서버 재생 기록 전송은 유지됩니다.";

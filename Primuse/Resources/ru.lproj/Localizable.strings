@@ -9463,3 +9463,10 @@
 "playlist_hide_header_comments" = "Скрыть описание и комментарии";
 "folder_search_placeholder" = "Поиск в этой папке";
 "folder_search_subfolders_section" = "Во вложенных папках";
+
+"listen_rule_seconds_cap" = "Порог длительности";
+"listen_rule_match_mode" = "Условие отправки";
+"listen_rule_match_either" = "Что наступит раньше";
+"listen_rule_match_both" = "Оба условия";
+"scrobble_sources_section" = "Отправка по источникам";
+"scrobble_sources_footer" = "Отключение источника прекращает отправку его треков в Last.fm и ListenBrainz, не затрагивая передачу истории на сервер.";

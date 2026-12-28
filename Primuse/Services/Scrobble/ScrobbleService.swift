@@ -13,9 +13,9 @@ final class ScrobbleService {
     private let providersOverride: (() -> [any ScrobbleProvider])?
     private let legacyQueueIsOfficial: () -> Bool?
     private let savedListenBrainzURL: () -> URL?
-    private let spokenWordStore: SpokenWordStore
+    let spokenWordStore: SpokenWordStore
     /// 一轮判定取一次的查歌对象(见 `ScrobbleSongLookup`)。
-    private let songLookup: @MainActor () -> ScrobbleSongLookup
+    let songLookup: @MainActor () -> ScrobbleSongLookup
     /// 当前正在播放的歌曲信息 (用于计入规则的触发判断)。
     /// AudioPlayerService 切歌时会 reset。
     private var currentSession: PlaySession?
@@ -102,7 +102,7 @@ extension ScrobbleService {
     )
     private static let latestWriteToken = OSAllocatedUnfairLock(initialState: [String: UInt64]())
     /// 判定能不能上报时一次查多少首。
-    private static let reportabilityBatchSize = 500
+    static let reportabilityBatchSize = 500
     private static let queueRetention: TimeInterval = 90 * 24 * 60 * 60
     private static let recentReportsKey = "primuse.scrobble.recentReports.v1"
     private static let recentReportsLimit = 12
@@ -219,7 +219,9 @@ extension ScrobbleService {
 
         guard reportable == true else { return }
         let settings = ScrobbleSettingsStore.shared
-        guard settings.isEnabled, !settings.enabledProviders.isEmpty else { return }
+        guard settings.isEnabled,
+              !settings.enabledProviders.isEmpty,
+              isSourceScrobbleEnabled(sourceID: song.sourceID) else { return }
         if settings.sendNowPlaying {
             currentSession?.hasSentNowPlaying = true
             sendNowPlayingAcrossProviders(entry: entry, snapshot: snapshot)
@@ -276,8 +278,11 @@ extension ScrobbleService {
         if let song = currentSong {
             serverScrobbleHandler?(song, true)
         }
-        // 全局 provider(Last.fm/ListenBrainz)—— activeProviders 为空时自动 no-op。
-        scrobbleAcrossProviders(entry: session.entry, listenBrainzDestination: session.listenBrainzDestination)
+        // 全局 provider(Last.fm/ListenBrainz)—— 按音源开关过滤，activeProviders 为空时自动 no-op。
+        let sourceID = currentSong?.sourceID ?? session.entry.content?.sourceID
+        if isSourceScrobbleEnabled(sourceID: sourceID) {
+            scrobbleAcrossProviders(entry: session.entry, listenBrainzDestination: session.listenBrainzDestination)
+        }
     }
 
     /// 切歌 / 用户手动停止 — 清 session, 不补 scrobble (没听够计入规则不该计入)。
@@ -701,63 +706,6 @@ extension ScrobbleService {
         )
     }
 
-    /// nil means a legacy record has no reliable classification yet.
-    private func canReport(_ entry: ScrobbleEntry) -> Bool? {
-        canReport([entry]).first ?? nil
-    }
-
-    /// 一批记录各能不能上报,与输入一一对应。查歌对象与分类输入整批只取一次,
-    /// 查歌每 `reportabilityBatchSize` 条一次查询;不再一条一取、一条一查。
-    private func canReport(_ entries: [ScrobbleEntry]) -> [Bool?] {
-        guard !entries.isEmpty else { return [] }
-        let lookup = songLookup()
-        let inputs = spokenWordStore.classificationSnapshot
-        var verdicts: [Bool?] = []
-        verdicts.reserveCapacity(entries.count)
-        var start = entries.startIndex
-        while start < entries.endIndex {
-            let chunk = entries[start..<min(entries.endIndex, start + Self.reportabilityBatchSize)]
-            // 播客、电台这类按 id 就能认出的不用查歌。
-            let wanted = chunk.filter { Self.hasMusicIdentity($0) }
-            let found = wanted.isEmpty ? [] : lookup.songs(wanted.map(\.songID))
-            var songs = zip(wanted, found).makeIterator()
-            for entry in chunk {
-                guard Self.hasMusicIdentity(entry) else { verdicts.append(false); continue }
-                verdicts.append(Self.reportability(of: entry, song: songs.next()?.1, inputs: inputs))
-            }
-            start = chunk.endIndex
-        }
-        return verdicts
-    }
-
-    private nonisolated static func hasMusicIdentity(_ entry: ScrobbleEntry) -> Bool {
-        ListeningHistorySpacePolicy.space(
-            songID: entry.songID, sourceID: entry.content?.sourceID ?? "", spokenWordSongIDs: []
-        ) == .music
-    }
-
-    /// 一条记录能不能上报:`song` 是曲库里这首(查不到为 nil),`inputs` 是这一轮取的分类输入。
-    /// 文件夹标成「不放进资料库」只管资料库里列不列:从文件页放的歌照旧上报,书照旧不上报。
-    nonisolated static func reportability(
-        of entry: ScrobbleEntry, song: Song?, inputs: SpokenWordClassificationInputs
-    ) -> Bool? {
-        guard hasMusicIdentity(entry) else { return false }
-        if let song {
-            return ListeningHistorySpacePolicy.space(
-                songID: song.id, sourceID: song.sourceID, spokenWordSongIDs: []
-            ) == .music && inputs.listeningKind(of: song) == .music
-        }
-        if let kind = inputs.overrides[entry.songID] {
-            // 环境音不上报;关了「单独归类环境音」时它就是普通音乐。
-            return kind == .music || (kind == .ambient && !inputs.separatesAmbient)
-        }
-        guard let content = entry.content else { return nil }
-        return inputs.listeningKind(
-            songID: entry.songID, sourceID: content.sourceID, filePath: content.filePath,
-            genre: content.genre, serverLibraryID: content.serverLibraryID
-        ) == .music
-    }
-
     // MARK: - Persistence
 
     static func defaultQueueFileURL() -> URL {
@@ -971,30 +919,5 @@ extension ScrobbleService {
 
     private static func monotonicNow() -> TimeInterval {
         ProcessInfo.processInfo.systemUptime
-    }
-}
-
-/// 判定一条听歌记录能不能上报时查歌用。`ScrobbleService` 一轮判定只取一次,整理队列时一批一次查询。
-struct ScrobbleSongLookup {
-    /// 与输入一一对应;不在曲库里、或曲库此刻答不了的位置为 nil。
-    let songs: ([String]) -> [Song?]
-}
-
-extension ScrobbleSongLookup {
-    /// 曲库还答不了:只按记录里带的内容与手动归属判定。
-    static var unavailable: ScrobbleSongLookup { ScrobbleSongLookup { ids in ids.map { _ in nil } } }
-
-    /// 一首一查。
-    init(single: @escaping (String) -> Song?) {
-        self.init { ids in ids.map(single) }
-    }
-
-    /// 曲库目录的按 id 读法:一批一次查询;目录途中答不了时整批按查不到算(与一首一查时相同)。
-    init(catalog: LibraryCatalogSongLookup?) {
-        guard let catalog else {
-            self = .unavailable
-            return
-        }
-        self.init { ids in (try? catalog.songs(ids: ids)) ?? ids.map { _ in nil } }
     }
 }

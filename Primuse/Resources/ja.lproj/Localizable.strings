@@ -9558,3 +9558,10 @@
 "playlist_hide_header_comments" = "説明とコメントを隠す";
 "folder_search_placeholder" = "このフォルダ内を検索";
 "folder_search_subfolders_section" = "サブフォルダ内";
+
+"listen_rule_seconds_cap" = "再生時間のしきい値";
+"listen_rule_match_mode" = "記録条件";
+"listen_rule_match_either" = "先に満たした方";
+"listen_rule_match_both" = "両方が必要";
+"scrobble_sources_section" = "ソース別に記録";
+"scrobble_sources_footer" = "ソースをオフにすると、そのソースの曲は Last.fm と ListenBrainz に送信されませんが、サーバーへの再生履歴送信は継続されます。";

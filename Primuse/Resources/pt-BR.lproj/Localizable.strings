@@ -9463,3 +9463,10 @@
 "playlist_hide_header_comments" = "Ocultar descrição e comentários";
 "folder_search_placeholder" = "Buscar nesta pasta";
 "folder_search_subfolders_section" = "Em subpastas";
+
+"listen_rule_seconds_cap" = "Limite de duração";
+"listen_rule_match_mode" = "Condição de envio";
+"listen_rule_match_either" = "O que vier primeiro";
+"listen_rule_match_both" = "Ambos obrigatórios";
+"scrobble_sources_section" = "Enviar por fonte";
+"scrobble_sources_footer" = "Desativar uma fonte interrompe o envio das faixas ao Last.fm e ListenBrainz sem afetar o registro no servidor.";

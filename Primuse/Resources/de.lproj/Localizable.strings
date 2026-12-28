@@ -9557,3 +9557,10 @@
 "playlist_hide_header_comments" = "Kommentare & Beschreibung ausblenden";
 "folder_search_placeholder" = "In diesem Ordner suchen";
 "folder_search_subfolders_section" = "In Unterordnern";
+
+"listen_rule_seconds_cap" = "Dauerschwelle";
+"listen_rule_match_mode" = "Auslösebedingung";
+"listen_rule_match_either" = "Was zuerst eintritt";
+"listen_rule_match_both" = "Beides erforderlich";
+"scrobble_sources_section" = "Nach Quelle melden";
+"scrobble_sources_footer" = "Wenn eine Quelle deaktiviert ist, werden ihre Titel nicht an Last.fm und ListenBrainz gemeldet; die Server-Wiedergabemeldung bleibt unverändert.";

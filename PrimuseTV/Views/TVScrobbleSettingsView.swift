@@ -9,6 +9,7 @@ import SwiftUI
 /// 从手机带过来;开不开上报始终在电视上自己决定(电视常是一家人共用)。
 struct TVScrobbleSettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(TVStore.self) private var store: TVStore?
     @State private var settings = ScrobbleSettingsStore.shared
     @State private var service = ScrobbleService.shared
 
@@ -74,6 +75,7 @@ struct TVScrobbleSettingsView: View {
                     if settings.isEnabled {
                         lastFmPanel
                         listenBrainzPanel
+                        sourceFilterPanel
                         if service.pendingCount > 0 {
                             queuePanel
                         }
@@ -141,6 +143,12 @@ struct TVScrobbleSettingsView: View {
                 TVSwitchRow(icon: "clock", title: String(localized: "listen_rule_long_track"),
                             isOn: $settings.listenCountRule.countsAfterFourMinutes, maxWidth: .infinity)
                     .accessibilityIdentifier("tv.scrobble.listenLongTrack")
+                if settings.listenCountRule.countsAfterFourMinutes {
+                    divider
+                    listenSecondsCapRow
+                    divider
+                    listenMatchModeRow
+                }
                 divider
                 TVSwitchRow(icon: "chart.bar", title: String(localized: "listen_rule_local_history"),
                             isOn: $settings.countsListeningHistoryByRule, maxWidth: .infinity)
@@ -184,6 +192,88 @@ struct TVScrobbleSettingsView: View {
         .accessibilityIdentifier("tv.scrobble.listenPercent")
         .accessibilityLabel(Text(String(localized: "listen_rule_percent")))
         .accessibilityValue(Text(verbatim: percent.formatted(.percent)))
+    }
+
+    private var listenSecondsCapRow: some View {
+        let seconds = settings.listenCountRule.effectiveSecondsChoice
+        let labelText = Duration.seconds(seconds).formatted(.units(allowed: [.minutes, .seconds], width: .abbreviated))
+        return TVFocusButton(radius: 14, scale: 1.0, lift: 0, action: {
+            let next = ListenCountRule.secondsCapChoices.first { $0 > seconds }
+                ?? ListenCountRule.secondsCapChoices.first ?? 240
+            settings.listenCountRule.customSecondsThreshold = next
+        }) { focused in
+            HStack(spacing: 16) {
+                Image(systemName: "hourglass")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(TVColor.brand)
+                    .frame(width: 34)
+                Text(String(localized: "listen_rule_seconds_cap")).tvFont(.caption, weight: .medium).foregroundStyle(TVColor.text)
+                Spacer(minLength: 12)
+                Text(verbatim: labelText)
+                    .tvFont(.caption, weight: .semibold, design: .monospaced)
+                    .foregroundStyle(TVColor.brand)
+            }
+            .padding(.horizontal, 22).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(focused ? TVColor.surfaceStrong : TVColor.surfaceSubtle,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    private var listenMatchModeRow: some View {
+        let mode = settings.listenCountRule.thresholdMatchMode
+        let modeTitle = mode == .whicheverComesFirst
+            ? String(localized: "listen_rule_match_either")
+            : String(localized: "listen_rule_match_both")
+        return TVFocusButton(radius: 14, scale: 1.0, lift: 0, action: {
+            settings.listenCountRule.thresholdMatchMode = mode == .whicheverComesFirst ? .bothRequired : .whicheverComesFirst
+        }) { focused in
+            HStack(spacing: 16) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(TVColor.brand)
+                    .frame(width: 34)
+                Text(String(localized: "listen_rule_match_mode")).tvFont(.caption, weight: .medium).foregroundStyle(TVColor.text)
+                Spacer(minLength: 12)
+                Text(verbatim: modeTitle)
+                    .tvFont(.caption, weight: .semibold)
+                    .foregroundStyle(TVColor.brand)
+            }
+            .padding(.horizontal, 22).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(focused ? TVColor.surfaceStrong : TVColor.surfaceSubtle,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    @ViewBuilder
+    private var sourceFilterPanel: some View {
+        let sources = (store?.sourcesStore.sources ?? []).filter { !$0.isDeleted }
+        if !sources.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(String(localized: "scrobble_sources_section"))
+                    .tvFont(.caption, weight: .semibold)
+                    .foregroundStyle(TVColor.textMuted)
+                panel {
+                    ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
+                        if index > 0 { divider }
+                        TVSwitchRow(
+                            icon: source.type.iconName,
+                            title: source.name,
+                            isOn: Binding(
+                                get: { settings.isSourceScrobbleEnabled(source.id) },
+                                set: { settings.setSourceScrobbleEnabled($0, for: source.id) }
+                            ),
+                            maxWidth: .infinity
+                        )
+                    }
+                }
+                Text(String(localized: "scrobble_sources_footer"))
+                    .tvFont(.meta)
+                    .foregroundStyle(TVColor.textFaint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     // MARK: Last.fm

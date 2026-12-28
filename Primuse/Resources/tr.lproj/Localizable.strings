@@ -9463,3 +9463,10 @@
 "playlist_hide_header_comments" = "Açıklama ve Yorumları Gizle";
 "folder_search_placeholder" = "Bu klasörde ara";
 "folder_search_subfolders_section" = "Alt Klasörlerde";
+
+"listen_rule_seconds_cap" = "Süre Eşiği";
+"listen_rule_match_mode" = "Tetikleme Koşulu";
+"listen_rule_match_either" = "Hangisi önce gelirse";
+"listen_rule_match_both" = "İkisi de gerekli";
+"scrobble_sources_section" = "Kaynağa Göre Bildir";
+"scrobble_sources_footer" = "Bir kaynağı kapatmak parçalarını Last.fm ve ListenBrainz'e göndermeyi durdurur; sunucu oynatma bildirimi etkilenmez.";
