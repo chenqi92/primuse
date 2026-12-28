@@ -9474,3 +9474,7 @@
 "playlist_recent_targets_section" = "Недавні";
 
 "eq_allow_unrestricted_gain" = "Вимкнути послаблення захисту від кліпінгу";
+
+"inspection_compute_precise" = "Обчислити точну статистику";
+"inspection_expand_chart" = "Розгорнути графік";
+"inspection_collapse_chart" = "Згорнути графік";

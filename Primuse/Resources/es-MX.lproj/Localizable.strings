@@ -9474,3 +9474,7 @@
 "playlist_recent_targets_section" = "Recientes";
 
 "eq_allow_unrestricted_gain" = "Desactivar atenuación antirecorte";
+
+"inspection_compute_precise" = "Calcular estadísticas precisas";
+"inspection_expand_chart" = "Ampliar gráfica";
+"inspection_collapse_chart" = "Contraer gráfica";

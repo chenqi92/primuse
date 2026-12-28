@@ -9568,3 +9568,7 @@
 "playlist_recent_targets_section" = "Zuletzt verwendet";
 
 "eq_allow_unrestricted_gain" = "Anti-Clipping-Absenkung deaktivieren";
+
+"inspection_compute_precise" = "Präzise Messwerte berechnen";
+"inspection_expand_chart" = "Diagramm vergrößern";
+"inspection_collapse_chart" = "Diagramm verkleinern";

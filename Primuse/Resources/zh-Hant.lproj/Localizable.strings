@@ -9545,3 +9545,7 @@
 "playlist_recent_targets_section" = "最近使用";
 
 "eq_allow_unrestricted_gain" = "關閉防削波衰減（允許直接放大）";
+
+"inspection_compute_precise" = "計算精確統計";
+"inspection_expand_chart" = "展開檢視";
+"inspection_collapse_chart" = "收合檢視";

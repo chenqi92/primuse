@@ -9474,3 +9474,7 @@
 "playlist_recent_targets_section" = "المستخدمة مؤخراً";
 
 "eq_allow_unrestricted_gain" = "تعطيل خفض منع التقطيع";
+
+"inspection_compute_precise" = "حساب الإحصاءات الدقيقة";
+"inspection_expand_chart" = "توسيع المخطط";
+"inspection_collapse_chart" = "طي المخطط";

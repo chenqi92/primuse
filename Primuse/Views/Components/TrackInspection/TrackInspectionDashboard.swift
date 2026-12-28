@@ -4,7 +4,12 @@ import PrimuseKit
 struct TrackInspectionDashboard: View {
     let result: TrackInspection
     let transcoded: Bool
+    var isComputingPrecision = false
+    var precisionProgress: Double? = nil
+    var onRequestPrecision: (() -> Void)? = nil
     @State private var selection: Int?
+    @State private var isWaveformExpanded = false
+    @State private var isSpectrumExpanded = false
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var index: Int {
@@ -22,13 +27,14 @@ struct TrackInspectionDashboard: View {
         HStack(alignment: .top, spacing: 56) {
             VStack(alignment: .leading, spacing: 26) { source; overview }
                 .frame(maxWidth: .infinity)
-            VStack(alignment: .leading, spacing: 36) { metrics; transients }
+            VStack(alignment: .leading, spacing: 36) { metrics; precisionControl; transients }
                 .frame(width: 620)
         }
         #else
         VStack(alignment: .leading, spacing: 16) {
             source
             metrics
+            precisionControl
             overview
             transients
         }
@@ -86,24 +92,66 @@ struct TrackInspectionDashboard: View {
         .accessibilityElement(children: .combine)
     }
 
+    @ViewBuilder
+    private var precisionControl: some View {
+        if result.isFastOverview, let onRequestPrecision {
+            HStack(spacing: 10) {
+                if isComputingPrecision {
+                    ProgressView()
+                        #if !os(tvOS)
+                        .controlSize(.small)
+                        #endif
+                    if let precisionProgress {
+                        Text(verbatim: precisionProgress.formatted(.percent.precision(.fractionLength(0))))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    #if os(tvOS)
+                    TVPillButton(
+                        title: String(localized: "inspection_compute_precise"),
+                        systemImage: "waveform.path.ecg",
+                        action: onRequestPrecision
+                    )
+                    #else
+                    Button {
+                        onRequestPrecision()
+                    } label: {
+                        Label("inspection_compute_precise", systemImage: "waveform.path.ecg")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    #endif
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
     private var overview: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("player_backdrop_visualizer_waveform").font(.headline)
                 Spacer()
                 Text(verbatim: "±1 · RMS").foregroundStyle(.secondary).font(.caption)
+                chartExpandButton(isExpanded: $isWaveformExpanded)
             }
             TrackWaveform(result: result, selected: selectedTime)
-                .frame(height: plotHeight)
+                .frame(height: isWaveformExpanded ? expandedWaveformHeight : plotHeight)
                 .clipShape(.rect(cornerRadius: 9))
                 .accessibilityLabel(Text("player_backdrop_visualizer_waveform"))
                 #if !os(tvOS)
                 .overlay {
                     GeometryReader { proxy in
                         Color.clear.contentShape(Rectangle()).onTapGesture { point in
-                            let time = point.x / max(1, proxy.size.width) * result.duration
-                            selection = result.attacks.indices.min {
-                                abs(result.attacks[$0].time - time) < abs(result.attacks[$1].time - time)
+                            if result.attacks.isEmpty {
+                                withAnimation(.easeInOut(duration: 0.2)) { isWaveformExpanded.toggle() }
+                            } else {
+                                let time = point.x / max(1, proxy.size.width) * result.duration
+                                selection = result.attacks.indices.min {
+                                    abs(result.attacks[$0].time - time) < abs(result.attacks[$1].time - time)
+                                }
                             }
                         }
                     }
@@ -113,11 +161,20 @@ struct TrackInspectionDashboard: View {
                 Text("player_backdrop_visualizer_spectrum").font(.headline)
                 Spacer()
                 TrackSpectrogram.scale
+                chartExpandButton(isExpanded: $isSpectrumExpanded)
             }
-            TrackSpectrogram(result: result, selected: selectedTime)
-                .frame(height: plotHeight * 1.35)
+            TrackSpectrogram(result: result, selected: selectedTime, isExpanded: isSpectrumExpanded)
+                .frame(height: isSpectrumExpanded ? expandedSpectrumHeight : plotHeight * 1.35)
                 .clipShape(.rect(cornerRadius: 9))
                 .accessibilityLabel(Text("player_backdrop_visualizer_spectrum"))
+                #if !os(tvOS)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isSpectrumExpanded.toggle()
+                    }
+                }
+                #endif
             HStack {
                 Text(verbatim: "0:00")
                 Spacer()
@@ -130,11 +187,60 @@ struct TrackInspectionDashboard: View {
         }
     }
 
+    private func chartExpandButton(isExpanded: Binding<Bool>) -> some View {
+        let symbol = isExpanded.wrappedValue
+            ? "arrow.down.right.and.arrow.up.left"
+            : "arrow.up.left.and.arrow.down.right"
+        let labelKey: LocalizedStringKey = isExpanded.wrappedValue
+            ? "inspection_collapse_chart"
+            : "inspection_expand_chart"
+        #if os(tvOS)
+        return TVFocusButton(radius: 10, action: {
+            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
+        }) { focused in
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: 44, height: 38)
+                .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
+                .background(focused ? TVColor.focusFill : TVColor.surfaceStrong)
+        }
+        .accessibilityLabel(Text(labelKey))
+        #else
+        return Button {
+            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
+        } label: {
+            Image(systemName: symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(labelKey))
+        #endif
+    }
+
     private var plotHeight: CGFloat {
         #if os(tvOS)
         165
         #else
         80
+        #endif
+    }
+
+    private var expandedWaveformHeight: CGFloat {
+        #if os(tvOS)
+        280
+        #else
+        200
+        #endif
+    }
+
+    private var expandedSpectrumHeight: CGFloat {
+        #if os(tvOS)
+        420
+        #else
+        360
         #endif
     }
 

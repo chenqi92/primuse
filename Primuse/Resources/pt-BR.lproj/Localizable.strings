@@ -9474,3 +9474,7 @@
 "playlist_recent_targets_section" = "Recentes";
 
 "eq_allow_unrestricted_gain" = "Desativar atenuação anticlipping";
+
+"inspection_compute_precise" = "Calcular estatísticas precisas";
+"inspection_expand_chart" = "Expandir gráfico";
+"inspection_collapse_chart" = "Recolher gráfico";

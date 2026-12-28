@@ -9474,3 +9474,7 @@
 "playlist_recent_targets_section" = "Son Kullanılanlar";
 
 "eq_allow_unrestricted_gain" = "Kırpma Önleme Zayıflatmasını Kapat";
+
+"inspection_compute_precise" = "Kesin İstatistikleri Hesapla";
+"inspection_expand_chart" = "Grafiği Genişlet";
+"inspection_collapse_chart" = "Grafiği Daralt";

@@ -9568,3 +9568,7 @@
 "playlist_recent_targets_section" = "최근 사용";
 
 "eq_allow_unrestricted_gain" = "클리핑 방지 감쇠 끄기";
+
+"inspection_compute_precise" = "정밀 통계 계산";
+"inspection_expand_chart" = "차트 확대";
+"inspection_collapse_chart" = "차트 축소";

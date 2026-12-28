@@ -9474,3 +9474,7 @@
 "playlist_recent_targets_section" = "Ostatnie";
 
 "eq_allow_unrestricted_gain" = "Wyłącz tłumienie zapobiegające przesterowaniu";
+
+"inspection_compute_precise" = "Oblicz dokładne statystyki";
+"inspection_expand_chart" = "Powiększ wykres";
+"inspection_collapse_chart" = "Zwiń wykres";

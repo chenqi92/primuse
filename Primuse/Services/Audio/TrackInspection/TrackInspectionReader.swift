@@ -6,9 +6,12 @@ import PrimuseKit
 /// tap, cache write, stream request or ReplayGain preparation on this path.
 enum TrackInspectionReader {
     private static let lane = DispatchQueue(label: "com.welape.primuse.track-inspection", qos: .background)
+    private static let fastOverviewBlockFrames = 2048
+    private static let fastOverviewTargetBlocks = 384
     typealias Progress = @Sendable (Double) -> Void
 
-    static func inspect(url: URL, song: Song, budget: SongScriptWorkBudget,
+    static func inspect(url: URL, song: Song, mode: TrackInspection.Mode = .fullPrecision,
+                        budget: SongScriptWorkBudget,
                         progress: @escaping Progress = { _ in }) async throws -> TrackInspection {
         guard url.isFileURL, !song.isStreamDescriptor, !song.isDiscImageTrack,
               !song.isStandaloneMusicVideo else { throw TrackInspection.Failure.unsupported }
@@ -21,7 +24,7 @@ enum TrackInspectionReader {
                         let range = try FileRange(source)
                         budget.beginWork()
                         try budget.pace()
-                        let reader = Reader(range: range, budget: budget, progress: progress)
+                        let reader = Reader(range: range, mode: mode, budget: budget, progress: progress)
                         if let file = try? AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32,
                                                        interleaved: false) {
                             try reader.read(file)
@@ -32,7 +35,9 @@ enum TrackInspectionReader {
                         try budget.check()
                         guard let result = try reader.analyzer?.finish() else { throw TrackInspection.Failure.incomplete }
                         try budget.check()
-                        if let duration = range.duration, result.duration + max(0.05, duration * 0.01) < duration {
+                        if mode == .fullPrecision,
+                           let duration = range.duration,
+                           result.duration + max(0.05, duration * 0.01) < duration {
                             throw TrackInspection.Failure.incomplete
                         }
                         return result
@@ -70,6 +75,7 @@ enum TrackInspectionReader {
 
     private final class Reader {
         let range: FileRange
+        let mode: TrackInspection.Mode
         let budget: SongScriptWorkBudget
         let progress: Progress
         var analyzer: TrackInspectionAnalyzer?
@@ -79,29 +85,46 @@ enum TrackInspectionReader {
         private var upper = Int.max
         private var lastUpdate = 0.0
 
-        init(range: FileRange, budget: SongScriptWorkBudget, progress: @escaping Progress) {
+        init(range: FileRange, mode: TrackInspection.Mode, budget: SongScriptWorkBudget, progress: @escaping Progress) {
             self.range = range
+            self.mode = mode
             self.budget = budget
             self.progress = progress
         }
 
-        private func configure(_ format: AVAudioFormat) throws {
+        private func configure(_ format: AVAudioFormat, totalDurationHint: TimeInterval? = nil) throws {
             rate = format.sampleRate
-            analyzer = try TrackInspectionAnalyzer(sampleRate: rate, channels: Int(format.channelCount))
+            analyzer = try TrackInspectionAnalyzer(
+                sampleRate: rate,
+                channels: Int(format.channelCount),
+                mode: mode,
+                totalDurationHint: totalDurationHint ?? range.duration
+            )
             lower = Int((range.start * rate).rounded(.up))
             if let end = range.end { upper = Int((end * rate).rounded(.up)) }
         }
 
         func read(_ file: AVAudioFile) throws {
-            try configure(file.processingFormat)
-            // Some FLAC readers throw eofErr when asked for even one extra frame.
-            let length = Int(file.length)
-            guard length > lower, PrimuseSeekAudioFile(file, AVAudioFramePosition(lower)) else {
+            let format = file.processingFormat
+            let fileRate = format.sampleRate
+            let fileLength = Int(file.length)
+            let rangeLower = Int((range.start * fileRate).rounded(.up))
+            let rangeUpper = min(range.end.map { Int(($0 * fileRate).rounded(.up)) } ?? fileLength, fileLength)
+            guard rangeUpper > rangeLower else { throw TrackInspection.Failure.incomplete }
+
+            let totalFrames = rangeUpper - rangeLower
+            if mode == .fastOverview, totalFrames > TrackInspectionReader.fastOverviewBlockFrames * 420 {
+                try readFastSampled(file, lower: rangeLower, upper: rangeUpper)
+                return
+            }
+
+            try configure(format, totalDurationHint: Double(totalFrames) / fileRate)
+            guard PrimuseSeekAudioFile(file, AVAudioFramePosition(lower)) else {
                 throw TrackInspection.Failure.incomplete
             }
-            upper = min(upper, length)
+            upper = min(upper, fileLength)
             position = lower
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8192) else {
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else {
                 throw TrackInspection.Failure.unsupported
             }
             while position < upper {
@@ -110,6 +133,52 @@ enum TrackInspectionReader {
                 guard buffer.frameLength > 0 else { break }
                 try consume(buffer)
             }
+        }
+
+        private func readFastSampled(_ file: AVAudioFile, lower: Int, upper: Int) throws {
+            let format = file.processingFormat
+            let totalDuration = Double(upper - lower) / format.sampleRate
+            try configure(format, totalDurationHint: totalDuration)
+            self.lower = lower
+            self.upper = upper
+
+            let blockFrames = TrackInspectionReader.fastOverviewBlockFrames
+            let targetBlocks = TrackInspectionReader.fastOverviewTargetBlocks
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(blockFrames)) else {
+                throw TrackInspection.Failure.unsupported
+            }
+            let maxStart = max(lower, upper - blockFrames)
+            var sampledAny = false
+            for index in 0..<targetBlocks {
+                try budget.check()
+                let fraction = Double(index) / Double(max(1, targetBlocks - 1))
+                let frameStart = lower + Int((Double(maxStart - lower) * fraction).rounded())
+                guard PrimuseSeekAudioFile(file, AVAudioFramePosition(frameStart)) else { continue }
+                let toRead = min(blockFrames, upper - frameStart)
+                guard toRead > 0 else { continue }
+                try file.read(into: buffer, frameCount: AVAudioFrameCount(toRead))
+                guard buffer.frameLength > 0 else { continue }
+                try appendBufferDirectly(buffer)
+                sampledAny = true
+                try budget.pace()
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - lastUpdate >= 0.12 {
+                    progress(min(0.99, Double(index + 1) / Double(targetBlocks)))
+                    lastUpdate = now
+                }
+            }
+            guard sampledAny else { throw TrackInspection.Failure.incomplete }
+        }
+
+        private func appendBufferDirectly(_ buffer: AVAudioPCMBuffer) throws {
+            guard let analyzer, buffer.format.sampleRate == rate, (1...2).contains(buffer.format.channelCount),
+                  !buffer.format.isInterleaved, let data = buffer.floatChannelData else {
+                throw TrackInspection.Failure.invalidPCM
+            }
+            let count = Int(buffer.frameLength)
+            let left = UnsafeBufferPointer(start: data[0], count: count)
+            let right = buffer.format.channelCount == 2 ? UnsafeBufferPointer(start: data[1], count: count) : nil
+            try analyzer.append(left: left, right: right)
         }
 
         func readFFmpeg(_ url: URL) throws {

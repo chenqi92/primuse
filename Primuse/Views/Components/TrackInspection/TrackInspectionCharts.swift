@@ -100,6 +100,7 @@ final class TrackSpectrogramImageCache {
 struct TrackSpectrogram: View {
     let result: TrackInspection
     let selected: Double?
+    var isExpanded = false
     @State private var imageCache = TrackSpectrogramImageCache()
 
     private static let colors: [[UInt8]] = [
@@ -150,21 +151,33 @@ struct TrackSpectrogram: View {
 
     var body: some View {
         let image = imageCache.image(for: result, builder: Self.makeImage(for:))
+        let nyquist = max(1.0, result.sampleRate / 2000.0)
+        let ticks = TrackInspection.frequencyTickKHz(sampleRate: result.sampleRate, expanded: isExpanded)
         ZStack {
             if let image {
                 Image(decorative: image, scale: 1).resizable().interpolation(.none)
             }
             Canvas { context, size in
+                let gridOpacity = isExpanded ? 0.18 : 0.09
+                for freq in ticks where freq > 0 && freq < nyquist {
+                    let y = CGFloat(1 - freq / nyquist) * size.height
+                    let line = CGRect(x: 0, y: y, width: size.width, height: 0.5)
+                    context.fill(Path(line), with: .color(.white.opacity(gridOpacity)))
+                }
                 PlotStyle.marker(selected, in: context, size: size)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                tick(result.sampleRate / 2000)
-                Spacer()
-                tick(result.sampleRate / 4000)
-                Spacer()
-                tick(0)
+            GeometryReader { geo in
+                let h = max(20, geo.size.height)
+                ZStack(alignment: .topLeading) {
+                    ForEach(Array(ticks.enumerated()), id: \.offset) { _, freq in
+                        let rawY = CGFloat(1 - freq / nyquist) * h
+                        let clampedY = min(max(3, rawY - 8), max(3, h - 19))
+                        tick(freq)
+                            .offset(x: 5, y: clampedY)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .padding(5).frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(PlotStyle.ground)
         .environment(\.layoutDirection, .leftToRight)
@@ -175,7 +188,8 @@ struct TrackSpectrogram: View {
         return Text(verbatim: "\(text) kHz")
             .font(.caption2.monospacedDigit()).foregroundStyle(.white)
             .padding(.horizontal, 4).padding(.vertical, 1)
-            .background(.black.opacity(0.6), in: .rect(cornerRadius: 3))
+            .background(.black.opacity(0.65), in: .rect(cornerRadius: 3))
+            .fixedSize()
     }
 }
 

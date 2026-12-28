@@ -9569,3 +9569,7 @@
 "playlist_recent_targets_section" = "最近使ったプレイリスト";
 
 "eq_allow_unrestricted_gain" = "クリッピング防止の減衰を無効にする";
+
+"inspection_compute_precise" = "詳細統計を計算";
+"inspection_expand_chart" = "グラフを拡大";
+"inspection_collapse_chart" = "グラフを縮小";

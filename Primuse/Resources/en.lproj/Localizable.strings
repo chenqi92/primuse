@@ -9337,3 +9337,7 @@
 "playlist_recent_targets_section" = "Recent";
 
 "eq_allow_unrestricted_gain" = "Disable Anti-Clipping Attenuation";
+
+"inspection_compute_precise" = "Calculate Precise Stats";
+"inspection_expand_chart" = "Expand Chart";
+"inspection_collapse_chart" = "Collapse Chart";

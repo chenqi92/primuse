@@ -22,7 +22,10 @@ final class TrackInspectionRun {
     var result: TrackInspection?
     var failure: String?
     var progress: Double?
+    var isComputingPrecision = false
+    var precisionProgress: Double?
     var transcoded = false
+    @ObservationIgnored var resolvedURL: URL?
     @ObservationIgnored var budget: SongScriptWorkBudget?
     @ObservationIgnored var stopped = false
 }
@@ -30,25 +33,50 @@ final class TrackInspectionRun {
 extension TrackInspectionRun {
     func stop() {
         stopped = true
+        isComputingPrecision = false
+        precisionProgress = nil
         budget?.cancel()
         budget = nil
     }
 
-    func analyze(_ song: Song, url: URL) async {
-        let work = SongScriptWorkBudget(dutyCycle: 0.12)
+    func analyze(_ song: Song, url: URL, mode: TrackInspection.Mode = .fastOverview) async {
+        budget?.cancel()
+        let work = SongScriptWorkBudget(dutyCycle: mode == .fastOverview ? 0.65 : 0.25)
         budget = work
-        defer { if budget === work { budget = nil } }
+        if mode == .fullPrecision {
+            isComputingPrecision = true
+            precisionProgress = 0
+        }
+        defer {
+            if budget === work {
+                budget = nil
+                if mode == .fullPrecision {
+                    isComputingPrecision = false
+                    precisionProgress = nil
+                }
+            }
+        }
         do {
-            let value = try await TrackInspectionReader.inspect(url: url, song: song, budget: work) { [weak self] value in
+            let value = try await TrackInspectionReader.inspect(
+                url: url,
+                song: song,
+                mode: mode,
+                budget: work
+            ) { [weak self] value in
                 Task { @MainActor in
                     guard let self, self.budget === work else { return }
-                    self.progress = value
+                    if mode == .fullPrecision {
+                        self.precisionProgress = value
+                    } else {
+                        self.progress = value
+                    }
                 }
             }
             guard !Task.isCancelled, budget === work else { return }
             result = value
         } catch {
             guard !Task.isCancelled, budget === work else { return }
+            if mode == .fullPrecision, result != nil { return }
             switch error {
             case TrackInspection.Failure.incomplete: failure = "inspection_local"
             case TrackInspection.Failure.tooLong: failure = "inspection_length"
@@ -132,7 +160,8 @@ struct TrackInspectionScreen: View {
         #endif
         guard !Task.isCancelled, !run.stopped, isCurrent, token == attempt, run.failure == nil else { return }
         guard let resolved, resolved.isFileURL else { run.failure = "inspection_local"; return }
-        await run.analyze(song, url: resolved)
+        run.resolvedURL = resolved
+        await run.analyze(song, url: resolved, mode: .fastOverview)
     }
 
     @ViewBuilder private var presentation: some View {
@@ -189,7 +218,16 @@ struct TrackInspectionScreen: View {
 
     @ViewBuilder private var content: some View {
         if let result = run.result {
-            TrackInspectionDashboard(result: result, transcoded: run.transcoded)
+            TrackInspectionDashboard(
+                result: result,
+                transcoded: run.transcoded,
+                isComputingPrecision: run.isComputingPrecision,
+                precisionProgress: run.precisionProgress,
+                onRequestPrecision: {
+                    guard let url = run.resolvedURL, !run.isComputingPrecision else { return }
+                    Task { await run.analyze(request.song, url: url, mode: .fullPrecision) }
+                }
+            )
         } else if let failure = run.failure {
             VStack(spacing: 18) {
                 Image(systemName: "waveform.slash").font(.largeTitle).foregroundStyle(.secondary)

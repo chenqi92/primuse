@@ -9474,3 +9474,7 @@
 "playlist_recent_targets_section" = "हाल के";
 
 "eq_allow_unrestricted_gain" = "एंटी-क्लिपिंग क्षीणन बंद करें";
+
+"inspection_compute_precise" = "सटीक आँकड़े गणना करें";
+"inspection_expand_chart" = "चार्ट बड़ा करें";
+"inspection_collapse_chart" = "चार्ट छोटा करें";

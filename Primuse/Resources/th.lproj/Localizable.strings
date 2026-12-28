@@ -9474,3 +9474,7 @@
 "playlist_recent_targets_section" = "ใช้ล่าสุด";
 
 "eq_allow_unrestricted_gain" = "ปิดการลดระดับป้องกันเสียงแตก";
+
+"inspection_compute_precise" = "คำนวณค่าสถิติละเอียด";
+"inspection_expand_chart" = "ขยายกราฟ";
+"inspection_collapse_chart" = "ย่อกราฟ";

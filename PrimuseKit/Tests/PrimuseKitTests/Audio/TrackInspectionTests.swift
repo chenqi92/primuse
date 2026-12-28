@@ -97,4 +97,47 @@ struct TrackInspectionTests {
         #expect(result.attacks[1].riseMilliseconds >= 10)
         #expect(result.attacks[1].envelope.count == 96)
     }
+
+    @Test func fastOverviewBuildsSpectrumWithoutDeepStatsAndPreservesDurationHint() throws {
+        let rate = 48_000.0
+        let tone = (0..<8192).map { Float(0.5 * sin(2 * .pi * 1000 * Double($0) / rate)) }
+        let analyzer = try TrackInspectionAnalyzer(
+            sampleRate: rate,
+            channels: 1,
+            mode: .fastOverview,
+            totalDurationHint: 245.5
+        )
+        try tone.withUnsafeBufferPointer { try analyzer.append(left: $0) }
+        let result = try analyzer.finish()
+        #expect(result.isFastOverview)
+        #expect(result.duration == 245.5)
+        #expect(!result.waveform.isEmpty)
+        #expect(result.spectrum.count == result.waveform.count * 128)
+        #expect(result.samplePeakDBFS != nil)
+        #expect(result.truePeakDBTP == nil)
+        #expect(result.integratedLUFS == nil)
+        #expect(result.loudnessRangeLU == nil)
+        #expect(result.peakToLoudness == nil)
+        #expect(result.attacks.isEmpty)
+    }
+
+    @Test func frequencyTickLegendScalesAcrossSampleRatesAndExpandedMode() {
+        let compact44 = TrackInspection.frequencyTickKHz(sampleRate: 44_100, expanded: false)
+        #expect(compact44.count == 5)
+        #expect(abs(compact44.first! - 22.05) < 0.01)
+        #expect(compact44.last == 0)
+
+        let expanded44 = TrackInspection.frequencyTickKHz(sampleRate: 44_100, expanded: true)
+        #expect(expanded44.count >= 10)
+        #expect(expanded44.contains(20))
+        #expect(expanded44.contains(16))
+        #expect(expanded44.contains(10))
+        #expect(expanded44.last == 0)
+
+        let expanded96 = TrackInspection.frequencyTickKHz(sampleRate: 96_000, expanded: true)
+        #expect(abs(expanded96.first! - 48.0) < 0.01)
+        #expect(expanded96.contains(40))
+        #expect(expanded96.contains(20))
+        #expect(expanded96.last == 0)
+    }
 }
