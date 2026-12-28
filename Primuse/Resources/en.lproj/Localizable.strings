@@ -3397,6 +3397,12 @@
 "now_playing_audio_output_resampled" = "Output %@ · Resampled";
 "now_playing_audio_output_device_managed" = "Output %@ · Set by output device";
 "now_playing_audio_output_plain" = "Output %@";
+"now_playing_audio_output_dop" = "Output %@ · DoP Direct";
+"dop_fallback_effects_mode" = "DoP requires High-Fidelity Direct output mode; playing as PCM.";
+"dop_fallback_incompatible_route" = "Current output device does not support DoP (requires a compatible wired or USB DAC); playing as PCM.";
+"dop_fallback_shared_session" = "DoP bit-perfect output is unavailable while mixing with other audio or using the microphone; playing as PCM.";
+"dop_fallback_unsupported_rate_format" = "Output route does not support the %@ DoP carrier sample rate; playing as PCM.";
+"dop_fallback_carrier_rejected" = "Current output device rejected the DoP carrier format or channel layout; playing as PCM.";
 "now_playing_audio_transcoded" = "Transcoded by server";
 "now_playing_audio_original_file" = "Original %@";
 "now_playing_audio_info_hint" = "Tap to see the full format details and the sample rate the output is actually using";

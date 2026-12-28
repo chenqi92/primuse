@@ -3722,6 +3722,12 @@
 "now_playing_audio_output_resampled" = "输出 %@ · 已重采样";
 "now_playing_audio_output_device_managed" = "输出 %@ · 由输出设备决定";
 "now_playing_audio_output_plain" = "输出 %@";
+"now_playing_audio_output_dop" = "输出 %@ · DoP 原码直通";
+"dop_fallback_effects_mode" = "DoP 直通需开启高保真直通输出模式，已转为 PCM 播放。";
+"dop_fallback_incompatible_route" = "当前输出设备不支持 DoP 直通（需外接兼容的有线或 USB DAC），已转为 PCM 播放。";
+"dop_fallback_shared_session" = "开启与其他应用混音或麦克风时无法保持 DoP 位完美直通，已转为 PCM 播放。";
+"dop_fallback_unsupported_rate_format" = "当前输出设备或链路不支持 DoP 所需的 %@ 载波采样率，已转为 PCM 播放。";
+"dop_fallback_carrier_rejected" = "当前输出设备不接受该曲目的 DoP 载波格式或声道配置，已转为 PCM 播放。";
 "now_playing_audio_transcoded" = "服务器转码";
 "now_playing_audio_original_file" = "原文件 %@";
 "now_playing_audio_info_hint" = "轻点查看完整规格和实际输出的采样率";

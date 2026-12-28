@@ -2877,6 +2877,12 @@
 "now_playing_audio_output_resampled" = "الإخراج %@ · مع إعادة أخذ العينات";
 "now_playing_audio_output_device_managed" = "الإخراج %@ · محدد بواسطة جهاز الإخراج";
 "now_playing_audio_output_plain" = "الإخراج %@";
+"now_playing_audio_output_dop" = "الإخراج %@ · بث DoP مباشر";
+"dop_fallback_effects_mode" = "يتطلب DoP وضع الإخراج المباشر عالي الدقة؛ يتم التشغيل عبر PCM.";
+"dop_fallback_incompatible_route" = "لا يدعم جهاز الإخراج الحالي بث DoP المباشر (يتطلب محول DAC سلكيًا أو USB متوافقًا)؛ يتم التشغيل عبر PCM.";
+"dop_fallback_shared_session" = "يتعذر الحفاظ على بث DoP بدقة بت كاملة أثناء المزج مع صوت تطبيقات أخرى أو استخدام الميكروفون؛ يتم التشغيل عبر PCM.";
+"dop_fallback_unsupported_rate_format" = "لا يدعم مسار الإخراج الحالي معدل حامل DoP المطلوب (%@)؛ يتم التشغيل عبر PCM.";
+"dop_fallback_carrier_rejected" = "رفض جهاز الإخراج الحالي تنسيق حامل DoP أو تخطيط القنوات لهذا المسار؛ يتم التشغيل عبر PCM.";
 "now_playing_audio_transcoded" = "تم تحويله بواسطة الخادم";
 "now_playing_audio_original_file" = "الأصل %@";
 "now_playing_audio_info_hint" = "اضغط لعرض التفاصيل الكاملة ومعدل العينة الفعلي للإخراج";

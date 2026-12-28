@@ -340,7 +340,7 @@ final class AudioEngine {
         }
     }
     /// 当前图在 `AudioEngineGraphRegistry` 里的编号。
-    @ObservationIgnored private var engineGraphToken: AudioEngineGraphToken?
+    @ObservationIgnored private(set) var engineGraphToken: AudioEngineGraphToken?
     var playerNode: AVAudioPlayerNode?
     private var crossfadePlayerNode: AVAudioPlayerNode?
     private var playerMixer: AVAudioMixerNode?  // Mixes the spatial output before EQ

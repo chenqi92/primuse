@@ -2877,6 +2877,12 @@
 "now_playing_audio_output_resampled" = "Saída %@ · reamostrada";
 "now_playing_audio_output_device_managed" = "Saída %@ · definida pelo dispositivo de saída";
 "now_playing_audio_output_plain" = "Saída %@";
+"now_playing_audio_output_dop" = "Saída %@ · DoP direto";
+"dop_fallback_effects_mode" = "O DoP exige o modo de saída Direta de alta fidelidade; reproduzindo em PCM.";
+"dop_fallback_incompatible_route" = "O dispositivo de saída atual não oferece suporte a DoP (requer um DAC com fio ou USB compatível); reproduzindo em PCM.";
+"dop_fallback_shared_session" = "A saída DoP bit-perfect fica indisponível ao misturar áudio com outros apps ou usar o microfone; reproduzindo em PCM.";
+"dop_fallback_unsupported_rate_format" = "A rota de saída atual não suporta a taxa portadora DoP de %@; reproduzindo em PCM.";
+"dop_fallback_carrier_rejected" = "O dispositivo de saída atual rejeitou o formato portador DoP ou a configuração de canais; reproduzindo em PCM.";
 "now_playing_audio_transcoded" = "Transcodificado pelo servidor";
 "now_playing_audio_original_file" = "Original %@";
 "now_playing_audio_info_hint" = "Toque para ver todos os detalhes do formato e a taxa usada de fato pela saída";

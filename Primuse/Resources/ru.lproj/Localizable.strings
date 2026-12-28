@@ -4460,6 +4460,12 @@
 "now_playing_audio_output_resampled" = "Выход %@ · с передискретизацией";
 "now_playing_audio_output_device_managed" = "Выход %@ · задано устройством вывода";
 "now_playing_audio_output_plain" = "Выход %@";
+"now_playing_audio_output_dop" = "Вывод %@ · DoP напрямую";
+"dop_fallback_effects_mode" = "Для DoP требуется режим прямого вывода Hi-Fi; воспроизведение в PCM.";
+"dop_fallback_incompatible_route" = "Текущее устройство вывода не поддерживает DoP (нужен совместимый проводной или USB ЦАП); воспроизведение в PCM.";
+"dop_fallback_shared_session" = "Побитовый вывод DoP недоступен при микшировании с другими приложениями или работе микрофона; воспроизведение в PCM.";
+"dop_fallback_unsupported_rate_format" = "Текущий тракт вывода не поддерживает несущую частоту DoP %@; воспроизведение в PCM.";
+"dop_fallback_carrier_rejected" = "Текущее устройство вывода отклонило формат несущей DoP или схему каналов трека; воспроизведение в PCM.";
 "now_playing_audio_transcoded" = "Перекодировано сервером";
 "now_playing_audio_original_file" = "Оригинал %@";
 "now_playing_audio_info_hint" = "Коснитесь, чтобы увидеть все сведения о формате и фактическую частоту выхода";

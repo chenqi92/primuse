@@ -85,6 +85,8 @@ struct NowPlayingAudioTagRow: View {
     var highFidelitySignalNotice: String? = nil
     /// macOS 独占模式此刻生效中（包括在音效模式下显式开启）。
     var isExclusiveOutputActive = false
+    /// 当前是否正在以 DoP 载波原码直通输出 DSD。
+    var isDSDCarrier = false
     let tint: Color
     var quickActions: (() -> NowPlayingAudioActions)? = nil
 
@@ -497,11 +499,13 @@ struct NowPlayingAudioTagRow: View {
               let output = NowPlayingAudioInfoTextPolicy.output(
                 sourceSampleRate: transcodedStream.map(\.sampleRate) ?? song.sampleRate,
                 outputSampleRate: outputSampleRate,
-                outputRateIsSystemManaged: outputRateIsSystemManaged
+                outputRateIsSystemManaged: outputRateIsSystemManaged,
+                isDSDCarrier: isDSDCarrier
               ) else { return layout }
         let format: String
         switch output.match {
         case .matched: format = String(localized: "now_playing_audio_output_matched")
+        case .dopCarrier: format = String(localized: "now_playing_audio_output_dop")
         case .resampled: format = String(localized: "now_playing_audio_output_resampled")
         case .systemManaged: format = String(localized: "now_playing_audio_output_device_managed")
         case .sourceUnknown: format = String(localized: "now_playing_audio_output_plain")

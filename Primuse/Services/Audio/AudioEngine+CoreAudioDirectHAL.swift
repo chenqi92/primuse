@@ -109,9 +109,36 @@ extension AudioEngine {
         )
     }
 
+    func matchesActiveGraphToken(_ graph: AudioEngineGraphToken) -> Bool {
+        usesAirPlaySampleBufferBackend || (engine != nil && engineGraphToken == graph)
+    }
+
+    func dopRouteRejectionReason() -> DSDDoPFallbackReason? {
+        if hardwareSupportsDoPCarrierOverride != nil { return nil }
+        #if os(iOS)
+        let sessionManager = AudioSessionManager.shared
+        return DSDOutputProbePolicy.routeRejectionReason(
+            isBuiltInOutput: sessionManager.outputRouteIsBuiltIn,
+            isSystemManagedWirelessOutput: sessionManager.outputRouteIsSystemManagedWireless,
+            isSharedOrCaptureSession: sessionManager.isSharedOrCaptureSessionActive
+        )
+        #elseif os(macOS)
+        guard let deviceID = effectiveOutputDeviceID else { return .carrierFormatRejected }
+        return isSystemManagedWirelessOutput(forDeviceID: deviceID) ? .incompatibleRoute : nil
+        #else
+        return nil
+        #endif
+    }
+
     func hardwareSupportsDoPCarrier(_ format: AVAudioFormat) -> Bool {
         if let override = hardwareSupportsDoPCarrierOverride { return override(format) }
-        #if os(macOS)
+        if dopRouteRejectionReason() != nil { return false }
+        #if os(iOS)
+        let outChannels = AVAudioSession.sharedInstance().outputNumberOfChannels
+        if outChannels > 0, UInt32(outChannels) != format.channelCount {
+            return false
+        }
+        #elseif os(macOS)
         let usesDirectHALForDoP = shouldUseCoreAudioDirectBackend(
             outputMode: .highFidelity,
             isDSDCarrier: true,

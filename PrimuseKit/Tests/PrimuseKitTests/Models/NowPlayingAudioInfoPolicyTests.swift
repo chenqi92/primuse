@@ -83,6 +83,14 @@ struct NowPlayingAudioInfoPolicyTests {
         #expect(systemManagedMatched == .init(rateText: "48kHz", match: .matched))
         let matched = NowPlayingAudioInfoTextPolicy.output(sourceSampleRate: 44_100, outputSampleRate: 44_100.3)
         #expect(matched == .init(rateText: "44.1kHz", match: .matched))
+        let dop = NowPlayingAudioInfoTextPolicy.output(
+            sourceSampleRate: 5_644_800, outputSampleRate: 352_800, isDSDCarrier: true
+        )
+        #expect(dop == .init(rateText: "352.8kHz", match: .dopCarrier))
+        let dopFallbackPCM = NowPlayingAudioInfoTextPolicy.output(
+            sourceSampleRate: 5_644_800, outputSampleRate: 352_800, isDSDCarrier: false
+        )
+        #expect(dopFallbackPCM == .init(rateText: "352.8kHz", match: .resampled))
         let unknown = NowPlayingAudioInfoTextPolicy.output(sourceSampleRate: nil, outputSampleRate: 48_000)
         #expect(unknown == .init(rateText: "48kHz", match: .sourceUnknown))
         #expect(NowPlayingAudioInfoTextPolicy.output(sourceSampleRate: 44_100, outputSampleRate: 0) == nil)

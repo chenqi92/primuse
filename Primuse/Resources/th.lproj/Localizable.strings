@@ -2877,6 +2877,12 @@
 "now_playing_audio_output_resampled" = "เอาต์พุต %@ · สุ่มตัวอย่างใหม่";
 "now_playing_audio_output_device_managed" = "เอาต์พุต %@ · กำหนดโดยอุปกรณ์เอาต์พุต";
 "now_playing_audio_output_plain" = "เอาต์พุต %@";
+"now_playing_audio_output_dop" = "เอาต์พุต %@ · DoP โดยตรง";
+"dop_fallback_effects_mode" = "DoP ต้องใช้โหมดเอาต์พุตตรงความละเอียดสูง จึงสลับมาเล่นเป็น PCM";
+"dop_fallback_incompatible_route" = "อุปกรณ์เอาต์พุตปัจจุบันไม่รองรับ DoP (ต้องใช้ DAC แบบมีสายหรือ USB ที่รองรับ) จึงสลับมาเล่นเป็น PCM";
+"dop_fallback_shared_session" = "ไม่สามารถรักษา DoP แบบบิตเพอร์เฟกต์ขณะมิกซ์เสียงกับแอปอื่นหรือใช้ไมโครโฟนได้ จึงสลับมาเล่นเป็น PCM";
+"dop_fallback_unsupported_rate_format" = "เส้นทางเอาต์พุตปัจจุบันไม่รองรับอัตราแซมเปิลพาหะ DoP ที่ %@ จึงสลับมาเล่นเป็น PCM";
+"dop_fallback_carrier_rejected" = "อุปกรณ์เอาต์พุตปัจจุบันปฏิเสธรูปแบบพาหะ DoP หรือจำนวนแชนเนลของเพลงนี้ จึงสลับมาเล่นเป็น PCM";
 "now_playing_audio_transcoded" = "แปลงรหัสโดยเซิร์ฟเวอร์";
 "now_playing_audio_original_file" = "ต้นฉบับ %@";
 "now_playing_audio_info_hint" = "แตะเพื่อดูรายละเอียดรูปแบบไฟล์และอัตราสุ่มตัวอย่างจริงของเอาต์พุต";

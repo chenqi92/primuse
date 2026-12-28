@@ -1,7 +1,177 @@
+import AVFoundation
 import Foundation
 import PrimuseKit
 
 extension AudioPlayerService {
+    /// Negotiates the render graph before decoder creation. DoP is only used
+    /// when a DSP-free graph is selected and the output reports the exact DoP
+    /// carrier sample rate. Unsupported routes safely fall back to PCM and
+    /// record the concrete reason for display in Now Playing and Settings.
+    func configureOutputPipeline(
+        for song: Song,
+        url: URL,
+        expectedPlayID: UUID,
+        forceDSDToPCM: Bool = false,
+        reacquiringLocalRouteFocus: Bool = false
+    ) async throws -> DSDPlaybackMode {
+        try Task.checkCancellation()
+        guard playID == expectedPlayID else { throw CancellationError() }
+        let configurationToken = beginOutputPipelineConfiguration(expectedPlayID: expectedPlayID)
+        defer { endOutputPipelineConfiguration(configurationToken) }
+        let settings = playbackSettings.snapshot()
+        let graphMode = outputMode(for: song)
+        let isLocalDSD = url.isFileURL && nativeDecoder.isDSD(url)
+        try activateAudioSession(reacquiringLocalRouteFocus)
+        // 把会话激活与后面的采样率协商分开计时:每首都重设会话值不值得省,看这一段(#170)。
+        logPlayStage("session-activated", playID: expectedPlayID)
+        #if os(macOS)
+        audioEngine.coreAudioDirectHALRequested = settings.coreAudioDirectHALEnabled
+        audioEngine.prepareExclusiveOutput(
+            requested: effectiveExclusiveOutputRequested(settings, graphMode: graphMode),
+            graphMode: graphMode
+        )
+        #endif
+
+        var fallbackReason = DSDOutputProbePolicy.effectsModeFallbackReason(
+            isLocalDSD: isLocalDSD,
+            outputModeIsHighFidelity: graphMode == .highFidelity,
+            prefersExplicitDoP: settings.dsdPlaybackMode == .dop
+        )
+        if isLocalDSD, forceDSDToPCM, settings.dsdPlaybackMode != .pcm {
+            fallbackReason = .carrierFormatRejected
+        }
+
+        // 打开 DSD 解码器要同步读文件头, 在 NAS / Files provider 上是真实
+        // I/O。放到主线程外做, 回来后必须重新校验代次, 否则被顶掉的请求会
+        // 继续去配置引擎。
+        let probe = DSDOutputProbePolicy.required(
+            isLocalDSD: isLocalDSD,
+            outputModeIsHighFidelity: graphMode == .highFidelity,
+            dsdPlaybackModeIsPCM: forceDSDToPCM || settings.dsdPlaybackMode == .pcm
+        )
+
+        if probe == .dopThenPCM {
+            if let routeRejection = audioEngine.dopRouteRejectionReason() {
+                fallbackReason = routeRejection
+                plog("ℹ️ DoP skipped on current output route (\(routeRejection)); falling back to PCM")
+            } else {
+                let dopFormat = try? await nativeDecoder.dsdOutputFormatOffMain(for: url, mode: .dop)
+                // 探测是否拿到格式都已经挂起过, 被顶掉的请求不能继续往下配置。
+                guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
+                if let dopFormat {
+                    if dopFormat.sampleRate > audioEngine.activeMaximumSampleRate {
+                        fallbackReason = .unsupportedCarrierRate(carrierSampleRate: dopFormat.sampleRate)
+                        plog("ℹ️ DoP carrier \(dopFormat.sampleRate) Hz exceeds ceiling \(audioEngine.activeMaximumSampleRate) Hz; falling back to PCM")
+                    } else {
+                        try await prepareHardwareSampleRate(dopFormat.sampleRate, expectedPlayID: expectedPlayID)
+                        try await matchExclusiveOutputBitDepth(
+                            sourceBitDepth: nil, carriesDSD: true, isDSDCarrier: true,
+                            preservesProcessingHeadroom: false, graphMode: graphMode,
+                            directSourceFormat: dopFormat, wantsAirPlaySampleBuffer: false,
+                            hasDirectDSPProcessing: false, expectedPlayID: expectedPlayID
+                        )
+                        let rateMatched = audioEngine.hardwareSupportsDoPCarrierOverride != nil
+                            || DirectPCMOutputSampleRatePolicy.hardwareMatches(
+                                requestedSampleRate: dopFormat.sampleRate,
+                                actualHardwareSampleRate: audioEngine.currentHardwareSampleRate,
+                                maximumSampleRate: audioEngine.activeMaximumSampleRate
+                            )
+                        if audioEngine.hardwareSupportsDoPCarrier(dopFormat),
+                           try audioEngine.prepareDSDCarrier(dopFormat) {
+                            activeDoPFallbackReason = nil
+                            plog("🎧 DSD output: DoP \(dopFormat.sampleRate) Hz direct")
+                            return .dop
+                        }
+                        fallbackReason = rateMatched
+                            ? .carrierFormatRejected
+                            : .unsupportedCarrierRate(carrierSampleRate: dopFormat.sampleRate)
+                        plog("ℹ️ DoP carrier \(dopFormat.sampleRate) Hz unavailable (\(String(describing: fallbackReason))); falling back to PCM")
+                    }
+                } else {
+                    let inferredCarrier = song.sampleRate.flatMap { $0 >= 2_822_400 ? Double($0) / 16.0 : nil }
+                    fallbackReason = .unsupportedCarrierRate(carrierSampleRate: inferredCarrier)
+                    plog("ℹ️ DoP carrier probe returned nil; falling back to PCM")
+                }
+            }
+        }
+
+        let wantsAirPlaySampleBuffer = shouldUseAirPlaySampleBufferBackend(for: song)
+        var dsdPCMFormat: AVAudioFormat?
+        if probe != .none {
+            dsdPCMFormat = try? await nativeDecoder.dsdOutputFormatOffMain(for: url, mode: .pcm)
+            guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
+        }
+        let pcmPrep: (directPCMFormat: AVAudioFormat?, includeDirectProcessor: Bool)
+        if let pcmFormat = dsdPCMFormat {
+            let hasToneDSP = audioEngine.canInsertDirectToneNode(outputMode: graphMode, isDSDCarrier: false, format: pcmFormat)
+            pcmPrep = try await preparePCMOutputFormatAndBitDepth(
+                sourceSampleRate: pcmFormat.sampleRate, shouldNegotiateRate: true, hasToneHint: hasToneDSP,
+                sourceBitDepth: nil, carriesDSD: true, graphMode: graphMode, settings: settings,
+                wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer, expectedPlayID: expectedPlayID
+            )
+        } else {
+            // 离线精简副本按 44.1 / 48 kHz 编码, 资料库里记的是原文件的采样率。
+            let isCompact = OfflineCompactArtifact.isCompactURL(url)
+            var sourceSampleRate = isCompact ? nil : song.sampleRate.map(Double.init)
+            if sourceSampleRate == nil, url.isFileURL {
+                let decoder: any PrimuseAudioDecoder = await usesFFmpegDecoder(
+                    for: song,
+                    url: url
+                ) ? ffmpegDecoder : nativeDecoder
+                sourceSampleRate = try? await decoder.fileInfo(for: url).sampleRate
+                guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
+            }
+            let hasToneHint = graphMode == .highFidelity && audioEngine.directTrebleRollOff != .off
+            // 离线精简副本是 AAC，资料库里记的位深属于原文件。
+            pcmPrep = try await preparePCMOutputFormatAndBitDepth(
+                sourceSampleRate: sourceSampleRate,
+                shouldNegotiateRate: settings.matchOutputSampleRate || graphMode == .highFidelity,
+                hasToneHint: hasToneHint,
+                sourceBitDepth: isCompact ? nil : song.bitDepth,
+                carriesDSD: isCompact ? false : song.audioQuality == .dsd,
+                graphMode: graphMode, settings: settings,
+                wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer, expectedPlayID: expectedPlayID
+            )
+        }
+
+        try audioEngine.configure(
+            outputMode: graphMode,
+            directSourceFormat: pcmPrep.directPCMFormat,
+            isDSDCarrier: false,
+            preferAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
+            includeDirectProcessor: pcmPrep.includeDirectProcessor
+        )
+        activeDoPFallbackReason = fallbackReason
+        return .pcm
+    }
+
+    /// Chooses the decoder for a mid-track rebuild (`seek`) after output
+    /// negotiation has settled. Ensures DSD128+ tracks switch cleanly between
+    /// `NativeAudioDecoder` (DoP) and `FFmpegAudioDecoder` (PCM) when toggling
+    /// output/DSD settings or plugging/unplugging a USB DAC mid-song.
+    func resolvedSeekDecoderKind(
+        url: URL,
+        dsdMode: DSDPlaybackMode,
+        resolvedDecoderKind: DecoderKind,
+        previousDecoderKind: DecoderKind
+    ) async -> DecoderKind {
+        if dsdMode == .dop {
+            return .native
+        }
+        if url.isFileURL, nativeDecoder.isDSD(url) {
+            if previousDecoderKind == .ffmpeg {
+                return .ffmpeg
+            }
+            let supportsNativePCM = (try? await nativeDecoder.dsdOutputFormatOffMain(for: url, mode: .pcm)) != nil
+            return supportsNativePCM ? .native : .ffmpeg
+        }
+        if url.isFileURL, resolvedDecoderKind == .native,
+           previousDecoderKind == .ffmpeg || previousDecoderKind == .assetReader {
+            return previousDecoderKind
+        }
+        return resolvedDecoderKind
+    }
+
     /// 起播、拖动后重建时打开输出（`AVAudioEngine.start`，底下是 kAUStartIO）。输出起不来跟正在放的这首无关：
     /// 耳机路由卡住、被通话或别的 App 占着时换哪首都一样起不来。按音频会话失败抛出，调用方停在这首、不往下跳 ——
     /// PM-T723VH 里有线耳机的输出一直报 'nope'，一首接一首失败、四分钟跳过九十首，看着像网盘连缓存好的歌都放不了。

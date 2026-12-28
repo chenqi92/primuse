@@ -3616,6 +3616,12 @@
 "now_playing_audio_output_resampled" = "Sortie %@ · rééchantillonnée";
 "now_playing_audio_output_device_managed" = "Sortie %@ · définie par l’appareil de sortie";
 "now_playing_audio_output_plain" = "Sortie %@";
+"now_playing_audio_output_dop" = "Sortie %@ · DoP direct";
+"dop_fallback_effects_mode" = "Le mode DoP nécessite la sortie directe haute fidélité ; lecture en PCM.";
+"dop_fallback_incompatible_route" = "Le périphérique de sortie actuel ne prend pas en charge le DoP (un DAC filaire ou USB compatible est requis) ; lecture en PCM.";
+"dop_fallback_shared_session" = "La sortie DoP bit-perfect est indisponible lors du mixage avec d’autres apps ou avec le micro actif ; lecture en PCM.";
+"dop_fallback_unsupported_rate_format" = "La chaîne de sortie ne prend pas en charge la fréquence porteuse DoP de %@ ; lecture en PCM.";
+"dop_fallback_carrier_rejected" = "Le périphérique de sortie actuel a refusé le format porteur DoP ou la configuration des canaux ; lecture en PCM.";
 "now_playing_audio_transcoded" = "Transcodé par le serveur";
 "now_playing_audio_original_file" = "Original %@";
 "now_playing_audio_info_hint" = "Touchez pour voir tous les détails du format et la fréquence réellement utilisée par la sortie";

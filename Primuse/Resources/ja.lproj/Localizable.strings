@@ -3617,6 +3617,12 @@
 "now_playing_audio_output_resampled" = "出力 %@ · リサンプリング";
 "now_playing_audio_output_device_managed" = "出力 %@ · 出力デバイスで固定";
 "now_playing_audio_output_plain" = "出力 %@";
+"now_playing_audio_output_dop" = "出力 %@・DoP ダイレクト";
+"dop_fallback_effects_mode" = "DoP 出力にはハイファイダイレクト出力モードが必要です。PCM 変換で再生しています。";
+"dop_fallback_incompatible_route" = "現在の出力デバイスは DoP に対応していません（対応する有線／USB DAC が必要です）。PCM 変換で再生しています。";
+"dop_fallback_shared_session" = "他アプリとの音声ミックスやマイク使用中はビットパーフェクト DoP を維持できないため、PCM 変換で再生しています。";
+"dop_fallback_unsupported_rate_format" = "現在の出力経路は DoP に必要な %@ キャリアサンプルレートに対応していないため、PCM 変換で再生しています。";
+"dop_fallback_carrier_rejected" = "現在の出力デバイスがこの曲の DoP キャリア形式またはチャンネル構成を受け入れなかったため、PCM 変換で再生しています。";
 "now_playing_audio_transcoded" = "サーバーで変換";
 "now_playing_audio_original_file" = "元のファイル %@";
 "now_playing_audio_info_hint" = "タップするとフォーマットの詳細と出力の実際のサンプルレートを表示します";

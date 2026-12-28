@@ -76,4 +76,68 @@ struct DSDOutputProbePolicyTests {
             }
         }
     }
+
+    @Test("Effects mode reports a DoP fallback reason only when Prefer DoP is explicitly selected")
+    func effectsModeFallbackReason() {
+        #expect(
+            DSDOutputProbePolicy.effectsModeFallbackReason(
+                isLocalDSD: true,
+                outputModeIsHighFidelity: false,
+                prefersExplicitDoP: true
+            ) == .effectsOutputMode
+        )
+        #expect(
+            DSDOutputProbePolicy.effectsModeFallbackReason(
+                isLocalDSD: true,
+                outputModeIsHighFidelity: false,
+                prefersExplicitDoP: false
+            ) == nil
+        )
+        #expect(
+            DSDOutputProbePolicy.effectsModeFallbackReason(
+                isLocalDSD: true,
+                outputModeIsHighFidelity: true,
+                prefersExplicitDoP: true
+            ) == nil
+        )
+        #expect(
+            DSDOutputProbePolicy.effectsModeFallbackReason(
+                isLocalDSD: false,
+                outputModeIsHighFidelity: false,
+                prefersExplicitDoP: true
+            ) == nil
+        )
+    }
+
+    @Test("Built-in, wireless, and shared/capture sessions reject DoP with specific reasons")
+    func routeRejectionReason() {
+        #expect(
+            DSDOutputProbePolicy.routeRejectionReason(
+                isBuiltInOutput: true,
+                isSystemManagedWirelessOutput: false,
+                isSharedOrCaptureSession: false
+            ) == .incompatibleRoute
+        )
+        #expect(
+            DSDOutputProbePolicy.routeRejectionReason(
+                isBuiltInOutput: false,
+                isSystemManagedWirelessOutput: true,
+                isSharedOrCaptureSession: false
+            ) == .incompatibleRoute
+        )
+        #expect(
+            DSDOutputProbePolicy.routeRejectionReason(
+                isBuiltInOutput: false,
+                isSystemManagedWirelessOutput: false,
+                isSharedOrCaptureSession: true
+            ) == .sharedAudioSession
+        )
+        #expect(
+            DSDOutputProbePolicy.routeRejectionReason(
+                isBuiltInOutput: false,
+                isSystemManagedWirelessOutput: false,
+                isSharedOrCaptureSession: false
+            ) == nil
+        )
+    }
 }

@@ -4460,6 +4460,12 @@
 "now_playing_audio_output_resampled" = "Çıkış %@ · yeniden örneklendi";
 "now_playing_audio_output_device_managed" = "Çıkış %@ · çıkış aygıtı tarafından belirlenir";
 "now_playing_audio_output_plain" = "Çıkış %@";
+"now_playing_audio_output_dop" = "Çıkış %@ · Doğrudan DoP";
+"dop_fallback_effects_mode" = "DoP için Yüksek Kalite Doğrudan çıkış modu gerekir; PCM olarak çalınıyor.";
+"dop_fallback_incompatible_route" = "Geçerli çıkış aygıtı DoP desteklemiyor (uyumlu kablolu veya USB DAC gerekir); PCM olarak çalınıyor.";
+"dop_fallback_shared_session" = "Diğer uygulamalarla ses karıştırılırken veya mikrofon etkinken bit-perfect DoP kullanılamaz; PCM olarak çalınıyor.";
+"dop_fallback_unsupported_rate_format" = "Geçerli çıkış yolu DoP için gereken %@ taşıyıcı örnekleme hızını desteklemiyor; PCM olarak çalınıyor.";
+"dop_fallback_carrier_rejected" = "Geçerli çıkış aygıtı bu parçanın DoP taşıyıcı biçimini veya kanal düzenini reddetti; PCM olarak çalınıyor.";
 "now_playing_audio_transcoded" = "Sunucu tarafından dönüştürüldü";
 "now_playing_audio_original_file" = "Orijinal %@";
 "now_playing_audio_info_hint" = "Tüm biçim ayrıntılarını ve çıkışın gerçek örnekleme hızını görmek için dokunun";

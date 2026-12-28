@@ -3616,6 +3616,12 @@
 "now_playing_audio_output_resampled" = "Ausgabe %@ · neu abgetastet";
 "now_playing_audio_output_device_managed" = "Ausgabe %@ · vom Ausgabegerät festgelegt";
 "now_playing_audio_output_plain" = "Ausgabe %@";
+"now_playing_audio_output_dop" = "Ausgabe %@ · DoP Direkt";
+"dop_fallback_effects_mode" = "DoP erfordert den Modus „Hi-Fi Direkt“; Wiedergabe erfolgt als PCM.";
+"dop_fallback_incompatible_route" = "Das aktuelle Ausgabegerät unterstützt kein DoP (kompatibler kabelgebundener/USB-DAC erforderlich); Wiedergabe erfolgt als PCM.";
+"dop_fallback_shared_session" = "Bitgenaues DoP ist beim Mischen mit anderen Apps oder aktivem Mikrofon nicht verfügbar; Wiedergabe erfolgt als PCM.";
+"dop_fallback_unsupported_rate_format" = "Der aktuelle Ausgabeweg unterstützt die für DoP erforderliche Trägerrate von %@ nicht; Wiedergabe erfolgt als PCM.";
+"dop_fallback_carrier_rejected" = "Das aktuelle Ausgabegerät hat das DoP-Trägerformat oder die Kanalanzahl abgelehnt; Wiedergabe erfolgt als PCM.";
 "now_playing_audio_transcoded" = "Vom Server transkodiert";
 "now_playing_audio_original_file" = "Original %@";
 "now_playing_audio_info_hint" = "Tippe, um alle Formatdetails und die tatsächliche Abtastrate der Ausgabe zu sehen";

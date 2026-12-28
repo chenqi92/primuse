@@ -621,6 +621,8 @@ public enum NowPlayingAudioInfoTextPolicy {
     public enum OutputMatch: Equatable, Sendable {
         /// 输出与源采样率一致。
         case matched
+        /// DSD 1-bit 码流封装在 DoP 载波帧中原码直通，未重采样。
+        case dopCarrier
         /// 输出被重采样到别的采样率。
         case resampled
         /// 输出采样率由当前无线或内置设备固定决定,应用无法改写。
@@ -639,10 +641,14 @@ public enum NowPlayingAudioInfoTextPolicy {
     public static func output(
         sourceSampleRate: Int?,
         outputSampleRate: Double?,
-        outputRateIsSystemManaged: Bool = false
+        outputRateIsSystemManaged: Bool = false,
+        isDSDCarrier: Bool = false
     ) -> OutputDescription? {
         guard let output = outputSampleRate, output.isFinite, output > 0 else { return nil }
         let rateText = "\(OutputSampleRateTextPolicy.kilohertz(output))kHz"
+        if isDSDCarrier {
+            return OutputDescription(rateText: rateText, match: .dopCarrier)
+        }
         guard let source = sourceSampleRate, source > 0 else {
             return OutputDescription(rateText: rateText, match: .sourceUnknown)
         }

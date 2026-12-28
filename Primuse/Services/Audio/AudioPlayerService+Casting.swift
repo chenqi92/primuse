@@ -312,7 +312,7 @@ extension AudioPlayerService {
         decodingTask = nil
         cancelGaplessTasks()
         cancelCrossfadeAttempt()
-        audioEngine.stopPlayback()
+        activeDoPFallbackReason = nil; audioEngine.stopPlayback()
         hasPreparedLocalPlayback = false
         audioEngine.resetPlayerVolume()
         stopMusicVideoPlayback(clearPlayer: true)
@@ -373,7 +373,7 @@ extension AudioPlayerService {
             finishingCommittedTransition: true,
             completionMode: .preserveCachedProgress
         )
-        audioEngine.stopPlayback()
+        activeDoPFallbackReason = nil; audioEngine.stopPlayback()
         hasPreparedLocalPlayback = false
         audioEngine.resetPlayerVolume()
         stopMusicVideoPlayback(clearPlayer: true)
@@ -427,7 +427,7 @@ extension AudioPlayerService {
         decodingTask = nil
         cancelGaplessTasks()
         cancelCrossfadeAttempt()
-        audioEngine.stopPlayback()
+        activeDoPFallbackReason = nil; audioEngine.stopPlayback()
         hasPreparedLocalPlayback = false
         audioEngine.resetPlayerVolume()
         stopMusicVideoPlayback(clearPlayer: false)
@@ -1008,15 +1008,6 @@ extension AudioPlayerService {
                 }
                 let resolvedDecoderKind = await decoderKind(for: song, url: url)
                 guard !Task.isCancelled, playID == id else { return }
-                // A supported extension does not guarantee that native decoding
-                // succeeded. Keep the fallback that actually played this item
-                // when rebuilding its local file at the saved position.
-                if url.isFileURL, resolvedDecoderKind == .native,
-                   previousDecoderKind == .ffmpeg || previousDecoderKind == .assetReader {
-                    activeDecoderKind = previousDecoderKind
-                } else {
-                    activeDecoderKind = resolvedDecoderKind
-                }
                 let dsdMode = try await configureOutputPipeline(
                     for: song,
                     url: url,
@@ -1024,6 +1015,10 @@ extension AudioPlayerService {
                     reacquiringLocalRouteFocus: reacquiringLocalRouteFocus
                 )
                 activeDSDPlaybackMode = dsdMode
+                activeDecoderKind = await resolvedSeekDecoderKind(
+                    url: url, dsdMode: dsdMode,
+                    resolvedDecoderKind: resolvedDecoderKind, previousDecoderKind: previousDecoderKind
+                )
                 guard !Task.isCancelled, playID == id else { return }
                 applySpatialAudioSettings()
                 applyPlaybackRate()
@@ -1126,6 +1121,7 @@ extension AudioPlayerService {
                         rawStream = nativeDecoder.decode(
                             from: seekURL,
                             outputFormat: outputFormat,
+                            dsdMode: activeDSDPlaybackMode,
                             startingAt: physicalSeekTime,
                             onResolveSourceLength: onResolveLength
                         )

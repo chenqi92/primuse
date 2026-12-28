@@ -97,10 +97,43 @@ extension AudioPlayerService {
         }
     }
 
+    /// Surfaces the concrete reason why DSD playback fell back from DoP to PCM
+    /// so Now Playing Audio Info and Playback Settings explain the fallback.
+    var activeDoPFallbackNotice: String? {
+        guard let song = currentSong,
+              (song.audioQuality == .dsd || song.fileFormat == .dsf || song.fileFormat == .dff),
+              playbackSettings.dsdPlaybackMode != .pcm,
+              !audioEngine.usesDSDCarrier,
+              let reason = activeDoPFallbackReason else {
+            return nil
+        }
+        switch reason {
+        case .effectsOutputMode:
+            return String(localized: "dop_fallback_effects_mode")
+        case .incompatibleRoute:
+            return String(localized: "dop_fallback_incompatible_route")
+        case .sharedAudioSession:
+            return String(localized: "dop_fallback_shared_session")
+        case .unsupportedCarrierRate(let carrierHz):
+            if let rateText = NowPlayingAudioInfoTextPolicy.output(
+                sourceSampleRate: nil,
+                outputSampleRate: carrierHz
+            )?.rateText {
+                return String(format: String(localized: "dop_fallback_unsupported_rate_format"), rateText)
+            }
+            return String(localized: "dop_fallback_carrier_rejected")
+        case .carrierFormatRejected:
+            return String(localized: "dop_fallback_carrier_rejected")
+        }
+    }
+
     /// Surfaces on the Output Settings page and Now Playing audio info whenever
     /// High-Fidelity Direct is running the 64-bit direct processor (no longer
     /// bit-perfect), fell back due to an unsupported format, or awaits upgrade opt-in.
     var highFidelityDirectStatusNotice: String? {
+        if let dopFallback = activeDoPFallbackNotice {
+            return dopFallback
+        }
         guard playbackSettings.outputMode == .highFidelity else { return nil }
         if audioEngine.directProcessorFormatUnsupported {
             return String(localized: "output_mode_high_fidelity_dsp_unsupported_format")

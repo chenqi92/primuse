@@ -420,6 +420,10 @@ final class AudioSessionManager: NSObject {
         }
     }
 
+    var isSharedOrCaptureSessionActive: Bool {
+        mixesWithOthers || isBackgroundMixingFallbackActive || isMicrophoneCaptureActive
+    }
+
     /// Foreground interruption recovery must never activate Primuse's
     /// non-mixable playback session while another app is still producing audio.
     /// 混音时本来就和别的 App 一起出声, 它们在响不妨碍恢复。
@@ -564,6 +568,7 @@ final class AudioSessionManager: NSObject {
     var outputRouteIsBluetooth: Bool { false }
     var outputRouteIsSystemManagedWireless: Bool { false }
     var outputRouteIsBuiltIn: Bool { false }
+    var isSharedOrCaptureSessionActive: Bool { false }
     var otherAudioIsPlaying: Bool { false }
     var hasActivePhoneCall: Bool { false }
     /// Mac 上各个 App 本来就同时出声。

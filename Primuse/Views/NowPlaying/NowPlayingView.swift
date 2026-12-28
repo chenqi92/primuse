@@ -11337,7 +11337,7 @@ struct NowPlayingView: View {
                 replayGain: player.replayGainPlaybackInfo, showsReplayGain: !isSpokenWord && showsReplayGainBadge,
                 activeEqualizerName: activeEQ, bypassedEqualizerName: bypassedEQ,
                 highFidelitySignalNotice: isSpokenWord ? nil : player.highFidelityDirectStatusNotice,
-                isExclusiveOutputActive: player.isExclusiveOutputActiveForBadge,
+                isExclusiveOutputActive: player.isExclusiveOutputActiveForBadge, isDSDCarrier: player.audioEngine.usesDSDCarrier,
                 tint: appearance.tertiary
             ) {
                 NowPlayingAudioActions(

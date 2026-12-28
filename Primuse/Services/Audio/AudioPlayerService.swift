@@ -721,6 +721,7 @@ final class AudioPlayerService {
     @ObservationIgnored let transitionBoundary = TransitionBoundaryState()
     var activeDecoderKind: DecoderKind = .native
     var activeDSDPlaybackMode: DSDPlaybackMode = .pcm
+    var activeDoPFallbackReason: DSDDoPFallbackReason?
     /// 当前这首歌的取流计划。一次播放内固定不变, 换歌时由 `playFromURL`
     /// 从新解析出来的 URL 重新确定 —— 播放途中 Wi-Fi 与蜂窝互切只对下一首
     /// 生效, 不会让正在播的这首换一条取流路径。
@@ -1011,7 +1012,7 @@ final class AudioPlayerService {
 
     let playbackSettings: PlaybackSettingsStore
     @ObservationIgnored let mediaRemote: any MediaRemoteControlling
-    @ObservationIgnored private let activateAudioSession: @MainActor (Bool) throws -> Void
+    @ObservationIgnored let activateAudioSession: @MainActor (Bool) throws -> Void
     @ObservationIgnored nonisolated(unsafe) var libraryRemovalObservers: [NSObjectProtocol] = []
     @ObservationIgnored var pendingLibraryRemovalIDs: Set<String> = []
     @ObservationIgnored var pendingPrunedSourceIDs: Set<String> = []
@@ -2752,13 +2753,13 @@ extension AudioPlayerService {
         try await prepareHardwareSampleRate(Double(sr), expectedPlayID: expectedPlayID)
     }
 
-    private func beginOutputPipelineConfiguration(expectedPlayID: UUID) -> UUID {
+    func beginOutputPipelineConfiguration(expectedPlayID: UUID) -> UUID {
         let token = UUID()
         outputPipelineConfiguration = (token, expectedPlayID)
         return token
     }
 
-    private func endOutputPipelineConfiguration(_ token: UUID) {
+    func endOutputPipelineConfiguration(_ token: UUID) {
         if outputPipelineConfiguration?.token == token {
             outputPipelineConfiguration = nil
         }
@@ -2768,113 +2769,6 @@ extension AudioPlayerService {
         // A medley is joined by crossfades whether or not they are on for
         // ordinary listening.
         settings.outputMode == .effects && (settings.crossfadeEnabled || isMedleyActive)
-    }
-
-    /// Negotiates the render graph before decoder creation. DoP is only used
-    /// when a DSP-free graph is selected and the output reports the exact DoP
-    /// carrier sample rate. Unsupported routes safely fall back to PCM.
-    func configureOutputPipeline(
-        for song: Song,
-        url: URL,
-        expectedPlayID: UUID,
-        forceDSDToPCM: Bool = false,
-        reacquiringLocalRouteFocus: Bool = false
-    ) async throws -> DSDPlaybackMode {
-        try Task.checkCancellation()
-        guard playID == expectedPlayID else { throw CancellationError() }
-        let configurationToken = beginOutputPipelineConfiguration(expectedPlayID: expectedPlayID)
-        defer { endOutputPipelineConfiguration(configurationToken) }
-        let settings = playbackSettings.snapshot()
-        let graphMode = outputMode(for: song)
-        let isLocalDSD = url.isFileURL && nativeDecoder.isDSD(url)
-        try activateAudioSession(reacquiringLocalRouteFocus)
-        // 把会话激活与后面的采样率协商分开计时:每首都重设会话值不值得省,看这一段(#170)。
-        logPlayStage("session-activated", playID: expectedPlayID)
-        #if os(macOS)
-        audioEngine.coreAudioDirectHALRequested = settings.coreAudioDirectHALEnabled
-        audioEngine.prepareExclusiveOutput(
-            requested: effectiveExclusiveOutputRequested(settings, graphMode: graphMode),
-            graphMode: graphMode
-        )
-        #endif
-        // 打开 DSD 解码器要同步读文件头, 在 NAS / Files provider 上是真实
-        // I/O。放到主线程外做, 回来后必须重新校验代次, 否则被顶掉的请求会
-        // 继续去配置引擎。
-        let probe = DSDOutputProbePolicy.required(
-            isLocalDSD: isLocalDSD,
-            outputModeIsHighFidelity: graphMode == .highFidelity,
-            dsdPlaybackModeIsPCM: forceDSDToPCM || settings.dsdPlaybackMode == .pcm
-        )
-
-        var dopFormat: AVAudioFormat?
-        if probe == .dopThenPCM {
-            dopFormat = try? await nativeDecoder.dsdOutputFormatOffMain(for: url, mode: .dop)
-            // 探测是否拿到格式都已经挂起过, 被顶掉的请求不能继续往下配置。
-            guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
-        }
-        if let dopFormat {
-            try await prepareHardwareSampleRate(dopFormat.sampleRate, expectedPlayID: expectedPlayID)
-            try await matchExclusiveOutputBitDepth(
-                sourceBitDepth: nil, carriesDSD: true, isDSDCarrier: true,
-                preservesProcessingHeadroom: false, graphMode: graphMode,
-                directSourceFormat: dopFormat, wantsAirPlaySampleBuffer: false,
-                hasDirectDSPProcessing: false, expectedPlayID: expectedPlayID
-            )
-            if audioEngine.hardwareSupportsDoPCarrier(dopFormat),
-               try audioEngine.prepareDSDCarrier(dopFormat) {
-                plog("🎧 DSD output: DoP \(dopFormat.sampleRate) Hz direct")
-                return .dop
-            }
-            plog("ℹ️ DoP carrier \(dopFormat.sampleRate) Hz unavailable; falling back to PCM")
-        }
-
-        let wantsAirPlaySampleBuffer = shouldUseAirPlaySampleBufferBackend(for: song)
-        var dsdPCMFormat: AVAudioFormat?
-        if probe != .none {
-            dsdPCMFormat = try? await nativeDecoder.dsdOutputFormatOffMain(for: url, mode: .pcm)
-            guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
-        }
-        let pcmPrep: (directPCMFormat: AVAudioFormat?, includeDirectProcessor: Bool)
-        if let pcmFormat = dsdPCMFormat {
-            let hasToneDSP = audioEngine.canInsertDirectToneNode(outputMode: graphMode, isDSDCarrier: false, format: pcmFormat)
-            pcmPrep = try await preparePCMOutputFormatAndBitDepth(
-                sourceSampleRate: pcmFormat.sampleRate, shouldNegotiateRate: true, hasToneHint: hasToneDSP,
-                sourceBitDepth: nil, carriesDSD: true, graphMode: graphMode, settings: settings,
-                wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer, expectedPlayID: expectedPlayID
-            )
-        } else {
-            // 离线精简副本按 44.1 / 48 kHz 编码, 资料库里记的是原文件的采样率。
-            let isCompact = OfflineCompactArtifact.isCompactURL(url)
-            var sourceSampleRate = isCompact ? nil : song.sampleRate.map(Double.init)
-            if sourceSampleRate == nil, url.isFileURL {
-                let decoder: any PrimuseAudioDecoder = await usesFFmpegDecoder(
-                    for: song,
-                    url: url
-                ) ? ffmpegDecoder : nativeDecoder
-                sourceSampleRate = try? await decoder.fileInfo(for: url).sampleRate
-                guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
-            }
-            let hasToneHint = graphMode == .highFidelity && audioEngine.directTrebleRollOff != .off
-            // 离线精简副本是 AAC，资料库里记的位深属于原文件。
-            pcmPrep = try await preparePCMOutputFormatAndBitDepth(
-                sourceSampleRate: sourceSampleRate,
-                shouldNegotiateRate: settings.matchOutputSampleRate || graphMode == .highFidelity,
-                hasToneHint: hasToneHint,
-                sourceBitDepth: isCompact ? nil : song.bitDepth,
-                carriesDSD: isCompact ? false : song.audioQuality == .dsd,
-                graphMode: graphMode, settings: settings,
-                wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer, expectedPlayID: expectedPlayID
-            )
-        }
-
-        try audioEngine.configure(
-            outputMode: graphMode,
-            directSourceFormat: pcmPrep.directPCMFormat,
-            isDSDCarrier: false,
-            preferAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
-            includeDirectProcessor: pcmPrep.includeDirectProcessor
-        )
-        return .pcm
     }
 
     private func observeSpatialAudioSettings() {
@@ -3188,6 +3082,13 @@ extension AudioPlayerService {
                 // repeat the same rate request.
                 self.audioEngine.markHardwareConfigurationChanged()
                 plog("🔧 Hardware change handled by the active output configuration")
+                return
+            }
+            #else
+            if let engineGraph, !self.audioEngine.matchesActiveGraphToken(engineGraph) { return }
+            if let engineGraph, let configuration = self.outputPipelineConfiguration,
+               configuration.playID == self.playID {
+                self.audioEngine.markHardwareConfigurationChanged()
                 return
             }
             #endif

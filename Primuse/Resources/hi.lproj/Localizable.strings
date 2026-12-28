@@ -2877,6 +2877,12 @@
 "now_playing_audio_output_resampled" = "आउटपुट %@ · रीसैंपल किया गया";
 "now_playing_audio_output_device_managed" = "आउटपुट %@ · आउटपुट डिवाइस द्वारा तय";
 "now_playing_audio_output_plain" = "आउटपुट %@";
+"now_playing_audio_output_dop" = "आउटपुट %@ · DoP डायरेक्ट";
+"dop_fallback_effects_mode" = "DoP के लिए हाई-फिडेलिटी डायरेक्ट आउटपुट मोड आवश्यक है; PCM के रूप में चल रहा है।";
+"dop_fallback_incompatible_route" = "वर्तमान आउटपुट डिवाइस DoP का समर्थन नहीं करता (संगत वायर्ड या USB DAC आवश्यक है); PCM के रूप में चल रहा है।";
+"dop_fallback_shared_session" = "अन्य ऑडियो के साथ मिक्सिंग या माइक्रोफ़ोन उपयोग के दौरान बिट-परफ़ेक्ट DoP उपलब्ध नहीं है; PCM के रूप में चल रहा है।";
+"dop_fallback_unsupported_rate_format" = "वर्तमान आउटपुट मार्ग DoP के लिए आवश्यक %@ कैरियर सैंपल दर का समर्थन नहीं करता; PCM के रूप में चल रहा है।";
+"dop_fallback_carrier_rejected" = "वर्तमान आउटपुट डिवाइस ने इस ट्रैक के DoP कैरियर प्रारूप या चैनल लेआउट को अस्वीकार कर दिया; PCM के रूप में चल रहा है।";
 "now_playing_audio_transcoded" = "सर्वर द्वारा ट्रांसकोड किया गया";
 "now_playing_audio_original_file" = "मूल %@";
 "now_playing_audio_info_hint" = "पूरी फ़ॉर्मैट जानकारी और आउटपुट का वास्तविक सैंपल रेट देखने के लिए टैप करें";

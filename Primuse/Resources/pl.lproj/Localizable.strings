@@ -2877,6 +2877,12 @@
 "now_playing_audio_output_resampled" = "Wyjście %@ · z przepróbkowaniem";
 "now_playing_audio_output_device_managed" = "Wyjście %@ · ustalone przez urządzenie wyjściowe";
 "now_playing_audio_output_plain" = "Wyjście %@";
+"now_playing_audio_output_dop" = "Wyjście %@ · DoP bezpośredni";
+"dop_fallback_effects_mode" = "DoP wymaga trybu wyjścia bezpośredniego Hi-Fi; odtwarzanie w formacie PCM.";
+"dop_fallback_incompatible_route" = "Bieżące urządzenie wyjściowe nie obsługuje DoP (wymagany zgodny przewodowy lub USB DAC); odtwarzanie w PCM.";
+"dop_fallback_shared_session" = "Bit-perfect DoP jest niedostępne podczas miksowania z innymi aplikacjami lub używania mikrofonu; odtwarzanie w PCM.";
+"dop_fallback_unsupported_rate_format" = "Bieżąca ścieżka wyjściowa nie obsługuje wymaganej częstotliwości nośnej DoP %@; odtwarzanie w PCM.";
+"dop_fallback_carrier_rejected" = "Bieżące urządzenie wyjściowe odrzuciło format nośny DoP lub układ kanałów tego utworu; odtwarzanie w PCM.";
 "now_playing_audio_transcoded" = "Transkodowane przez serwer";
 "now_playing_audio_original_file" = "Oryginał %@";
 "now_playing_audio_info_hint" = "Stuknij, aby zobaczyć pełne informacje o formacie i faktyczną częstotliwość wyjścia";

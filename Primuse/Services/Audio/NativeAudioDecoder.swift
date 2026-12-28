@@ -855,17 +855,14 @@ final class NativeAudioDecoder: PrimuseAudioDecoder {
         }
     }
 
-    private static func dopPlaybackFormat(for carrier: AVAudioFormat) -> AVAudioFormat? {
-        #if os(macOS)
-        // AVAudioPlayerNode can silently disconnect on SFB's packed 24-bit format.
-        // Float32 represents every signed 24-bit word exactly at the same rate and layout.
+    static func dopPlaybackFormat(for carrier: AVAudioFormat) -> AVAudioFormat? {
+        // AVAudioPlayerNode rejects SFB's 24-bit packed big-endian format (-10868)
+        // or silently disconnects across iOS and macOS. Float32 (24-bit significand)
+        // preserves every signed 24-bit DoP carrier word bit-exact without dithering.
         if let layout = carrier.channelLayout {
             return AVAudioFormat(standardFormatWithSampleRate: carrier.sampleRate, channelLayout: layout)
         }
         return AVAudioFormat.standardFloatPCM(sampleRate: carrier.sampleRate, channels: carrier.channelCount)
-        #else
-        return carrier
-        #endif
     }
 
     func dsdOutputFormat(for url: URL, mode: DSDPlaybackMode) throws -> AVAudioFormat? {
