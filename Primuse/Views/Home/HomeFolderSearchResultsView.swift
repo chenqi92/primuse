@@ -49,7 +49,7 @@ struct HomeFolderSearchResultsView: View {
 
     private func songCard(_ songs: [Song], playQueue: [Song]) -> some View {
         let queueIDs = playQueue.map(\.id)
-        return VStack(spacing: 0) {
+        return LazyVStack(spacing: 0) {
             ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                 SongRowView(
                     song: song,
@@ -79,7 +79,7 @@ struct HomeFolderSearchResultsView: View {
 
     private func subfolderCard(_ matches: [LibraryFolderSubfolderMatch]) -> some View {
         let queueIDs = matches.map(\.song.id)
-        return VStack(spacing: 0) {
+        return LazyVStack(spacing: 0) {
             ForEach(Array(matches.enumerated()), id: \.element.id) { index, match in
                 VStack(alignment: .leading, spacing: 2) {
                     SongRowView(

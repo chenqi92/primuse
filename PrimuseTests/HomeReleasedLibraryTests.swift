@@ -74,6 +74,41 @@ final class HomeReleasedLibraryTests: LibraryReleasedTwinTestCase {
         assertNoLoadAndNoArrayRead(library, since: before, "Home inputs while released")
     }
 
+    func testRecentAlbumTilesContinuePastNewerBooksAndKeepStableTies() async throws {
+        let fixture = Self.fixture(prefix: "home-pages")
+        let date = Date(timeIntervalSince1970: 1_750_000_000)
+        let songs = (0..<150).map { index -> Song in
+            let book = index < 75
+            var song = fixture[book ? 10 : 0]
+            song.id = "home-pages-\(index)"
+            song.albumTitle = "Album \(index)"
+            song.filePath = book ? "/Books/\(index)/1.m4b" : "/Music/\(index)/1.flac"
+            song.dateAdded = date
+            song.serverDateAdded = date.addingTimeInterval(book ? 100 : 0)
+            song.serverAlbumDateAdded = index == 90 ? date.addingTimeInterval(50) : nil
+            song.isExternal = index == 90
+            return song
+        }
+        let (library, _) = try makeLaunchedTwin("home-pages", songs: songs)
+        await assertShadowMatches(library, "mixed titles")
+        XCTAssertEqual(library.musicSongs.count, 75)
+        XCTAssertEqual(library.visibleAlbums.count, 75)
+        let reader = try XCTUnwrap(library.readableCatalogReader)
+        for includeExternal in [false, true] {
+            let expected = HomeView.makeRecentlyAddedAlbumTiles(
+                songs: library.visibleSongs, albums: library.visibleAlbums, limit: 12, includingExternalSongs: includeExternal
+            )
+            let result = try await HomeView.catalogLibraryHighlights(
+                reader: reader, cachedLatestAdded: nil, cachedAlbumTiles: nil, recentSongs: [],
+                playedAlbumKeys: [], seeds: HomeHeroCarouselSeeds(prepared: nil, dayStamp: 20_261_228),
+                albumLimit: 12, includingExternalSongs: includeExternal
+            )
+            XCTAssertEqual(result.latestAdded.map(\.id), Array(library.musicSongs.prefix(60)).map(\.id))
+            XCTAssertEqual(result.albumTiles.count, 12)
+            XCTAssertEqual(result.albumTiles, expected)
+        }
+    }
+
     /// 每放完一首歌「近期放过的」就变一次,首页要重挑顶部封面:曲库没变时不再为它把整库走一遍,挑出来的与走一遍的相同;
     /// 曲库变了(哪怕只改一首)照旧走。
     func testPlayingASongRepicksTheHeroCoversWithoutWalkingTheLibrary() async throws {

@@ -440,17 +440,24 @@ public protocol ResumableLibraryWalk: AnyObject, Sendable {
     func advance(in catalog: LibraryCatalog, shouldStop: () -> Bool) throws -> Output?
 }
 
-/// 逐首看整首歌的那种遍历:按库内顺序一批批读,每首交给 `visit`,全走完由 `finish` 收尾。
+/// 按库内顺序一批批读取歌曲或所需字段,每首交给 `visit`,全走完由 `finish` 收尾。
 /// `visit` 与 `finish` 自己带着累加的状态(放在类里就地改,一批批下来不拷贝)。
 public final class LibraryCatalogWalk<Output: Sendable>: ResumableLibraryWalk, @unchecked Sendable {
     /// 一个范围走一遍。
     public struct Leg {
-        let scope: LibrarySongScope
-        let visit: (_ rowid: Int32, _ song: Song) -> Void
+        typealias Read = (LibraryCatalog, Int32, Int) throws -> (count: Int, lastRowid: Int32)
+        let read: Read
+
+        init(read: @escaping Read) {
+            self.read = read
+        }
 
         public init(_ scope: LibrarySongScope, visit: @escaping (_ rowid: Int32, _ song: Song) -> Void) {
-            self.scope = scope
-            self.visit = visit
+            read = { catalog, after, limit in
+                let batch = try catalog.songBatch(scope, after: after, limit: limit)
+                for (rowid, song) in batch { visit(rowid, song) }
+                return (batch.count, batch.last?.rowid ?? after)
+            }
         }
     }
 
@@ -484,12 +491,8 @@ public final class LibraryCatalogWalk<Output: Sendable>: ResumableLibraryWalk, @
         if let output { return output }
         while let leg = legs.first {
             if shouldStop() { return nil }
-            let count = try autoreleasepool { () throws -> Int in
-                let batch = try catalog.songBatch(leg.scope, after: lastRowid, limit: Self.batchSize)
-                for (rowid, song) in batch { leg.visit(rowid, song) }
-                if let last = batch.last { lastRowid = last.rowid }
-                return batch.count
-            }
+            let (count, next) = try autoreleasepool { try leg.read(catalog, lastRowid, Self.batchSize) }
+            lastRowid = next
             rowsRead += count
             if count < Self.batchSize {
                 legs.removeFirst()
@@ -509,7 +512,7 @@ public final class LibraryCatalogWalk<Output: Sendable>: ResumableLibraryWalk, @
         _ transform: @escaping (Output, LibraryCatalog) throws -> Value
     ) -> LibraryCatalogWalk<Value> {
         let original = self.finish
-        let legs = self.legs.map { LibraryCatalogWalk<Value>.Leg($0.scope, visit: $0.visit) }
+        let legs = self.legs.map { LibraryCatalogWalk<Value>.Leg(read: $0.read) }
         return LibraryCatalogWalk<Value>(legs) { catalog in
             guard let original else { throw CancellationError() }
             return try transform(try original(catalog), catalog)

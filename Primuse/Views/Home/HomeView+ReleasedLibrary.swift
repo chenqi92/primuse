@@ -101,20 +101,18 @@ extension HomeView {
     }
 
     private struct WalkedHighlights: Sendable {
-        let latest: [Song] // crash-pattern: allow library-array-property bounded top 60 recently added songs computed from catalog
+        let latestIDs: [String]
         let rankings: [HomeHeroCarouselSelection.RediscoveryRanking]
         let latestDates: [String: Date]
-        let externalAlbumIDs: Set<String>
     }
 
     /// 整库那一趟边走边攒的。
     private final class HighlightsWalkState {
         private static let latestLimit = 60
         private let key: HighlightsWalkKey
-        private var latest: [Song] = [] // crash-pattern: allow library-array-property bounded top 60 recently added songs computed from catalog
+        private var latest: [LibraryHighlightFields] = []
         private var pools: [HomeHeroCarouselSelection.RediscoveryPool]
         private var latestDates: [String: Date] = [:]
-        private var externalAlbumIDs = Set<String>()
 
         init(_ key: HighlightsWalkKey) {
             self.key = key
@@ -128,21 +126,21 @@ extension HomeView {
 
         func walk() -> LibraryCatalogWalk<WalkedHighlights> {
             typealias Leg = LibraryCatalogWalk<WalkedHighlights>.Leg
-            var legs = [Leg(.visibleMusic) { _, song in self.consider(song) }]
+            var legs = [Leg.highlights(.visibleMusic) { self.consider($0) }]
             if key.tracksAlbums {
                 // 非音乐的可见内容(有声、播客、环境音、只在歌单里的)也算专辑的加入时间;标成「其他」的不在专辑页里,不算。
                 let otherKinds = LibraryCatalogContentKind.libraryKinds.subtracting(LibraryCatalogContentKind.folderKinds)
-                legs.append(Leg(LibrarySongScope(kinds: otherKinds)) { _, song in self.noteAlbumDate(song) })
+                legs.append(.highlights(LibrarySongScope(kinds: otherKinds)) { self.noteAlbumDate($0) })
             }
             return LibraryCatalogWalk(legs) { _ in
                 WalkedHighlights(
-                    latest: self.latest, rankings: self.pools.map { $0.ranking() },
-                    latestDates: self.latestDates, externalAlbumIDs: self.externalAlbumIDs
+                    latestIDs: self.latest.map(\.id), rankings: self.pools.map { $0.ranking() },
+                    latestDates: self.latestDates
                 )
             }
         }
 
-        private func consider(_ song: Song) {
+        private func consider(_ song: LibraryHighlightFields) {
             if key.tracksLatest,
                latest.count < Self.latestLimit || song.dateAdded > latest[latest.count - 1].dateAdded {
                 // 相同加入时间的排在先出现的后面(稳定)。
@@ -155,7 +153,8 @@ extension HomeView {
                 latest.insert(song, at: low)
                 if latest.count > Self.latestLimit { latest.removeLast() }
             }
-            if let albumKey = HomeView.heroAlbumKey(song) {
+            if let cover = song.coverArtFileName, !cover.isEmpty,
+               let albumKey = HomeHeroCarouselSelection.albumKey(albumID: song.albumID, coverRef: cover) {
                 for index in pools.indices {
                     pools[index].consider(songID: song.id, albumKey: albumKey, trackNumber: song.trackNumber)
                 }
@@ -163,13 +162,9 @@ extension HomeView {
             if key.tracksAlbums { noteAlbumDate(song) }
         }
 
-        private func noteAlbumDate(_ song: Song) {
-            guard let albumID = song.albumID, !albumID.isEmpty else { return }
-            if !key.includingExternalSongs, song.isExternal == true {
-                externalAlbumIDs.insert(albumID)
-            } else {
-                latestDates[albumID] = max(latestDates[albumID] ?? .distantPast, RecentlyAddedAlbumPolicy.date(for: song))
-            }
+        private func noteAlbumDate(_ song: LibraryHighlightFields) {
+            guard let albumID = song.albumID, !albumID.isEmpty, key.includingExternalSongs || !song.isExternal else { return }
+            latestDates[albumID] = max(latestDates[albumID] ?? .distantPast, song.albumDateAdded)
         }
     }
 
@@ -241,14 +236,16 @@ extension HomeView {
             }) else { throw CancellationError() }
             try cancellation.check()
             let isUnchanged = try catalog.revision() == walked.start
-            var latestAdded = cachedLatestAdded ?? walked.output.latest
-            if cachedLatestAdded == nil, !isUnchanged {
-                // 走着、停着的时候补过封面或标签的,换成此刻的那一份(至多 60 首)。
+            let latestAdded: [Song]
+            if let cachedLatestAdded {
+                latestAdded = cachedLatestAdded
+            } else {
+                // 只对入选的 60 首读取此刻的完整标签和封面,保留相同时间的库内先后。
                 let current = Dictionary(
-                    try catalog.songs(ids: latestAdded.map(\.id), scope: .visibleMusic).map { ($0.id, $0) },
+                    try catalog.songs(ids: walked.output.latestIDs, scope: .visibleMusic).map { ($0.id, $0) },
                     uniquingKeysWith: { first, _ in first }
                 )
-                latestAdded = latestAdded.compactMap { current[$0.id] }
+                latestAdded = walked.output.latestIDs.compactMap { current[$0] }
             }
 
             if keepsRankings, isUnchanged {
@@ -269,7 +266,6 @@ extension HomeView {
             } else {
                 albumTiles = try Self.catalogRecentlyAddedAlbumTiles(
                     latestDates: walked.output.latestDates,
-                    externalAlbumIDs: walked.output.externalAlbumIDs,
                     limit: albumLimit,
                     includingExternalSongs: includingExternalSongs,
                     in: catalog
@@ -314,27 +310,33 @@ extension HomeView {
     /// 只要可见专辑(全是外部歌曲的专辑在不含外部时不要);前几张按 id 物化。
     nonisolated private static func catalogRecentlyAddedAlbumTiles(
         latestDates: [String: Date],
-        externalAlbumIDs: Set<String>,
         limit: Int,
         includingExternalSongs: Bool,
         in catalog: LibraryCatalog
     ) throws -> [HomeAlbumTile] {
         guard limit > 0, !latestDates.isEmpty else { return [] }
-        // 有日期的专辑都满足「不全是外部歌曲」;没有日期的可见专辑排在最后,前 `limit` 张里轮不到它们
-        // (可见专辑都有可见音乐,音乐那一趟已经记过日期)。
-        let ordered = latestDates.keys.sorted { lhs, rhs in
-            let left = latestDates[lhs] ?? .distantPast
-            let right = latestDates[rhs] ?? .distantPast
-            return left == right ? lhs < rhs : left > right
+        // 最近的几张可能全是有声书或播客。只排一页候选,不够时从同一排序的下一张继续。
+        typealias Entry = Dictionary<String, Date>.Element
+        func precedes(_ lhs: Entry, _ rhs: Entry) -> Bool {
+            lhs.value == rhs.value ? lhs.key < rhs.key : lhs.value > rhs.value
         }
-        // 排在前面的可能是有声书、播客这类不算可见专辑的；按 id 主键逐张精取，取够即停，
-        // 不再调 `albumKeys(visibleOnly: true)` 全量拉取十万张专辑键。
         var albums: [Album] = []
-        albums.reserveCapacity(min(limit, ordered.count))
-        for albumID in ordered {
-            guard let album = try catalog.visibleAlbum(id: albumID) else { continue }
-            albums.append(album)
-            if albums.count >= limit { break }
+        var boundary: Entry?
+        var pageSize = min(max(limit, 64), LibraryScale.maxMaterializedRows)
+        while albums.count < limit {
+            var page = TopKBuffer<Entry>(limit: pageSize, by: precedes)
+            for entry in latestDates {
+                if let boundary, !precedes(boundary, entry) { continue }
+                page.insert(entry)
+            }
+            let ordered = page.sorted()
+            for entry in ordered {
+                if let album = try catalog.visibleAlbum(id: entry.key) { albums.append(album) }
+                if albums.count == limit { break }
+            }
+            guard page.didDiscard, let last = ordered.last else { break }
+            boundary = last
+            pageSize = min(pageSize * 2, LibraryScale.maxMaterializedRows)
         }
 
         // 封面歌:这张专辑可见的歌里按库内顺序看,先有封面的、再任意一首,按曲号、标题挑最前的。

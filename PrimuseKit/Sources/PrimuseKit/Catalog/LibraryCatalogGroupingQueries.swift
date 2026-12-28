@@ -944,11 +944,11 @@ extension LibraryCatalog {
                 """, arguments: arguments)
             try rows.forEachReleasingTemporaries { row in
                 var strings: [Int: String] = [:]
-                if let blob = row.dataNoCopy(atIndex: 6) {
-                    var extra = ExtraReader(blob)
+                try row.withUnsafeData(atIndex: 6) { buffer in
+                    guard let buffer else { return }
+                    var extra = ExtraReader(Data(buffer))
                     var doubles: [Int: UInt64] = [:]
-                    var rare = LibraryCatalogSongCodec.RareFields()
-                    try LibraryCatalogSongCodec.decodeRareFields(&extra, into: &rare, strings: &strings, doubles: &doubles)
+                    try LibraryCatalogSongCodec.decodeOverrides(&extra, strings: &strings, doubles: &doubles)
                 }
                 guard let id = strings[LibraryCatalogSongCodec.Column.id] ?? (row[0] as String?),
                       let filePath = strings[LibraryCatalogSongCodec.Column.filePath] ?? (row[5] as String?) else { return true }

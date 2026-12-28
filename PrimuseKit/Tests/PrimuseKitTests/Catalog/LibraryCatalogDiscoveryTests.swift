@@ -59,6 +59,63 @@ struct LibraryCatalogDiscoveryTests {
         }
     }
 
+    @Test("Resuming a Home walk preserves order, original strings, external flags and album date precedence")
+    func highlightProjection() throws {
+        let temporary = try Self.exoticCatalog(seed: 23, disabled: ["src-smb"])
+        let catalog = temporary.catalog
+        var songs = try LibraryCatalogDashboardQueriesTests.visibleMusic(catalog)
+        let template = try #require(songs.first)
+        for index in 0...LibraryCatalogWalk<Int>.batchSize {
+            var song = template
+            song.id = "highlight-\(index)"
+            song.filePath = "/Music/highlight-\(index).flac"
+            song.coverArtFileName = "cover\0\(index)"
+            song.albumID = "album\0\(index / 3)"
+            song.isExternal = index.isMultiple(of: 3)
+            song.serverDateAdded = Date(timeIntervalSinceReferenceDate: 10)
+            song.serverAlbumDateAdded = index.isMultiple(of: 2) ? Date(timeIntervalSinceReferenceDate: 20) : nil
+            songs.append(song)
+        }
+        try catalog.apply(upserts: Array(songs.suffix(LibraryCatalogWalk<Int>.batchSize + 1)))
+        let expected = try LibraryCatalogDashboardQueriesTests.visibleMusic(catalog).map { song in
+            LibraryHighlightFields(
+                id: song.id, albumID: song.albumID, coverArtFileName: song.coverArtFileName,
+                trackNumber: song.trackNumber, dateAdded: song.dateAdded,
+                albumDateAdded: RecentlyAddedAlbumPolicy.date(for: song), isExternal: song.isExternal == true
+            )
+        }
+        let before = catalog.walkedRows.songs
+        var actual: [LibraryHighlightFields] = []
+        let walk = LibraryCatalogWalk<Int>([.highlights(.visibleMusic) { actual.append($0) }]) { _ in actual.count }
+            .finishing { count, _ in count }
+        let stopped = try walk.advance(in: catalog) { !actual.isEmpty }
+        #expect(stopped == nil)
+        #expect(walk.rowsRead == LibraryCatalogWalk<Int>.batchSize)
+        let count = try walk.advance(in: catalog) { false }
+        #expect(count == expected.count)
+        #expect(actual == expected)
+        #expect(catalog.walkedRows.songs == before)
+    }
+
+    @Test("Artwork previews retain file paths, cover identities and catalog order without decoding unrelated tags")
+    func artworkPreviewProjection() throws {
+        let temporary = try Self.exoticCatalog(seed: 13, disabled: ["src-smb"])
+        let catalog = temporary.catalog
+        var expected: [LibraryArtworkPreviewSongRow] = []
+        try catalog.forEachSong(.visibleMusic) { _, song in
+            expected.append(LibraryArtworkPreviewSongRow(
+                id: song.id, sourceID: song.sourceID, albumID: song.albumID, artistID: song.artistID,
+                coverArtFileName: song.coverArtFileName, filePath: song.filePath, isMusic: true
+            ))
+            return true
+        }
+        #expect(expected.contains { $0.filePath.contains("\0") })
+        #expect(expected.contains { $0.albumID?.contains("\0") == true })
+        var actual: [LibraryArtworkPreviewSongRow] = []
+        try catalog.forEachArtworkPreviewSong(.visibleMusic) { actual.append($0) }
+        #expect(actual == expected)
+    }
+
     @Test("A cancelled build gives nothing, not a partial table")
     func cancelledBuild() throws {
         let temporary = try LibraryCatalogDashboardQueriesTests.makeCatalog(seed: 11, disabled: [])

@@ -51,6 +51,12 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
         #endif
     }
 
+    private struct SearchKey: Equatable {
+        let node: LibraryFolderNodeID
+        let index: ObjectIdentifier?
+        let query: String
+    }
+
     private struct ScrollMetrics: Equatable {
         let firstVisibleRow: Int
         let firstVisibleFolder: Int
@@ -185,37 +191,24 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
         #if os(iOS)
         .libraryPageFind(text: $folderSearchText, prompt: "folder_search_placeholder")
         #endif
-        .task(id: "\(nodeID.sourceID)|\(nodeID.normalizedRelativePath)|\(activeFolderSearchQuery)") {
+        .task(id: SearchKey(node: nodeID, index: index.map(ObjectIdentifier.init), query: activeFolderSearchQuery)) {
+            folderSearchResults = .init()
             let query = activeFolderSearchQuery
-            guard !query.isEmpty else {
-                folderSearchResults = LibraryFolderSearchResults()
-                return
-            }
-            if let reader = library.readableCatalogReader {
-                let sourceID = nodeID.sourceID
-                let initialDirectory = nodeID.normalizedRelativePath
-                var found = (try? await reader.read {
-                    try $0.searchSongsInFolder(
-                        sourceID: sourceID,
-                        directory: initialDirectory,
-                        query: query
-                    )
-                }) ?? LibraryFolderSearchResults()
-                if found.isEmpty, let firstID = songList.ids(for: nodeID).first,
-                   let firstSong = songList.song(at: 0, id: firstID, library: library) {
-                    let resolvedDir = AlbumArtistInferencePolicy.directory(ofPath: firstSong.filePath)
-                    if resolvedDir != initialDirectory {
-                        found = (try? await reader.read {
-                            try $0.searchSongsInFolder(
-                                sourceID: sourceID,
-                                directory: resolvedDir,
-                                query: query
-                            )
-                        }) ?? LibraryFolderSearchResults()
+            guard !query.isEmpty, let index, let reader = library.readableCatalogReader else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(180))
+                let node = nodeID
+                let found = try await reader.readCancellable { catalog, cancellation in
+                    try catalog.searchSongsInFolder(nodeID: node, index: index, query: query) {
+                        cancellation.isCancelled
                     }
                 }
-                guard !Task.isCancelled else { return }
+                try Task.checkCancellation()
                 folderSearchResults = found
+            } catch is CancellationError {
+                return
+            } catch {
+                plog("Folder search failed: \(error)")
             }
         }
         .onChange(of: window, initial: true) { _, activeWindow in

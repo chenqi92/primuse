@@ -319,6 +319,7 @@ struct SearchCollectionDestinationView: View {
     var body: some View {
         if case .playlist(let id) = result.target, let playlist = library.playlist(id: id) {
             PlaylistDetailView(playlist: playlist, initialLocationID: result.locatedSongID, onMacInlineBack: onMacInlineBack)
+                .navigationPopHitTestShield(.playlist, id: playlist.id)
         } else {
             SearchCollectionDetailView(result: result, onMacInlineBack: onMacInlineBack)
         }

@@ -1,7 +1,78 @@
 import Foundation
 import GRDB
 
+/// 首页推荐、最近加入歌曲和专辑共用的字段。只对最终入选的条目解码整首歌。
+public struct LibraryHighlightFields: Sendable, Equatable {
+    public let id: String
+    public let albumID: String?
+    public let coverArtFileName: String?
+    public let trackNumber: Int?
+    public let dateAdded: Date
+    public let albumDateAdded: Date
+    public let isExternal: Bool
+}
+
+extension LibraryCatalogWalk.Leg {
+    public static func highlights(
+        _ scope: LibrarySongScope, visit: @escaping (LibraryHighlightFields) -> Void
+    ) -> Self {
+        Self { catalog, after, limit in
+            let batch = try catalog.highlightBatch(scope, after: after, limit: limit)
+            for fields in batch.fields { visit(fields) }
+            return (batch.fields.count, batch.lastRowid)
+        }
+    }
+}
+
 extension LibraryCatalog {
+    fileprivate func highlightBatch(
+        _ scope: LibrarySongScope, after: Int32, limit: Int
+    ) throws -> (fields: [LibraryHighlightFields], lastRowid: Int32) {
+        try reader.read { db in
+            let (filter, arguments) = try scope.whereClauseForRowidOrder(in: db)
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT s.rowid, s.id, s.albumID, s.coverArtFileName, s.trackNumber,
+                       s.dateAdded, s.serverDateAdded, s.extra
+                FROM song s JOIN source ON source.key = s.sourceKey
+                WHERE \(filter) AND s.rowid > ? ORDER BY s.rowid LIMIT ?
+                """, arguments: arguments + [Int64(after), limit])
+            typealias Column = LibraryCatalogSongCodec.Column
+            var strings: [Int: String] = [:]
+            var doubles: [Int: UInt64] = [:]
+            var fields: [LibraryHighlightFields] = []
+            fields.reserveCapacity(limit)
+            var last = after
+            try rows.forEachReleasingTemporaries { row in
+                last = try Self.rowid32(row[0])
+                strings.removeAll(keepingCapacity: true)
+                doubles.removeAll(keepingCapacity: true)
+                var albumDate: Date?
+                var external = false
+                try row.withUnsafeData(atIndex: 7) { buffer in
+                    guard let buffer else { return }
+                    var reader = ExtraReader(Data(buffer))
+                    (albumDate, external) = try LibraryCatalogSongCodec.decodeOverrides(
+                        &reader, strings: &strings, doubles: &doubles
+                    )
+                }
+                func date(_ index: Int, _ column: Int) -> Date? {
+                    let seconds = doubles[column].map(Double.init(bitPattern:)) ?? (row[index] as Double?)
+                    return SongFiniteNumbers.number(seconds).map(Date.init(timeIntervalSinceReferenceDate:))
+                }
+                let added = date(5, Column.dateAdded) ?? Date(timeIntervalSinceReferenceDate: 0)
+                guard let id = strings[Column.id] ?? (row[1] as String?) else { throw LibraryCatalogError.corruptRow }
+                fields.append(LibraryHighlightFields(
+                    id: id, albumID: strings[Column.albumID] ?? (row[2] as String?),
+                    coverArtFileName: strings[Column.coverArtFileName] ?? (row[3] as String?),
+                    trackNumber: row[4], dateAdded: added,
+                    albumDateAdded: albumDate ?? date(6, Column.serverDateAdded) ?? added, isExternal: external
+                ))
+                return true
+            }
+            return (fields, last)
+        }
+    }
+
     /// 推荐引擎的特征表(`DiscoveryFeatureTable`)的各列,在目录的一个版本里(`readingOneVersion`)按库内顺序把
     /// 可见音乐(`.visibleMusic`,就是内存里 `musicSongs` 的那一组、那个先后)一首首喂进去。与装着歌曲模型时按
     /// `musicSongs` 建的是同一张表:同一个 `append`、同样的歌、同样的先后。只读表要的那几列(R2,
@@ -160,7 +231,12 @@ extension LibraryCatalogVersionRead {
 extension LibraryCatalogSongCodec {
     /// `decodeRareFields` 里只取列原值的那一部分:各标签同样读过去,只有字符串原值、浮点数原始位记下来,别的
     /// (JSON、拼音、回放增益……)只跳过,不解。标签不认得时同样报行损坏。
-    static func decodeOverrides(_ reader: inout ExtraReader, strings: inout [Int: String], doubles: inout [Int: UInt64]) throws {
+    @discardableResult
+    static func decodeOverrides(
+        _ reader: inout ExtraReader, strings: inout [Int: String], doubles: inout [Int: UInt64]
+    ) throws -> (albumDate: Date?, isExternal: Bool) {
+        var albumDate: Date?
+        var external = false
         guard try reader.byte() == ExtraWriter.version else { throw LibraryCatalogError.corruptRow }
         while !reader.isAtEnd {
             let tag = try reader.byte()
@@ -179,15 +255,20 @@ extension LibraryCatalogSongCodec {
             case Tag.mvPath, Tag.cueSheetPath, Tag.titlePinyin, Tag.artistPinyin, Tag.albumPinyin, Tag.serverLibraryID,
                  Tag.isoAudioTrack, Tag.contentMetadata, Tag.serverCatalogAlbum:
                 try reader.skip(Int(clamping: try reader.varint()))
-            case Tag.cueStartTime, Tag.cueEndTime, Tag.userMetadataEditedAt, Tag.serverAlbumDateAdded,
+            case Tag.serverAlbumDateAdded:
+                albumDate = SongFiniteNumbers.date(Date(timeIntervalSinceReferenceDate: Double(bitPattern: try reader.bits())))
+            case Tag.isExternal:
+                external = try reader.int() != 0
+            case Tag.cueStartTime, Tag.cueEndTime, Tag.userMetadataEditedAt,
                  Tag.replayGainTrackGain, Tag.replayGainTrackPeak, Tag.replayGainAlbumGain, Tag.replayGainAlbumPeak:
                 try reader.skip(8)
-            case Tag.sacdTrackNumber, Tag.isExternal:
+            case Tag.sacdTrackNumber:
                 _ = try reader.varint()
             default:
                 throw LibraryCatalogError.corruptRow
             }
         }
+        return (albumDate, external)
     }
 
     /// 只从 `extra` 里取 `contentMetadata.embeddedChapterCount`,跳过其余所有字段与 JSON,零字典/字符串分配。
