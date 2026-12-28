@@ -439,4 +439,18 @@ struct ListeningIntentShelfTests {
         #expect(bare.frames.isEmpty)
         #expect(bare.height == 0)
     }
+
+    @Test("Nearly whole-library (>=90%) unpinned intents are filtered out while pinned intents remain")
+    func filtersNearlyWholeLibrarySuggestions() throws {
+        var songs: [ListeningTestSong] = []
+        for index in 0..<92 { songs.append(ListeningTestSong(id: "p\(index)", genre: "Pop", year: 2020)) }
+        for index in 0..<8 { songs.append(ListeningTestSong(id: "r\(index)", genre: "Rock", year: 2020)) }
+        let avail = try availability(songs)
+        let row = ListeningIntentShelfPolicy.row(availability: avail, configuration: .init(), resumeSongCount: nil)
+        #expect(!row.contains { $0.id == "builtin:pop" })
+        var pinned = ListeningIntentShelfConfiguration()
+        pinned.setPinned(true, intentID: "builtin:pop")
+        let pinnedRow = ListeningIntentShelfPolicy.row(availability: avail, configuration: pinned, resumeSongCount: nil)
+        #expect(pinnedRow.contains { $0.id == "builtin:pop" })
+    }
 }

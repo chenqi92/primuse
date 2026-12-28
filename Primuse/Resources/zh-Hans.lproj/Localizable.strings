@@ -9599,3 +9599,4 @@
 "share_platform_youtube_music" = "YouTube Music";
 "share_copy_link" = "复制链接";
 "share_link_copied" = "已复制";
+"genre_hide_single_song_genres" = "隐藏仅含单曲的流派";

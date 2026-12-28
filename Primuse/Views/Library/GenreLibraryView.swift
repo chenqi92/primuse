@@ -7,6 +7,7 @@ struct GenreLibraryView: View {
     @Environment(MusicLibrary.self) private var library
     @State private var searchText = ""
     @AppStorage(GenreSplitPreference.storageKey) private var genreSeparatorsRaw = 0
+    @AppStorage(GenreDisplayFilterPolicy.hidesTinyGenresKey) private var hidesTinyGenres = false
     #if os(iOS)
     @Environment(\.pmHeightClass) private var heightClass
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
@@ -33,10 +34,12 @@ struct GenreLibraryView: View {
     }
 
     private var filteredGenres: [LibraryGenre] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (sourceGenres ?? [])
-            .filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        GenreDisplayFilterPolicy.filtered(
+            sourceGenres ?? [],
+            hidesTiny: hidesTinyGenres,
+            searchQuery: searchText
+        )
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     @Environment(\.libraryStackRegistersCollectionDetails) private var stackRegistersDetails
@@ -139,7 +142,7 @@ struct GenreLibraryView: View {
             .libraryPageFind(text: $searchText, prompt: "genre_search_placeholder")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    GenreSplitMenu(hint: genreSplitHint, titled: verticalBarEdge != nil)
+                    GenreSplitMenu(hint: genreSplitHint, hidesTinyGenres: $hidesTinyGenres, titled: verticalBarEdge != nil)
                 }
             }
             // 极简模式根页没有导航栏：风格数与查找排成页头。
@@ -149,7 +152,7 @@ struct GenreLibraryView: View {
                     Spacer(minLength: 8)
                     MinimalHeaderActions {
                         MinimalPageFindButton()
-                        GenreSplitMenu(hint: genreSplitHint)
+                        GenreSplitMenu(hint: genreSplitHint, hidesTinyGenres: $hidesTinyGenres)
                     }
                 }
             }
@@ -196,7 +199,7 @@ struct GenreLibraryView: View {
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(PMColor.text)
                             Spacer(minLength: 0)
-                            GenreSplitMenu(hint: genreSplitHint)
+                            GenreSplitMenu(hint: genreSplitHint, hidesTinyGenres: $hidesTinyGenres)
                                 .macControlMenuStyle()
                                 .help(Text("genre_split_title"))
                         }
@@ -284,10 +287,16 @@ struct GenreLibraryView: View {
 /// 工具栏条目跑在自己的视图图里，只收值，不读环境。
 private struct GenreSplitMenu: View {
     let hint: String?
+    @Binding var hidesTinyGenres: Bool
     var titled = false
 
     var body: some View {
         Menu {
+            Toggle(isOn: $hidesTinyGenres) {
+                Label("genre_hide_single_song_genres", systemImage: "line.3.horizontal.decrease.circle")
+            }
+            .accessibilityIdentifier("genres.hideTiny")
+            Divider()
             Button {
                 SettingsNavigation.shared.open("artists.genreSeparators")
             } label: {

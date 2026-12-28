@@ -168,6 +168,9 @@ public struct ListeningIntentShelfSection: Equatable, Identifiable, Sendable {
 public enum ListeningIntentShelfPolicy {
     /// Cards on the home shelf, the "all intents" card not counted.
     public static let rowLimit = 10
+    /// 曲库规模达到该值后，覆盖率超过 90% 的内置/自动建议与「随便听听」几乎无异，自动降重过滤（用户主动钉选除外）。
+    public static let redundantCoverageThreshold = 0.90
+    public static let redundantCoverageMinimumLibrarySize = 20
 
     /// Built-ins the shelf and the page offer. "Resume" is not a catalog
     /// entry: it only ever appears as the first card.
@@ -242,10 +245,14 @@ public enum ListeningIntentShelfPolicy {
             guard !used.contains(intent.id), !configuration.isHidden(intent.id) else { continue }
             if holdsBackAnything, intent.id == anything.id { continue }
             let count = availability.songCount(for: intent)
-            // An intent that matches the whole library ("newly added" right
-            // after the first import, a library of nothing but jazz) is just
-            // "anything" again.
-            if intent.id != anything.id, anythingCount > 0, count >= anythingCount { continue }
+            // An intent that matches the whole library (or >=90% of a non-trivial library)
+            // is effectively "anything" again, so skip it unless pinned.
+            if intent.id != anything.id, anythingCount > 0 {
+                let coversAll = count >= anythingCount
+                let coversNearlyAll = anythingCount >= redundantCoverageMinimumLibrarySize
+                    && Double(count) >= Double(anythingCount) * redundantCoverageThreshold
+                if coversAll || coversNearlyAll { continue }
+            }
             items.append(ListeningIntentShelfItem(intent: intent, songCount: count, role: .suggested))
             used.insert(intent.id)
         }

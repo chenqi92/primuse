@@ -9412,3 +9412,4 @@
 "share_platform_youtube_music" = "YouTube Music";
 "share_copy_link" = "Copiar enlace";
 "share_link_copied" = "Copiado";
+"genre_hide_single_song_genres" = "Ocultar géneros de una sola canción";

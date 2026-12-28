@@ -340,6 +340,27 @@ public struct ServerGenreList: Decodable, Sendable, Equatable {
     }
 }
 
+/// 流派页的精简筛选策略：允许隐藏仅含单首歌曲的零散流派，搜索时仍可命中全部流派，
+/// 若全库所有流派都不足门槛则回退展示全部，避免误显为空页。
+public enum GenreDisplayFilterPolicy {
+    public static let hidesTinyGenresKey = "primuse.genre.hidesTinyGenres.v1"
+    public static let minimumSongCount = 2
+
+    public static func filtered(
+        _ genres: [LibraryGenre],
+        hidesTiny: Bool,
+        searchQuery: String
+    ) -> [LibraryGenre] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty {
+            return genres.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        }
+        guard hidesTiny else { return genres }
+        let kept = genres.filter { $0.songCount >= minimumSongCount }
+        return kept.isEmpty ? genres : kept
+    }
+}
+
 public struct LibraryGenre: Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String

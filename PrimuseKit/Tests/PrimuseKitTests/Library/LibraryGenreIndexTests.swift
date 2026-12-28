@@ -338,6 +338,19 @@ struct LibraryGenreIndexTests {
         }
     }
 
+    @Test("GenreDisplayFilterPolicy hides single-song genres while preserving search and non-empty fallback")
+    func displayFilterPolicy() {
+        let genres = [
+            LibraryGenre(id: "pop", name: "Pop", songCount: 12, albumCount: 3, representativeSongIDs: []),
+            LibraryGenre(id: "rare", name: "Rare Noise", songCount: 1, albumCount: 1, representativeSongIDs: []),
+        ]
+        #expect(GenreDisplayFilterPolicy.filtered(genres, hidesTiny: false, searchQuery: "").map(\.id) == ["pop", "rare"])
+        #expect(GenreDisplayFilterPolicy.filtered(genres, hidesTiny: true, searchQuery: "").map(\.id) == ["pop"])
+        #expect(GenreDisplayFilterPolicy.filtered(genres, hidesTiny: true, searchQuery: "rare").map(\.id) == ["rare"])
+        let allTiny = [LibraryGenre(id: "solo", name: "Solo", songCount: 1, albumCount: 1, representativeSongIDs: [])]
+        #expect(GenreDisplayFilterPolicy.filtered(allTiny, hidesTiny: true, searchQuery: "").map(\.id) == ["solo"])
+    }
+
     private func song(
         _ id: String,
         genre: String?,
