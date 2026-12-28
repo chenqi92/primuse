@@ -41,8 +41,8 @@ struct AlbumMetadataGroup: Identifiable {
         guard !unique.isEmpty else { return nil }
         let sorted = unique.sorted {
             if ($0.discNumber ?? 1) != ($1.discNumber ?? 1) { return ($0.discNumber ?? 1) < ($1.discNumber ?? 1) }
-            if ($0.trackNumber ?? 0) != ($1.trackNumber ?? 0) { return ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0) }
-            return $0.filePath.localizedStandardCompare($1.filePath) == .orderedAscending
+            // 跨目录的单曲常常都是第 1 轨。同轨保留选择顺序，避免路径决定默认专辑。
+            return ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0)
         }
         let title = mostFrequent(sorted.compactMap { nonempty($0.albumTitle) })
             ?? nonempty((albumFolder(sorted[0].filePath) as NSString).lastPathComponent)

@@ -143,6 +143,7 @@ final class AlbumMetadataTests: XCTestCase {
 
         let album = ScraperAlbum(
             externalID: "alb-1",
+            source: .itunes,
             title: "Full Album",
             artist: "Artist A",
             year: 2026,
