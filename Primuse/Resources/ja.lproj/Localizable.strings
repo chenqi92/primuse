@@ -9537,3 +9537,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "音楽と同時に再生";
 "ambient_mixer_master_volume" = "ミックス音量";
+"subsonic_linked_storage_title" = "タグ直接書き込み用リンクストレージ";
+"subsonic_linked_storage_source" = "SMB / WebDAV ソース";
+"subsonic_linked_storage_empty" = "ここにリンクするには、先に SMB または WebDAV ソースを追加してください。";
+"subsonic_linked_storage_mapping" = "パス接頭辞マッピング";
+"subsonic_linked_storage_server_prefix" = "サーバーパス接頭辞（例: /music）";
+"subsonic_linked_storage_target_prefix" = "ストレージパス接頭辞（例: /Library）";
+"subsonic_linked_storage_companion_only" = "書き込み専用にする（重複スキャンを除外）";
+"subsonic_linked_storage_preview" = "マッピングプレビュー";
+"subsonic_linked_storage_sample_path" = "サンプルサーバーパス";
+"subsonic_linked_storage_preview_invalid" = "サンプルパスがサーバー接頭辞と一致しません。";
+"subsonic_linked_storage_source_missing" = "リンク先のストレージソースが利用できません。";
+"subsonic_linked_storage_path_unmapped" = "曲のパスをリンク先ストレージにマッピングできませんでした。";

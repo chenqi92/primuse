@@ -9513,3 +9513,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "與音樂同時播放";
 "ambient_mixer_master_volume" = "混音總音量";
+"subsonic_linked_storage_title" = "關聯儲存直接寫入標籤";
+"subsonic_linked_storage_source" = "SMB / WebDAV 音源";
+"subsonic_linked_storage_empty" = "請先新增一個 SMB 或 WebDAV 音源後再關聯。";
+"subsonic_linked_storage_mapping" = "路徑前綴對應";
+"subsonic_linked_storage_server_prefix" = "伺服器路徑前綴（如 /music）";
+"subsonic_linked_storage_target_prefix" = "儲存路徑前綴（如 /Library）";
+"subsonic_linked_storage_companion_only" = "僅用於關聯寫入（不單獨掃描入庫）";
+"subsonic_linked_storage_preview" = "路徑對應預覽";
+"subsonic_linked_storage_sample_path" = "範例伺服器路徑";
+"subsonic_linked_storage_preview_invalid" = "範例路徑與伺服器前綴不相符";
+"subsonic_linked_storage_source_missing" = "關聯的儲存音源無法使用";
+"subsonic_linked_storage_path_unmapped" = "歌曲路徑無法對應到關聯儲存";

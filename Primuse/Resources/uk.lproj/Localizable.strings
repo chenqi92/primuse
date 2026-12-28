@@ -9442,3 +9442,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "Відтворювати разом із музикою";
 "ambient_mixer_master_volume" = "Гучність міксу";
+"subsonic_linked_storage_title" = "Пов'язане сховище для запису тегів";
+"subsonic_linked_storage_source" = "Джерело SMB / WebDAV";
+"subsonic_linked_storage_empty" = "Спочатку додайте джерело SMB або WebDAV, щоб пов'язати його тут.";
+"subsonic_linked_storage_mapping" = "Зіставлення префіксів шляхів";
+"subsonic_linked_storage_server_prefix" = "Префікс шляху сервера (напр. /music)";
+"subsonic_linked_storage_target_prefix" = "Префікс шляху сховища (напр. /Library)";
+"subsonic_linked_storage_companion_only" = "Лише для запису (без дублювання в медіатеці)";
+"subsonic_linked_storage_preview" = "Попередній перегляд шляху";
+"subsonic_linked_storage_sample_path" = "Приклад шляху на сервері";
+"subsonic_linked_storage_preview_invalid" = "Приклад шляху не відповідає префіксу сервера.";
+"subsonic_linked_storage_source_missing" = "Пов'язане джерело сховища недоступне.";
+"subsonic_linked_storage_path_unmapped" = "Не вдалося зіставити шлях треку зі сховищем.";

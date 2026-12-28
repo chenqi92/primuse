@@ -9442,3 +9442,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "Reproducir junto con la música";
 "ambient_mixer_master_volume" = "Volumen de mezcla";
+"subsonic_linked_storage_title" = "Almacenamiento vinculado para editar etiquetas";
+"subsonic_linked_storage_source" = "Fuente SMB / WebDAV";
+"subsonic_linked_storage_empty" = "Agrega primero una fuente SMB o WebDAV para vincularla aquí.";
+"subsonic_linked_storage_mapping" = "Asignación de prefijos de ruta";
+"subsonic_linked_storage_server_prefix" = "Prefijo de ruta del servidor (p. ej. /music)";
+"subsonic_linked_storage_target_prefix" = "Prefijo de almacenamiento (p. ej. /Library)";
+"subsonic_linked_storage_companion_only" = "Solo escritura (omitir indexación duplicada)";
+"subsonic_linked_storage_preview" = "Vista previa de asignación";
+"subsonic_linked_storage_sample_path" = "Ruta de ejemplo del servidor";
+"subsonic_linked_storage_preview_invalid" = "La ruta de ejemplo no coincide con el prefijo del servidor.";
+"subsonic_linked_storage_source_missing" = "La fuente de almacenamiento vinculada no está disponible.";
+"subsonic_linked_storage_path_unmapped" = "No se pudo asignar la ruta de la canción al almacenamiento vinculado.";

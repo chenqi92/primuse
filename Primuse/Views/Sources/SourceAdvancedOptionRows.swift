@@ -34,6 +34,38 @@ struct SourceReadOnlyToggle: View {
     }
 }
 
+/// 组合 iOS 编辑页「高级」区域的只读、关联存储写回（Navidrome/Subsonic）与 iCloud 同步选项。
+struct SourceAdvancedPolicyRows: View {
+    let editingSource: MusicSource?
+    let showsReadOnly: Bool
+    @Binding var isReadOnly: Bool
+    let showsICloudSync: Bool
+    @Binding var syncsViaICloud: Bool
+    @State private var showsLinkedStorage = false
+
+    var body: some View {
+        if let editingSource, LinkedStoragePathMapper.supportedServerTypes.contains(editingSource.type) {
+            Button {
+                showsLinkedStorage = true
+            } label: {
+                LabeledContent("subsonic_linked_storage_title") {
+                    Text(SubsonicLinkedStorageStore.config(for: editingSource.id) != nil ? "fanart_status_configured" : "not_configured")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .sheet(isPresented: $showsLinkedStorage) {
+                SubsonicLinkedStorageSettingsView(subsonicSource: editingSource)
+            }
+        }
+        if showsReadOnly {
+            SourceReadOnlyToggle(isOn: $isReadOnly)
+        }
+        if showsICloudSync {
+            SourceICloudSyncToggle(isOn: $syncsViaICloud)
+        }
+    }
+}
+
 #if os(macOS)
 /// Mac 编辑页的同一行,照 `macToggleRow` 的样子,标题旁挂圈问号。
 struct MacSourceICloudSyncRow: View {
@@ -96,6 +128,46 @@ struct MacSourceReadOnlyRow: View {
         .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
         .overlay(alignment: .top) {
             Rectangle().fill(PMColor.divider).frame(height: 0.5)
+        }
+    }
+}
+
+/// 组合 macOS 编辑页「高级」区域的关联存储写回（Navidrome/Subsonic）、只读与 iCloud 同步选项。
+struct MacSourceAdvancedPolicyRows: View {
+    let editingSource: MusicSource?
+    let showsReadOnly: Bool
+    @Binding var isReadOnly: Bool
+    let showsICloudSync: Bool
+    @Binding var syncsViaICloud: Bool
+    @State private var showsLinkedStorage = false
+
+    var body: some View {
+        if let editingSource, LinkedStoragePathMapper.supportedServerTypes.contains(editingSource.type) {
+            HStack(spacing: 14) {
+                Text("subsonic_linked_storage_title")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(PMColor.text)
+                Spacer(minLength: 20)
+                Button(SubsonicLinkedStorageStore.config(for: editingSource.id) != nil ? String(localized: "fanart_status_configured") : String(localized: "configure")) {
+                    showsLinkedStorage = true
+                }
+                .buttonStyle(.macSheet)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+            .overlay(alignment: .top) {
+                Rectangle().fill(PMColor.divider).frame(height: 0.5)
+            }
+            .sheet(isPresented: $showsLinkedStorage) {
+                SubsonicLinkedStorageSettingsView(subsonicSource: editingSource)
+            }
+        }
+        if showsReadOnly {
+            MacSourceReadOnlyRow(isOn: $isReadOnly)
+        }
+        if showsICloudSync {
+            MacSourceICloudSyncRow(isOn: $syncsViaICloud)
         }
     }
 }

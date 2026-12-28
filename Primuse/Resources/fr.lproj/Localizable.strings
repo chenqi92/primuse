@@ -9536,3 +9536,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "Lire en même temps que la musique";
 "ambient_mixer_master_volume" = "Volume du mixage";
+"subsonic_linked_storage_title" = "Stockage associé pour l’écriture des tags";
+"subsonic_linked_storage_source" = "Source SMB / WebDAV";
+"subsonic_linked_storage_empty" = "Ajoutez d’abord une source SMB ou WebDAV pour l’associer ici.";
+"subsonic_linked_storage_mapping" = "Correspondance des préfixes de chemin";
+"subsonic_linked_storage_server_prefix" = "Préfixe serveur (ex. /music)";
+"subsonic_linked_storage_target_prefix" = "Préfixe de stockage (ex. /Library)";
+"subsonic_linked_storage_companion_only" = "Écriture uniquement (ignorer l’indexation en double)";
+"subsonic_linked_storage_preview" = "Aperçu de correspondance";
+"subsonic_linked_storage_sample_path" = "Exemple de chemin serveur";
+"subsonic_linked_storage_preview_invalid" = "Le chemin d’exemple ne correspond pas au préfixe serveur.";
+"subsonic_linked_storage_source_missing" = "La source de stockage associée est indisponible.";
+"subsonic_linked_storage_path_unmapped" = "Impossible de faire correspondre le chemin du titre au stockage associé.";

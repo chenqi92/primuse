@@ -42,6 +42,15 @@ extension SourceManager {
         if await isReadOnlySource(id: updated.sourceID) {
             return MediaServerWritebackResult(unsupported: [SourceFileMutationError.readOnly.localizedDescription])
         }
+        if let linked = await writeViaLinkedStorageIfConfigured(
+            original: original,
+            updated: updated,
+            coverData: coverData,
+            lyricsLines: lyricsLines,
+            lyricsContent: lyricsContent
+        ) {
+            return linked
+        }
         do {
             let connector = try await connectorForSong(updated)
             guard let writer = connector as? any MediaServerWritebackConnector else {

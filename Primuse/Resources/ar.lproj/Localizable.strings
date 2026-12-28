@@ -9442,3 +9442,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "التشغيل مع الموسيقى";
 "ambient_mixer_master_volume" = "مستوى صوت المزيج";
+"subsonic_linked_storage_title" = "ربط تخزين للكتابة المباشرة للوسوم";
+"subsonic_linked_storage_source" = "مصدر SMB / WebDAV";
+"subsonic_linked_storage_empty" = "أضف مصدر SMB أو WebDAV أولاً لربطه.";
+"subsonic_linked_storage_mapping" = "تعيين بادئة المسار";
+"subsonic_linked_storage_server_prefix" = "بادئة مسار الخادم (مثل /music)";
+"subsonic_linked_storage_target_prefix" = "بادئة مسار التخزين (مثل /Library)";
+"subsonic_linked_storage_companion_only" = "استخدام التخزين المرتبط للكتابة فقط (تخطي الفهرسة المكررة)";
+"subsonic_linked_storage_preview" = "معاينة التعيين";
+"subsonic_linked_storage_sample_path" = "مسار تجريبي من الخادم";
+"subsonic_linked_storage_preview_invalid" = "المسار التجريبي لا يطابق بادئة الخادم.";
+"subsonic_linked_storage_source_missing" = "مصدر التخزين المرتبط غير متاح.";
+"subsonic_linked_storage_path_unmapped" = "تعذر تعيين مسار الأغنية إلى التخزين المرتبط.";

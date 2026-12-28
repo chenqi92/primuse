@@ -257,24 +257,42 @@ enum TagMetadataWritebackCoordinator {
             }
 
         case .serverAPI:
-            guard let connector else {
-                report.setDisposition(.failed(String(localized: "metadata_writeback_error_invalid_state")), for: changed)
-                return report
-            }
-            guard let writer = connector as? any MediaServerWritebackConnector else {
-                report.setDisposition(
-                    .failed(String(localized: "metadata_writeback_error_unsupported")),
-                    for: changed
+            let linkedResult: MediaServerWritebackResult?
+            if SubsonicLinkedStorageStore.config(for: updated.sourceID) != nil {
+                let sourceManager = await MainActor.run { AppServices.shared.sourceManager }
+                linkedResult = await sourceManager.writeViaLinkedStorageIfConfigured(
+                    original: original,
+                    updated: updated,
+                    coverData: sourceCover,
+                    lyricsLines: nil,
+                    lyricsContent: nil
                 )
-                return report
+            } else {
+                linkedResult = nil
             }
-            let result = await writer.writeScrapedMetadata(
-                original: original,
-                updated: updated,
-                coverData: sourceCover,
-                lyricsLines: nil,
-                lyricsContent: nil
-            )
+            let result: MediaServerWritebackResult
+            if let linkedResult {
+                result = linkedResult
+            } else {
+                guard let connector else {
+                    report.setDisposition(.failed(String(localized: "metadata_writeback_error_invalid_state")), for: changed)
+                    return report
+                }
+                guard let writer = connector as? any MediaServerWritebackConnector else {
+                    report.setDisposition(
+                        .failed(String(localized: "metadata_writeback_error_unsupported")),
+                        for: changed
+                    )
+                    return report
+                }
+                result = await writer.writeScrapedMetadata(
+                    original: original,
+                    updated: updated,
+                    coverData: sourceCover,
+                    lyricsLines: nil,
+                    lyricsContent: nil
+                )
+            }
             for field in changed {
                 if let fieldResult = result.fieldResults.last(where: { $0.field == field }) {
                     report.setDisposition(fieldResult.disposition, for: [field])

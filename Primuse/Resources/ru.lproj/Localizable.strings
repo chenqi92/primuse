@@ -9442,3 +9442,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "Воспроизводить вместе с музыкой";
 "ambient_mixer_master_volume" = "Громкость микса";
+"subsonic_linked_storage_title" = "Связанное хранилище для записи тегов";
+"subsonic_linked_storage_source" = "Источник SMB / WebDAV";
+"subsonic_linked_storage_empty" = "Сначала добавьте источник SMB или WebDAV, чтобы связать его здесь.";
+"subsonic_linked_storage_mapping" = "Сопоставление префиксов путей";
+"subsonic_linked_storage_server_prefix" = "Префикс пути сервера (напр. /music)";
+"subsonic_linked_storage_target_prefix" = "Префикс пути хранилища (напр. /Library)";
+"subsonic_linked_storage_companion_only" = "Только для записи (без дублирования в медиатеке)";
+"subsonic_linked_storage_preview" = "Предпросмотр пути";
+"subsonic_linked_storage_sample_path" = "Пример пути на сервере";
+"subsonic_linked_storage_preview_invalid" = "Пример пути не совпадает с префиксом сервера.";
+"subsonic_linked_storage_source_missing" = "Связанный источник хранилища недоступен.";
+"subsonic_linked_storage_path_unmapped" = "Не удалось сопоставить путь трека со связанным хранилищем.";

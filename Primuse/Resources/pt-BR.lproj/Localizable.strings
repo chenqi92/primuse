@@ -9442,3 +9442,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "Reproduzir junto com a música";
 "ambient_mixer_master_volume" = "Volume da mixagem";
+"subsonic_linked_storage_title" = "Armazenamento vinculado para gravar tags";
+"subsonic_linked_storage_source" = "Fonte SMB / WebDAV";
+"subsonic_linked_storage_empty" = "Adicione uma fonte SMB ou WebDAV primeiro para vinculá-la aqui.";
+"subsonic_linked_storage_mapping" = "Mapeamento de prefixo de caminho";
+"subsonic_linked_storage_server_prefix" = "Prefixo do servidor (ex.: /music)";
+"subsonic_linked_storage_target_prefix" = "Prefixo de armazenamento (ex.: /Library)";
+"subsonic_linked_storage_companion_only" = "Somente gravação (evitar faixas duplicadas)";
+"subsonic_linked_storage_preview" = "Pré-visualização do mapeamento";
+"subsonic_linked_storage_sample_path" = "Caminho de exemplo do servidor";
+"subsonic_linked_storage_preview_invalid" = "O caminho de exemplo não corresponde ao prefixo do servidor.";
+"subsonic_linked_storage_source_missing" = "A fonte de armazenamento vinculada não está disponível.";
+"subsonic_linked_storage_path_unmapped" = "Não foi possível mapear o caminho da faixa para o armazenamento vinculado.";

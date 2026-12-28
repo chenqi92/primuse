@@ -811,12 +811,7 @@ struct AddSourceView: View {
                 if sourceType.supports2FA {
                     macToggleRow("remember_device", isOn: $rememberDevice)
                 }
-                if showsReadOnlyToggle {
-                    MacSourceReadOnlyRow(isOn: $isReadOnly)
-                }
-                if showsICloudSyncToggle {
-                    MacSourceICloudSyncRow(isOn: $syncsViaICloud)
-                }
+                MacSourceAdvancedPolicyRows(editingSource: editingSource, showsReadOnly: showsReadOnlyToggle, isReadOnly: $isReadOnly, showsICloudSync: showsICloudSyncToggle, syncsViaICloud: $syncsViaICloud)
             }
         }
 
@@ -1308,12 +1303,7 @@ struct AddSourceView: View {
                 if sourceType.supports2FA {
                     Toggle("remember_device", isOn: $rememberDevice)
                 }
-                if showsReadOnlyToggle {
-                    SourceReadOnlyToggle(isOn: $isReadOnly)
-                }
-                if showsICloudSyncToggle {
-                    SourceICloudSyncToggle(isOn: $syncsViaICloud)
-                }
+                SourceAdvancedPolicyRows(editingSource: editingSource, showsReadOnly: showsReadOnlyToggle, isReadOnly: $isReadOnly, showsICloudSync: showsICloudSyncToggle, syncsViaICloud: $syncsViaICloud)
             }
         }
 

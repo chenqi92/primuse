@@ -9442,3 +9442,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "संगीत के साथ चलाएँ";
 "ambient_mixer_master_volume" = "मिक्स वॉल्यूम";
+"subsonic_linked_storage_title" = "टैग लिखने के लिए लिंक किया गया स्टोरेज";
+"subsonic_linked_storage_source" = "SMB / WebDAV स्रोत";
+"subsonic_linked_storage_empty" = "यहाँ लिंक करने के लिए पहले SMB या WebDAV स्रोत जोड़ें।";
+"subsonic_linked_storage_mapping" = "पथ उपसर्ग मैपिंग";
+"subsonic_linked_storage_server_prefix" = "सर्वर पथ उपसर्ग (जैसे /music)";
+"subsonic_linked_storage_target_prefix" = "स्टोरेज पथ उपसर्ग (जैसे /Library)";
+"subsonic_linked_storage_companion_only" = "केवल लिखने के लिए (डुप्लिकेट इंडेक्सिंग छोड़ें)";
+"subsonic_linked_storage_preview" = "मैपिंग पूर्वावलोकन";
+"subsonic_linked_storage_sample_path" = "उदाहरण सर्वर पथ";
+"subsonic_linked_storage_preview_invalid" = "उदाहरण पथ सर्वर उपसर्ग से मेल नहीं खाता।";
+"subsonic_linked_storage_source_missing" = "लिंक किया गया स्टोरेज स्रोत उपलब्ध नहीं है।";
+"subsonic_linked_storage_path_unmapped" = "ट्रैक का पथ लिंक किए गए स्टोरेज से मैप नहीं हो सका।";

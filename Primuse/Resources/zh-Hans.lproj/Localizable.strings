@@ -9629,3 +9629,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "与音乐同时播放";
 "ambient_mixer_master_volume" = "混音总音量";
+"subsonic_linked_storage_title" = "关联存储直写标签";
+"subsonic_linked_storage_source" = "SMB / WebDAV 音源";
+"subsonic_linked_storage_empty" = "请先添加一个 SMB 或 WebDAV 音源后再关联。";
+"subsonic_linked_storage_mapping" = "路径前缀映射";
+"subsonic_linked_storage_server_prefix" = "服务端路径前缀（如 /music）";
+"subsonic_linked_storage_target_prefix" = "存储路径前缀（如 /Library）";
+"subsonic_linked_storage_companion_only" = "仅用于关联写入（不单独扫描入库）";
+"subsonic_linked_storage_preview" = "路径映射预览";
+"subsonic_linked_storage_sample_path" = "示例服务端路径";
+"subsonic_linked_storage_preview_invalid" = "示例路径与服务端前缀不匹配";
+"subsonic_linked_storage_source_missing" = "关联的存储音源不可用";
+"subsonic_linked_storage_path_unmapped" = "歌曲路径无法映射到关联存储";

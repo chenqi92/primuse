@@ -9536,3 +9536,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "음악과 함께 재생";
 "ambient_mixer_master_volume" = "믹스 음량";
+"subsonic_linked_storage_title" = "태그 직접 쓰기용 연결 저장소";
+"subsonic_linked_storage_source" = "SMB / WebDAV 소스";
+"subsonic_linked_storage_empty" = "여기에 연결하려면 먼저 SMB 또는 WebDAV 소스를 추가하세요.";
+"subsonic_linked_storage_mapping" = "경로 접두사 매핑";
+"subsonic_linked_storage_server_prefix" = "서버 경로 접두사(예: /music)";
+"subsonic_linked_storage_target_prefix" = "저장소 경로 접두사(예: /Library)";
+"subsonic_linked_storage_companion_only" = "쓰기 전용으로 사용(중복 스캔 제외)";
+"subsonic_linked_storage_preview" = "매핑 미리보기";
+"subsonic_linked_storage_sample_path" = "샘플 서버 경로";
+"subsonic_linked_storage_preview_invalid" = "샘플 경로가 서버 접두사와 일치하지 않습니다.";
+"subsonic_linked_storage_source_missing" = "연결된 저장소 소스를 사용할 수 없습니다.";
+"subsonic_linked_storage_path_unmapped" = "곡 경로를 연결된 저장소에 매핑할 수 없습니다.";

@@ -9442,3 +9442,15 @@
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
 "ambient_mixer_play_alongside_music" = "เล่นพร้อมกับเพลง";
 "ambient_mixer_master_volume" = "ระดับเสียงมิกซ์";
+"subsonic_linked_storage_title" = "ที่จัดเก็บที่เชื่อมโยงสำหรับเขียนแท็ก";
+"subsonic_linked_storage_source" = "แหล่งข้อมูล SMB / WebDAV";
+"subsonic_linked_storage_empty" = "เพิ่มแหล่งข้อมูล SMB หรือ WebDAV ก่อนเพื่อเชื่อมโยงที่นี่";
+"subsonic_linked_storage_mapping" = "การจับคู่คำนำหน้าเส้นทาง";
+"subsonic_linked_storage_server_prefix" = "คำนำหน้าเส้นทางเซิร์ฟเวอร์ (เช่น /music)";
+"subsonic_linked_storage_target_prefix" = "คำนำหน้าเส้นทางที่จัดเก็บ (เช่น /Library)";
+"subsonic_linked_storage_companion_only" = "ใช้สำหรับเขียนแท็กเท่านั้น (ไม่สแกนซ้ำ)";
+"subsonic_linked_storage_preview" = "ตัวอย่างการจับคู่เส้นทาง";
+"subsonic_linked_storage_sample_path" = "เส้นทางตัวอย่างจากเซิร์ฟเวอร์";
+"subsonic_linked_storage_preview_invalid" = "เส้นทางตัวอย่างไม่ตรงกับคำนำหน้าเซิร์ฟเวอร์";
+"subsonic_linked_storage_source_missing" = "ไม่พบแหล่งจัดเก็บที่เชื่อมโยง";
+"subsonic_linked_storage_path_unmapped" = "ไม่สามารถจับคู่เส้นทางเพลงไปยังที่จัดเก็บที่เชื่อมโยงได้";
