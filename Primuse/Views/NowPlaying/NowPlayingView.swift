@@ -10730,30 +10730,23 @@ struct NowPlayingView: View {
         )
         .overlay(alignment: .topTrailing) {
             if showsReaderButton {
-                transcriptReaderButton
-                    .padding(.top, readerButtonTopInset)
-                    .padding(.trailing, 12)
+                transcriptReaderButton.padding(.top, readerButtonTopInset).padding(.trailing, 12)
             }
         }
+        #if os(iOS)
+        .nowPlayingLyricsQuickControlsOverlay(
+            isVisible: !usesSpokenWordTransport && !lyrics.isEmpty && !player.isLiveRadio,
+            hasBundledTranslation: lyricsHaveBundledTranslations,
+            foreground: appearance.primary,
+            accent: themedControlAccent,
+            onInteraction: { lyricsChromeIdleClock.noteActivity() }
+        )
+        #endif
     }
 
-    /// 有声书、播客的文稿:右上角一颗键,全屏读、调字体与间距。
-    @ViewBuilder
     private var transcriptReaderButton: some View {
-        if usesSpokenWordTransport, !lyrics.isEmpty {
-            Button {
-                showsTranscriptReader = true
-            } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(appearance.secondary)
-                    .frame(width: 34, height: 34)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("transcript_read_fullscreen"))
-            .modifier(NowPlayingControlDragCancellation())
+        TranscriptReaderFullscreenButton(isVisible: usesSpokenWordTransport && !lyrics.isEmpty, foreground: appearance.secondary) {
+            showsTranscriptReader = true
         }
     }
 

@@ -277,6 +277,25 @@ struct ImmersivePlayerView: View {
                         .transition(.opacity.combined(with: .offset(y: 8)))
                 }
 
+                if showsChrome && !isAmbientRest && !presentsOnExternalDisplay && !showsEffectPicker
+                    && !player.currentItemIsSpokenWord && !player.isLiveRadio {
+                    VStack {
+                        Spacer(minLength: 0)
+                        HStack {
+                            Spacer(minLength: 0)
+                            NowPlayingLyricsQuickControls(
+                                hasBundledTranslation: companionTracks.contains(.translation),
+                                foreground: presentationEffect.prefersLightContent ? pillInk : .white,
+                                accent: artworkPalette.primary,
+                                onInteraction: { registerInteraction(revealControls: true) }
+                            )
+                        }
+                    }
+                    .padding(.trailing, max(chromeMetrics.safeArea.trailing, 16))
+                    .padding(.bottom, max(chromeMetrics.safeArea.bottom, 16) + 128)
+                    .transition(.opacity)
+                }
+
                 // 顶上那排圆钮下面:译文 / 音译开关(随控件出现);歌曲电台在生成、在等服务器;没有实时频谱、临时降档时写明原因。
                 // 「模拟逐字」在圆钮那一排里(`topChrome`)。
                 VStack(spacing: 8) {
@@ -2091,48 +2110,6 @@ struct ImmersivePlayerView: View {
     }
 }
 
-/// 封面流两侧跟着播放队列走。只在这一层读队列的几个修订号，队列变了才叫一次刷新，
-/// 全屏页本身不因为队列里的每次改动重算。
-private struct ImmersiveQueueObserver: View {
-    @Environment(AudioPlayerService.self) private var player
-    let onChange: () -> Void
-
-    private var revision: [Int] {
-        [
-            player.queueGeneration,
-            player.queueEntries.count,
-            player.currentIndex,
-            player.shuffleEnabled ? 1 : 0,
-            player.shufflePosition,
-        ]
-    }
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onChange(of: revision) { _, _ in onChange() }
-    }
-}
-
-/// Keeps `library.songs` observation out of the full-screen root view.
-private struct ImmersiveLibraryCountObserver: View {
-    @Environment(MusicLibrary.self) private var library
-    let onCountChange: () -> Void
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onChange(of: libraryCountToken) { _, _ in onCountChange() }
-    }
-
-    /// 曲库首数变了就变:目录可读时跟目录的成员修订号,否则用曲库总首数。
-    private var libraryCountToken: String {
-        if let host = library.catalogHost, host.revisions.isReadable {
-            return "catalog-\(host.revisions.membership)"
-        }
-        return "count-\(library.totalSongCount)"
-    }
-}
 /// 全屏效果页上由播放页画的按钮在哪一处:右上角那颗玻璃圆钮,还是底部播放胶囊里。
 enum ImmersiveChromeControlPlacement {
     case top
