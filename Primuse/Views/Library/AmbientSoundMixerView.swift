@@ -86,6 +86,30 @@ private struct AmbientSoundMixerContent: View {
         let tint = ListeningSpace.ambient.tint
         List {
             Section {
+                Toggle("ambient_mixer_play_alongside_music", isOn: Binding(
+                    snapshot: mixer.playsAlongsideMusic,
+                    set: { mixer.setPlaysAlongsideMusic($0) }
+                ))
+                .tint(tint)
+
+                if !mixer.channels.isEmpty {
+                    HStack(spacing: 12) {
+                        Label("ambient_mixer_master_volume", systemImage: "speaker.wave.2")
+                            .font(.subheadline)
+                            .lineLimit(1)
+                        Slider(
+                            value: Binding(
+                                snapshot: mixer.masterVolume,
+                                set: { mixer.setMasterVolume($0) }
+                            ),
+                            in: 0...1
+                        )
+                        .tint(tint)
+                    }
+                }
+            }
+
+            Section {
                 if mixer.channels.isEmpty {
                     Text(verbatim: AmbientSoundMixerCopy.limitHint)
                         .font(.subheadline)

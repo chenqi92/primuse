@@ -9534,3 +9534,5 @@
 "fanart_status_configured" = "Configuré";
 "artist_artwork_fetch_section" = "Récupérer une image d’artiste";
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
+"ambient_mixer_play_alongside_music" = "Lire en même temps que la musique";
+"ambient_mixer_master_volume" = "Volume du mixage";

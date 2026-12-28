@@ -5,6 +5,10 @@ import Foundation
 public enum AmbientSoundPreferences {
     public static let enabledKey = "primuse.library.separatesAmbientSounds.v1"
     public static let defaultEnabled = true
+    public static let playsAlongsideMusicKey = "primuse.ambient.playsAlongsideMusic.v1"
+    public static let defaultPlaysAlongsideMusic = false
+    public static let masterVolumeKey = "primuse.ambient.masterVolume.v1"
+    public static let defaultMasterVolume: Float = 1.0
 
     public static func isEnabled(in defaults: UserDefaults) -> Bool {
         defaults.object(forKey: enabledKey) as? Bool ?? defaultEnabled
@@ -12,6 +16,37 @@ public enum AmbientSoundPreferences {
 
     public static func setEnabled(_ enabled: Bool, in defaults: UserDefaults) {
         defaults.set(enabled, forKey: enabledKey)
+    }
+
+    public static func playsAlongsideMusic(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: playsAlongsideMusicKey) as? Bool ?? defaultPlaysAlongsideMusic
+    }
+
+    public static func setPlaysAlongsideMusic(_ enabled: Bool, in defaults: UserDefaults) {
+        defaults.set(enabled, forKey: playsAlongsideMusicKey)
+    }
+
+    public static func masterVolume(in defaults: UserDefaults) -> Float {
+        guard let raw = defaults.object(forKey: masterVolumeKey) as? Double, raw.isFinite else {
+            return defaultMasterVolume
+        }
+        return min(max(Float(raw), 0), 1)
+    }
+
+    public static func setMasterVolume(_ volume: Float, in defaults: UserDefaults) {
+        guard volume.isFinite else { return }
+        defaults.set(Double(min(max(volume, 0), 1)), forKey: masterVolumeKey)
+    }
+
+    public static func effectiveVoiceVolume(
+        channelVolume: Float,
+        masterVolume: Float,
+        sleepFade: Float
+    ) -> Float {
+        let clampedChannel = channelVolume.isFinite ? min(max(channelVolume, 0), 1) : 0
+        let clampedMaster = masterVolume.isFinite ? min(max(masterVolume, 0), 1) : 1
+        let clampedFade = sleepFade.isFinite ? min(max(sleepFade, 0), 1) : 1
+        return clampedChannel * clampedMaster * clampedFade
     }
 }
 

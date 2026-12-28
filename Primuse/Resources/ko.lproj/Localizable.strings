@@ -9534,3 +9534,5 @@
 "fanart_status_configured" = "설정됨";
 "artist_artwork_fetch_section" = "아티스트 이미지 가져오기";
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
+"ambient_mixer_play_alongside_music" = "음악과 함께 재생";
+"ambient_mixer_master_volume" = "믹스 음량";

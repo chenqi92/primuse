@@ -73,7 +73,12 @@ final class AmbientSoundMixer {
     private(set) var loadedMixID: String?
     /// 正在找文件、准备换上的那份存下的混音。
     private(set) var loadingMixID: String?
+    /// 是否允许环境音混音与常规音乐/有声书同时叠播。
+    private(set) var playsAlongsideMusic: Bool
+    /// 混音器的独立总音量（0...1），与主播放器音量解耦。
+    private(set) var masterVolume: Float
     @ObservationIgnored private(set) var isClosed = false
+    @ObservationIgnored private let defaults: UserDefaults?
 
     @ObservationIgnored private var voices: [String: any AmbientSoundMixerVoice] = [:]
     @ObservationIgnored private weak var primary: (any AmbientSoundMixerPrimaryPlayback)?
@@ -92,12 +97,23 @@ final class AmbientSoundMixer {
         primary: (any AmbientSoundMixerPrimaryPlayback)?,
         resolveLocalFile: @escaping @MainActor (Song) async -> URL?,
         makeVoice: @escaping @MainActor (URL) throws -> any AmbientSoundMixerVoice,
-        activateSession: @escaping @MainActor () -> Bool
+        activateSession: @escaping @MainActor () -> Bool,
+        defaults: UserDefaults? = nil,
+        playsAlongsideMusic: Bool? = nil,
+        masterVolume: Float? = nil
     ) {
         self.primary = primary
         self.resolveLocalFile = resolveLocalFile
         self.makeVoice = makeVoice
         self.activateSession = activateSession
+        self.defaults = defaults
+        self.playsAlongsideMusic = playsAlongsideMusic
+            ?? defaults.map { AmbientSoundPreferences.playsAlongsideMusic(in: $0) }
+            ?? AmbientSoundPreferences.defaultPlaysAlongsideMusic
+        let initialMaster = masterVolume
+            ?? defaults.map { AmbientSoundPreferences.masterVolume(in: $0) }
+            ?? AmbientSoundPreferences.defaultMasterVolume
+        self.masterVolume = initialMaster.isFinite ? min(max(initialMaster, 0), 1) : 1
         observeSystemInterruptions()
         observePrimaryPlayback()
         observeSleepTimer()
@@ -124,8 +140,30 @@ extension AmbientSoundMixer {
                 await AmbientSoundMixerLocalFiles.url(for: song, sourceManager: sourceManager)
             },
             makeVoice: { url in try AmbientSoundFileVoice(url: url) },
-            activateSession: { AudioSessionManager.shared.activatePlaybackSession() }
+            activateSession: { AudioSessionManager.shared.activatePlaybackSession() },
+            defaults: .standard
         )
+    }
+
+    func setPlaysAlongsideMusic(_ enabled: Bool) {
+        guard !isClosed, playsAlongsideMusic != enabled else { return }
+        playsAlongsideMusic = enabled
+        if let defaults {
+            AmbientSoundPreferences.setPlaysAlongsideMusic(enabled, in: defaults)
+        }
+        if !enabled, primary?.isPlaying == true, isPlaying {
+            pause()
+        }
+    }
+
+    func setMasterVolume(_ volume: Float) {
+        guard !isClosed, volume.isFinite else { return }
+        let clamped = min(max(volume, 0), 1)
+        masterVolume = clamped
+        if let defaults {
+            AmbientSoundPreferences.setMasterVolume(clamped, in: defaults)
+        }
+        applyVolumes()
     }
 
     /// 还能不能再加一路(找文件中的也占位置)。
@@ -166,7 +204,9 @@ extension AmbientSoundMixer {
             return
         }
         if lastUnavailableSongID == song.id { lastUnavailableSongID = nil }
-        voice.volume = Self.defaultVolume * sleepFadeLevel
+        voice.volume = AmbientSoundPreferences.effectiveVoiceVolume(
+            channelVolume: Self.defaultVolume, masterVolume: masterVolume, sleepFade: sleepFadeLevel
+        )
         voices[song.id] = voice
         channels.append(AmbientSoundMixerChannel(songID: song.id, title: song.title, volume: Self.defaultVolume))
         // 中断期间加的先不出声,等中断结束或用户点播放。
@@ -191,7 +231,9 @@ extension AmbientSoundMixer {
         guard volume.isFinite, let index = channels.firstIndex(where: { $0.songID == songID }) else { return }
         let clamped = min(max(volume, 0), 1)
         channels[index].volume = clamped
-        voices[songID]?.volume = clamped * sleepFadeLevel
+        voices[songID]?.volume = AmbientSoundPreferences.effectiveVoiceVolume(
+            channelVolume: clamped, masterVolume: masterVolume, sleepFade: sleepFadeLevel
+        )
     }
 
     /// 放一份存下的混音:先按存下的顺序在本机找每段的文件(`songs` 里没有的段、本机找不到或打不开的段跳过),
@@ -227,7 +269,9 @@ extension AmbientSoundMixer {
         guard !prepared.isEmpty else { return .noneAvailable }
         clearChannels()
         for item in prepared {
-            item.voice.volume = item.volume * sleepFadeLevel
+            item.voice.volume = AmbientSoundPreferences.effectiveVoiceVolume(
+                channelVolume: item.volume, masterVolume: masterVolume, sleepFade: sleepFadeLevel
+            )
             voices[item.song.id] = item.voice
             channels.append(AmbientSoundMixerChannel(songID: item.song.id, title: item.song.title, volume: item.volume))
         }
@@ -299,15 +343,15 @@ extension AmbientSoundMixer {
             isInterrupted = false
             let resumes = resumesAfterInterruption
             resumesAfterInterruption = false
-            // 系统的「建议恢复」只是允许,还得是中断前在放、主播放器没有接着出声。
-            guard shouldResume, resumes, primary?.isPlaying != true else { return }
+            // 系统的「建议恢复」只是允许,还得是中断前在放、未开启叠播时主播放器没有接着出声。
+            guard shouldResume, resumes, playsAlongsideMusic || primary?.isPlaying != true else { return }
             startPlayback()
         }
     }
 
-    /// 主播放器重新出声:混音停下(也不再在中断结束后自己接着放)。
+    /// 主播放器重新出声:未开启叠播时混音停下(也不再在中断结束后自己接着放)。
     func primaryPlaybackDidChange() {
-        guard !isClosed, primary?.isPlaying == true, isPlaying || resumesAfterInterruption else { return }
+        guard !isClosed, !playsAlongsideMusic, primary?.isPlaying == true, isPlaying || resumesAfterInterruption else { return }
         pause()
     }
 
@@ -333,7 +377,9 @@ extension AmbientSoundMixer {
 
     private func applyVolumes() {
         for channel in channels {
-            voices[channel.songID]?.volume = channel.volume * sleepFadeLevel
+            voices[channel.songID]?.volume = AmbientSoundPreferences.effectiveVoiceVolume(
+                channelVolume: channel.volume, masterVolume: masterVolume, sleepFade: sleepFadeLevel
+            )
         }
     }
 
@@ -359,7 +405,7 @@ extension AmbientSoundMixer {
         if !isPlaying {
             guard activateSession() else { return false }
         }
-        if let primary, primary.isPlaying || primary.isLoading {
+        if !playsAlongsideMusic, let primary, primary.isPlaying || primary.isLoading {
             primary.pauseForAmbientMixer()
         }
         var started = false

@@ -9440,3 +9440,5 @@
 "fanart_status_configured" = "ตั้งค่าแล้ว";
 "artist_artwork_fetch_section" = "ดึงรูปภาพศิลปิน";
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
+"ambient_mixer_play_alongside_music" = "เล่นพร้อมกับเพลง";
+"ambient_mixer_master_volume" = "ระดับเสียงมิกซ์";

@@ -9303,3 +9303,5 @@
 "fanart_status_configured" = "Configured";
 "artist_artwork_fetch_section" = "Fetch Artist Artwork";
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
+"ambient_mixer_play_alongside_music" = "Play Alongside Music";
+"ambient_mixer_master_volume" = "Mix Volume";

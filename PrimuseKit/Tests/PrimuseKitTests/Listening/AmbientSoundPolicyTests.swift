@@ -503,4 +503,29 @@ struct AmbientSoundMotifTests {
             #expect(luminance < 0.4, "\(motif)")
         }
     }
+
+    @Test("叠播开关与总音量偏好读写及合成音量钳位正确")
+    func playsAlongsideMusicAndMasterVolumePreferences() {
+        let suite = "AmbientSoundPolicyTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        #expect(!AmbientSoundPreferences.playsAlongsideMusic(in: defaults))
+        #expect(AmbientSoundPreferences.masterVolume(in: defaults) == 1.0)
+
+        AmbientSoundPreferences.setPlaysAlongsideMusic(true, in: defaults)
+        AmbientSoundPreferences.setMasterVolume(0.45, in: defaults)
+        #expect(AmbientSoundPreferences.playsAlongsideMusic(in: defaults))
+        #expect(abs(AmbientSoundPreferences.masterVolume(in: defaults) - 0.45) < 0.001)
+
+        AmbientSoundPreferences.setMasterVolume(2.5, in: defaults)
+        #expect(AmbientSoundPreferences.masterVolume(in: defaults) == 1.0)
+        AmbientSoundPreferences.setMasterVolume(-0.5, in: defaults)
+        #expect(AmbientSoundPreferences.masterVolume(in: defaults) == 0.0)
+
+        let effective = AmbientSoundPreferences.effectiveVoiceVolume(
+            channelVolume: 0.8, masterVolume: 0.5, sleepFade: 0.5
+        )
+        #expect(abs(effective - 0.2) < 0.0001)
+    }
 }

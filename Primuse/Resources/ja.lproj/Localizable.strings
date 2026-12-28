@@ -9535,3 +9535,5 @@
 "fanart_status_configured" = "設定済み";
 "artist_artwork_fetch_section" = "アーティスト画像を取得";
 "artist_artwork_fetch_wikimedia" = "Wikimedia Commons";
+"ambient_mixer_play_alongside_music" = "音楽と同時に再生";
+"ambient_mixer_master_volume" = "ミックス音量";
