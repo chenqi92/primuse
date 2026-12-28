@@ -9461,3 +9461,5 @@
 "playlist_display_mode_covers" = "Okładki";
 "playlist_compact_header" = "Kompaktowy nagłówek";
 "playlist_hide_header_comments" = "Ukryj opis i komentarze";
+"folder_search_placeholder" = "Szukaj w tym folderze";
+"folder_search_subfolders_section" = "W podfolderach";

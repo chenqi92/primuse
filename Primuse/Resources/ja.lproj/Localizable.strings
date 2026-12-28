@@ -9556,3 +9556,5 @@
 "playlist_display_mode_covers" = "カバー";
 "playlist_compact_header" = "コンパクトヘッダー";
 "playlist_hide_header_comments" = "説明とコメントを隠す";
+"folder_search_placeholder" = "このフォルダ内を検索";
+"folder_search_subfolders_section" = "サブフォルダ内";

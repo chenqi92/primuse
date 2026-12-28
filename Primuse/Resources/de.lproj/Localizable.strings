@@ -9555,3 +9555,5 @@
 "playlist_display_mode_covers" = "Cover";
 "playlist_compact_header" = "Kompakte Kopfzeile";
 "playlist_hide_header_comments" = "Kommentare & Beschreibung ausblenden";
+"folder_search_placeholder" = "In diesem Ordner suchen";
+"folder_search_subfolders_section" = "In Unterordnern";

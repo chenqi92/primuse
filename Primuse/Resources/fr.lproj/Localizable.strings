@@ -9555,3 +9555,5 @@
 "playlist_display_mode_covers" = "Pochettes";
 "playlist_compact_header" = "En-tête compact";
 "playlist_hide_header_comments" = "Masquer la description et les commentaires";
+"folder_search_placeholder" = "Rechercher dans ce dossier";
+"folder_search_subfolders_section" = "Dans les sous-dossiers";

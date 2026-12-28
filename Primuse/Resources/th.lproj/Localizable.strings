@@ -9461,3 +9461,5 @@
 "playlist_display_mode_covers" = "ปก";
 "playlist_compact_header" = "ส่วนหัวแบบกะทัดรัด";
 "playlist_hide_header_comments" = "ซ่อนคำอธิบายและความคิดเห็น";
+"folder_search_placeholder" = "ค้นหาในโฟลเดอร์นี้";
+"folder_search_subfolders_section" = "ในโฟลเดอร์ย่อย";

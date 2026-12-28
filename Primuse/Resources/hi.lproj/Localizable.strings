@@ -9461,3 +9461,5 @@
 "playlist_display_mode_covers" = "कवर";
 "playlist_compact_header" = "कॉम्पैक्ट हेडर";
 "playlist_hide_header_comments" = "विवरण और टिप्पणियाँ छिपाएँ";
+"folder_search_placeholder" = "इस फ़ोल्डर में खोजें";
+"folder_search_subfolders_section" = "उप-फ़ोल्डरों में";

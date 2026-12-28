@@ -9461,3 +9461,5 @@
 "playlist_display_mode_covers" = "Обложки";
 "playlist_compact_header" = "Компактный заголовок";
 "playlist_hide_header_comments" = "Скрыть описание и комментарии";
+"folder_search_placeholder" = "Поиск в этой папке";
+"folder_search_subfolders_section" = "Во вложенных папках";

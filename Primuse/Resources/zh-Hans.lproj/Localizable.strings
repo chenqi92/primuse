@@ -9648,3 +9648,5 @@
 "playlist_display_mode_covers" = "封面网格";
 "playlist_compact_header" = "紧凑头部布局";
 "playlist_hide_header_comments" = "隐藏简介与备注";
+"folder_search_placeholder" = "在当前文件夹中搜索";
+"folder_search_subfolders_section" = "子文件夹中的匹配";

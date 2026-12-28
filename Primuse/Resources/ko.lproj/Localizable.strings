@@ -9555,3 +9555,5 @@
 "playlist_display_mode_covers" = "커버";
 "playlist_compact_header" = "컴팩트 헤더";
 "playlist_hide_header_comments" = "설명 및 댓글 숨기기";
+"folder_search_placeholder" = "이 폴더에서 검색";
+"folder_search_subfolders_section" = "하위 폴더";

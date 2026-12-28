@@ -32,6 +32,12 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
     @ScaledMetric(relativeTo: .body) private var folderTextHeight: CGFloat = 60
     @State private var headerHeight: CGFloat = 0
     @State private var usableViewportHeight: CGFloat = 0
+    @State private var folderSearchText = ""
+    @State private var folderSearchResults = LibraryFolderSearchResults()
+
+    private var activeFolderSearchQuery: String {
+        folderSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     private var rowHeight: CGFloat {
         rowStyle.artworkSize + 16
@@ -89,6 +95,10 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
             rowHeight: Double(currentRowHeight)
         )
 
+        Group {
+            if !activeFolderSearchQuery.isEmpty {
+                HomeFolderSearchResultsView(results: folderSearchResults, bottomPadding: bottomPadding)
+            } else {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 headerContent(folderIDs, window: folders, hasSongs: !ids.isEmpty)
@@ -168,6 +178,44 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
                 if usableViewportHeight != nextViewport {
                     usableViewportHeight = nextViewport
                 }
+            }
+        }
+            }
+        }
+        #if os(iOS)
+        .libraryPageFind(text: $folderSearchText, prompt: "folder_search_placeholder")
+        #endif
+        .task(id: "\(nodeID.sourceID)|\(nodeID.normalizedRelativePath)|\(activeFolderSearchQuery)") {
+            let query = activeFolderSearchQuery
+            guard !query.isEmpty else {
+                folderSearchResults = LibraryFolderSearchResults()
+                return
+            }
+            if let reader = library.readableCatalogReader {
+                let sourceID = nodeID.sourceID
+                let initialDirectory = nodeID.normalizedRelativePath
+                var found = (try? await reader.read {
+                    try $0.searchSongsInFolder(
+                        sourceID: sourceID,
+                        directory: initialDirectory,
+                        query: query
+                    )
+                }) ?? LibraryFolderSearchResults()
+                if found.isEmpty, let firstID = songList.ids(for: nodeID).first,
+                   let firstSong = songList.song(at: 0, id: firstID, library: library) {
+                    let resolvedDir = AlbumArtistInferencePolicy.directory(ofPath: firstSong.filePath)
+                    if resolvedDir != initialDirectory {
+                        found = (try? await reader.read {
+                            try $0.searchSongsInFolder(
+                                sourceID: sourceID,
+                                directory: resolvedDir,
+                                query: query
+                            )
+                        }) ?? LibraryFolderSearchResults()
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                folderSearchResults = found
             }
         }
         .onChange(of: window, initial: true) { _, activeWindow in

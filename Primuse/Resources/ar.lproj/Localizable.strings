@@ -9461,3 +9461,5 @@
 "playlist_display_mode_covers" = "الأغلفة";
 "playlist_compact_header" = "رأس مضغوط";
 "playlist_hide_header_comments" = "إخفاء التعليقات والوصف";
+"folder_search_placeholder" = "البحث في هذا المجلد";
+"folder_search_subfolders_section" = "في المجلدات الفرعية";

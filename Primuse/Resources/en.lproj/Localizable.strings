@@ -9324,3 +9324,5 @@
 "playlist_display_mode_covers" = "Covers";
 "playlist_compact_header" = "Compact Header";
 "playlist_hide_header_comments" = "Hide Description & Comments";
+"folder_search_placeholder" = "Search in this folder";
+"folder_search_subfolders_section" = "In Subfolders";

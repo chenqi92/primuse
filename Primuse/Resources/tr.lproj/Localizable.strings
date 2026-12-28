@@ -9461,3 +9461,5 @@
 "playlist_display_mode_covers" = "Kapaklar";
 "playlist_compact_header" = "Kompakt Başlık";
 "playlist_hide_header_comments" = "Açıklama ve Yorumları Gizle";
+"folder_search_placeholder" = "Bu klasörde ara";
+"folder_search_subfolders_section" = "Alt Klasörlerde";

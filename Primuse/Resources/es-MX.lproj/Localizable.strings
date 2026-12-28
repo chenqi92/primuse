@@ -9461,3 +9461,5 @@
 "playlist_display_mode_covers" = "Portadas";
 "playlist_compact_header" = "Encabezado compacto";
 "playlist_hide_header_comments" = "Ocultar descripción y comentarios";
+"folder_search_placeholder" = "Buscar en esta carpeta";
+"folder_search_subfolders_section" = "En subcarpetas";
