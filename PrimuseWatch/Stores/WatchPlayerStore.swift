@@ -886,9 +886,7 @@ extension WatchPlayerStore {
         case "watch": return "applewatch"
         case "headphones": return "headphones"
         case "bluetooth":
-            if name.contains("airpods max") { return "airpodsmax" }
-            if name.contains("airpods pro") { return "airpodspro" }
-            if name.contains("airpods") { return "airpods" }
+            if let airPods = Self.airPodsSymbol(for: name) { return airPods }
             if name.contains("beats") { return "beats.headphones" }
             return isSpeaker ? "hifispeaker.fill" : "headphones"
         case "airplay":
@@ -903,6 +901,14 @@ extension WatchPlayerStore {
 
     /// iPhone 自己的扬声器显示成「iPhone」, 其余用系统给的设备名。
     var outputDisplayName: String { (outputKind == "iphone" || outputName.isEmpty) ? "iPhone" : outputName }
+
+    private static func airPodsSymbol(for lowered: String) -> String? {
+        guard lowered.contains("airpods") else { return nil }
+        if lowered.contains("airpods max") { return "airpodsmax" }
+        if lowered.contains("airpods pro") { return "airpodspro" }
+        let p4 = #"airpods\s*(?:[\(\（\[][^0-9\)\）\]]{0,6})?4(?![0-9])"#, p3 = #"airpods\s*(?:[\(\（\[][^0-9\)\）\]]{0,6})?3(?![0-9])"#
+        return lowered.range(of: p4, options: .regularExpression) != nil ? "airpods.gen4" : (lowered.range(of: p3, options: .regularExpression) != nil ? "airpods.gen3" : "airpods")
+    }
 }
 
 #if DEBUG

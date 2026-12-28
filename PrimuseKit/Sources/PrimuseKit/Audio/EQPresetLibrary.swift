@@ -72,6 +72,35 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
+    /// 已连接的 AirPods 设备在本机按蓝牙 UID 记忆的具体代际图标（系统蓝牙名通常只叫「某某的 AirPods」而不带第几代）。
+    /// 仅在当前输出确认为 AirPods 设备时提供，不向第三方普通蓝牙设备开放受限品牌符号。
+    public enum AirPodsGlyphPreference: String, CaseIterable, Codable, Sendable {
+        case automatic
+        case gen1Or2
+        case gen3
+        case gen4
+        case pro
+        case max
+
+        public static func resolved(rawValue: String?) -> Self {
+            rawValue.flatMap(Self.init(rawValue:)) ?? .automatic
+        }
+
+        public var previewSymbolName: String {
+            switch self {
+            case .automatic, .gen1Or2: "airpods"
+            case .gen3: "airpods.gen3"
+            case .gen4: "airpods.gen4"
+            case .pro: "airpodspro"
+            case .max: "airpodsmax"
+            }
+        }
+    }
+
+    public var isAirPodsDevice: Bool {
+        (kind == .bluetooth || kind == .headphones) && name.lowercased().contains("airpods")
+    }
+
     /// 局域网 `_airplay._tcp` 或 `_raop._tcp` 广播解析出的单条隔空播放端点摘要。
     public struct AirPlayBonjourEndpoint: Hashable, Sendable {
         public let serviceName: String
@@ -95,6 +124,16 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
     private static let speakerWords = [
         "speaker", "soundbar", "soundlink", "音箱", "音响", "音響", "喇叭", "回音壁"
     ]
+
+    private static func isAirPlaySpeakerName(_ name: String) -> Bool {
+        if speakerWords.contains(where: name.contains) { return true }
+        guard name.contains("move") else { return false }
+        // Sound Move 出厂名称会附带设备号，局域网不可用时仍可识别。
+        return name.range(
+            of: #"^\s*(?:xiaomi[ _-]*)?sound[ _-]*move(?:[ _-]+[0-9a-f]{4,12})?\s*$"#,
+            options: .regularExpression
+        ) != nil
+    }
 
     private static let firstPartyAirPlaySymbols: Set<String> = [
         "homepod", "homepod.2", "homepodmini", "homepodmini.2", "appletv"
@@ -133,6 +172,9 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
             }
             return fallback
         }
+        if let airPodsChoice = deviceGlyphs.airPodsSelection(for: self), airPodsChoice != .automatic {
+            return airPodsChoice.previewSymbolName
+        }
         let choice = deviceGlyphs.selection(for: self) ?? .automatic
         return resolvedSymbol(bluetoothPreference: choice == .automatic ? bluetoothPreference : choice)
     }
@@ -149,12 +191,12 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
             if lowered.contains("homepod mini") { return "homepodmini" }
             if lowered.contains("homepod") { return "homepod" }
             if lowered.contains("apple tv") || lowered.contains("appletv") { return "appletv" }
-            if Self.speakerWords.contains(where: lowered.contains) { return "hifispeaker" }
+            if Self.isAirPlaySpeakerName(lowered) { return "hifispeaker" }
             return "airplayaudio"
         case .headphones, .bluetooth:
-            if lowered.contains("airpods max") { return "airpodsmax" }
-            if lowered.contains("airpods pro") { return "airpodspro" }
-            if lowered.contains("airpods") { return "airpods" }
+            if let airPodsSymbol = Self.automaticAirPodsSymbol(loweredName: lowered) {
+                return airPodsSymbol
+            }
             if lowered.contains("beats") { return "beats.headphones" }
             if kind == .bluetooth, Self.speakerWords.contains(where: lowered.contains) { return "hifispeaker" }
             if kind == .bluetooth {
@@ -222,13 +264,13 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
         }
         if let hasVideoOrScreen = airPlayFeaturesSupportsVideoOrScreen(trimmedFeatures) {
             if hasVideoOrScreen {
-                return speakerWords.contains(where: lowerName.contains) ? "hifispeaker" : "tv"
+                return isAirPlaySpeakerName(lowerName) ? "hifispeaker" : "tv"
             }
             return "hifispeaker"
         }
         guard !lowerModel.isEmpty else { return nil }
         let tvWords = ["tv", "电视", "電視", "投屏"]
-        if !speakerWords.contains(where: lowerName.contains), tvWords.contains(where: lowerName.contains) {
+        if !isAirPlaySpeakerName(lowerName), tvWords.contains(where: lowerName.contains) {
             return "tv"
         }
         return "hifispeaker"
@@ -351,6 +393,20 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
         return (low & 0x81) != 0 || (high & 0x20000) != 0
     }
 
+    /// 从蓝牙或有线耳机名称识别具体 AirPods 代际；未写明代际（如「Pax的 AirPods」）时默认返回 `airpods`，可由本机按设备手动指定代际。
+    public static func automaticAirPodsSymbol(loweredName lowered: String) -> String? {
+        guard lowered.contains("airpods") else { return nil }
+        if lowered.contains("airpods max") { return "airpodsmax" }
+        if lowered.contains("airpods pro") { return "airpodspro" }
+        if lowered.range(of: #"airpods\s*(?:[\(\（\[][^0-9\)\）\]]{0,6})?4(?![0-9])"#, options: .regularExpression) != nil {
+            return "airpods.gen4"
+        }
+        if lowered.range(of: #"airpods\s*(?:[\(\（\[][^0-9\)\）\]]{0,6})?3(?![0-9])"#, options: .regularExpression) != nil {
+            return "airpods.gen3"
+        }
+        return "airpods"
+    }
+
     /// 常见第三方真无线 / 入耳式耳机关键词；命中时只返回无限制通用符号 `earbuds`，不冒用 AirPods 符号。
     private static func matchesGenericEarbudsName(_ lowered: String) -> Bool {
         let keywords = [
@@ -367,6 +423,7 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
 public final class BluetoothOutputGlyphs {
     private let defaults: UserDefaults
     private var current: Output?
+    private var currentAirPods: OutputAirPods?
     private var currentAirPlay: AirPlayOutput?
 
     public init(defaults: UserDefaults = .standard) {
@@ -381,6 +438,12 @@ extension BluetoothOutputGlyphs {
         let device: EQOutputDevice
         let key: String
         var selection: EQOutputDevice.BluetoothGlyphPreference
+    }
+
+    private struct OutputAirPods {
+        let device: EQOutputDevice
+        let key: String
+        var selection: EQOutputDevice.AirPodsGlyphPreference
     }
 
     private struct AirPlayOutput {
@@ -405,11 +468,13 @@ extension BluetoothOutputGlyphs {
     public func updateOutput(_ device: EQOutputDevice?, portUID: String?) {
         guard let device else {
             if current != nil { current = nil }
+            if currentAirPods != nil { currentAirPods = nil }
             if currentAirPlay != nil { currentAirPlay = nil }
             return
         }
         if device.kind == .airPlay {
             if current != nil { current = nil }
+            if currentAirPods != nil { currentAirPods = nil }
             let uid = Self.reliableUID(portUID, matching: device)
             let manualKey = uid.map { Self.hashedKey(prefix: "localAirPlayGlyph_", uid: $0) }
             let bonjourKey = uid.map { Self.hashedKey(prefix: "localAirPlayBonjourGlyph_", uid: $0) }
@@ -432,6 +497,19 @@ extension BluetoothOutputGlyphs {
             return
         }
         if currentAirPlay != nil { currentAirPlay = nil }
+        if device.kind == .bluetooth, device.isAirPodsDevice,
+           let uid = Self.reliableUID(portUID, matching: device) {
+            if current != nil { current = nil }
+            guard currentAirPods?.device != device else { return }
+            let key = Self.hashedKey(prefix: "localAirPodsGlyph_", uid: uid)
+            currentAirPods = OutputAirPods(
+                device: device,
+                key: key,
+                selection: .resolved(rawValue: defaults.string(forKey: key))
+            )
+            return
+        }
+        if currentAirPods != nil { currentAirPods = nil }
         guard device.kind == .bluetooth,
               let uid = Self.reliableUID(portUID, matching: device),
               device.playerSymbolName == EQOutputDevice.BluetoothGlyphPreference.headphones.previewSymbolName else {
@@ -458,6 +536,22 @@ extension BluetoothOutputGlyphs {
             defaults.set(choice.rawValue, forKey: output.key)
         }
         current?.selection = choice
+    }
+
+    /// 已连接 AirPods 设备的本机代际图标覆盖；nil 表示当前设备不是具备可靠端口 UID 的 AirPods。
+    public func airPodsSelection(for device: EQOutputDevice) -> EQOutputDevice.AirPodsGlyphPreference? {
+        guard currentAirPods?.device == device else { return nil }
+        return currentAirPods?.selection
+    }
+
+    public func selectAirPods(_ choice: EQOutputDevice.AirPodsGlyphPreference, for device: EQOutputDevice) {
+        guard let output = currentAirPods, output.device == device, output.selection != choice else { return }
+        if choice == .automatic {
+            defaults.removeObject(forKey: output.key)
+        } else {
+            defaults.set(choice.rawValue, forKey: output.key)
+        }
+        currentAirPods?.selection = choice
     }
 
     /// 局域网 Bonjour TXT 或本机缓存识别到的隔空播放设备图标。

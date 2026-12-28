@@ -59,7 +59,8 @@ final class AirPlayBonjourModelResolver {
                 Task { @MainActor in
                     guard let self, self.browsers[serviceType] === browser else { return }
                     switch state {
-                    case .failed, .waiting:
+                    // 网络短时不可用时保留浏览器，仍受本轮六秒超时约束。
+                    case .failed:
                         self.removeBrowser(for: serviceType)
                     default:
                         break

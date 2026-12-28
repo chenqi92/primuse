@@ -151,6 +151,12 @@ final class EQOutputDeviceMonitor {
         BluetoothOutputGlyphs.shared.selectAirPlay(choice, for: device)
     }
 
+    static func selectAirPodsGlyph(_ choice: EQOutputDevice.AirPodsGlyphPreference, for device: EQOutputDevice) {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        guard singlePortUID(outputs) == device.id, let port = outputs.first, outputDevice(port) == device else { return }
+        BluetoothOutputGlyphs.shared.selectAirPods(choice, for: device)
+    }
+
     private static func outputDevice(_ port: AVAudioSessionPortDescription) -> EQOutputDevice {
         let kind = kind(of: port.portType)
         if kind == .builtInSpeaker {

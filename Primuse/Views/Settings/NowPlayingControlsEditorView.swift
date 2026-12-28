@@ -450,9 +450,7 @@ struct NowPlayingControlsEditorView: View {
         // 隔空播放键在各种播放页上都有:要不要换成此刻出声的那台设备的图标。
         Section {
             Toggle(isOn: $airPlayShowsOutputDevice) {
-                SettingsInfoLabel("player_airplay_device_icon_title") {
-                    Text("player_airplay_device_icon_description")
-                }
+                SettingsInfoLabel("player_airplay_device_icon_title") { Text("player_airplay_device_icon_description") }
             }
             .settingsAnchor("appearance.playerAirPlayDeviceIcon")
             if airPlayShowsOutputDevice {
@@ -464,10 +462,11 @@ struct NowPlayingControlsEditorView: View {
                         Text(LocalizedStringKey(option.titleKey)).tag(option)
                     }
                 } label: {
-                    SettingsInfoLabel("player_airplay_bluetooth_glyph_title") {
-                        Text("player_airplay_bluetooth_glyph_footer")
-                    }
+                    SettingsInfoLabel("player_airplay_bluetooth_glyph_title") { Text("player_airplay_bluetooth_glyph_footer") }
                 }
+                #if os(iOS)
+                CurrentBluetoothGlyphPicker()
+                #endif
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {

@@ -76,6 +76,26 @@ struct CurrentBluetoothGlyphPicker: View {
                 }
                 .id(device.id)
                 .accessibilityIdentifier("playback.currentBluetoothGlyph")
+            } else if let selection = glyphs.airPodsSelection(for: device) {
+                Picker(selection: Binding(
+                    get: { glyphs.airPodsSelection(for: device) ?? selection },
+                    set: { choice in
+                        guard player.castingRenderer == nil else { return }
+                        EQOutputDeviceMonitor.selectAirPodsGlyph(choice, for: device)
+                    }
+                )) {
+                    ForEach(EQOutputDevice.AirPodsGlyphPreference.allCases, id: \.self) { option in
+                        if option == .automatic {
+                            Text("ai_route_follow_default").tag(option)
+                        } else {
+                            Label(LocalizedStringKey(option.titleKey), systemImage: option.previewSymbolName).tag(option)
+                        }
+                    }
+                } label: {
+                    deviceLabel(titleKey: "player_airplay_airpods_glyph_title", deviceName: device.eqDisplayName)
+                }
+                .id(device.id)
+                .accessibilityIdentifier("playback.currentAirPodsGlyph")
             } else if let selection = glyphs.airPlaySelection(for: device) {
                 Picker(selection: Binding(
                     get: { glyphs.airPlaySelection(for: device) ?? selection },
@@ -117,6 +137,19 @@ private extension EQOutputDevice.AirPlayGlyphPreference {
         case .automatic: "ai_route_follow_default"
         case .speaker: "player_airplay_bluetooth_glyph_speaker"
         case .tv: "tv_remote_tv"
+        }
+    }
+}
+
+private extension EQOutputDevice.AirPodsGlyphPreference {
+    var titleKey: String {
+        switch self {
+        case .automatic: "ai_route_follow_default"
+        case .gen1Or2: "player_airplay_airpods_gen1_2"
+        case .gen3: "player_airplay_airpods_gen3"
+        case .gen4: "player_airplay_airpods_gen4"
+        case .pro: "player_airplay_airpods_pro"
+        case .max: "player_airplay_airpods_max"
         }
     }
 }

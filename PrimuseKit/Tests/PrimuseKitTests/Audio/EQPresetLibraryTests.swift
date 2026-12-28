@@ -15,6 +15,10 @@ struct EQPresetLibraryTests {
         #expect(speaker.playerSymbolName == nil)
         #expect(symbol("陈琦的AirPods Pro", .bluetooth) == "airpodspro")
         #expect(symbol("AirPods Max", .bluetooth) == "airpodsmax")
+        #expect(symbol("Pax的 AirPods 4", .bluetooth) == "airpods.gen4")
+        #expect(symbol("AirPods (4th generation)", .bluetooth) == "airpods.gen4")
+        #expect(symbol("AirPods 3", .bluetooth) == "airpods.gen3")
+        #expect(symbol("AirPods (3rd generation)", .bluetooth) == "airpods.gen3")
         #expect(symbol("Someone’s AirPods", .bluetooth) == "airpods")
         #expect(symbol("Beats Studio Pro", .bluetooth) == "beats.headphones")
         #expect(symbol("WH-1000XM5", .bluetooth) == "headphones")
@@ -29,6 +33,11 @@ struct EQPresetLibraryTests {
         #expect(symbol("客厅回音壁", .airPlay) == "hifispeaker")
         #expect(symbol("Sonos Soundbar", .airPlay) == "hifispeaker")
         #expect(symbol("客厅", .airPlay) == "airplayaudio")
+        #expect(symbol("Sound Move-6997", .airPlay) == "hifispeaker")
+        #expect(symbol("Xiaomi SOUND Move_A30B", .airPlay) == "hifispeaker")
+        #expect(symbol("Sound Movement", .airPlay) == "airplayaudio")
+        #expect(symbol("Sound Move TV", .airPlay) == "airplayaudio")
+        #expect(symbol("Sound Move-6997", .bluetooth) == "headphones")
         #expect(symbol("CarPlay", .carAudio) == "car")
         #expect(symbol("TV", .hdmi) == "tv")
         #expect(dac.playerSymbolName == "cable.connector")
@@ -176,6 +185,13 @@ struct EQPresetLibraryTests {
         #expect(EQOutputDevice.airPlayBonjourSymbol(model: "AudioAccessory5,1", features: "0x4A7FCA00", groupID: "A+B") == "homepodmini.2")
 
         // 第三方纯音频回音壁（SONY HT-A5000：Bit 0 视频与 Bit 7 屏幕镜像均为 0）
+        #expect(EQOutputDevice.airPlayBonjourSymbol(
+            model: nil, features: "0x81", serviceName: "Sound Move-6997"
+        ) == "hifispeaker")
+        #expect(EQOutputDevice.airPlayBonjourSymbol(
+            model: "AppleTV14,1", features: "0x81", serviceName: "Sound Move-6997"
+        ) == "appletv")
+
         let sonySoundbar = try #require(EQOutputDevice.airPlayEndpoint(
             serviceType: "_airplay._tcp",
             serviceName: "餐厅",
@@ -454,5 +470,47 @@ struct EQPresetLibraryTests {
         #expect(!again)
         #expect(!unbound)
         #expect(library.binding(for: buds.id)?.device.name == "Chen's Buds")
+    }
+
+    @MainActor
+    @Test func airPodsGlyphAllowsPerDeviceGenerationOverrideWithoutAffectingGenericBluetooth() throws {
+        let suite = "AirPodsGlyphs.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        #expect(EQOutputDevice.automaticAirPodsSymbol(loweredName: "airpods（第 3 代）") == "airpods.gen3")
+        #expect(EQOutputDevice.automaticAirPodsSymbol(loweredName: "airpods (4th generation)") == "airpods.gen4")
+        #expect(EQOutputDevice.automaticAirPodsSymbol(loweredName: "pax4的 airpods") == "airpods")
+
+        let paxAirPods = EQOutputDevice(id: "bt-uid-airpods-4", name: "Pax的 AirPods", kind: .bluetooth)
+        let secondAirPods = EQOutputDevice(id: "bt-uid-airpods-pro", name: "Pax的 AirPods", kind: .bluetooth)
+        let genericSony = EQOutputDevice(id: "bt-uid-sony", name: "WH-1000XM5", kind: .bluetooth)
+
+        let glyphs = BluetoothOutputGlyphs(defaults: defaults)
+        glyphs.updateOutput(paxAirPods, portUID: paxAirPods.id)
+        #expect(glyphs.airPodsSelection(for: paxAirPods) == .automatic)
+        #expect(glyphs.selection(for: paxAirPods) == nil)
+        #expect(paxAirPods.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: glyphs) == "airpods")
+
+        glyphs.selectAirPods(.gen4, for: paxAirPods)
+        #expect(glyphs.airPodsSelection(for: paxAirPods) == .gen4)
+        #expect(paxAirPods.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: glyphs) == "airpods.gen4")
+
+        // 另一副同名不同蓝牙 UID 的 AirPods 独立记忆代际。
+        glyphs.updateOutput(secondAirPods, portUID: secondAirPods.id)
+        #expect(glyphs.airPodsSelection(for: secondAirPods) == .automatic)
+        glyphs.selectAirPods(.gen3, for: secondAirPods)
+        #expect(secondAirPods.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: glyphs) == "airpods.gen3")
+
+        // 普通第三方蓝牙耳机绝不暴露 AirPods 代际选择器。
+        glyphs.updateOutput(genericSony, portUID: genericSony.id)
+        #expect(glyphs.airPodsSelection(for: genericSony) == nil)
+        #expect(glyphs.selection(for: genericSony) == .automatic)
+
+        // 重启后按蓝牙硬件 UID 恢复各自代际图标。
+        let reopened = BluetoothOutputGlyphs(defaults: defaults)
+        reopened.updateOutput(paxAirPods, portUID: paxAirPods.id)
+        #expect(reopened.airPodsSelection(for: paxAirPods) == .gen4)
+        #expect(paxAirPods.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: reopened) == "airpods.gen4")
     }
 }
