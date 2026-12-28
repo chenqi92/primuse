@@ -79,7 +79,7 @@ struct SubsonicLinkedStorageSettingsView: View {
                             .foregroundStyle(.secondary)
                     } else {
                         Picker("subsonic_linked_storage_source", selection: $selectedStorageID) {
-                            Text("none").tag("")
+                            Text("folder_pick_none").tag("")
                             ForEach(eligibleStorageSources) { source in
                                 Text(verbatim: "\(source.name) (\(source.type.rawValue.uppercased()))")
                                     .tag(source.id)

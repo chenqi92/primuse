@@ -148,7 +148,7 @@ struct MacSourceAdvancedPolicyRows: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(PMColor.text)
                 Spacer(minLength: 20)
-                Button(SubsonicLinkedStorageStore.config(for: editingSource.id) != nil ? String(localized: "fanart_status_configured") : String(localized: "configure")) {
+                Button(SubsonicLinkedStorageStore.config(for: editingSource.id) != nil ? String(localized: "fanart_status_configured") : String(localized: "fanart_configure_action")) {
                     showsLinkedStorage = true
                 }
                 .buttonStyle(.macSheet)
