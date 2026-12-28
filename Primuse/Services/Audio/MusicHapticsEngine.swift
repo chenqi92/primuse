@@ -221,12 +221,17 @@ extension MusicHapticsEngine {
 
     /// Plays a brief tactile preview showcasing beat-gap rhythm clarity for Settings. While the music
     /// is being felt it shows the new setting itself; over a passage that stays still, the preview does.
-    func playPreviewPulse(style: MusicHapticsStyle, intensity: Double) {
+    func playPreviewPulse(
+        style: MusicHapticsStyle,
+        intensity: Double,
+        customProfile: MusicHapticsCustomProfile = .default
+    ) {
         #if os(iOS)
         guard Self.isHardwareSupported else { return }
         driver.playPreviewPulse(
             style: style,
-            intensity: Float(MusicHapticsConfiguration.clampedIntensity(intensity))
+            intensity: Float(MusicHapticsConfiguration.clampedIntensity(intensity)),
+            customProfile: customProfile
         )
         #endif
     }

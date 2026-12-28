@@ -9416,3 +9416,11 @@
 "podcast_listening_history" = "सुनने का इतिहास";
 "podcast_listening_history_empty" = "आपने जो पॉडकास्ट एपिसोड सुने हैं वे यहाँ दिखाई देंगे।";
 "podcast_mark_selected_unplayed %lld" = "चयनित %lld को न चलाए गए के रूप में चिह्नित करें";
+"music_haptics_style_custom" = "कस्टम";
+"music_haptics_custom_section" = "कस्टम ट्यूनिंग";
+"music_haptics_custom_bass" = "बास फ़ोकस (किक)";
+"music_haptics_custom_mid" = "मिड फ़ोकस (स्नेयर)";
+"music_haptics_custom_high" = "हाई फ़ोकस (हाई-हैट)";
+"music_haptics_custom_sensitivity" = "संवेदनशीलता";
+"music_haptics_custom_texture" = "निरंतर टेक्सचर";
+"music_haptics_custom_reset" = "कस्टम प्रोफ़ाइल रीसेट करें";

@@ -13,6 +13,7 @@ public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable
     case subtle
     case immersive
     case classic
+    case custom
 
     public var id: String { rawValue }
 
@@ -167,6 +168,8 @@ public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable
                 attackTimeSeconds: 0.042,
                 releaseTimeSeconds: 0.175
             )
+        case .custom:
+            MusicHapticsCustomProfile.default.makeParameters()
         }
     }
 }
@@ -318,6 +321,7 @@ public struct MusicHapticsConfiguration: Equatable, Sendable {
     public var isEnabled: Bool
     public var intensity: Double
     public var style: MusicHapticsStyle
+    public var customProfile: MusicHapticsCustomProfile
     /// What is known about the song these settings are used for.
     public var track: MusicHapticsTrackInfo
 
@@ -325,12 +329,18 @@ public struct MusicHapticsConfiguration: Equatable, Sendable {
         isEnabled: Bool = false,
         intensity: Double = MusicHapticsConfiguration.defaultIntensity,
         style: MusicHapticsStyle = .balanced,
+        customProfile: MusicHapticsCustomProfile = .default,
         genreHint: MusicHapticsGenreHint = .unknown
     ) {
         self.isEnabled = isEnabled
         self.intensity = Self.clampedIntensity(intensity)
         self.style = style
+        self.customProfile = customProfile.sanitized
         self.track = MusicHapticsTrackInfo(genreHint: genreHint)
+    }
+
+    public var resolvedParameters: MusicHapticsStyleParameters {
+        style == .custom ? customProfile.makeParameters() : style.parameters
     }
 
     public var genreHint: MusicHapticsGenreHint { track.genreHint }
@@ -338,6 +348,15 @@ public struct MusicHapticsConfiguration: Equatable, Sendable {
     public static func clampedIntensity(_ value: Double) -> Double {
         guard value.isFinite else { return defaultIntensity }
         return min(intensityRange.upperBound, max(intensityRange.lowerBound, value))
+    }
+
+    /// Boosts strong intensity settings above `defaultIntensity` for crisp, punchy hits
+    /// without waking quiet passages where restraint presence is zero.
+    public static func strongIntensityBoost(for userIntensity: Float) -> Float {
+        let base = Float(defaultIntensity)
+        guard userIntensity.isFinite, userIntensity > base else { return 1 }
+        let headroom = max(0.001, 1 - base)
+        return 1 + min(1, (userIntensity - base) / headroom) * 0.45
     }
 }
 

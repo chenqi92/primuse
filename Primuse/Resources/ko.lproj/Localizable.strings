@@ -9510,3 +9510,11 @@
 "podcast_listening_history" = "청취 기록";
 "podcast_listening_history_empty" = "최근 청취한 팟캐스트 에피소드가 여기에 표시됩니다.";
 "podcast_mark_selected_unplayed %lld" = "선택한 %lld개를 재생 안 함으로 표시";
+"music_haptics_style_custom" = "사용자 지정";
+"music_haptics_custom_section" = "사용자 지정 튜닝";
+"music_haptics_custom_bass" = "저음 강조(킥)";
+"music_haptics_custom_mid" = "중음 강조(스네어/리듬)";
+"music_haptics_custom_high" = "고음 강조(하이햇/디테일)";
+"music_haptics_custom_sensitivity" = "반응 민감도";
+"music_haptics_custom_texture" = "지속 질감";
+"music_haptics_custom_reset" = "사용자 지정 초기화";

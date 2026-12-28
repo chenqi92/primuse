@@ -9487,3 +9487,11 @@
 "podcast_listening_history" = "收聽記錄";
 "podcast_listening_history_empty" = "最近收聽過的 Podcast 單集會顯示在這裡。";
 "podcast_mark_selected_unplayed %lld" = "將已選的 %lld 集標為未播放";
+"music_haptics_style_custom" = "自訂";
+"music_haptics_custom_section" = "自訂調校";
+"music_haptics_custom_bass" = "低頻重心（大鼓）";
+"music_haptics_custom_mid" = "中頻重心（小鼓/節奏）";
+"music_haptics_custom_high" = "高頻重心（鈸/細節）";
+"music_haptics_custom_sensitivity" = "觸發靈敏度";
+"music_haptics_custom_texture" = "持續質感";
+"music_haptics_custom_reset" = "恢復自訂預設";

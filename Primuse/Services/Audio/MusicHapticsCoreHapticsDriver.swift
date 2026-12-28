@@ -62,9 +62,13 @@ final class CoreHapticsOutputDriver: @unchecked Sendable {
         }
     }
 
-    func playPreviewPulse(style: MusicHapticsStyle, intensity: Float) {
+    func playPreviewPulse(
+        style: MusicHapticsStyle,
+        intensity: Float,
+        customProfile: MusicHapticsCustomProfile = .default
+    ) {
         queue.async { [weak self] in
-            self?.playPreviewOnQueue(style: style, intensity: intensity)
+            self?.playPreviewOnQueue(style: style, intensity: intensity, customProfile: customProfile)
         }
     }
 
@@ -358,7 +362,11 @@ final class CoreHapticsOutputDriver: @unchecked Sendable {
         engine = nil
     }
 
-    private func playPreviewOnQueue(style: MusicHapticsStyle, intensity: Float) {
+    private func playPreviewOnQueue(
+        style: MusicHapticsStyle,
+        intensity: Float,
+        customProfile: MusicHapticsCustomProfile
+    ) {
         guard !recentFeel.isFelt(at: AVAudioTime.seconds(forHostTime: mach_absolute_time())) else { return }
         let clamped = min(1, max(0.15, intensity))
         guard let engine = ensureEngineOnQueue() else { return }
@@ -376,10 +384,11 @@ final class CoreHapticsOutputDriver: @unchecked Sendable {
             guard let self, self.activeGeneration == nil, self.previewToken == token else { return }
             self.stopOnQueue()
         }
-        let p = style.parameters
-        let kickInt = min(1, p.kickGain * clamped)
-        let snareInt = min(1, p.snareGain * clamped)
-        let punchInt = min(1, p.punchGain * clamped)
+        let p = style == .custom ? customProfile.makeParameters() : style.parameters
+        let boost = MusicHapticsConfiguration.strongIntensityBoost(for: clamped)
+        let kickInt = min(1, p.kickGain * clamped * boost)
+        let snareInt = min(1, p.snareGain * clamped * boost)
+        let punchInt = min(1, p.punchGain * clamped * boost)
         let bodyScale = p.transientBodyScale
 
         var events: [CHHapticEvent] = [

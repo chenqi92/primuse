@@ -63,6 +63,7 @@ extension AudioPlayerService {
             _ = playbackSettings.musicHapticsEnabled
             _ = playbackSettings.musicHapticsIntensity
             _ = playbackSettings.musicHapticsStyle
+            _ = playbackSettings.musicHapticsCustomProfile
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }

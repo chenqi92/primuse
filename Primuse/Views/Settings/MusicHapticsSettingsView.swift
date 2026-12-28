@@ -10,6 +10,7 @@ extension MusicHapticsStyle {
         case .subtle: String(localized: "music_haptics_style_subtle")
         case .immersive: String(localized: "music_haptics_style_immersive")
         case .classic: String(localized: "music_haptics_style_classic")
+        case .custom: String(localized: "music_haptics_style_custom")
         }
     }
 
@@ -21,6 +22,7 @@ extension MusicHapticsStyle {
         case .subtle: "wind"
         case .immersive: "sparkles"
         case .classic: "clock.arrow.circlepath"
+        case .custom: "slider.horizontal.3"
         }
     }
 }
@@ -101,6 +103,12 @@ struct MusicHapticsSettingsView: View {
                     }
                     .disabled(isHighFidelity)
                     .pmFadeTransition()
+
+                    if settings.musicHapticsStyle == .custom {
+                        customTuningSection(profile: $settings.musicHapticsCustomProfile)
+                            .disabled(isHighFidelity)
+                            .pmFadeTransition()
+                    }
                 }
             }
         }
@@ -108,10 +116,46 @@ struct MusicHapticsSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    private func customTuningSection(profile: Binding<MusicHapticsCustomProfile>) -> some View {
+        Section {
+            customSlider("music_haptics_custom_bass", value: profile.bassFocus)
+            customSlider("music_haptics_custom_mid", value: profile.midFocus)
+            customSlider("music_haptics_custom_high", value: profile.highFocus)
+            customSlider("music_haptics_custom_sensitivity", value: profile.sensitivity)
+            customSlider("music_haptics_custom_texture", value: profile.sustainedTexture)
+            if profile.wrappedValue != .default {
+                Button("music_haptics_custom_reset") {
+                    profile.wrappedValue = .default
+                    playPreview()
+                }
+            }
+        } header: {
+            Text("music_haptics_custom_section")
+        }
+    }
+
+    private func customSlider(_ titleKey: LocalizedStringKey, value: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(titleKey)
+                Spacer()
+                Text("\(Int((value.wrappedValue * 100).rounded()))%")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Slider(value: value, in: 0...1, step: 0.05) {
+                Text(titleKey)
+            } onEditingChanged: { editing in
+                if !editing { playPreview() }
+            }
+        }
+    }
+
     private func playPreview() {
         player.musicHapticsEngine.playPreviewPulse(
             style: playbackSettings.musicHapticsStyle,
-            intensity: playbackSettings.musicHapticsIntensity
+            intensity: playbackSettings.musicHapticsIntensity,
+            customProfile: playbackSettings.musicHapticsCustomProfile
         )
     }
 

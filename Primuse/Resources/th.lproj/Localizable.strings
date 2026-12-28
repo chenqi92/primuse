@@ -9416,3 +9416,11 @@
 "podcast_listening_history" = "ประวัติการฟัง";
 "podcast_listening_history_empty" = "ตอนพอดแคสต์ที่คุณฟังจะแสดงที่นี่";
 "podcast_mark_selected_unplayed %lld" = "ทำเครื่องหมาย %lld รายการที่เลือกว่ายังไม่ได้เล่น";
+"music_haptics_style_custom" = "กำหนดเอง";
+"music_haptics_custom_section" = "ปรับแต่งเอง";
+"music_haptics_custom_bass" = "เน้นย่านเบส (กลองใหญ่)";
+"music_haptics_custom_mid" = "เน้นย่านกลาง (สแนร์)";
+"music_haptics_custom_high" = "เน้นย่านแหลม (ไฮแฮท)";
+"music_haptics_custom_sensitivity" = "ความไวต่อจังหวะ";
+"music_haptics_custom_texture" = "สัมผัสต่อเนื่อง";
+"music_haptics_custom_reset" = "รีเซ็ตค่ากำหนดเอง";

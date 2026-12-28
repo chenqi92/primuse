@@ -9510,3 +9510,11 @@
 "podcast_listening_history" = "Hörverlauf";
 "podcast_listening_history_empty" = "Zuletzt gehörte Podcast-Folgen erscheinen hier.";
 "podcast_mark_selected_unplayed %lld" = "%lld ausgewählte als ungespielt markieren";
+"music_haptics_style_custom" = "Eigene";
+"music_haptics_custom_section" = "Eigene Abstimmung";
+"music_haptics_custom_bass" = "Bass-Fokus (Kick)";
+"music_haptics_custom_mid" = "Mitten-Fokus (Snare)";
+"music_haptics_custom_high" = "Höhen-Fokus (Hi-Hat)";
+"music_haptics_custom_sensitivity" = "Empfindlichkeit";
+"music_haptics_custom_texture" = "Dauertextur";
+"music_haptics_custom_reset" = "Eigene Werte zurücksetzen";

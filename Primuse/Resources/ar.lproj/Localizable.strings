@@ -9416,3 +9416,11 @@
 "podcast_listening_history" = "سجل الاستماع";
 "podcast_listening_history_empty" = "ستظهر هنا حلقات البودكاست التي استمعت إليها.";
 "podcast_mark_selected_unplayed %lld" = "تحديد %lld المختارة كغير مشغّلة";
+"music_haptics_style_custom" = "مخصص";
+"music_haptics_custom_section" = "ضبط مخصص";
+"music_haptics_custom_bass" = "تركيز الجهير (الإيقاع)";
+"music_haptics_custom_mid" = "تركيز الترددات المتوسطة";
+"music_haptics_custom_high" = "تركيز الترددات العالية";
+"music_haptics_custom_sensitivity" = "حساسية النبض";
+"music_haptics_custom_texture" = "الملمس المستمر";
+"music_haptics_custom_reset" = "إعادة تعيين المخصص";

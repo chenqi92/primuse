@@ -250,7 +250,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
 
         let dt = deltaTime.isFinite && deltaTime > 0 ? min(deltaTime, 0.25) : 0.01
         elapsedTime += dt
-        let params = configuration.style.parameters
+        let params = configuration.resolvedParameters
 
         loadInput(samples)
 
@@ -382,8 +382,9 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         let postTransientDuck: Float = (elapsedTime - lastTransientTime) < 0.070 ? 0.25 : 1.0
         let gatedSwell = clamp(swellSignal * beatGapGate * postTransientDuck, min: 0, max: 1)
 
+        let texBoost = 1 + (MusicHapticsConfiguration.strongIntensityBoost(for: userIntensity) - 1) * 0.5
         let rawContinuous = clamp(
-            restraint.boundedSwell(gatedSwell, dt: dt) * restraint.texturePresence * params.continuousGain * userIntensity,
+            restraint.boundedSwell(gatedSwell, dt: dt) * restraint.texturePresence * params.continuousGain * userIntensity * texBoost,
             min: 0,
             max: 1
         )

@@ -534,7 +534,7 @@ struct MusicHapticsRestraint {
         let turnedDown = min(1, userIntensity / Float(MusicHapticsConfiguration.defaultIntensity))
         guard strength > 0, strength >= Self.faintestTap * turnedDown else { return nil }
         // Being gentle with a soft song stops where a tap could no longer be felt.
-        let felt = max(strength, min(Self.faintestTap, tap.intensity * section))
+        let felt = min(1, max(strength, min(Self.faintestTap, tap.intensity * section)) * MusicHapticsConfiguration.strongIntensityBoost(for: userIntensity))
         return tap.scaled(by: felt / tap.intensity)
     }
 

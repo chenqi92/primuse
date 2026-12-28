@@ -60,6 +60,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
     var musicHapticsEnabled: Bool = false
     var musicHapticsIntensity: Double = MusicHapticsConfiguration.defaultIntensity
     var musicHapticsStyle: MusicHapticsStyle = .balanced
+    var musicHapticsCustomProfile: MusicHapticsCustomProfile? = nil
     /// 有声内容单独一档速度: 听书常用 1.25×–1.5×, 不能带到下一首歌上。
     var spokenWordPlaybackRate: Float = 1.0
     /// 有声内容的后退 / 前进秒数, 取值见 `SpokenWordSkipPolicy.allowedIntervals`。
@@ -189,6 +190,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         musicHapticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .musicHapticsEnabled) ?? false
         musicHapticsIntensity = MusicHapticsConfiguration.clampedIntensity(try c.decodeIfPresent(Double.self, forKey: .musicHapticsIntensity) ?? MusicHapticsConfiguration.defaultIntensity)
         musicHapticsStyle = (try? c.decodeIfPresent(MusicHapticsStyle.self, forKey: .musicHapticsStyle)) ?? .balanced
+        musicHapticsCustomProfile = (try? c.decodeIfPresent(MusicHapticsCustomProfile.self, forKey: .musicHapticsCustomProfile))?.sanitized
         spokenWordPlaybackRate = try c.decodeIfPresent(Float.self, forKey: .spokenWordPlaybackRate) ?? 1.0
         spokenWordSkipBackwardSeconds = try c.decodeIfPresent(Int.self, forKey: .spokenWordSkipBackwardSeconds) ?? 15
         spokenWordSkipForwardSeconds = try c.decodeIfPresent(Int.self, forKey: .spokenWordSkipForwardSeconds) ?? 30
@@ -269,6 +271,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         musicHapticsEnabled: Bool = false,
         musicHapticsIntensity: Double = MusicHapticsConfiguration.defaultIntensity,
         musicHapticsStyle: MusicHapticsStyle = .balanced,
+        musicHapticsCustomProfile: MusicHapticsCustomProfile? = nil,
         spokenWordPlaybackRate: Float = 1.0,
         spokenWordSkipBackwardSeconds: Int = 15,
         spokenWordSkipForwardSeconds: Int = 30,
@@ -341,6 +344,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         self.musicHapticsEnabled = musicHapticsEnabled
         self.musicHapticsIntensity = MusicHapticsConfiguration.clampedIntensity(musicHapticsIntensity)
         self.musicHapticsStyle = musicHapticsStyle
+        self.musicHapticsCustomProfile = musicHapticsCustomProfile?.sanitized
         self.spokenWordPlaybackRate = spokenWordPlaybackRate
         self.spokenWordSkipBackwardSeconds = spokenWordSkipBackwardSeconds
         self.spokenWordSkipForwardSeconds = spokenWordSkipForwardSeconds
@@ -527,6 +531,7 @@ final class PlaybackSettingsStore {
     var musicHapticsEnabled: Bool { didSet { persist() } }
     var musicHapticsIntensity: Double { didSet { handleMusicHapticsIntensityChanged() } }
     var musicHapticsStyle: MusicHapticsStyle { didSet { persist() } }
+    var musicHapticsCustomProfile: MusicHapticsCustomProfile { didSet { persist() } }
     var spokenWordPlaybackRate: Float {
         didSet {
             let clamped = SpokenWordPlaybackRatePolicy.clamped(spokenWordPlaybackRate)
@@ -671,6 +676,7 @@ final class PlaybackSettingsStore {
         self.musicHapticsEnabled = s.musicHapticsEnabled
         self.musicHapticsIntensity = MusicHapticsConfiguration.clampedIntensity(s.musicHapticsIntensity)
         self.musicHapticsStyle = s.musicHapticsStyle
+        self.musicHapticsCustomProfile = s.musicHapticsCustomProfile ?? .default
         self.spokenWordPlaybackRate = SpokenWordPlaybackRatePolicy.clamped(s.spokenWordPlaybackRate)
         self.spokenWordSkipBackwardSeconds = SpokenWordSkipPolicy.clampedInterval(s.spokenWordSkipBackwardSeconds)
         self.spokenWordSkipForwardSeconds = SpokenWordSkipPolicy.clampedInterval(s.spokenWordSkipForwardSeconds)
@@ -810,6 +816,7 @@ extension PlaybackSettingsStore {
         musicHapticsEnabled = s.musicHapticsEnabled
         musicHapticsIntensity = MusicHapticsConfiguration.clampedIntensity(s.musicHapticsIntensity)
         musicHapticsStyle = s.musicHapticsStyle
+        if let profile = s.musicHapticsCustomProfile { musicHapticsCustomProfile = profile.sanitized }
         spokenWordPlaybackRate = SpokenWordPlaybackRatePolicy.clamped(s.spokenWordPlaybackRate)
         spokenWordSkipBackwardSeconds = SpokenWordSkipPolicy.clampedInterval(s.spokenWordSkipBackwardSeconds)
         spokenWordSkipForwardSeconds = SpokenWordSkipPolicy.clampedInterval(s.spokenWordSkipForwardSeconds)
@@ -893,6 +900,7 @@ extension PlaybackSettingsStore {
             musicHapticsEnabled: musicHapticsEnabled,
             musicHapticsIntensity: musicHapticsIntensity,
             musicHapticsStyle: musicHapticsStyle,
+            musicHapticsCustomProfile: musicHapticsCustomProfile,
             spokenWordPlaybackRate: spokenWordPlaybackRate,
             spokenWordSkipBackwardSeconds: spokenWordSkipBackwardSeconds,
             spokenWordSkipForwardSeconds: spokenWordSkipForwardSeconds,

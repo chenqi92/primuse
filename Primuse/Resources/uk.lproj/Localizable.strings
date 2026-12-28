@@ -9416,3 +9416,11 @@
 "podcast_listening_history" = "Історія прослуховування";
 "podcast_listening_history_empty" = "Прослухані випуски подкастів з’являться тут.";
 "podcast_mark_selected_unplayed %lld" = "Позначити вибрані (%lld) як невідтворені";
+"music_haptics_style_custom" = "Власний";
+"music_haptics_custom_section" = "Власне налаштування";
+"music_haptics_custom_bass" = "Акцент на бас (бочка)";
+"music_haptics_custom_mid" = "Акцент на середину (малий барабан)";
+"music_haptics_custom_high" = "Акцент на верх (хет/деталі)";
+"music_haptics_custom_sensitivity" = "Чутливість";
+"music_haptics_custom_texture" = "Фонова текстура";
+"music_haptics_custom_reset" = "Скинути профіль";

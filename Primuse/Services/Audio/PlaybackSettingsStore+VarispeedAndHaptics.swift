@@ -55,7 +55,8 @@ extension PlaybackSettingsStore {
         MusicHapticsConfiguration(
             isEnabled: musicHapticsEnabled,
             intensity: musicHapticsIntensity,
-            style: musicHapticsStyle
+            style: musicHapticsStyle,
+            customProfile: musicHapticsCustomProfile
         )
     }
 

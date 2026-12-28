@@ -9510,3 +9510,11 @@
 "podcast_listening_history" = "Historique d'écoute";
 "podcast_listening_history_empty" = "Les épisodes de podcast écoutés apparaîtront ici.";
 "podcast_mark_selected_unplayed %lld" = "Marquer %lld sélectionnés comme non lus";
+"music_haptics_style_custom" = "Personnalisé";
+"music_haptics_custom_section" = "Réglage personnalisé";
+"music_haptics_custom_bass" = "Graves (grosse caisse)";
+"music_haptics_custom_mid" = "Médiums (caisse claire)";
+"music_haptics_custom_high" = "Aigus (charleston)";
+"music_haptics_custom_sensitivity" = "Sensibilité";
+"music_haptics_custom_texture" = "Texture continue";
+"music_haptics_custom_reset" = "Réinitialiser le profil";

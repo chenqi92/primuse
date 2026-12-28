@@ -9416,3 +9416,11 @@
 "podcast_listening_history" = "Dinleme Geçmişi";
 "podcast_listening_history_empty" = "Dinlediğiniz podcast bölümleri burada görünür.";
 "podcast_mark_selected_unplayed %lld" = "Seçilen %lld bölümü oynatılmadı olarak işaretle";
+"music_haptics_style_custom" = "Özel";
+"music_haptics_custom_section" = "Özel Ayarlama";
+"music_haptics_custom_bass" = "Bas Odağı (Kick)";
+"music_haptics_custom_mid" = "Orta Frekans (Trampet)";
+"music_haptics_custom_high" = "Tiz Odağı (Hi-Hat)";
+"music_haptics_custom_sensitivity" = "Hassasiyet";
+"music_haptics_custom_texture" = "Sürekli Doku";
+"music_haptics_custom_reset" = "Özel Profili Sıfırla";

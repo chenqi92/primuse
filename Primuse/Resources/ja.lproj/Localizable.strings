@@ -9511,3 +9511,11 @@
 "podcast_listening_history" = "再生履歴";
 "podcast_listening_history_empty" = "最近聴いたポッドキャストのエピソードがここに表示されます。";
 "podcast_mark_selected_unplayed %lld" = "選択した%lld件を未再生にする";
+"music_haptics_style_custom" = "カスタム";
+"music_haptics_custom_section" = "カスタム調整";
+"music_haptics_custom_bass" = "低域フォーカス（キック）";
+"music_haptics_custom_mid" = "中域フォーカス（スネア）";
+"music_haptics_custom_high" = "高域フォーカス（ハイハット）";
+"music_haptics_custom_sensitivity" = "反応感度";
+"music_haptics_custom_texture" = "持続テクスチャ";
+"music_haptics_custom_reset" = "カスタム設定をリセット";

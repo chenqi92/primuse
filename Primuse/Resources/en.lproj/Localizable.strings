@@ -9279,3 +9279,11 @@
 "podcast_listening_history" = "Listening History";
 "podcast_listening_history_empty" = "Podcast episodes you listen to will appear here.";
 "podcast_mark_selected_unplayed %lld" = "Mark %lld Selected as Unplayed";
+"music_haptics_style_custom" = "Custom";
+"music_haptics_custom_section" = "Custom Tuning";
+"music_haptics_custom_bass" = "Bass Focus (Kick)";
+"music_haptics_custom_mid" = "Mid Focus (Snare & Punch)";
+"music_haptics_custom_high" = "High Focus (Hi-Hat & Detail)";
+"music_haptics_custom_sensitivity" = "Hit Sensitivity";
+"music_haptics_custom_texture" = "Sustained Texture";
+"music_haptics_custom_reset" = "Reset Custom Profile";

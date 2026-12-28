@@ -542,7 +542,7 @@ struct MusicHapticsAnalyzerTests {
 
     @Test("Classic is an extra opt-in style; the existing styles and the default stay as they were")
     func classicIsOptIn() {
-        #expect(MusicHapticsStyle.allCases == [.balanced, .bassFocus, .rhythmFocus, .subtle, .immersive, .classic])
+        #expect(MusicHapticsStyle.allCases == [.balanced, .bassFocus, .rhythmFocus, .subtle, .immersive, .classic, .custom])
         #expect(MusicHapticsStyle.allCases.filter(\.usesClassicMapping) == [.classic])
         #expect(MusicHapticsStyle(rawValue: "classic") == .classic)
         #expect(MusicHapticsConfiguration().style == .balanced)

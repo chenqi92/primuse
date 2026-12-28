@@ -9603,3 +9603,11 @@
 "podcast_listening_history" = "收听历史";
 "podcast_listening_history_empty" = "最近收听过的播客单集会显示在这里。";
 "podcast_mark_selected_unplayed %lld" = "将已选的 %lld 集标为未播放";
+"music_haptics_style_custom" = "自定义";
+"music_haptics_custom_section" = "自定义调校";
+"music_haptics_custom_bass" = "低频重心（底鼓）";
+"music_haptics_custom_mid" = "中频重心（军鼓/节奏）";
+"music_haptics_custom_high" = "高频重心（踩镲/细节）";
+"music_haptics_custom_sensitivity" = "触发灵敏度";
+"music_haptics_custom_texture" = "持续质感";
+"music_haptics_custom_reset" = "恢复自定义默认";
