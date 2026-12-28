@@ -280,6 +280,14 @@ struct VinylPressingColors: Equatable {
         self.highlight = .white
     }
 
+    func primaryRGB(for style: VinylPressingStyle, colorScheme: ColorScheme) -> SIMD3<Float> {
+        if style.defaultTintHex != nil {
+            let rgb = primary.resolve(in: EnvironmentValues())
+            return SIMD3(rgb.red, rgb.green, rgb.blue)
+        }
+        return Self.jewelRGB(primary, colorScheme: colorScheme, fallback: SIMD3(0.49, 0.30, 0.85))
+    }
+
     /// 提纯胶体颜色：仅依赖深浅外观即可解析动态系统色，避免订阅整包 `EnvironmentValues` 造成播放页高频重算。
     static func jewelRGB(_ color: Color, colorScheme: ColorScheme, fallback: SIMD3<Float>) -> SIMD3<Float> {
         var env = EnvironmentValues()
@@ -356,10 +364,11 @@ struct VinylPressingColors: Equatable {
 struct VinylPressingMenuPicker: View {
     @Binding var selection: VinylPressingStyle
     var titleKey: LocalizedStringKey = "vinyl_pressing_title"
+    var styles = VinylPressingStyle.sharedStyles
 
     var body: some View {
         Picker(titleKey, selection: $selection) {
-            ForEach(VinylPressingStyle.allCases) { item in
+            ForEach(styles) { item in
                 Label(LocalizedStringKey(item.titleKey), systemImage: item.symbolName)
                     .tag(item)
             }
@@ -378,7 +387,8 @@ struct VinylOutgoingDiscGhostView: View {
     var body: some View {
         let concrete = style.resolved(seed: seed)
         let isPicture = concrete == .pictureDisc && coverImage != nil
-        let labelDiameter = diameter * (isPicture ? 0.972 : 0.368)
+        let labelRatio = concrete.turntableTextureName == nil ? 0.50 : 0.34
+        let labelDiameter = diameter * (isPicture ? 0.972 : (concrete.defaultTintHex == nil ? 0.368 : labelRatio))
 
         ZStack {
             if concrete == .classicBlack {
@@ -392,6 +402,13 @@ struct VinylOutgoingDiscGhostView: View {
                             center: .center
                         )
                     )
+            } else if concrete.defaultTintHex != nil {
+                Circle().fill(colors.smoke)
+                Circle().fill(AngularGradient(
+                    colors: [colors.primary.opacity(0.2), colors.primary.opacity(0.4),
+                             colors.primary.opacity(concrete == .solarEclipse ? 1 : 0.6),
+                             colors.primary.opacity(0.2)], center: .center
+                ))
             } else if !isPicture {
                 Circle()
                     .fill(
@@ -435,7 +452,29 @@ struct VinylOutgoingDiscGhostView: View {
 
 // MARK: - 120Hz 光学彩胶与真·解析梯度液态夹层着色器
 
+struct VinylUniforms: Sendable {
+    var params0: SIMD4<Float>      // x=rot, y=time, z=vel, w=specShift
+    var params1: SIMD4<Float>      // x=mode, y=seedPhaseRad, z=bass, w=hasCover
+    var rotAndLight: SIMD4<Float>  // x=cos(rot), y=sin(rot), z=cos(baseLight), w=sin(baseLight)
+    var colorA: SIMD4<Float>
+    var colorB: SIMD4<Float>
+    var liquidAxes: SIMD4<Float>   // x=poolDir.x, y=poolDir.y, z=tangentDir.x, w=tangentDir.y
+    var liquidWave: SIMD4<Float>   // x=amp1, y=amp2, z=wallCrestAmp, w=amp3
+    var liquidPhases: SIMD4<Float> // x=phase1, y=phase2, z=phase3, w=bubbleDriftPhase
+    var drop0: SIMD4<Float>        // x=centerX, y=centerY, z=radSq, w=tintBias
+    var drop1: SIMD4<Float>
+    var drop2: SIMD4<Float>
+    var drop3: SIMD4<Float>
+    var drop4: SIMD4<Float>
+    var drop5: SIMD4<Float>
+    var drop6: SIMD4<Float>
+    var drop7: SIMD4<Float>
+}
+
 extension VinylMetalSharedAssets {
+    #if os(tvOS)
+    nonisolated static let turntableShader = ""
+    #endif
     nonisolated static let shaderSource = #"""
     #include <metal_stdlib>
     using namespace metal;
@@ -588,13 +627,20 @@ extension VinylMetalSharedAssets {
         return { field, grad, shadowField, tintOffset };
     }
 
+    \#(turntableShader)
+
     fragment float4 vinylOpticalFragment(QuadVarying in [[stage_in]],
                                          constant VinylUniforms& u [[buffer(0)]],
+                                         #ifdef PRIMUSE_TURNTABLE
+                                         texture2d<float> materialTex [[texture(1)]],
+                                         #endif
                                          texture2d<float> coverTex [[texture(0)]]) {
         constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge);
 
         float2 q = in.uv;
         float qr = length(q);
+        // 导数要在相邻片元提前退出前取得，否则透明留白处可能出现断续的外圈。
+        float aa = max(fwidth(qr) * (0.85 / 0.955), 0.0016);
         if (qr >= 0.996) {
             return float4(0.0);
         }
@@ -611,8 +657,11 @@ extension VinylMetalSharedAssets {
 
         float2 p = q / 0.955;
         float r = length(p);
-        float aa = max(fwidth(r) * 0.85, 0.0016);
         float outerMask = 1.0 - smoothstep(0.992 - aa, 0.992 + aa, r);
+        if (mode >= 7 && r < 0.038) {
+            float rim = smoothstep(0.029 - aa, 0.029 + aa, r);
+            return float4(mix(float3(0.07), float3(0.69, 0.71, 0.76), rim), 1.0);
+        }
         float holeMask = smoothstep(0.031 - aa, 0.031 + aa, r);
         float discMask = outerMask * holeMask;
 
@@ -624,7 +673,6 @@ extension VinylMetalSharedAssets {
         float rot = u.params0.x;
         float time = u.params0.y;
         float vel = u.params0.z;
-        float specShift = u.params0.w;
         float seedPhase = u.params1.y;
         float bass = u.params1.z;
         bool hasCover = u.params1.w > 0.5;
@@ -635,10 +683,19 @@ extension VinylMetalSharedAssets {
         float2 dirP = p / max(r, 0.0001);
 
         bool isPicture = (mode == 6) && hasCover;
-        float labelR = isPicture ? 1.0 : 0.368;
+        float labelR = isPicture ? 1.0 : (mode >= 10 ? 0.34 : (mode >= 7 ? 0.50 : 0.368));
 
         // 中心圆标区快速通道：跳过整套音槽三角函数与 `atan2`，节省 ~14% 片元开销
         if (r <= labelR && !isPicture) {
+            #ifdef PRIMUSE_TURNTABLE
+            if (mode >= 7) {
+                float2 labelUV = 0.5 + pRot * (0.5 / labelR);
+                float3 inset = hasCover ? coverTex.sample(smp, labelUV).rgb
+                                        : mix(colA * 0.12 + 0.06, colA * 0.50 + 0.14, 0.5 - p.y);
+                float collar = smoothstep(labelR - 1.6 * aa, labelR, r);
+                return float4(mix(inset, turntableCollar(dirP), collar), 1.0);
+            }
+            #endif
             if (!hasCover) {
                 float cd = (r - labelR) * 190.0;
                 float collar = exp(-cd * cd);
@@ -661,6 +718,17 @@ extension VinylMetalSharedAssets {
             labelOut = mix(labelOut, float3(0.82, 0.84, 0.88), exp(-spd * spd) * 0.68);
             return float4(saturate(labelOut) * discMask, discMask);
         }
+
+        #ifdef PRIMUSE_TURNTABLE
+        if (mode >= 7) {
+            float3 surface = mode >= 10
+                ? pressedSurface(mode, r, dirP, pRot, colA, colB, time, aa, materialTex)
+                : turntableSurface(mode, r, dirP, colA, time, bass, aa);
+            // 抗锯齿过渡带也要合成底下的阴影，避免透明度降到零后又在盘外突然升高。
+            float shadow = softDropShadow * (1.0 - discMask);
+            return float4(surface * discMask + shadowTint * shadow, discMask + shadow);
+        }
+        #endif
 
         // 仅拼色（mode 1）、星尘泼墨（mode 3）与冰透水波（mode 4）需要盘面极角 `atan2`；
         // 液态流光胶（mode 5）与黑胶/大理石/画胶完全免去逐像素 `atan2` 与多组三角函数，大幅压低 GPU 填充耗时。

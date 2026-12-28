@@ -9358,6 +9358,13 @@
 
 "player_artwork_style_turntable" = "เครื่องเล่นแผ่นเสียง";
 "vinyl_pressing_title" = "ลายแผ่นเสียง";
+"vinyl_pressing_pearl" = "มุกแสงจันทร์";
+"vinyl_pressing_tide" = "เกลียวคลื่น";
+"vinyl_pressing_eclipse" = "สุริยุปราคา";
+"vinyl_pressing_celadon" = "หมึกเขียวหยก";
+"vinyl_pressing_vermilion" = "พู่กันชาด";
+"vinyl_pressing_nacre" = "มุกยามราตรี";
+"vinyl_pressing_color" = "สีแผ่นเสียง";
 "vinyl_pressing_automatic" = "จับคู่อัตโนมัติ";
 "vinyl_pressing_tri_split" = "สามสีผสาน";
 "vinyl_pressing_marble" = "ลายหินอ่อน";

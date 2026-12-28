@@ -9358,6 +9358,13 @@
 
 "player_artwork_style_turntable" = "Програвач";
 "vinyl_pressing_title" = "Оформлення платівки";
+"vinyl_pressing_pearl" = "Місячна перлина";
+"vinyl_pressing_tide" = "Припливні хвилі";
+"vinyl_pressing_eclipse" = "Сонячне затемнення";
+"vinyl_pressing_celadon" = "Бірюзова туш";
+"vinyl_pressing_vermilion" = "Мазок кіноварі";
+"vinyl_pressing_nacre" = "Опівнічний перламутр";
+"vinyl_pressing_color" = "Колір платівки";
 "vinyl_pressing_automatic" = "Автопідбір";
 "vinyl_pressing_tri_split" = "Триколірний вініл";
 "vinyl_pressing_marble" = "Мармуровий вихор";

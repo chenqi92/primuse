@@ -9452,6 +9452,13 @@
 
 "player_artwork_style_turntable" = "Plattenspieler";
 "vinyl_pressing_title" = "Plattenstil";
+"vinyl_pressing_pearl" = "Mondperle";
+"vinyl_pressing_tide" = "Gezeitenwellen";
+"vinyl_pressing_eclipse" = "Sonnenfinsternis";
+"vinyl_pressing_celadon" = "Seladontinte";
+"vinyl_pressing_vermilion" = "Zinnoberrot";
+"vinyl_pressing_nacre" = "Mitternachtsperlmutt";
+"vinyl_pressing_color" = "Plattenfarbe";
 "vinyl_pressing_automatic" = "Automatisch";
 "vinyl_pressing_tri_split" = "Dreifarbig geteilt";
 "vinyl_pressing_marble" = "Marmorwirbel";

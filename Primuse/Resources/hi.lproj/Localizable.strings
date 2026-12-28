@@ -9358,6 +9358,13 @@
 
 "player_artwork_style_turntable" = "टर्नटेबल";
 "vinyl_pressing_title" = "विनाइल शैली";
+"vinyl_pressing_pearl" = "चाँदनी मोती";
+"vinyl_pressing_tide" = "ज्वार की लहरें";
+"vinyl_pressing_eclipse" = "सूर्य ग्रहण";
+"vinyl_pressing_celadon" = "फ़िरोज़ी स्याही";
+"vinyl_pressing_vermilion" = "सिंदूरी कूची";
+"vinyl_pressing_nacre" = "रात की सीप";
+"vinyl_pressing_color" = "रिकॉर्ड का रंग";
 "vinyl_pressing_automatic" = "स्वतः मिलान";
 "vinyl_pressing_tri_split" = "तीन-रंग विभाजन";
 "vinyl_pressing_marble" = "मार्बल स्वर्ल";

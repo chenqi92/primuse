@@ -1,11 +1,17 @@
 import Foundation
 
-/// 跨直板机唱盘、iPhone Duo 留声机与全屏沉浸黑胶共用的胶片压盘样式。
+/// 普通唱盘、iPhone Duo 留声机与全屏沉浸黑胶使用的压盘材质。
 ///
 /// 键名不带点号，避免 `@AppStorage` 退化为监听整个 `UserDefaults` 变更通知。
 public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
     /// 按专辑或曲目稳定自动调配彩胶与动态液态胶，每张专辑都有专属盘面且跨次打开保持一致。
     case automatic
+    case moonPearl
+    case tidalWave
+    case solarEclipse
+    case celadonInk
+    case vermilionBrush
+    case midnightNacre
     /// 三色扇区半透拼色彩胶，边缘带压盘热熔自然过渡。
     case triColorSplit
     /// 多重旋涡云纹大理石彩胶。
@@ -22,6 +28,8 @@ public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
     case classicBlack
 
     public static let storageKey = "playerVinylPressingStyle"
+    public static let turntableStorageKey = "playerTurntablePressingStyle"
+    public static let sharedStyles = allCases.filter { $0.defaultTintHex == nil }
     public static let legacyDuoDiscKey = "primuse.player.duo.gramophone.disc"
     public static let defaultValue: Self = .automatic
 
@@ -37,7 +45,39 @@ public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public init(storedValue: String) {
-        self = Self(rawValue: storedValue) ?? .defaultValue
+        self = Self.sharedStyles.first { $0.rawValue == storedValue } ?? .defaultValue
+    }
+
+    /// 升级后普通唱盘沿用原有选择。首次单独选定后，沉浸模式和留声机不再影响它。
+    public static func turntableSelection(rawValue: String, sharedValue: String) -> Self {
+        Self(rawValue: rawValue) ?? Self(storedValue: sharedValue)
+    }
+
+    public var defaultTintHex: String? {
+        switch self {
+        case .moonPearl: "A4C6F6"
+        case .tidalWave: "328BFF"
+        case .solarEclipse: "FF5A14"
+        case .celadonInk: "087D88"
+        case .vermilionBrush: "FF502E"
+        case .midnightNacre: "B9C7EA"
+        default: nil
+        }
+    }
+
+    public var turntableTextureName: String? {
+        switch self {
+        case .celadonInk: "VinylCeladon"
+        case .vermilionBrush: "VinylVermilion"
+        case .midnightNacre: "VinylNacre"
+        default: nil
+        }
+    }
+
+    public var turntableSpinPeriod: Double { turntableTextureName == nil ? 3.8 : 14 }
+
+    public var tintStorageKey: String {
+        "playerTurntableTint_" + rawValue
     }
 
     /// 兼容 iPhone Duo 留声机旧版整数盘面偏好：未写入新统一键时保留用户旧选择。
@@ -45,7 +85,7 @@ public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
         rawValue: String?,
         legacyDuoDisc: Int? = nil
     ) -> Self {
-        if let rawValue, !rawValue.isEmpty, let parsed = Self(rawValue: rawValue) {
+        if let rawValue, let parsed = sharedStyles.first(where: { $0.rawValue == rawValue }) {
             return parsed
         }
         switch legacyDuoDisc {
@@ -79,9 +119,9 @@ public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
     /// 是否包含随时间或频谱持续演化的盘面层（旋转本身之外的盘内动态）。
     public var hasInternalMotion: Bool {
         switch self {
-        case .liquidCore, .pictureDisc:
+        case .liquidCore, .pictureDisc, .tidalWave, .solarEclipse, .celadonInk, .vermilionBrush, .midnightNacre:
             true
-        case .automatic, .triColorSplit, .marbleSwirl, .splatter, .translucentCrystal, .classicBlack:
+        case .automatic, .triColorSplit, .marbleSwirl, .splatter, .translucentCrystal, .classicBlack, .moonPearl:
             false
         }
     }
@@ -96,12 +136,24 @@ public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
         case .translucentCrystal: 4
         case .liquidCore: 5
         case .pictureDisc: 6
+        case .moonPearl: 7
+        case .tidalWave: 8
+        case .solarEclipse: 9
+        case .celadonInk: 10
+        case .vermilionBrush: 11
+        case .midnightNacre: 12
         }
     }
 
     public var titleKey: String {
         switch self {
         case .automatic: "vinyl_pressing_automatic"
+        case .moonPearl: "vinyl_pressing_pearl"
+        case .tidalWave: "vinyl_pressing_tide"
+        case .solarEclipse: "vinyl_pressing_eclipse"
+        case .celadonInk: "vinyl_pressing_celadon"
+        case .vermilionBrush: "vinyl_pressing_vermilion"
+        case .midnightNacre: "vinyl_pressing_nacre"
         case .triColorSplit: "vinyl_pressing_tri_split"
         case .marbleSwirl: "vinyl_pressing_marble"
         case .splatter: "vinyl_pressing_splatter"
@@ -115,6 +167,12 @@ public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
     public var symbolName: String {
         switch self {
         case .automatic: "wand.and.stars"
+        case .moonPearl: "circle.circle"
+        case .tidalWave: "waveform.circle"
+        case .solarEclipse: "sun.horizon"
+        case .celadonInk: "drop.halffull"
+        case .vermilionBrush: "paintbrush.pointed"
+        case .midnightNacre: "diamond.inset.filled"
         case .triColorSplit: "circle.lefthalf.filled.righthalf.striped.horizontal"
         case .marbleSwirl: "hurricane"
         case .splatter: "sparkles"

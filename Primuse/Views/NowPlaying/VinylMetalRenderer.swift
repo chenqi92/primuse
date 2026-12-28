@@ -38,8 +38,14 @@ struct VinylMetalDiscView: View {
     var body: some View {
         let concrete = style.resolved(seed: seed)
         let phase = Float(VinylPressingStyle.phaseUnit(seed: seed))
-        let colA = VinylPressingColors.jewelRGB(colors.primary, colorScheme: colorScheme, fallback: SIMD3(0.49, 0.30, 0.85))
-        let colB = VinylPressingColors.jewelRGB(colors.secondary, colorScheme: colorScheme, fallback: SIMD3(0.32, 0.50, 0.92))
+        let colA = colors.primaryRGB(for: concrete, colorScheme: colorScheme)
+        // 纹理盘用第二路颜色传递原始色，调色时保留颜料和贝母自身的色差。
+        let colB: SIMD3<Float> = if concrete.turntableTextureName != nil,
+                                   let hex = concrete.defaultTintHex, let rgb = UInt32(hex, radix: 16) {
+            SIMD3(Float(rgb >> 16), Float((rgb >> 8) & 255), Float(rgb & 255)) / 255
+        } else {
+            VinylPressingColors.jewelRGB(colors.secondary, colorScheme: colorScheme, fallback: SIMD3(0.32, 0.50, 0.92))
+        }
 
         VinylMetalRepresentable(
             modeIndex: concrete.metalShaderIndex,
@@ -300,25 +306,6 @@ private final class VinylMetalForegroundGate: @unchecked Sendable {
     }
 }
 
-struct VinylUniforms: Sendable {
-    var params0: SIMD4<Float>      // x=rot, y=time, z=vel, w=specShift
-    var params1: SIMD4<Float>      // x=mode, y=seedPhaseRad, z=bass, w=hasCover
-    var rotAndLight: SIMD4<Float>  // x=cos(rot), y=sin(rot), z=cos(baseLight), w=sin(baseLight)
-    var colorA: SIMD4<Float>
-    var colorB: SIMD4<Float>
-    var liquidAxes: SIMD4<Float>   // x=poolDir.x, y=poolDir.y, z=tangentDir.x, w=tangentDir.y
-    var liquidWave: SIMD4<Float>   // x=amp1, y=amp2, z=wallCrestAmp, w=amp3
-    var liquidPhases: SIMD4<Float> // x=phase1, y=phase2, z=phase3, w=bubbleDriftPhase
-    var drop0: SIMD4<Float>        // x=centerX, y=centerY, z=radSq, w=tintBias
-    var drop1: SIMD4<Float>
-    var drop2: SIMD4<Float>
-    var drop3: SIMD4<Float>
-    var drop4: SIMD4<Float>
-    var drop5: SIMD4<Float>
-    var drop6: SIMD4<Float>
-    var drop7: SIMD4<Float>
-}
-
 private struct VinylRenderJob: @unchecked Sendable {
     let layer: CAMetalLayer
     let assets: VinylMetalSharedAssets
@@ -336,6 +323,9 @@ private final class VinylFrameRenderSlot: @unchecked Sendable {
     private var pending: VinylRenderJob?
     private var isDraining = false
     private var isCancelled = false
+    #if !os(tvOS)
+    private var material = TurntableMaterial()
+    #endif
 
     func submit(_ job: VinylRenderJob) {
         let shouldSchedule: Bool = lock.withLock {
@@ -369,17 +359,23 @@ private final class VinylFrameRenderSlot: @unchecked Sendable {
                 return job
             }
             guard let job = nextJob else { return }
+            #if !os(tvOS)
+            material.prepare(mode: Int(job.uniforms.params1.x), device: job.assets.queue.device)
+            #endif
             _ = VinylMetalForegroundGate.shared.withRenderPermit {
                 autoreleasepool {
                     guard let drawable = job.layer.nextDrawable() else { return }
-                    Self.encode(drawable: drawable, job: job)
+                    encode(drawable: drawable, job: job)
                 }
             }
         }
     }
 
-    private static func encode(drawable: CAMetalDrawable, job: VinylRenderJob) {
+    private func encode(drawable: CAMetalDrawable, job: VinylRenderJob) {
         guard let cmd = job.assets.queue.makeCommandBuffer() else { return }
+        #if !os(tvOS)
+        material.generateMipmapsIfNeeded(in: cmd)
+        #endif
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
@@ -390,6 +386,9 @@ private final class VinylFrameRenderSlot: @unchecked Sendable {
         enc.setRenderPipelineState(job.assets.pipeline)
         enc.setFragmentBytes(&uniforms, length: MemoryLayout<VinylUniforms>.stride, index: 0)
         enc.setFragmentTexture(job.texture, index: 0)
+        #if !os(tvOS)
+        enc.setFragmentTexture(material.texture ?? job.assets.blankTexture, index: 1)
+        #endif
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         enc.endEncoding()
         cmd.present(drawable)
@@ -437,6 +436,8 @@ final class VinylMetalCoordinator {
 
     private var rotationRadians: Double = 0
     private var fluidTime: Double = 0
+    private var waveBass: Float = 0
+    private var usesTurntableTint: Bool { modeIndex >= VinylPressingStyle.moonPearl.metalShaderIndex }
     private var spinVelocity: Double = 0
     private var sloshResidue: Double = 0
     private var lastTargetTimestamp: Double?
@@ -606,9 +607,9 @@ final class VinylMetalCoordinator {
     private func syncDisplayLinkState() {
         _ = updateDrawableSizeIfNeeded()
         let eligibleForMotion = isHostVisibleInWindow && assets != nil && !reduceMotion
-        VinylMotionSensor.shared.setSubscribed(eligibleForMotion, for: self)
+        VinylMotionSensor.shared.setSubscribed(eligibleForMotion && !usesTurntableTint, for: self)
         let hasLiquidSettle = (modeIndex == 5) && sloshResidue > 0.008
-        let hasTiltActivity = VinylMotionSensor.shared.isMotionAwake
+        let hasTiltActivity = !usesTurntableTint && VinylMotionSensor.shared.isMotionAwake
         let wantsActive = eligibleForMotion
             && (wantsSpin || spinVelocity > 0.004 || hasLiquidSettle || hasTiltActivity)
         VinylMetalStageArbiter.shared.update(
@@ -780,7 +781,7 @@ final class VinylMetalCoordinator {
             rotationRadians = (rotationRadians + dt * omega * spinVelocity)
                 .truncatingRemainder(dividingBy: .pi * 200.0)
             fluidTime += dt * (0.45 + 0.55 * spinVelocity)
-        } else if (modeIndex == 5 && sloshResidue > 0.008) || sensor.isMotionAwake {
+        } else if (modeIndex == 5 && sloshResidue > 0.008) || (!usesTurntableTint && sensor.isMotionAwake) {
             spinVelocity = 0
             fluidTime += dt * (0.35 + 0.45 * max(sloshResidue, 0.35))
         } else if !wantsSpin {
@@ -790,7 +791,10 @@ final class VinylMetalCoordinator {
             syncDisplayLinkState()
         }
 
-        if modeIndex == 5 {
+        if modeIndex == VinylPressingStyle.tidalWave.metalShaderIndex {
+            let target = wantsSpin ? Float(bassProvider?() ?? CGFloat(fallbackBass)) : 0
+            waveBass += (target - waveBass) * Float(1 - exp(-dt * (target > waveBass ? 26 : 9)))
+        } else if modeIndex == 5 {
             let rawBass = min(max(bassProvider.map { Float($0()) } ?? fallbackBass, 0), 1)
             liquidFrame = liquidSim.step(
                 dt: dt,
@@ -814,11 +818,13 @@ final class VinylMetalCoordinator {
         }
         let liveBass: Float = if modeIndex == 5 {
             liquidFrame.smoothedBass
+        } else if usesTurntableTint {
+            waveBass
         } else {
             min(max(bassProvider.map { Float($0()) } ?? fallbackBass, 0), 1)
         }
-        let cA = extractedPrimary ?? colorA
-        let cB = extractedSecondary ?? colorB
+        let cA = usesTurntableTint ? colorA : extractedPrimary ?? colorA
+        let cB = modeIndex >= VinylPressingStyle.celadonInk.metalShaderIndex ? colorB : extractedSecondary ?? colorB
         let rot = Float(rotationRadians)
         let t = Float(fluidTime)
         let vel = Float(spinVelocity)

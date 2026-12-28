@@ -30,12 +30,35 @@ struct AlbumFlowLayoutPolicyTests {
 
     @Test func crystalRackSleevesExposeArtworkSlicesAndStandLowerThanThePulledCard() {
         let layout = phoneLandscape(style: .crystalRack)
-        #expect(layout.spineWidth >= layout.centerSide * 0.13)
-        #expect(layout.spineWidth <= layout.centerSide * 0.18)
+        #expect(layout.spineWidth >= layout.centerSide * 0.08)
+        #expect(layout.spineWidth <= layout.centerSide * 0.12)
+        #expect(layout.spineFaceShare >= 0.095 && layout.spineFaceShare <= 0.135)
         #expect(layout.spinePitch > layout.spineWidth)
+        #expect(layout.dragStep >= layout.spinePitch)
+        #expect(layout.dragStep >= layout.centerSide * 0.12)
         #expect(layout.rackSide < layout.centerSide)
         #expect(layout.firstSpineOffset - layout.spineWidth / 2 > layout.centerSide / 2)
         #expect(abs(layout.spineFaceShare * layout.rackSide - layout.spineWidth) < 0.001)
+    }
+
+    @Test func viewportCullingKeepsVisibleCardsAndSkipsFarOffScreenSlots() {
+        for style in AlbumFlowStyle.allCases {
+            let portrait = AlbumFlowLayoutPolicy.layout(
+                canvasWidth: 393,
+                canvasHeight: 852,
+                topInset: 54,
+                bottomInset: 160,
+                horizontalInset: 24,
+                titleHeight: 60,
+                titleSpacing: 12,
+                style: style
+            )
+            #expect(portrait.isVisibleOnCanvas(portrait.placement(at: 0)))
+            #expect(portrait.isVisibleOnCanvas(portrait.placement(at: 1)))
+            #expect(portrait.isVisibleOnCanvas(portrait.placement(at: -1)))
+            #expect(!portrait.isVisibleOnCanvas(portrait.placement(at: 8)))
+            #expect(!portrait.isVisibleOnCanvas(portrait.placement(at: -8)))
+        }
     }
 
     @Test func styleCyclingWrapsForwardAndBackward() {

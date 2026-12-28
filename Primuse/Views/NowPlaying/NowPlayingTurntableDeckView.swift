@@ -7,18 +7,133 @@ import SwiftUI
 import UIKit
 #endif
 
-/// 设置页「唱盘」样式下的彩胶与动态胶片选择器（与 Duo 留声机及沉浸立体黑胶共用同一存储键）。
-struct VinylPressingStyleSettingsRow: View {
-    @AppStorage(VinylPressingStyle.storageKey)
-    private var rawValue = VinylPressingStyle.defaultValue.rawValue
+@MainActor
+struct TurntablePressingPreferences: DynamicProperty {
+    @AppStorage(VinylPressingStyle.storageKey) private var sharedValue = ""
+    @AppStorage(VinylPressingStyle.turntableStorageKey) private var selection = ""
+    @AppStorage(VinylPressingStyle.moonPearl.tintStorageKey) private var pearl = ""
+    @AppStorage(VinylPressingStyle.tidalWave.tintStorageKey) private var tide = ""
+    @AppStorage(VinylPressingStyle.solarEclipse.tintStorageKey) private var eclipse = ""
+    @AppStorage(VinylPressingStyle.celadonInk.tintStorageKey) private var celadon = ""
+    @AppStorage(VinylPressingStyle.vermilionBrush.tintStorageKey) private var vermilion = ""
+    @AppStorage(VinylPressingStyle.midnightNacre.tintStorageKey) private var nacre = ""
+
+    var style: VinylPressingStyle {
+        .turntableSelection(rawValue: selection, sharedValue: sharedValue)
+    }
+
+    var binding: Binding<VinylPressingStyle> {
+        Binding(snapshot: style, set: { selection = $0.rawValue })
+    }
+
+    var tint: Binding<String>? {
+        switch style {
+        case .moonPearl: $pearl
+        case .tidalWave: $tide
+        case .solarEclipse: $eclipse
+        case .celadonInk: $celadon
+        case .vermilionBrush: $vermilion
+        case .midnightNacre: $nacre
+        default: nil
+        }
+    }
+
+    func colors(fallback: @autoclosure () -> VinylPressingColors) -> VinylPressingColors {
+        guard let tint, let base = style.defaultTintHex else { return fallback() }
+        let color = Color(hex: AppThemePreferences.normalizedHex(tint.wrappedValue, fallback: base))
+        let light = style == .moonPearl || style == .celadonInk
+        return VinylPressingColors(
+            primary: color,
+            secondary: light ? .white : color.opacity(0.5),
+            smoke: light ? Color(white: 0.93) : Color(white: 0.08)
+        )
+    }
+}
+
+struct TurntableTintControls: View {
+    @Binding var hex: String
+    let defaultHex: String
 
     var body: some View {
-        let binding = Binding(
-            get: { VinylPressingStyle(storedValue: rawValue) },
-            set: { rawValue = $0.rawValue }
-        )
-        VinylPressingMenuPicker(selection: binding, titleKey: "vinyl_pressing_title")
+        let current = AppThemePreferences.normalizedHex(hex, fallback: defaultHex)
+        HStack(spacing: 12) {
+            Button {
+                hex = ""
+            } label: {
+                Label("Restore Defaults", systemImage: "arrow.counterclockwise")
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 32, minHeight: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(current == defaultHex)
+            .accessibilityIdentifier("turntableResetTint")
+            ColorPicker("vinyl_pressing_color", selection: Binding(
+                snapshot: Color(hex: current),
+                set: { hex = AppThemePreferences.hex(from: $0) }
+            ), supportsOpacity: false)
+            .labelsHidden()
+            .accessibilityIdentifier("turntableTintPicker")
+        }
+    }
+}
+
+struct VinylPressingStyleSettingsRow: View {
+    private var pressing = TurntablePressingPreferences()
+
+    var body: some View {
+        VinylPressingMenuPicker(selection: pressing.binding, styles: VinylPressingStyle.allCases)
             .accessibilityIdentifier("playerVinylPressingStylePicker")
+        if let tint = pressing.tint, let base = pressing.style.defaultTintHex {
+            LabeledContent("vinyl_pressing_color") {
+                TurntableTintControls(hex: tint, defaultHex: base).id(pressing.style)
+            }
+        }
+    }
+}
+
+/// 只在声纹可见且正在播放时请求低音。没有可读取的音源时，盘面仍按播放时钟流动。
+private struct TurntableBassFeed: View {
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
+    @Environment(AudioVisualizerService.self) private var visualizer: AudioVisualizerService?
+    @State private var owner = UUID()
+    @State private var canListen = Self.permitsListening
+
+    private static var permitsListening: Bool {
+        !ProcessInfo.processInfo.isLowPowerModeEnabled && PlayerBackdropPowerPolicy.current().permitsAnimation
+    }
+
+    var body: some View {
+        let available = canListen && player?.isPlaying == true && player?.castingRenderer == nil
+            && player?.hasRealtimeVisualizerFeed(unavailableSongID: nil) == true
+        let songID = available ? player?.currentSong?.id : nil
+        Color.clear
+            .allowsHitTesting(false)
+            .task(id: songID) {
+                guard let visualizer else { return }
+                guard let player, let songID else {
+                    visualizer.release(owner: owner)
+                    return
+                }
+                let pacing = ImmersiveFrameRateMode.fps30.spectrumPacing(
+                    displayMaximumFramesPerSecond: ImmersiveDisplayRefresh.maximumFramesPerSecond
+                )
+                for attempt in 0...1 {
+                    if attempt > 0 { try? await Task.sleep(for: .milliseconds(350)) }
+                    guard !Task.isCancelled, player.currentSong?.id == songID else { return }
+                    if player.attachRealtimeVisualizer(visualizer, owner: owner, pacing: pacing, feed: .bassPulse) {
+                        return
+                    }
+                    visualizer.release(owner: owner)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                canListen = Self.permitsListening
+            }
+            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+                canListen = Self.permitsListening
+            }
+            .onDisappear { visualizer?.release(owner: owner) }
     }
 }
 
@@ -41,8 +156,7 @@ struct NowPlayingTurntableDeckView: View {
     @Environment(SourceManager.self) private var sources: SourceManager?
     @Environment(AudioVisualizerService.self) private var visualizer: AudioVisualizerService?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(VinylPressingStyle.storageKey)
-    private var pressingRawValue = VinylPressingStyle.defaultValue.rawValue
+    private var pressing = TurntablePressingPreferences()
 
     @State private var localInteraction = TurntableTonearmInteraction()
     @State private var displayedSubject: NowPlayingArtworkSwapSubject?
@@ -68,16 +182,16 @@ struct NowPlayingTurntableDeckView: View {
     }
 
     private var pressingStyle: VinylPressingStyle {
-        VinylPressingStyle(storedValue: pressingRawValue)
+        pressing.style
     }
 
     private var currentColors: VinylPressingColors {
-        VinylPressingColors(
+        pressing.colors(fallback: VinylPressingColors(
             primary: theme.artworkAccentColor,
             secondary: theme.artworkSecondaryAccent,
             smoke: theme.artworkDarkAccent,
             highlight: .white
-        )
+        ))
     }
 
     private var coverResolveKey: String {
@@ -116,9 +230,12 @@ struct NowPlayingTurntableDeckView: View {
                     diameter: vinylDiameter,
                     isSpinning: isPlaying && isSurfaceAwake,
                     isPausedForSwitch: isArmLiftedForSwitch,
-                    spinPeriod: 3.8,
-                    bassProvider: { [visualizer, isPlaying] in
+                    spinPeriod: pressingStyle.turntableSpinPeriod,
+                    bassProvider: { [visualizer, isPlaying, pressingStyle] in
                         guard isPlaying else { return 0 }
+                        if pressingStyle == .tidalWave {
+                            return CGFloat(visualizer?.bassPulse.intensity(sensitivity: 0.55) ?? 0)
+                        }
                         if let bands = visualizer?.latestBandLevels, bands.count >= 4 {
                             let low = (bands[0] + bands[1] + bands[2] + bands[3]) * 0.25
                             if low > 0.01 { return CGFloat(min(max(low, 0), 1)) }
@@ -132,6 +249,11 @@ struct NowPlayingTurntableDeckView: View {
                     reduceMotion: reduceMotion,
                     stagePriority: .playerDeck
                 )
+                .background {
+                    if pressingStyle == .tidalWave && isPlaying && isSurfaceAwake && !reduceMotion {
+                        TurntableBassFeed()
+                    }
+                }
                 .modifier(TurntableDiscSwapMotion(
                     progress: incomingProgress,
                     direction: activeSwapDirection,
@@ -196,8 +318,8 @@ struct NowPlayingTurntableDeckView: View {
             displayedSubject = subject
             displayedColors = currentColors
         }
-        .onChange(of: theme.colorID) { _, _ in
-            displayedColors = currentColors
+        .onChange(of: currentColors) { _, colors in
+            displayedColors = colors
         }
         .onChange(of: subject) { oldValue, newValue in
             if oldValue.song?.id != newValue.song?.id {
@@ -625,8 +747,7 @@ struct NowPlayingTurntablePreviewCard<Cover: View>: View {
     let secondaryColor: Color
     let isLight: Bool
     let isPlaying: Bool
-    @AppStorage(VinylPressingStyle.storageKey)
-    private var pressingRawValue = VinylPressingStyle.defaultValue.rawValue
+    private var pressing = TurntablePressingPreferences()
     @Environment(SourceManager.self) private var sources: SourceManager?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var coverCG: CGImage?
@@ -657,17 +778,17 @@ struct NowPlayingTurntablePreviewCard<Cover: View>: View {
     var body: some View {
         let platterCenter = CGPoint(x: side * 0.452, y: side * 0.512)
         let vinylDiameter = side * 0.905
-        let style = VinylPressingStyle(storedValue: pressingRawValue)
+        let style = pressing.style
         let cacheKey = "\(song?.id ?? "")|\(coverRevision)"
 
         ZStack {
             VinylMetalDiscView(
                 style: style,
                 seed: seed,
-                colors: VinylPressingColors(accent: accentColor, secondary: secondaryColor),
+                colors: pressing.colors(fallback: VinylPressingColors(accent: accentColor, secondary: secondaryColor)),
                 diameter: vinylDiameter,
                 isSpinning: isPlaying,
-                spinPeriod: 3.8,
+                spinPeriod: style.turntableSpinPeriod,
                 fallbackBass: isPlaying ? 0.30 : 0,
                 coverImage: coverCG,
                 coverCacheKey: cacheKey,

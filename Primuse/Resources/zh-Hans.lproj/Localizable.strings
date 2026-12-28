@@ -9545,6 +9545,13 @@
 
 "player_artwork_style_turntable" = "唱盘";
 "vinyl_pressing_title" = "胶片样式";
+"vinyl_pressing_pearl" = "月白珠光";
+"vinyl_pressing_tide" = "潮汐声纹";
+"vinyl_pressing_eclipse" = "日蚀光弧";
+"vinyl_pressing_celadon" = "青墨洇染";
+"vinyl_pressing_vermilion" = "朱砂笔触";
+"vinyl_pressing_nacre" = "夜色螺钿";
+"vinyl_pressing_color" = "胶片颜色";
 "vinyl_pressing_automatic" = "自动配胶";
 "vinyl_pressing_tri_split" = "三色拼胶";
 "vinyl_pressing_marble" = "云纹大理石";

@@ -10,9 +10,10 @@ struct PlaylistRecordRackTests {
             Song(
                 id: "song-\(idx)",
                 title: "Track \(idx)",
+                albumTitle: "Album",
                 artistName: "Artist",
-                albumName: "Album",
                 duration: 180,
+                fileFormat: .flac,
                 filePath: "/music/\(idx).flac",
                 sourceID: "src-1"
             )

@@ -9358,6 +9358,13 @@
 
 "player_artwork_style_turntable" = "Vitrola";
 "vinyl_pressing_title" = "Estilo do vinil";
+"vinyl_pressing_pearl" = "Pérola lunar";
+"vinyl_pressing_tide" = "Ondas da maré";
+"vinyl_pressing_eclipse" = "Eclipse solar";
+"vinyl_pressing_celadon" = "Tinta celadon";
+"vinyl_pressing_vermilion" = "Pincelada vermelha";
+"vinyl_pressing_nacre" = "Nácar da meia-noite";
+"vinyl_pressing_color" = "Cor do disco";
 "vinyl_pressing_automatic" = "Automático";
 "vinyl_pressing_tri_split" = "Tricolor";
 "vinyl_pressing_marble" = "Marmorizado";

@@ -9358,6 +9358,13 @@
 
 "player_artwork_style_turntable" = "Tocadiscos";
 "vinyl_pressing_title" = "Estilo de vinilo";
+"vinyl_pressing_pearl" = "Perla lunar";
+"vinyl_pressing_tide" = "Ondas de marea";
+"vinyl_pressing_eclipse" = "Eclipse solar";
+"vinyl_pressing_celadon" = "Tinta de celadón";
+"vinyl_pressing_vermilion" = "Pincelada bermellón";
+"vinyl_pressing_nacre" = "Nácar de medianoche";
+"vinyl_pressing_color" = "Color del disco";
 "vinyl_pressing_automatic" = "Automático";
 "vinyl_pressing_tri_split" = "Tricolor";
 "vinyl_pressing_marble" = "Mármol";

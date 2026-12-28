@@ -4,6 +4,40 @@ import simd
 
 @Suite("Vinyl pressing, gramophone era evolution, and turntable choreography")
 struct VinylPressingAndTurntableTests {
+    @Test("Ordinary turntable inherits the legacy selection only until it gets its own selection")
+    func turntableSelectionMigration() {
+        typealias Style = VinylPressingStyle
+        #expect(Style.turntableSelection(rawValue: "", sharedValue: "liquidCore") == .liquidCore)
+        #expect(Style.turntableSelection(rawValue: "missing", sharedValue: "missing") == .automatic)
+        #expect(Style.turntableSelection(rawValue: "automatic", sharedValue: "classicBlack") == .automatic)
+        for style in Style.allCases {
+            #expect(Style.turntableSelection(rawValue: style.rawValue, sharedValue: "classicBlack") == style)
+        }
+    }
+
+    @Test("Tints and motion belong to individual turntable finishes and never enter Duo or immersive playback")
+    func turntableOnlyFinishes() {
+        typealias Style = VinylPressingStyle
+        let textured: [Style] = [.celadonInk, .vermilionBrush, .midnightNacre]
+        let finishes: [Style] = [.moonPearl, .tidalWave, .solarEclipse] + textured
+        #expect(Style.allCases.filter { $0.turntableTextureName != nil } == textured)
+        #expect(Set(textured.compactMap(\.turntableTextureName)).count == textured.count)
+        #expect(textured.allSatisfy { $0.turntableSpinPeriod > Style.classicBlack.turntableSpinPeriod })
+        #expect(Style.sharedStyles == [.automatic, .triColorSplit, .marbleSwirl, .splatter,
+                                      .translucentCrystal, .liquidCore, .pictureDisc, .classicBlack])
+        #expect(Style.automaticPool.allSatisfy { Style.sharedStyles.contains($0) })
+        #expect(Set(finishes.map(\.tintStorageKey)).count == finishes.count)
+        #expect(finishes.filter(\.hasInternalMotion) == [.tidalWave, .solarEclipse] + textured)
+        let concrete = Style.allCases.filter { $0 != .automatic }
+        #expect(Set(concrete.map(\.metalShaderIndex)).count == concrete.count)
+        for style in finishes {
+            #expect(Style(storedValue: style.rawValue) == .automatic)
+            #expect(Style.resolvedStored(rawValue: style.rawValue, legacyDuoDisc: 1) == .classicBlack)
+            let hex = style.defaultTintHex ?? ""
+            #expect(hex.count == 6 && UInt32(hex, radix: 16) != nil)
+        }
+    }
+
     @Test("Automatic vinyl pressing resolves deterministically into concrete aesthetic finishes")
     func automaticPressingIsDeterministicAndConcrete() {
         let seedA = "陳華|華與浪漫"

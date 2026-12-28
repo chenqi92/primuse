@@ -7,8 +7,7 @@ struct MacPlayerArtworkSettingsRows: View {
     @AppStorage(MissingArtworkStyle.storageKey) private var missingArtworkStyle = MissingArtworkStyle.standard.rawValue
     @AppStorage(PlayerAppearancePreferences.artworkStyleKey)
     private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
-    @AppStorage(VinylPressingStyle.storageKey)
-    private var vinylPressingRawValue = VinylPressingStyle.defaultValue.rawValue
+    private var pressing = TurntablePressingPreferences()
     @AppStorage(NowPlayingArtworkCardLook.storageKey)
     private var cardLookRawValue = NowPlayingArtworkCardLook.defaultValue.rawValue
     @AppStorage(NowPlayingArtworkCardLook.floatsStorageKey)
@@ -47,13 +46,15 @@ struct MacPlayerArtworkSettingsRows: View {
         if selectedMacArtworkStyle == .turntable {
             MacSTRow(String(localized: "vinyl_pressing_title")) {
                 MacSTPicker(
-                    selection: Binding(
-                        get: { VinylPressingStyle(storedValue: vinylPressingRawValue) },
-                        set: { vinylPressingRawValue = $0.rawValue }
-                    ),
+                    selection: pressing.binding,
                     options: VinylPressingStyle.allCases.map { ($0, PMString($0.titleKey)) },
                     width: 180
                 )
+            }
+            if let tint = pressing.tint, let base = pressing.style.defaultTintHex {
+                MacSTRow(String(localized: "vinyl_pressing_color")) {
+                    TurntableTintControls(hex: tint, defaultHex: base).id(pressing.style)
+                }
             }
         } else {
             MacSTRow(

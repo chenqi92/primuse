@@ -455,7 +455,7 @@ struct ImmersiveAlbumFlowRackCard: View, Animatable {
     let isEcho: Bool
     let ambientTint: Color
     let spine: ImmersiveAlbumFlowSpine
-    let cover: AnyView
+    let cover: () -> AnyView
     let hero: AnyView?
 
     nonisolated var animatableData: AnimatablePair<Double, Double> {
@@ -468,69 +468,64 @@ struct ImmersiveAlbumFlowRackCard: View, Animatable {
 
     var body: some View {
         let placement = layout.placement(at: position, settle: settle)
+        if layout.isVisibleOnCanvas(placement) {
+            cardContent(placement: placement)
+        } else {
+            Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+        }
+    }
+
+    private func cardContent(placement: AlbumFlowLayoutPolicy.Placement) -> some View {
         let base = CGFloat(max(layout.centerSide, 1))
         let spineShare = CGFloat(layout.spineFaceShare)
         let isRack = layout.style == .crystalRack
         let reveal = isRack ? (spineShare + (1 - spineShare) * CGFloat(placement.faceReveal)) : 1
+        let revealedWidth = max(base * reveal, 1)
         let unpulled = CGFloat(1 - placement.pull)
         let cropZoom: CGFloat = (!isRack && usesPanoramaSlice) ? (1 + 0.16 * unpulled) : 1
         let cropPan: CGFloat = isRack
             ? CGFloat(0.5 - slicePhase) * base * (1 - reveal) * 0.82
             : (usesPanoramaSlice ? CGFloat(0.5 - slicePhase) * base * 0.14 * unpulled : 0)
-        let echoScale: Double = isEcho ? 0.56 : 1.0
-        let cardOpacity = placement.opacity * echoScale
+        let cardOpacity = placement.opacity * (isEcho ? 0.56 : 1.0)
         let floorGap = CGFloat(max(layout.baseline - placement.bottomY, 0) / max(placement.scale, 0.25))
         let reflectionHeight = base * 0.28
         let innerAlignment: Alignment = position < 0 ? .trailing : .leading
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let faceRadius = isRack
+            ? spine.cornerRadius + (cornerRadius - spine.cornerRadius) * CGFloat(placement.faceReveal)
+            : cornerRadius
+        let cardShape = RoundedRectangle(cornerRadius: faceRadius, style: .continuous)
+        let showsReflection = placement.reflectionOpacity > 0.03
+            && !(isEcho && ImmersiveDeviceConditions.shared.capsFastLayers)
+        let rawCover = cover().frame(width: base, height: base).scaleEffect(cropZoom).offset(x: cropPan)
 
-        let croppedCover = cover
-            .frame(width: base, height: base)
-            .scaleEffect(cropZoom)
-            .offset(x: cropPan)
-            .frame(width: base, height: base)
-            .clipShape(shape)
-
-        ZStack(alignment: .top) {
-            // 台面镜面真倒影：与主卡片同坐标变换，斜立、扇开、抽拉都丝滑同步。
-            croppedCover
-                .scaleEffect(x: 1, y: -1)
-                .frame(width: base, height: reflectionHeight, alignment: .top)
-                .clipped()
-                .mask {
-                    LinearGradient(
-                        stops: [
+        return ZStack(alignment: .top) {
+            if showsReflection {
+                rawCover
+                    .scaleEffect(x: 1, y: -1)
+                    .frame(width: revealedWidth, height: reflectionHeight, alignment: .top)
+                    .clipped()
+                    .mask {
+                        LinearGradient(stops: [
                             .init(color: .white.opacity(placement.reflectionOpacity * (isEcho ? 0.55 : 1)), location: 0),
                             .init(color: .white.opacity(placement.reflectionOpacity * 0.26), location: 0.45),
                             .init(color: .clear, location: 1),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-                .mask { Rectangle().scaleEffect(x: reveal, y: 1) }
-                .offset(y: base + floorGap + 1)
-                .allowsHitTesting(false)
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
+                    .offset(y: base + floorGap + 1)
+                    .allowsHitTesting(false)
+            }
 
             ZStack {
-                croppedCover
+                rawCover
+                    .frame(width: revealedWidth, height: base)
+                    .clipShape(cardShape)
+                    .overlay { cardShape.fill(ambientTint.opacity(isEcho ? 0.22 : 0.08 * Double(unpulled))) }
+                    .overlay { cardShape.fill(.black.opacity(placement.shade)) }
                     .overlay {
-                        // 主封面色光染色与轻景深层次：虚影槽更通透，真实槽带高光折光边。
-                        shape.fill(ambientTint.opacity(isEcho ? 0.22 : 0.08 * Double(unpulled)))
-                    }
-                    .overlay {
-                        shape.fill(.black.opacity(placement.shade))
-                    }
-                    .overlay {
-                        shape.strokeBorder(
+                        cardShape.strokeBorder(
                             LinearGradient(
-                                colors: [
-                                    .white.opacity(isEcho ? 0.22 : 0.40),
-                                    ambientTint.opacity(0.28),
-                                    .white.opacity(0.08),
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                                colors: [.white.opacity(isEcho ? 0.22 : 0.40), ambientTint.opacity(0.28), .white.opacity(0.08)],
+                                startPoint: .topLeading, endPoint: .bottomTrailing
                             ),
                             lineWidth: isRack ? 0.85 : 1.15
                         )
@@ -538,53 +533,53 @@ struct ImmersiveAlbumFlowRackCard: View, Animatable {
                     .overlay(alignment: innerAlignment) {
                         if abs(position) > 0.08 {
                             LinearGradient(
-                                colors: [
-                                    .white.opacity(0.52 * placement.innerRimGlow),
-                                    ambientTint.opacity(0.45 * placement.innerRimGlow),
-                                    .clear,
-                                ],
-                                startPoint: position < 0 ? .trailing : .leading,
-                                endPoint: position < 0 ? .leading : .trailing
+                                colors: [.white.opacity(0.52 * placement.innerRimGlow), ambientTint.opacity(0.45 * placement.innerRimGlow), .clear],
+                                startPoint: position < 0 ? .trailing : .leading, endPoint: position < 0 ? .leading : .trailing
                             )
-                            .frame(width: max(base * 0.045, 3))
-                            .clipShape(shape)
+                            .frame(width: min(max(revealedWidth * 0.14, 2.2), max(base * 0.045, 3)))
+                            .clipShape(cardShape)
                         }
                     }
-                    .mask { Rectangle().scaleEffect(x: reveal, y: 1) }
                     .opacity(placement.faceOpacity)
-                    .shadow(
-                        color: .black.opacity(isRack ? 0.18 : 0.30 * (1 - placement.pull * 0.4)),
-                        radius: isRack ? 8 : 16,
-                        x: position < -0.05 ? -5 : (position > 0.05 ? 5 : 0),
-                        y: 8
-                    )
+                    .background {
+                        cardShape.inset(by: 0.5).fill(.black).shadow(
+                            color: .black.opacity((isRack ? 0.18 : 0.30 * (1 - placement.pull * 0.4)) * placement.faceOpacity),
+                            radius: isRack ? 7 : 15,
+                            x: position < -0.05 ? -4 : (position > 0.05 ? 4 : 0), y: 7
+                        )
+                    }
 
                 if let hero {
-                    hero
-                        .frame(width: base, height: base)
-                        .opacity(placement.heroOpacity)
-                        .transition(.opacity)
+                    hero.frame(width: base, height: base).opacity(placement.heroOpacity).transition(.opacity)
                 }
 
                 if placement.spineOpacity > 0.005 {
-                    spine
-                        .opacity(placement.spineOpacity)
+                    spine.opacity(placement.spineOpacity)
                 }
             }
             .frame(width: base, height: base)
         }
         .frame(width: base, height: base, alignment: .top)
         .rotationEffect(.degrees(placement.cantDegrees), anchor: .bottom)
-        .rotation3DEffect(
-            .degrees(placement.tiltDegrees),
-            axis: (x: 0, y: 1, z: 0),
-            anchor: .center,
-            perspective: 0.52
-        )
+        .modifier(AlbumFlowPerspectiveTilt(degrees: placement.tiltDegrees, isEnabled: layout.tiltDegrees != 0))
         .scaleEffect(CGFloat(placement.scale), anchor: .bottom)
         .opacity(cardOpacity)
         .position(x: CGFloat(placement.midX), y: CGFloat(placement.bottomY) - base / 2)
         .accessibilityHidden(hero == nil)
+    }
+}
+
+private struct AlbumFlowPerspectiveTilt: ViewModifier {
+    let degrees: Double
+    let isEnabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.rotation3DEffect(.degrees(degrees), axis: (x: 0, y: 1, z: 0), anchor: .center, perspective: 0.52)
+        } else {
+            content
+        }
     }
 }
 
@@ -603,47 +598,52 @@ struct ImmersiveAlbumFlowSpine: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         shape
-            .fill(
-                LinearGradient(
-                    stops: [
-                        .init(color: .white.opacity(0.22), location: 0),
-                        .init(color: tint.opacity(0.20), location: 0.28),
-                        .init(color: .black.opacity(isEcho ? 0.10 : 0.24), location: 0.72),
-                        .init(color: ambientTint.opacity(0.26), location: 1),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
+            .fill(LinearGradient(stops: [
+                .init(color: .white.opacity(0.22), location: 0),
+                .init(color: tint.opacity(0.20), location: 0.28),
+                .init(color: .black.opacity(isEcho ? 0.10 : 0.24), location: 0.72),
+                .init(color: ambientTint.opacity(0.26), location: 1),
+            ], startPoint: .leading, endPoint: .trailing))
             .frame(width: width, height: height)
             .overlay(alignment: .leading) {
                 Rectangle()
-                    .fill(
-                        LinearGradient(
-                            colors: [.white.opacity(0.62), .white.opacity(0.14)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .frame(width: max(width * 0.045, 1.2))
-                    .padding(.leading, width * 0.11)
-                    .padding(.vertical, height * 0.03)
+                    .fill(LinearGradient(colors: [.white.opacity(0.64), .white.opacity(0.14)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: max(width * 0.05, 1.0))
+                    .padding(.leading, width * 0.08)
+                    .padding(.vertical, height * 0.025)
+            }
+            .overlay(alignment: .trailing) {
+                Rectangle().fill(.white.opacity(0.16)).frame(width: 0.7)
+                    .padding(.trailing, width * 0.07).padding(.vertical, height * 0.03)
+            }
+            .overlay {
+                let cap = max(height * 0.018, 2.0)
+                VStack(spacing: 0) {
+                    Rectangle().fill(.black.opacity(0.20)).frame(height: cap)
+                    Rectangle().fill(.white.opacity(0.24)).frame(height: 0.7)
+                    Spacer(minLength: 0)
+                    Rectangle().fill(.white.opacity(0.18)).frame(height: 0.7)
+                    Rectangle().fill(.black.opacity(0.22)).frame(height: cap)
+                }
             }
             .overlay {
                 if !isEcho, !title.isEmpty {
-                    // 仅在文字中轴垫一缕轻薄暗纱，既保住封面纹理透亮，又让白字清晰锐利。
-                    Capsule()
-                        .fill(.black.opacity(0.24))
-                        .frame(width: width * 0.66, height: height * 0.84)
-                        .blur(radius: 4)
+                    // 用零模糊横向渐变托住竖排白字，避免为每根书脊分配离屏高斯模糊滤镜。
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black.opacity(0.26), location: 0.24),
+                        .init(color: .black.opacity(0.26), location: 0.76),
+                        .init(color: .clear, location: 1),
+                    ], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: width, height: height * 0.86)
                     Text(verbatim: title)
-                        .font(.system(size: fontSize, weight: .semibold))
+                        .font(.system(size: fontSize, weight: .medium))
                         .foregroundStyle(.white.opacity(0.95))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .frame(width: height * 0.78, height: width)
+                        .frame(width: height * 0.82, height: width)
                         .rotationEffect(.degrees(90))
-                        .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
+                        .shadow(color: .black.opacity(0.55), radius: 1.5, y: 0.8)
                 }
             }
             .overlay(alignment: .top) {
@@ -692,14 +692,14 @@ struct ImmersiveAlbumFlowBackdrop: View {
             if !isLowPower {
                 GeometryReader { proxy in
                     activeCover
-                        .frame(width: 220, height: 220)
+                        .frame(width: 96, height: 96)
                         .saturation(1.42)
                         .brightness(0.03)
-                        .blur(radius: 38)
-                        .compositingGroup()
+                        .blur(radius: 18)
+                        .drawingGroup()
                         .scaleEffect(
-                            x: max(proxy.size.width / 170, 1.2),
-                            y: max(proxy.size.height / 170, 1.2)
+                            x: max(proxy.size.width / 74, 1.2),
+                            y: max(proxy.size.height / 74, 1.2)
                         )
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
@@ -763,12 +763,11 @@ private struct ImmersiveAlbumFlowAmbience: View {
     private static let sweepPeriod = 18.0
 
     var body: some View {
-        TimelineView(.animation(
-            minimumInterval: frameRate.minimumInterval(base: 1.0 / 20, televisionFloor: 1.0 / 30),
-            paused: !isAnimating
-        )) { context in
+        let runsAmbience = isAnimating && !ImmersiveDeviceConditions.shared.capsFastLayers
+        let interval = max(frameRate.minimumInterval(base: 1.0 / 12, televisionFloor: 1.0 / 12) ?? (1.0 / 15), 1.0 / 15)
+        TimelineView(.animation(minimumInterval: interval, paused: !runsAmbience)) { context in
             let time = context.date.timeIntervalSinceReferenceDate * motion.speed
-            let breath = isAnimating ? sin(time / Self.breathPeriod * 2 * .pi) * motion.amplitude : 0
+            let breath = runsAmbience ? sin(time / Self.breathPeriod * 2 * .pi) * motion.amplitude : 0
             let sweep = (time / Self.sweepPeriod).truncatingRemainder(dividingBy: 1)
             GeometryReader { geometry in
                 ZStack(alignment: .topLeading) {
@@ -797,7 +796,7 @@ private struct ImmersiveAlbumFlowAmbience: View {
                     ImmersiveAlbumFlowFloor(
                         tint: primaryTint,
                         shelfHeight: shelfHeight,
-                        glint: isAnimating ? sweep : nil
+                        glint: runsAmbience ? sweep : nil
                     )
                     .frame(
                         width: geometry.size.width,
@@ -891,12 +890,11 @@ struct ImmersiveAlbumFlowBob: ViewModifier {
     private static let period = 6.8
 
     func body(content: Content) -> some View {
-        TimelineView(.animation(
-            minimumInterval: frameRate.minimumInterval(base: 1.0 / 20, televisionFloor: 1.0 / 30),
-            paused: !isAnimating
-        )) { context in
+        let runsBob = isAnimating && !ImmersiveDeviceConditions.shared.capsFastLayers
+        let interval = max(frameRate.minimumInterval(base: 1.0 / 20, televisionFloor: 1.0 / 20) ?? (1.0 / 24), 1.0 / 24)
+        TimelineView(.animation(minimumInterval: interval, paused: !runsBob)) { context in
             let time = context.date.timeIntervalSinceReferenceDate * motion.speed
-            let wave = isAnimating ? sin(time / Self.period * 2 * .pi) * motion.amplitude : 0
+            let wave = runsBob ? sin(time / Self.period * 2 * .pi) * motion.amplitude : 0
             content.offset(y: CGFloat(wave) * amplitude)
         }
     }

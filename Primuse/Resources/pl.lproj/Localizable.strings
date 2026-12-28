@@ -9358,6 +9358,13 @@
 
 "player_artwork_style_turntable" = "Gramofon";
 "vinyl_pressing_title" = "Wykończenie płyty";
+"vinyl_pressing_pearl" = "Księżycowa perła";
+"vinyl_pressing_tide" = "Fale przypływu";
+"vinyl_pressing_eclipse" = "Zaćmienie Słońca";
+"vinyl_pressing_celadon" = "Seledynowy tusz";
+"vinyl_pressing_vermilion" = "Cynobrowy ślad";
+"vinyl_pressing_nacre" = "Nocna masa perłowa";
+"vinyl_pressing_color" = "Kolor płyty";
 "vinyl_pressing_automatic" = "Automatyczne";
 "vinyl_pressing_tri_split" = "Trójkolorowa";
 "vinyl_pressing_marble" = "Marmurkowa";

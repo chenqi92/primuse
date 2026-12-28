@@ -9221,6 +9221,13 @@
 
 "player_artwork_style_turntable" = "Turntable";
 "vinyl_pressing_title" = "Vinyl Finish";
+"vinyl_pressing_pearl" = "Moon Pearl";
+"vinyl_pressing_tide" = "Tidal Waves";
+"vinyl_pressing_eclipse" = "Solar Eclipse";
+"vinyl_pressing_celadon" = "Celadon Ink";
+"vinyl_pressing_vermilion" = "Vermilion Brush";
+"vinyl_pressing_nacre" = "Midnight Nacre";
+"vinyl_pressing_color" = "Record Color";
 "vinyl_pressing_automatic" = "Auto Match";
 "vinyl_pressing_tri_split" = "Tri-Color Split";
 "vinyl_pressing_marble" = "Marble Swirl";

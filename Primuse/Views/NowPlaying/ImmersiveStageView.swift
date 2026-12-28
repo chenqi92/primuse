@@ -503,7 +503,7 @@ struct ImmersiveStageView<Artwork: View>: View {
 
         return ZStack(alignment: .topLeading) {
             ImmersiveAlbumFlowBackdrop(
-                activeCover: flowArtwork(browseIndex, 220),
+                activeCover: flowArtwork(browseIndex, 120),
                 activeKey: activeKey,
                 primaryTint: activeTint,
                 secondaryTint: palette.secondary,
@@ -594,11 +594,11 @@ struct ImmersiveStageView<Artwork: View>: View {
                 width: centerSide * CGFloat(style.layout.spineFaceShare),
                 height: centerSide,
                 fontSize: style.spineFont,
-                cornerRadius: max(style.radius * 0.65, 3),
+                cornerRadius: min(max(style.radius * 0.42, 2.4), centerSide * CGFloat(style.layout.spineFaceShare) * 0.16),
                 isPlaying: isPlaying,
                 isEcho: slot.isEcho
             ),
-            cover: flowArtwork(slot.sourceOffset, centerSide),
+            cover: { flowArtwork(slot.sourceOffset, centerSide) },
             hero: isPlaying ? AnyView(artworkPlate(side: centerSide, radius: style.radius)) : nil
         )
         .modifier(ImmersiveAlbumFlowBob(
@@ -2852,8 +2852,8 @@ enum ImmersiveAlbumFlowGeometry {
     static func spineFontSize(layout: AlbumFlowLayoutPolicy.Layout, platform: ImmersiveStagePlatform) -> CGFloat {
         let spineWidth = CGFloat(layout.centerSide * layout.spineFaceShare)
         let rackScale = CGFloat(layout.rackSide / max(layout.centerSide, 1))
-        let floor: CGFloat = platform == .tvOS ? 20 / (rackScale * 0.9) : 9.5 / rackScale
-        return min(max(spineWidth * 0.34, floor), spineWidth * 0.54)
+        let floor: CGFloat = platform == .tvOS ? 19 / (rackScale * 0.9) : 9.5 / rackScale
+        return min(max(spineWidth * 0.44, floor), spineWidth * 0.56)
     }
 
     static func layout(

@@ -21,7 +21,7 @@ struct TVImmersiveDiscPanel: View {
     }
 
     private func advancePressing() {
-        let all = VinylPressingStyle.allCases
+        let all = VinylPressingStyle.sharedStyles
         guard let idx = all.firstIndex(of: currentPressing) else {
             pressingRawValue = VinylPressingStyle.defaultValue.rawValue
             return

@@ -47,6 +47,8 @@ public enum AlbumFlowStyle: String, CaseIterable, Identifiable, Sendable {
 public enum AlbumFlowLayoutPolicy {
     public struct Layout: Equatable, Sendable {
         public var style: AlbumFlowStyle
+        /// 舞台画布宽度，用于按可见视野跳过屏外卡片的封面与阴影构建。
+        public var canvasWidth: Double = 0
         /// 选中封面的边长与左上角（画布坐标）。
         public var centerSide: Double
         public var centerOriginX: Double
@@ -189,9 +191,24 @@ public enum AlbumFlowLayoutPolicy {
             }
         }
 
-        /// 横向拖满多少点算浏览过一张唱片：斜立与叠影里卡片跨度大，步幅与视觉位移对齐，不再一碰飞过好几张。
+        /// 当前插值位置 `card` 的可见外沿（含阴影与透视余量）是否落在画布水平视野内。
+        public func isVisibleOnCanvas(_ card: Placement) -> Bool {
+            guard card.opacity > 0.005 else { return false }
+            guard canvasWidth > 0 else { return true }
+            let margin = max(centerSide * 0.12, 24)
+            let halfSpan = drawnHalfWidth(for: card) + margin
+            return card.midX + halfSpan >= 0 && card.midX - halfSpan <= canvasWidth
+        }
+
+        /// 横向拖满多少点算浏览过一张唱片：斜立与叠影里卡片跨度大，步幅与视觉位移对齐；
+        /// 水晶书脊收窄至真实 CD 盒厚度后仍保持舒缓的跟手步幅，避免一碰滑过太多张。
         public var dragStep: Double {
-            style == .crystalRack ? spinePitch : max(firstSpineOffset * 0.56, spinePitch * 1.75)
+            switch style {
+            case .crystalRack:
+                max(spinePitch * 1.35, centerSide * 0.13)
+            case .coverFlow, .layeredFan:
+                max(firstSpineOffset * 0.56, spinePitch * 1.75)
+            }
         }
 
         /// 手指横向拖了 `translation` 点之后浏览到哪：向左拖往右边（接下来的）走，拖过两头按橡皮筋收住。
@@ -305,7 +322,11 @@ public enum AlbumFlowLayoutPolicy {
     /// 短队列、刚播第一首或快播完时，两侧至少补足多少张流光虚影槽位，避免半屏空旷塌陷。
     public static func minimumVisualSlotsPerSide(isLandscape: Bool, style: AlbumFlowStyle) -> Int {
         if isLandscape {
-            return style == .layeredFan ? 6 : 7
+            switch style {
+            case .layeredFan: return 6
+            case .coverFlow: return 7
+            case .crystalRack: return 8
+            }
         }
         return style == .crystalRack ? 4 : 3
     }
@@ -376,10 +397,11 @@ public enum AlbumFlowLayoutPolicy {
             tiltDegrees = isLandscape ? 50 : 46
             fanCantDegrees = 0
         case .crystalRack:
-            rackScale = 0.76
-            spineWidth = side * (isLandscape ? 0.155 : 0.135)
-            spinePitch = spineWidth * (isLandscape ? 1.20 : 1.15)
-            firstSpineOffset = side / 2 + side * 0.055 + spineWidth / 2
+            rackScale = 0.80
+            let targetSpine = side * (isLandscape ? 0.092 : 0.086)
+            spineWidth = min(max(targetSpine, 16.5), side * 0.115)
+            spinePitch = spineWidth * (isLandscape ? 1.18 : 1.14)
+            firstSpineOffset = side / 2 + side * 0.048 + spineWidth / 2
             tiltDegrees = 0
             fanCantDegrees = 0
         case .layeredFan:
@@ -393,6 +415,7 @@ public enum AlbumFlowLayoutPolicy {
 
         return Layout(
             style: style,
+            canvasWidth: width,
             centerSide: side,
             centerOriginX: originX,
             centerOriginY: originY,

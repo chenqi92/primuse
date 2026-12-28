@@ -9452,6 +9452,13 @@
 
 "player_artwork_style_turntable" = "턴테이블";
 "vinyl_pressing_title" = "바이닐 마감";
+"vinyl_pressing_pearl" = "달빛 진주";
+"vinyl_pressing_tide" = "물결 파형";
+"vinyl_pressing_eclipse" = "일식";
+"vinyl_pressing_celadon" = "청록빛 먹";
+"vinyl_pressing_vermilion" = "주홍 붓결";
+"vinyl_pressing_nacre" = "한밤의 자개";
+"vinyl_pressing_color" = "음반 색상";
 "vinyl_pressing_automatic" = "자동 배색";
 "vinyl_pressing_tri_split" = "3색 스플릿";
 "vinyl_pressing_marble" = "마블 스월";

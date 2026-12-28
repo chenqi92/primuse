@@ -9358,6 +9358,13 @@
 
 "player_artwork_style_turntable" = "مشغل أسطوانات";
 "vinyl_pressing_title" = "نمط الأسطوانة";
+"vinyl_pressing_pearl" = "لؤلؤة القمر";
+"vinyl_pressing_tide" = "موجات المد";
+"vinyl_pressing_eclipse" = "كسوف الشمس";
+"vinyl_pressing_celadon" = "حبر فيروزي";
+"vinyl_pressing_vermilion" = "ضربة فرشاة قرمزية";
+"vinyl_pressing_nacre" = "صدف الليل";
+"vinyl_pressing_color" = "لون الأسطوانة";
 "vinyl_pressing_automatic" = "تنسيق تلقائي";
 "vinyl_pressing_tri_split" = "ثلاثي الألوان";
 "vinyl_pressing_marble" = "رخامي متموج";
