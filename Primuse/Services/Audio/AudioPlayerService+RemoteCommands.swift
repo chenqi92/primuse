@@ -41,27 +41,44 @@ extension AudioPlayerService {
         if gain != audioEngine.userVolume { setPlaybackVolume(gain) }
     }
 
+    private var audioControlState: AppVolumeControlState {
+        AppVolumeControlState(
+            position: controlCenterVolumePosition,
+            appVolumeEnabled: playbackSettings.applicationVolumeEnabled,
+            mixesWithOtherAudio: playbackSettings.mixesWithOtherAudio
+        )
+    }
+
     func connectAppVolumeControls(
         to bridge: PrimuseIntentBridge,
         defaults: UserDefaults? = UserDefaults(suiteName: PrimuseConstants.appGroupIdentifier),
         reload: @escaping @MainActor (String) -> Void = { ControlCenter.shared.reloadControls(ofKind: $0) }
     ) {
-        let publish: @MainActor (Double?) -> Void = { position in
-            guard let defaults, AppVolumeControlState.update(position: position, in: defaults) else { return }
-            reload(AppVolumeControlState.downKind)
-            reload(AppVolumeControlState.upKind)
+        let publish: @MainActor (AppVolumeControlState) -> Void = { state in
+            state.publish(in: defaults, reload: reload)
+        }
+        bridge.setPlaybackPreference = { [weak self] control, enabled in
+            guard let self else { return }
+            let settings = self.playbackSettings
+            switch control {
+            case .appVolume:
+                if settings.applicationVolumeEnabled != enabled { settings.applicationVolumeEnabled = enabled }
+            case .mixWithOthers:
+                if settings.mixesWithOtherAudio != enabled { settings.mixesWithOtherAudio = enabled }
+            }
+            publish(self.audioControlState)
         }
         bridge.adjustApplicationVolume = { [weak self] increase in
             guard let self else { return }
             self.adjustAppVolumeFromControlCenter(increase: increase)
-            publish(self.controlCenterVolumePosition)
+            publish(self.audioControlState)
         }
         observeAppVolumeControls(publish)
     }
 
-    private func observeAppVolumeControls(_ publish: @escaping @MainActor (Double?) -> Void) {
-        let position = withObservationTracking {
-            controlCenterVolumePosition
+    private func observeAppVolumeControls(_ publish: @escaping @MainActor (AppVolumeControlState) -> Void) {
+        let state = withObservationTracking {
+            audioControlState
         } onChange: { [weak self] in
             // 播放页连续拖动时合并刷新，控制中心自身的点击则在 intent 返回前发布。
             Task { @MainActor [weak self] in
@@ -69,7 +86,7 @@ extension AudioPlayerService {
                 self?.observeAppVolumeControls(publish)
             }
         }
-        publish(position)
+        publish(state)
     }
 }
 #endif

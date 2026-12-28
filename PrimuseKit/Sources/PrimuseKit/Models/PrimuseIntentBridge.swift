@@ -1,5 +1,12 @@
 import Foundation
 
+#if os(iOS)
+public enum PlaybackPreferenceControl: String, Sendable {
+    case appVolume
+    case mixWithOthers
+}
+#endif
+
 public enum PrimuseRadioIntentOutcome: Sendable, Equatable {
     case playing(name: String)
     /// Accepted, but the stream was still being resolved when Siri's time ran
@@ -107,6 +114,7 @@ public final class PrimuseIntentBridge {
     public var setPlaying: @MainActor (Bool) -> Void = { _ in }
     #if os(iOS)
     public var adjustApplicationVolume: @MainActor (_ increase: Bool) -> Void = { _ in }
+    public var setPlaybackPreference: @MainActor (PlaybackPreferenceControl, Bool) -> Void = { _, _ in }
     #endif
     /// `source` 是发起的 intent 名字, 播放器日志里据此分清是小组件、控制中心、
     /// 快捷指令还是 Siri 切的歌(#100 查「下一首又被跳回去」)。

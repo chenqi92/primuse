@@ -113,6 +113,8 @@
 "ext.control.playPause.displayName" = "Primuse Reproduzir/Pausar";
 "ext.control.previous" = "Anterior";
 "ext.control.previous.description" = "Volta para a faixa anterior.";
+"ext.control.appVolume"                   = "Volume do app";
+"ext.control.mixWithOthers"               = "Tocar junto com outros apps";
 "ext.control.appVolumeUp"                 = "Aumentar volume do Primuse";
 "ext.control.appVolumeDown"               = "Diminuir volume do Primuse";
 "ext.control.appVolume.description"       = "Ative “Volume do app” nos ajustes de reprodução para ajustar o volume em passos de 5%.";

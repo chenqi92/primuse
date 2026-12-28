@@ -370,6 +370,68 @@ final class AudioEngineVolumeTests: XCTestCase {
     }
 
     @MainActor
+    private func saveControlHandlers(_ bridge: PrimuseIntentBridge) -> @MainActor () -> Void {
+        let adjust = bridge.adjustApplicationVolume
+        let setPreference = bridge.setPlaybackPreference
+        return {
+            bridge.adjustApplicationVolume = adjust
+            bridge.setPlaybackPreference = setPreference
+        }
+    }
+
+    @MainActor
+    func testControlCenterPreferencesRoundTripWithPlaybackSettings() async throws {
+        let suite = "audio-preference-controls-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Float(0.25), forKey: "primuse_volume")
+        let session = AudioSessionManager.shared
+        let mixing = session.mixesWithOthersRequested
+        let carPlay = session.isCarPlayActive
+        defer { session.setMixingPreference(requested: mixing, carPlayActive: carPlay) }
+        let player = volumeControlPlayer(defaults: defaults, enabled: false)
+        let bridge = PrimuseIntentBridge.shared
+        let restore = saveControlHandlers(bridge)
+        defer { restore() }
+        let volume = PlaybackPreferenceControl.appVolume
+        let mix = PlaybackPreferenceControl.mixWithOthers
+        let volumeReady = XCTestExpectation(description: "Saved app gain is available for control buttons")
+        let mixingOff = XCTestExpectation(description: "In-app mixing change reaches Control Center")
+        var reloads: [String] = []
+        player.connectAppVolumeControls(to: bridge, defaults: defaults) { kind in
+            reloads.append(kind)
+            if kind == AppVolumeControlState.upKind, AppVolumeControlState.percent(in: defaults) == 50 {
+                volumeReady.fulfill()
+            }
+            if kind == mix.kind, !mix.enabled(in: defaults) { mixingOff.fulfill() }
+        }
+
+        _ = try await PrimuseSetMixWithOthersIntent(value: true).perform()
+        XCTAssertTrue(player.playbackSettings.mixesWithOtherAudio)
+        XCTAssertTrue(mix.enabled(in: defaults))
+        XCTAssertFalse(volume.enabled(in: defaults))
+        XCTAssertNil(AppVolumeControlState.percent(in: defaults))
+        _ = try await PrimuseSetAppVolumeIntent(value: true).perform()
+        _ = try await PrimuseSetAppVolumeIntent(value: true).perform()
+        XCTAssertTrue(player.playbackSettings.applicationVolumeEnabled)
+        XCTAssertTrue(volume.enabled(in: defaults))
+        XCTAssertEqual(reloads.filter { $0 == volume.kind }.count, 1)
+        player.playbackSettings.mixesWithOtherAudio = false
+        let result = await XCTWaiter.fulfillment(of: [volumeReady, mixingOff], timeout: 3)
+        XCTAssertEqual(result, .completed)
+        XCTAssertFalse(mix.enabled(in: defaults))
+        XCTAssertEqual(player.audioEngine.userVolume, 0.25)
+
+        _ = try await PrimuseSetAppVolumeIntent(value: false).perform()
+        XCTAssertFalse(player.playbackSettings.applicationVolumeEnabled)
+        XCTAssertNil(AppVolumeControlState.percent(in: defaults))
+        _ = try await PrimuseAdjustAppVolumeIntent(increase: true).perform()
+        XCTAssertEqual(defaults.float(forKey: "primuse_volume"), 0.25)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(player.currentSong)
+    }
+
+    @MainActor
     func testControlCenterAppVolumeIntentUsesSliderStepsWithoutStartingPlayback() async throws {
         let suite = "app-volume-control-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -377,8 +439,8 @@ final class AudioEngineVolumeTests: XCTestCase {
         let player = volumeControlPlayer(defaults: defaults)
         player.setPlaybackVolume(0.25)
         let bridge = PrimuseIntentBridge.shared
-        let previous = bridge.adjustApplicationVolume
-        defer { bridge.adjustApplicationVolume = previous }
+        let restore = saveControlHandlers(bridge)
+        defer { restore() }
         var reloads: [String] = []
         let sliderChanged = XCTestExpectation(description: "Control Center refreshed after an in-app adjustment")
         player.connectAppVolumeControls(to: bridge, defaults: defaults) { kind in
@@ -438,8 +500,8 @@ final class AudioEngineVolumeTests: XCTestCase {
 
             let player = volumeControlPlayer(defaults: defaults)
             let bridge = PrimuseIntentBridge.shared
-            let previous = bridge.adjustApplicationVolume
-            defer { bridge.adjustApplicationVolume = previous }
+            let restore = saveControlHandlers(bridge)
+            defer { restore() }
             player.connectAppVolumeControls(to: bridge, defaults: defaults) { _ in }
             XCTAssertEqual(AppVolumeControlState.percent(in: defaults), 50)
             player.castingRenderer = RemoteRenderer(
@@ -461,6 +523,8 @@ final class AudioEngineVolumeTests: XCTestCase {
             player.playbackSettings.outputMode = .highFidelity
             bridge.adjustApplicationVolume(true)
             XCTAssertNil(player.controlCenterVolumePosition)
+            XCTAssertTrue(PlaybackPreferenceControl.appVolume.enabled(in: defaults))
+            XCTAssertNil(AppVolumeControlState.percent(in: defaults))
             player.playbackSettings.outputMode = .effects
             player.playbackSettings.applicationVolumeEnabled = false
             bridge.adjustApplicationVolume(false)

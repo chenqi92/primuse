@@ -120,4 +120,42 @@ struct PrimusePreviousControl: ControlWidget {
     }
 }
 
+@available(iOS 18.0, *)
+private struct PlaybackPreferenceProvider: ControlValueProvider {
+    let control: PlaybackPreferenceControl
+    var previewValue: Bool { false }
+
+    func currentValue() async throws -> Bool {
+        control.enabled(in: UserDefaults(suiteName: PrimuseConstants.appGroupIdentifier))
+    }
+}
+
+@available(iOS 18.0, *)
+struct PrimuseAppVolumeControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        let title = PMString("ext.control.appVolume")
+        let provider = PlaybackPreferenceProvider(control: .appVolume)
+        return StaticControlConfiguration(kind: provider.control.kind, provider: provider) { enabled in
+            ControlWidgetToggle(isOn: enabled, action: PrimuseSetAppVolumeIntent(value: !enabled)) {
+                Label(title, systemImage: "speaker.wave.2.fill")
+            }
+        }
+        .displayName("\(title)")
+    }
+}
+
+@available(iOS 18.0, *)
+struct PrimuseMixWithOthersControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        let title = PMString("ext.control.mixWithOthers")
+        let provider = PlaybackPreferenceProvider(control: .mixWithOthers)
+        return StaticControlConfiguration(kind: provider.control.kind, provider: provider) { enabled in
+            ControlWidgetToggle(isOn: enabled, action: PrimuseSetMixWithOthersIntent(value: !enabled)) {
+                Label(title, systemImage: "square.stack.3d.up.fill")
+            }
+        }
+        .displayName("\(title)")
+    }
+}
+
 #endif

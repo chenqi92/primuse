@@ -35,8 +35,10 @@ struct PrimuseWidgetBundle: WidgetBundle {
             PrimuseShuffleControl()
             PrimuseNextControl()
             PrimusePreviousControl()
+            PrimuseAppVolumeControl()
             PrimuseAppVolumeDownControl()
             PrimuseAppVolumeUpControl()
+            PrimuseMixWithOthersControl()
         }
         #endif
     }

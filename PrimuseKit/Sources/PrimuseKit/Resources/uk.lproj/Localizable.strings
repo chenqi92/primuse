@@ -229,6 +229,8 @@
 "src.displayName.fnos" = "fnOS";
 "ext.tv.settings.intelligence" = "Інтелектуальні функції";
 "ext.control.previous.description" = "Повернутися до попереднього треку.";
+"ext.control.appVolume"                   = "Гучність застосунку";
+"ext.control.mixWithOthers"               = "Відтворювати разом з іншими програмами";
 "ext.control.appVolumeUp"                 = "Збільшити гучність Primuse";
 "ext.control.appVolumeDown"               = "Зменшити гучність Primuse";
 "ext.control.appVolume.description"       = "Увімкніть «Гучність застосунку» в параметрах відтворення, щоб змінювати гучність із кроком 5%.";

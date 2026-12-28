@@ -113,6 +113,8 @@
 "ext.control.playPause.displayName" = "Primuse เล่น / หยุดชั่วคราว";
 "ext.control.previous" = "ก่อนหน้า";
 "ext.control.previous.description" = "กลับไปที่แทร็กก่อนหน้า";
+"ext.control.appVolume"                   = "ระดับเสียงในแอป";
+"ext.control.mixWithOthers"               = "เล่นพร้อมกับแอปอื่น";
 "ext.control.appVolumeUp"                 = "เพิ่มเสียง Primuse";
 "ext.control.appVolumeDown"               = "ลดเสียง Primuse";
 "ext.control.appVolume.description"       = "เปิด “ระดับเสียงในแอป” ในการตั้งค่าการเล่นเพื่อปรับระดับเสียงครั้งละ 5%";

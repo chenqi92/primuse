@@ -88,8 +88,27 @@ struct PrimuseSetPlayingIntent: AudioPlaybackIntent, SetValueIntent {
 }
 
 #if os(iOS)
-/// 只共享显示用的百分比。没有值表示当前播放路径不能调应用内音量。
-enum AppVolumeControlState {
+extension PlaybackPreferenceControl {
+    var kind: String { "com.welape.yuanyin.control.\(rawValue)" }
+
+    func enabled(in defaults: UserDefaults?) -> Bool {
+        defaults?.bool(forKey: kind) ?? false
+    }
+
+    @MainActor
+    func publish(_ enabled: Bool, in defaults: UserDefaults, reload: @MainActor (String) -> Void) {
+        guard self.enabled(in: defaults) != enabled else { return }
+        defaults.set(enabled, forKey: kind)
+        reload(kind)
+    }
+}
+
+/// 高保真直通或投放时，应用内音量开关仍然保留用户的选择，只有百分比不可用。
+struct AppVolumeControlState {
+    let position: Double?
+    let appVolumeEnabled: Bool
+    let mixesWithOtherAudio: Bool
+
     static let upKind = "com.welape.yuanyin.control.appVolumeUp"
     static let downKind = "com.welape.yuanyin.control.appVolumeDown"
     private static let key = "control.appVolumePercent"
@@ -99,11 +118,17 @@ enum AppVolumeControlState {
         return value
     }
 
-    static func update(position: Double?, in defaults: UserDefaults) -> Bool {
+    @MainActor
+    func publish(in defaults: UserDefaults?, reload: @MainActor (String) -> Void) {
+        guard let defaults else { return }
         let value = position.map { Int(($0 * 100).rounded()) }
-        guard percent(in: defaults) != value else { return false }
-        defaults.set(value, forKey: key)
-        return true
+        if Self.percent(in: defaults) != value {
+            defaults.set(value, forKey: Self.key)
+            reload(Self.downKind)
+            reload(Self.upKind)
+        }
+        PlaybackPreferenceControl.appVolume.publish(appVolumeEnabled, in: defaults, reload: reload)
+        PlaybackPreferenceControl.mixWithOthers.publish(mixesWithOtherAudio, in: defaults, reload: reload)
     }
 }
 
@@ -120,6 +145,40 @@ struct PrimuseAdjustAppVolumeIntent: AudioPlaybackIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         PrimuseIntentBridge.shared.adjustApplicationVolume(increase)
+        return .result()
+    }
+}
+
+struct PrimuseSetAppVolumeIntent: AudioPlaybackIntent, SetValueIntent {
+    static let title: LocalizedStringResource = "playback_app_volume"
+    static let isDiscoverable = false
+
+    @Parameter(title: "playback_app_volume")
+    var value: Bool
+
+    init() {}
+    init(value: Bool) { self.value = value }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        PrimuseIntentBridge.shared.setPlaybackPreference(.appVolume, value)
+        return .result()
+    }
+}
+
+struct PrimuseSetMixWithOthersIntent: AudioPlaybackIntent, SetValueIntent {
+    static let title: LocalizedStringResource = "playback_mix_with_others"
+    static let isDiscoverable = false
+
+    @Parameter(title: "playback_mix_with_others")
+    var value: Bool
+
+    init() {}
+    init(value: Bool) { self.value = value }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        PrimuseIntentBridge.shared.setPlaybackPreference(.mixWithOthers, value)
         return .result()
     }
 }
