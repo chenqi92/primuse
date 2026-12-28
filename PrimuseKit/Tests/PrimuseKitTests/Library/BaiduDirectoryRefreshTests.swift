@@ -56,28 +56,83 @@ struct BaiduDirectoryRefreshTests {
         #expect(moved == nil)
     }
 
-    @Test func failureNeverSeedsAPartialSnapshot() async throws {
+    @Test func deletedOrMovedFolderAndMissingPassRevalidateOnlyAffectedParentsWhileDuplicateFailsClosed() async throws {
         let state = BaiduSnapshotResumeState(baselineScanEpoch: 1, roots: ["/root"], createdAt: now)
         let base = baseline()
-        for outcome in ["missing", "moved", "duplicate"] {
-            let result = try await BaiduDirectoryRefresh.prepare(state, baseline: base) { ids in
-                var rows = ids.map { id in
-                    let item = base.index["baidu:\(id)"]!
-                    return BaiduDirectoryRefresh.Metadata(id: id, path: item.path, modified: item.modifiedDate!)
-                }
-                if outcome == "missing" { rows.removeLast() }
-                if outcome == "moved" { rows[1] = .init(id: 2, path: "/other", modified: now) }
-                if outcome == "duplicate" { rows[1] = rows[0] }
-                return rows
+
+        // Deleted folder (/root/c omitted by filemetas) re-lists /root while keeping /root/a and /root/a/b seeded.
+        let deletedResult = try await BaiduDirectoryRefresh.prepare(state, baseline: base) { ids in
+            ids.filter { $0 != 3 }.map { id in
+                let item = base.index["baidu:\(id)"]!
+                return BaiduDirectoryRefresh.Metadata(id: id, path: item.path, modified: item.modifiedDate!)
             }
-            #expect(result == state)
         }
+        #expect(deletedResult.visitedDirectories == ["/root/a", "/root/a/b"])
+        #expect(Set(deletedResult.pendingDirectories) == ["/root"])
+        #expect(deletedResult.snapshot["baidu:5"] == nil)
+        #expect(deletedResult.snapshot["baidu:4"]?.songIDs == ["old"])
+
+        // Moved folder (/root/a/b moved outside to /other) re-lists /root/a while keeping /root/c seeded.
+        let movedResult = try await BaiduDirectoryRefresh.prepare(state, baseline: base) { ids in
+            ids.map { id in
+                let item = base.index["baidu:\(id)"]!
+                if id == 2 { return BaiduDirectoryRefresh.Metadata(id: 2, path: "/other", modified: now) }
+                return BaiduDirectoryRefresh.Metadata(id: id, path: item.path, modified: item.modifiedDate!)
+            }
+        }
+        #expect(movedResult.visitedDirectories == ["/root/c"])
+        #expect(Set(movedResult.pendingDirectories) == ["/root", "/root/a"])
+        #expect(movedResult.snapshot["baidu:4"] == nil)
+        #expect(movedResult.snapshot["baidu:5"]?.songIDs == ["old"])
+
+        // Duplicate fs_id in response still fails closed to the unmodified queue.
+        let duplicateResult = try await BaiduDirectoryRefresh.prepare(state, baseline: base) { ids in
+            var rows = ids.map { id in
+                let item = base.index["baidu:\(id)"]!
+                return BaiduDirectoryRefresh.Metadata(id: id, path: item.path, modified: item.modifiedDate!)
+            }
+            rows[1] = rows[0]
+            return rows
+        }
+        #expect(duplicateResult == state)
+
+        // Pending deletion confirmation re-lists only the parent of missingStableKeys (/root/a/b), keeping /root/c seeded.
         var pending = base
         pending.missingStableKeys = ["baidu:4": 1]
-        let result = try await BaiduDirectoryRefresh.prepare(state, baseline: pending) { _ in
-            Issue.record("Missing entries require a fresh listing")
-            return []
+        let confirmResult = try await BaiduDirectoryRefresh.prepare(state, baseline: pending) { ids in
+            ids.map { id in
+                let item = base.index["baidu:\(id)"]!
+                return BaiduDirectoryRefresh.Metadata(id: id, path: item.path, modified: item.modifiedDate!)
+            }
         }
-        #expect(result == state)
+        #expect(confirmResult.visitedDirectories == ["/root/a", "/root/c"])
+        #expect(Set(confirmResult.pendingDirectories) == ["/root", "/root/a/b"])
+        #expect(confirmResult.snapshot["baidu:4"] == nil)
+        #expect(confirmResult.snapshot["baidu:5"]?.songIDs == ["old"])
+
+        // Works cleanly even when >24h have elapsed since the previous scan.
+        let lateState = BaiduSnapshotResumeState(
+            baselineScanEpoch: 1,
+            roots: ["/root"],
+            createdAt: now.addingTimeInterval(48 * 3600)
+        )
+        let lateResult = try await BaiduDirectoryRefresh.prepare(lateState, baseline: base) { ids in
+            ids.map { id in
+                let item = base.index["baidu:\(id)"]!
+                return BaiduDirectoryRefresh.Metadata(id: id, path: item.path, modified: item.modifiedDate!)
+            }
+        }
+        #expect(lateResult.visitedDirectories == ["/root/a", "/root/a/b", "/root/c"])
+
+        // Deleting a parent folder and its child folder (/root/a + /root/a/b) must not enqueue vanished /root/a.
+        let nestedDeletedResult = try await BaiduDirectoryRefresh.prepare(state, baseline: base) { ids in
+            ids.filter { $0 == 3 }.map { id in
+                let item = base.index["baidu:\(id)"]!
+                return BaiduDirectoryRefresh.Metadata(id: id, path: item.path, modified: item.modifiedDate!)
+            }
+        }
+        #expect(nestedDeletedResult.visitedDirectories == ["/root/c"])
+        #expect(Set(nestedDeletedResult.pendingDirectories) == ["/root"])
+        #expect(!nestedDeletedResult.liveDirectories.contains("/root/a"))
     }
 }

@@ -2,12 +2,20 @@ import Foundation
 import PrimuseKit
 
 extension RoutedMusicSourceConnector: DestructiveDirectoryListingConfirmingConnector {
+    var requiresDestructiveDirectoryListingConfirmation: Bool {
+        routing.candidates.contains {
+            ($0.connector as? any DestructiveDirectoryListingConfirmingConnector)?
+                .requiresDestructiveDirectoryListingConfirmation == true
+        }
+    }
+
     func listFiles(
         at path: String,
         confirmingPreviouslyObservedPaths paths: Set<String>
     ) async throws -> [RemoteFileItem] {
         try await routing.withRead { connector in
-            if let confirming = connector as? any DestructiveDirectoryListingConfirmingConnector {
+            if let confirming = connector as? any DestructiveDirectoryListingConfirmingConnector,
+               confirming.requiresDestructiveDirectoryListingConfirmation {
                 return try await confirming.listFiles(
                     at: path,
                     confirmingPreviouslyObservedPaths: paths

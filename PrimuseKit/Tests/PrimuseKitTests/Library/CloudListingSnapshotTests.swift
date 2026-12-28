@@ -16,7 +16,7 @@ struct CloudListingSnapshotTests {
     }
 
     @Test func reusedOnlyWithCompleteVersionsAndUnchangedSidecars() throws {
-        for source in [MusicSourceType.aliyunDrive, .pan115, .pan123, .guangya, .drime] {
+        for source in [MusicSourceType.aliyunDrive, .pan115, .pan123, .guangya, .drime, .webdav, .infiniCloud, .openList] {
             var first = try #require(CloudListingSnapshot(source: source, baseline: nil, deep: false))
             let media = file("media", revision: "1")
             let image = file("cover.jpg", revision: "a")

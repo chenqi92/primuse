@@ -12,7 +12,7 @@ public struct CloudListingSnapshot: Sendable {
 
     public init?(source: MusicSourceType, baseline: SourceSyncState?, deep: Bool) {
         switch source {
-        case .aliyunDrive, .pan115, .pan123, .guangya, .drime: break
+        case .aliyunDrive, .pan115, .pan123, .guangya, .drime, .webdav, .infiniCloud, .openList: break
         default: return nil
         }
         if !deep, let baseline, !baseline.requiresDeepScan, !baseline.indexBaselineLost,

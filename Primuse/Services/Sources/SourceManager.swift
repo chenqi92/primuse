@@ -4980,7 +4980,7 @@ extension SourceManager {
         return SourceNetworkFailurePolicy.isStalledHandshake(error)
     }
 
-    func diagnose(source: MusicSource, directories explicitDirectories: [String]? = nil) async -> SourceDiagnosticReport {
+    func diagnose(source: MusicSource, directories explicitDirectories: [String]? = nil, skipRootListing: Bool = false) async -> SourceDiagnosticReport {
         let startedAt = Date()
         var checks = configurationChecks(for: source, explicitDirectories: explicitDirectories)
         if checks.contains(where: { $0.status == .failed }) {
@@ -5096,7 +5096,7 @@ extension SourceManager {
                 message: String(localized: "source_diag_select_dirs"),
                 suggestion: String(localized: "source_diag_select_dirs_suggestion")
             ))
-        } else {
+        } else if !skipRootListing {
             do {
                 var visibleItems = 0
                 for root in roots.prefix(3) {

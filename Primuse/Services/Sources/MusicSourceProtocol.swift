@@ -1046,10 +1046,15 @@ protocol MusicSourceConnector: Sendable {
 /// incomplete snapshot use an independent listing before a previously-seen
 /// child is treated as deleted.
 protocol DestructiveDirectoryListingConfirmingConnector: MusicSourceConnector {
+    var requiresDestructiveDirectoryListingConfirmation: Bool { get }
     func listFiles(
         at path: String,
         confirmingPreviouslyObservedPaths paths: Set<String>
     ) async throws -> [RemoteFileItem]
+}
+
+extension DestructiveDirectoryListingConfirmingConnector {
+    var requiresDestructiveDirectoryListingConfirmation: Bool { true }
 }
 
 struct RemoteDirectoryHTTPStatusError: Error, LocalizedError, Sendable {
@@ -1789,6 +1794,7 @@ extension ResumablePagedSongCatalogConnector {
 struct IncrementalSourceChanges: Sendable {
     var cursors: [String: String]
     var changedParentPaths: Set<String>
+    var changedSubtreeRoots: Set<String>
     var deletedStableKeys: Set<String>
     var requiresDeepScan: Bool
     var reconciledIndex: SourceSyncIndex?
@@ -1799,39 +1805,33 @@ struct IncrementalSourceChanges: Sendable {
     var telemetry: SourceSyncTelemetry?
 
     init(
-        cursors: [String: String],
-        changedParentPaths: Set<String> = [],
-        deletedStableKeys: Set<String> = [],
-        requiresDeepScan: Bool = false,
-        reconciledIndex: SourceSyncIndex? = nil,
-        identityAliases: [String: String]? = nil,
-        rootIdentities: [SourceSyncRootIdentity]? = nil,
-        missingStableKeys: [String: Int]? = nil,
-        reconciliation: SourceSyncReconciliation? = nil,
+        cursors: [String: String], changedParentPaths: Set<String> = [], changedSubtreeRoots: Set<String> = [],
+        deletedStableKeys: Set<String> = [], requiresDeepScan: Bool = false, reconciledIndex: SourceSyncIndex? = nil,
+        identityAliases: [String: String]? = nil, rootIdentities: [SourceSyncRootIdentity]? = nil,
+        missingStableKeys: [String: Int]? = nil, reconciliation: SourceSyncReconciliation? = nil,
         telemetry: SourceSyncTelemetry? = nil
     ) {
-        self.cursors = cursors
-        self.changedParentPaths = changedParentPaths
-        self.deletedStableKeys = deletedStableKeys
-        self.requiresDeepScan = requiresDeepScan
-        self.reconciledIndex = reconciledIndex
-        self.identityAliases = identityAliases
-        self.rootIdentities = rootIdentities
-        self.missingStableKeys = missingStableKeys
-        self.reconciliation = reconciliation
-        self.telemetry = telemetry
+        self.cursors = cursors; self.changedParentPaths = changedParentPaths; self.changedSubtreeRoots = changedSubtreeRoots
+        self.deletedStableKeys = deletedStableKeys; self.requiresDeepScan = requiresDeepScan
+        self.reconciledIndex = reconciledIndex; self.identityAliases = identityAliases
+        self.rootIdentities = rootIdentities; self.missingStableKeys = missingStableKeys
+        self.reconciliation = reconciliation; self.telemetry = telemetry
     }
 }
 
-/// Native provider change feed. Implementations return directory scopes to
-/// reconcile; they never mutate the library or persist a cursor themselves.
+/// Native provider change feed. Implementations return directory scopes to reconcile.
 protocol IncrementalMusicSourceConnector: MusicSourceConnector {
+    var requiresMandatoryChangeCursor: Bool { get }
+    func hasUsableChangeCursors(_ cursors: [String: String], roots: [String]) -> Bool
     func initialChangeCursors(for roots: [String]) async throws -> [String: String]
-    func changes(
-        since cursors: [String: String],
-        roots: [String],
-        index: SourceSyncIndex
-    ) async throws -> IncrementalSourceChanges
+    func changes(since cursors: [String: String], roots: [String], index: SourceSyncIndex) async throws -> IncrementalSourceChanges
+}
+
+extension IncrementalMusicSourceConnector {
+    var requiresMandatoryChangeCursor: Bool { true }
+    func hasUsableChangeCursors(_ cursors: [String: String], roots: [String]) -> Bool {
+        !cursors.isEmpty && cursors.keys.contains { !$0.hasPrefix("listing.v1.") }
+    }
 }
 
 /// Marker for connectors whose new songs should derive their local ID from a

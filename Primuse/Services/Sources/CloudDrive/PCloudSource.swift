@@ -90,7 +90,9 @@ actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWrit
             since = page.diffID
             if page.events.isEmpty {
                 return IncrementalSourceChanges(cursors: ["account": String(since), "diffCheckedAt": String(started)],
-                                                changedParentPaths: diff.parents, deletedStableKeys: diff.deletions)
+                                                changedParentPaths: diff.parents,
+                                                changedSubtreeRoots: diff.subtreeRoots,
+                                                deletedStableKeys: diff.deletions)
             }
         }
         return restart

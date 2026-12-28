@@ -1,7 +1,7 @@
 import Foundation
 import PrimuseKit
 
-/// Google Drive 的变更推送:起始游标与按游标对账(整盘源按文件夹归属,已选文件源只看文件)。
+/// Google Drive 的变更推送:起始游标与按游标对账(整盘源按文件夹归属与子树增量,已选文件源只看文件)。
 extension GoogleDriveSource {
     func initialChangeCursors(for roots: [String]) async throws -> [String: String] {
         let token = try await getToken()
@@ -34,15 +34,19 @@ extension GoogleDriveSource {
         // 半迁移(令牌和配置对不上)时整轮对账不做,和列目录一样抛「需要重新选择文件」。
         for root in roots { _ = try await resolvedAccessMode(forPath: root) }
         let accessMode = try await resolvedAccessMode(forPath: nil)
-        let normalizedRoots = Set(roots.map { $0.isEmpty || $0 == "/" ? "root" : $0 })
-        var changedParents: Set<String> = []
-        var deletedKeys: Set<String> = []
-        var liveStableKeys: Set<String> = []
-        var requiresDeep = false
-        var ancestryCache: [String: Bool] = [:]
+        var events: [GoogleDriveIncrementalChangePlanner.Event] = []
+        var seenPageTokens: Set<String> = []
         var finalCursor: String?
 
         repeat {
+            guard CloudPaginationTokenPolicy.canAdvance(
+                to: pageToken,
+                seenTokens: seenPageTokens
+            ) else {
+                throw CloudDriveError.invalidResponse
+            }
+            seenPageTokens.insert(pageToken)
+
             let token = try await getToken()
             var components = URLComponents(string: "\(Self.apiBase)/changes")!
             components.queryItems = [
@@ -73,51 +77,18 @@ extension GoogleDriveSource {
             let entries = json["changes"] as? [[String: Any]] ?? []
             for change in entries {
                 guard let fileID = change["fileId"] as? String else { continue }
-                let existing = index[fileID]
                 let file = change["file"] as? [String: Any]
                 let removed = change["removed"] as? Bool == true || file?["trashed"] as? Bool == true
-                if removed {
-                    if let existing {
-                        deletedKeys.insert(fileID)
-                        if let parent = existing.parentPath { changedParents.insert(parent) }
-                    }
-                    continue
-                }
-                guard let file else { continue }
-                deletedKeys.remove(fileID)
-                liveStableKeys.insert(fileID)
-                if accessMode == .pickedFiles {
-                    // Under `drive.file`, parent folders are not authorized to the
-                    // app so walking folder ancestry returns 404/403. Reconciling
-                    // the flat authorized file list is a single files.list call.
-                    if (file["mimeType"] as? String) != "application/vnd.google-apps.folder" {
-                        requiresDeep = true
-                    }
-                    continue
-                }
-                let parents = file["parents"] as? [String] ?? []
-                let parent = parents.first
-                let inScope: Bool
-                if normalizedRoots.contains("root") {
-                    inScope = true
-                } else if let parent {
-                    if let cached = ancestryCache[parent] {
-                        inScope = cached
-                    } else {
-                        let value = try await folder(parent, belongsToAny: normalizedRoots)
-                        ancestryCache[parent] = value
-                        inScope = value
-                    }
-                } else {
-                    inScope = existing != nil
-                }
-                if let oldParent = existing?.parentPath { changedParents.insert(oldParent) }
-                guard inScope else { continue }
-                if (file["mimeType"] as? String) == "application/vnd.google-apps.folder" {
-                    requiresDeep = true
-                } else if let parent {
-                    changedParents.insert(parent)
-                }
+                if !removed, file == nil { continue }
+                let isFolder = (file?["mimeType"] as? String) == "application/vnd.google-apps.folder"
+                let parent = (file?["parents"] as? [String])?.first
+                events.append(.init(
+                    fileID: fileID,
+                    name: file?["name"] as? String,
+                    isFolder: isFolder,
+                    isRemoved: removed,
+                    parentID: parent
+                ))
             }
             if let next = json["nextPageToken"] as? String, !next.isEmpty {
                 pageToken = next
@@ -130,24 +101,61 @@ extension GoogleDriveSource {
         guard let finalCursor, !finalCursor.isEmpty else {
             throw CloudDriveError.invalidResponse
         }
-        deletedKeys.subtract(liveStableKeys)
+
+        let plan = try await GoogleDriveIncrementalChangePlanner.plan(
+            events: events,
+            roots: roots,
+            accessMode: accessMode,
+            index: index
+        ) { [self] parentID, normalizedRoots, knownCache in
+            try await self.resolveAncestry(
+                for: parentID,
+                roots: normalizedRoots,
+                cached: knownCache
+            )
+        }
         return IncrementalSourceChanges(
             cursors: ["account": finalCursor],
-            changedParentPaths: changedParents,
-            deletedStableKeys: deletedKeys,
-            requiresDeepScan: requiresDeep
+            changedParentPaths: plan.changedParentPaths,
+            changedSubtreeRoots: plan.changedSubtreeRoots,
+            deletedStableKeys: plan.deletedStableKeys,
+            requiresDeepScan: plan.requiresDeepScan
         )
     }
 
-    private func folder(_ folderID: String, belongsToAny roots: Set<String>) async throws -> Bool {
+    private func resolveAncestry(
+        for folderID: String,
+        roots: Set<String>,
+        cached: [String: Bool]
+    ) async throws -> (inScope: Bool, updates: [String: Bool]) {
         var current: String? = folderID
+        var chain: [String] = []
         var visited: Set<String> = []
+        var resolved: Bool?
+
         for _ in 0..<128 {
-            guard let id = current, visited.insert(id).inserted else { return false }
-            if roots.contains(id) { return true }
+            guard let id = current else {
+                resolved = false
+                break
+            }
+            guard visited.insert(id).inserted else {
+                throw CloudDriveError.invalidResponse
+            }
+            if roots.contains(id) {
+                resolved = true
+                break
+            }
+            if let cachedValue = cached[id] {
+                resolved = cachedValue
+                break
+            }
+            chain.append(id)
             let token = try await getToken()
             var components = URLComponents(string: "\(Self.apiBase)/files/\(id)")!
-            components.queryItems = [.init(name: "fields", value: "id,parents,trashed")]
+            components.queryItems = [
+                .init(name: "fields", value: "id,parents,trashed"),
+                .init(name: "supportsAllDrives", value: "true"),
+            ]
             let requestURL = components.url!
             let (data, http) = try await helper.withTokenRetry(
                 initialToken: token,
@@ -155,13 +163,37 @@ extension GoogleDriveSource {
             ) { @Sendable tok in
                 try await self.helper.makeAuthorizedRequest(url: requestURL, accessToken: tok)
             }
-            if http.statusCode == 404 { return false }
-            guard http.statusCode == 200,
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  json["trashed"] as? Bool != true else { return false }
+            if http.statusCode == 404 {
+                resolved = false
+                break
+            }
+            guard http.statusCode == 200 else {
+                throw CloudDriveError.apiError(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+            }
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw CloudDriveError.invalidResponse
+            }
+            if json["trashed"] as? Bool == true {
+                resolved = false
+                break
+            }
             current = (json["parents"] as? [String])?.first
-            if current == nil { return false }
+            if current == nil {
+                resolved = false
+                break
+            }
         }
-        return false
+
+        // Fail closed on depth cap exhaustion so unresolved ancestry never prunes existing songs.
+        guard let inScope = resolved else {
+            throw CloudDriveError.invalidResponse
+        }
+
+        var updates: [String: Bool] = [:]
+        updates.reserveCapacity(chain.count)
+        for id in chain {
+            updates[id] = inScope
+        }
+        return (inScope, updates)
     }
 }

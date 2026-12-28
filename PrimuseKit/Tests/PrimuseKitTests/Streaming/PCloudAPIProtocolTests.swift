@@ -302,9 +302,46 @@ extension PCloudAPIProtocolTests {
         #expect(!repeated)
     }
 
-    @Test func scopedDiffDoesNotCommitUnknownFolderContentsOrIncompleteEvents() throws {
+    @Test func scopedDiffHandlesFolderMoveInAndDeleteWithoutFullRescan() throws {
+        var index = SourceSyncIndex()
+        index["d8"] = SourceSyncIndexedItem(stableKey: "d8", path: "d8", parentPath: "d7", isDirectory: true,
+                                            songIDs: [], size: 0, modifiedDate: nil, revision: nil)
+        let data = Data(#"""
+        {"result":0,"diffid":30,"entries":[
+          {"event":"modifyfolder","diffid":21,"metadata":{"folderid":9,"parentfolderid":7}},
+          {"event":"deletefolder","diffid":25,"metadata":{"folderid":8,"parentfolderid":7,"isdeleted":true}}]}
+        """#.utf8)
+        let page = try #require(PCloudAPIProtocol.parseDiffEvents(data))
+        var diff = PCloudAPIProtocol.ScopedDiff(roots: ["d7"], index: index)
+        let applied = diff.apply(page, since: 20, index: index)
+        #expect(applied)
+        #expect(diff.subtreeRoots == ["d9"])
+        #expect(diff.parents == ["d7"])
+        #expect(diff.deletions == ["d8"])
+    }
+
+    @Test func scopedDiffRemovingFolderAlsoEvictsDescendantFoldersFromScope() throws {
+        var index = SourceSyncIndex()
+        index["d8"] = SourceSyncIndexedItem(stableKey: "d8", path: "d8", parentPath: "d7", isDirectory: true,
+                                            songIDs: [], size: 0, modifiedDate: nil, revision: nil)
+        index["d81"] = SourceSyncIndexedItem(stableKey: "d81", path: "d81", parentPath: "d8", isDirectory: true,
+                                             songIDs: [], size: 0, modifiedDate: nil, revision: nil)
+        let data = Data(#"""
+        {"result":0,"diffid":40,"entries":[
+          {"event":"modifyfolder","diffid":31,"metadata":{"folderid":8,"parentfolderid":999}},
+          {"event":"createfile","diffid":32,"metadata":{"fileid":10,"parentfolderid":81}}]}
+        """#.utf8)
+        let page = try #require(PCloudAPIProtocol.parseDiffEvents(data))
+        var diff = PCloudAPIProtocol.ScopedDiff(roots: ["d7"], index: index)
+        let applied = diff.apply(page, since: 30, index: index)
+        #expect(applied)
+        #expect(diff.deletions == ["d8"])
+        #expect(diff.parents == ["d7"])
+        #expect(!diff.parents.contains("d81"))
+    }
+
+    @Test func scopedDiffDoesNotCommitIncompleteEventsOrReset() throws {
         for payload in [
-            #"{"event":"modifyfolder","metadata":{"folderid":9,"parentfolderid":7}}"#,
             #"{"event":"createfile","metadata":{"fileid":5}}"#,
             #"{"event":"reset"}"#
         ] {

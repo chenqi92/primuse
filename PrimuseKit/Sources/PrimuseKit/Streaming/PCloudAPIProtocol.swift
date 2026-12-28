@@ -565,6 +565,7 @@ extension PCloudAPIProtocol {
         private let roots: [Int64: String]
         private var folders: Set<String>
         public private(set) var parents = Set<String>()
+        public private(set) var subtreeRoots = Set<String>()
         public private(set) var deletions = Set<String>()
 
         public init(roots: [String], index: SourceSyncIndex) {
@@ -607,18 +608,35 @@ extension PCloudAPIProtocol {
                     if prior != nil { deletions.insert(key) }
                     if inScope { parents.insert(parent) }
                     if event.isFolder {
-                        // 事件里的子节点可能没有逐一上报，不到已移走的目录里追查。
-                        if prior != nil || folders.contains(key) { return false }
+                        var toRemove = [key]
+                        var childrenByParent: [String: [String]]?
+                        while let removedFolder = toRemove.popLast() {
+                            let wasKnown = folders.remove(removedFolder) != nil
+                            subtreeRoots.remove(removedFolder)
+                            guard wasKnown || removedFolder == key else { continue }
+                            if childrenByParent == nil {
+                                var map: [String: [String]] = [:]
+                                for item in index.directoryItems {
+                                    if let p = item.parentPath { map[p, default: []].append(item.path) }
+                                }
+                                childrenByParent = map
+                            }
+                            toRemove.append(contentsOf: childrenByParent?[removedFolder] ?? [])
+                        }
                     }
                 } else {
                     deletions.remove(key)
                     parents.insert(parent)
                     if event.isFolder {
-                        if prior == nil && event.event != "createfolder" { return false }
-                        if folders.insert(key).inserted { parents.insert(key) }
+                        if prior == nil && event.event != "createfolder" {
+                            folders.insert(key)
+                            subtreeRoots.insert(key)
+                        } else if folders.insert(key).inserted {
+                            parents.insert(key)
+                        }
                     }
                 }
-                guard parents.count + deletions.count <= 4096 else { return false }
+                guard parents.count + subtreeRoots.count + deletions.count <= 4096 else { return false }
             }
             return true
         }

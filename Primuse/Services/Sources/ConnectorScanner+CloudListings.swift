@@ -19,16 +19,39 @@ extension ConnectorScanner {
                   size: $0.size, modified: $0.modifiedDate, revision: $0.revision)
         }) == true else { return siblings }
 
+        let hasCueSheet = files.contains { Self.lowercasedExtension($0.name) == "cue" }
         var reusable = [SourceSyncIndexedItem]()
         for file in files {
+            let expectedParent = file.parentPath ?? autoreleasepool { () -> String in
+                let value = (file.path as NSString).deletingLastPathComponent
+                return value.isEmpty || value == "." ? "/" : value
+            }
             guard let item = SidecarHintResolver.scannableItem(file, index: sidecars) else {
-                if SourceArtistArtworkCatalog.isSupportedCandidateFileName(file.name) { return siblings }
+                if SourceArtistArtworkCatalog.isSupportedCandidateFileName(file.name) {
+                    let key = file.providerID ?? "path:\(file.path.lowercased())"
+                    guard let old = baseline[key], !old.isDirectory, old.songIDs.isEmpty,
+                          old.path == file.path, old.displayName == file.name,
+                          old.parentPath == expectedParent, old.size == file.size,
+                          old.revision == file.revision, !claimed.contains(key) else {
+                        return siblings
+                    }
+                    reusable.append(old)
+                }
                 continue
             }
-            guard let key = item.providerID, let old = baseline[key], !old.isDirectory,
-                  old.path == item.path, old.displayName == item.name, old.parentPath == item.parentPath,
+            let key = item.providerID ?? "path:\(item.path.lowercased())"
+            let expectedSidecarFingerprint = hasCueSheet
+                ? SidecarHintResolver.cueImageItem(item, index: sidecars).sidecarHints?.snapshotFingerprint
+                : item.sidecarHints?.snapshotFingerprint
+            let sidecarMatches = oldMatchesSidecar(
+                baseline[key]?.sidecarFingerprint,
+                primary: expectedSidecarFingerprint,
+                fallback: item.sidecarHints?.snapshotFingerprint
+            )
+            guard let old = baseline[key], !old.isDirectory,
+                  old.path == item.path, old.displayName == item.name, old.parentPath == expectedParent,
                   old.size == item.size, old.revision == item.revision,
-                  old.sidecarFingerprint == item.sidecarHints?.snapshotFingerprint,
+                  sidecarMatches,
                   !old.songIDs.isEmpty, old.songIDs.allSatisfy(exists), !claimed.contains(key),
                   !item.name.lowercased().hasSuffix(".strm") else { return siblings }
             reusable.append(old)
@@ -40,5 +63,9 @@ extension ConnectorScanner {
             walk.insertSongIDs(entry.songIDs)
         }
         return []
+    }
+
+    private func oldMatchesSidecar(_ stored: String?, primary: String?, fallback: String?) -> Bool {
+        stored == primary || stored == fallback
     }
 }

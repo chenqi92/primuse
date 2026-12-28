@@ -492,6 +492,7 @@ targets:
       - path: PrimuseTests/RemoteMediaHTTPErrorTests.swift
       - path: PrimuseTests/PlexSignInQuotaTests.swift
       - path: PrimuseTests/WebDAVDirectoryQuotaTests.swift
+      - path: PrimuseTests/Wave1CloudWebDAVIncrementalScanTests.swift
       - path: PrimuseTests/LastFmSimilarQuotaTests.swift
       - path: PrimuseTests/ArtistMetadataStoreTests.swift
       - path: PrimuseTests/SimilarArtistsServiceTests.swift

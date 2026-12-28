@@ -37,7 +37,7 @@ extension BaiduPanSource: IncrementalMusicSourceConnector {
                          .init(name: "fsids", value: "[" + ids.map(String.init).joined(separator: ",") + "]")],
             snapshotBudget: budget
         )
-        guard let rows = json["list"] as? [[String: Any]], rows.count == ids.count else {
+        guard let rows = json["list"] as? [[String: Any]], rows.count <= ids.count else {
             throw CloudDriveError.invalidResponse
         }
         return try rows.map { row in

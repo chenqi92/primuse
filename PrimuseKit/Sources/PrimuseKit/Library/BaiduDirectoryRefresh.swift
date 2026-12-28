@@ -53,29 +53,61 @@ public enum BaiduDirectoryRefresh {
         return result
     }
 
-    /// 先收齐所有批次，再把已核实的目录写入原有的可恢复快照。任意批次不完整时保留原始队列。
+    /// 先收齐所有批次，再把已核实的目录写入原有的可恢复快照。
+    /// 单个目录被删除、重命名或移动时只把相关父目录与新位置标脏并入队重列，不再整批作废退回全树扫描；
+    /// 若存在重复/错乱应答或非预期结构，仍保守退回原始队列。
     public static func prepare(
         _ initial: BaiduSnapshotResumeState, baseline: SourceSyncState,
         lookup: @Sendable ([Int64]) async throws -> [Metadata]
     ) async throws -> BaiduSnapshotResumeState {
         guard !baseline.requiresDeepScan, !baseline.indexBaselineLost,
-              baseline.pendingDirectories.isEmpty, baseline.missingStableKeys.isEmpty,
-              baseline.reconciliation == nil, baseline.scanEpoch % 16 != 0,
+              baseline.pendingDirectories.isEmpty,
+              baseline.reconciliation == nil
+                || baseline.reconciliation?.kind == .baiduIdentityAndDeletionConfirmation,
+              baseline.scanEpoch % 16 != 0,
               baseline.cursors[BaiduSnapshotIdentity.cursorKey] == BaiduSnapshotIdentity.cursorVersion,
               let raw = baseline.cursors[startedKey], let start = Double(raw),
-              (0..<86_400).contains(initial.createdAt.timeIntervalSince1970 - start),
+              initial.createdAt.timeIntervalSince1970 >= start,
               initial.snapshot.isEmpty, initial.visitedDirectories.isEmpty else { return initial }
         let roots = Set(initial.roots)
         var verified = Set<String>()
         var changed = [String: Date]()
+        var dirtyDirectories = Set<String>()
+        var vanishedSubtreePrefixes = Set<String>()
         var batch = [Int64: SourceSyncIndexedItem]()
+
+        func isInsideSelectedRoots(_ path: String) -> Bool {
+            initial.roots.contains { $0 == "/" || path == $0 || path.hasPrefix($0 + "/") }
+        }
+
         func verify(_ items: [Int64: SourceSyncIndexedItem]) async throws -> Bool {
             try Task.checkCancellation()
             let results = try await lookup(items.keys.sorted())
-            guard results.count == items.count else { return false }
+            var seen = Set<Int64>()
+            var returnedByID = [Int64: Metadata]()
             for row in results {
-                guard let item = items[row.id], item.path == row.path,
-                      !verified.contains(row.path), changed[row.path] == nil else { return false }
+                guard items[row.id] != nil, seen.insert(row.id).inserted else { return false }
+                returnedByID[row.id] = row
+            }
+            for (id, item) in items {
+                guard let row = returnedByID[id] else {
+                    // 目录已被删或移出：不要整批放弃，重列其父目录并放弃缓存该子树。
+                    if let parent = item.parentPath { dirtyDirectories.insert(parent) }
+                    vanishedSubtreePrefixes.insert(item.path)
+                    continue
+                }
+                if row.path != item.path {
+                    // 目录被移动或重命名：重列旧父目录、新父目录（若在范围内）与新路径本身。
+                    if let parent = item.parentPath { dirtyDirectories.insert(parent) }
+                    vanishedSubtreePrefixes.insert(item.path)
+                    if isInsideSelectedRoots(row.path) {
+                        let newParent = (row.path as NSString).deletingLastPathComponent
+                        if isInsideSelectedRoots(newParent) { dirtyDirectories.insert(newParent) }
+                        dirtyDirectories.insert(row.path)
+                    }
+                    continue
+                }
+                guard !verified.contains(row.path), changed[row.path] == nil else { return false }
                 if item.modifiedDate == row.modified && row.modified.timeIntervalSince1970 < start - 2 {
                     verified.insert(row.path)
                 } else {
@@ -96,18 +128,53 @@ public enum BaiduDirectoryRefresh {
             }
         }
         if !batch.isEmpty, try await !verify(batch) { return initial }
+
+        // 待确认删除的条目所在父目录必须权威重列，其余未变目录照常复用。
+        for key in baseline.missingStableKeys.keys {
+            if let item = baseline.index[key], let parent = item.parentPath {
+                dirtyDirectories.insert(parent)
+            } else {
+                return initial
+            }
+        }
+
+        // 已删除/移动目录的任何后代目录也绝不复用缓存，且不把已消失的旧路径重新入队列举。
+        func isInVanishedSubtree(_ path: String) -> Bool {
+            vanishedSubtreePrefixes.contains { prefix in
+                path == prefix || path.hasPrefix(prefix + "/")
+            }
+        }
+        if !vanishedSubtreePrefixes.isEmpty {
+            verified = verified.filter { !isInVanishedSubtree($0) }
+            changed = changed.filter { path, _ in !isInVanishedSubtree(path) }
+            dirtyDirectories = dirtyDirectories.filter { !isInVanishedSubtree($0) }
+        }
+        verified.subtract(dirtyDirectories)
         guard !verified.isEmpty else { return initial }
+
+        let pending = Set(initial.pendingDirectories)
         var seeded = initial
         seeded.visitedDirectories = verified
         seeded.liveDirectories.formUnion(verified)
         seeded.liveDirectories.formUnion(changed.keys)
-        seeded.pendingDirectories.append(contentsOf: changed.keys.sorted())
-        // 根和变化目录仍然取真实列表。只从原快照带回已核实目录的直属条目，保留曲目身份和附属文件指纹。
+        let extraPending = Set(changed.keys).union(dirtyDirectories).filter {
+            !verified.contains($0) && !pending.contains($0) && isInsideSelectedRoots($0)
+        }
+        seeded.liveDirectories.formUnion(extraPending)
+        seeded.pendingDirectories.append(contentsOf: extraPending.sorted())
+        // 根和变化/脏目录仍然取真实列表。只从原快照带回已核实目录的直属条目，保留曲目身份和附属文件指纹。
         for (key, previous) in baseline.index {
             try Task.checkCancellation()
-            guard let parent = previous.parentPath, roots.contains(parent) || seeded.liveDirectories.contains(parent),
+            guard let parent = previous.parentPath,
                   BaiduSnapshotIdentity.fsID(from: key) != nil else { return initial }
-            guard verified.contains(parent) else { continue }
+            let inVanishedSubtree = vanishedSubtreePrefixes.contains { prefix in
+                parent == prefix || parent.hasPrefix(prefix + "/")
+                    || previous.path == prefix || previous.path.hasPrefix(prefix + "/")
+            }
+            if !inVanishedSubtree {
+                guard roots.contains(parent) || seeded.liveDirectories.contains(parent) else { return initial }
+            }
+            guard verified.contains(parent), !inVanishedSubtree else { continue }
             var current = previous
             if previous.isDirectory, let date = changed[previous.path] { current.modifiedDate = date }
             current.seenEpoch = baseline.scanEpoch + 1

@@ -460,15 +460,24 @@ final class WebDAVDirectoryQuotaTests: XCTestCase {
         }
     }
 
-    func testDirectoryConfirmationDoesNotInvalidateARequestStillPreparingItsFirstTask() async throws {
-        let fixture = DirectoryQuotaFixture { DirectoryQuotaFixture.listing($0) }
+    func testDirectoryConfirmationPreservesSharedSessionAndRetryReplacementKeepsPreparingRequestValid() async throws {
+        let fixture = DirectoryQuotaFixture { request in
+            if request.url!.path.contains("/retry") { return (503, [:], Data()) }
+            return DirectoryQuotaFixture.listing(request)
+        }
         let host = UUID().uuidString + ".invalid"
         let source = makeSource(fixture, host: host)
         try await source.connect()
         let url = try XCTUnwrap(URL(string: "https://\(host)/Music/late/"))
         let (data, response) = try await source.withDirectorySession { original in
-            // 此时已经选好会话，尚未创建 URLSessionTask。另一个目录因缺少文件触发独立复核。
+            // 独立复核使用临时连接，不重置共享目录连接池。
             _ = try await source.listFiles(at: "/empty", confirmingPreviouslyObservedPaths: ["/empty/old.flac"])
+            _ = try await source.withDirectorySession { shared in
+                XCTAssertTrue(original === shared)
+                return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            // 失败重试才会替换共享会话；此时正在准备任务的旧会话仍须可用直到完成。
+            _ = try? await source.listFiles(at: "/retry")
             _ = try await source.withDirectorySession { replacement in
                 XCTAssertFalse(original === replacement)
                 var request = URLRequest(url: url)
@@ -696,7 +705,11 @@ final class WebDAVDirectoryQuotaTests: XCTestCase {
         let rootDenied = makeSource(DirectoryQuotaFixture { _ in (403, [:], Data()) }, host: UUID().uuidString + ".invalid")
         do { try await rootDenied.connect(); XCTFail("A rejected connection stays an authentication failure") }
         catch SourceError.authenticationFailed { }
-        XCTAssertTrue(fixture.requests.allSatisfy { $0.httpMethod == "PROPFIND" && $0.value(forHTTPHeaderField: "Depth") == "1" })
+        XCTAssertEqual(fixture.requests.first?.httpMethod, "PROPFIND")
+        XCTAssertEqual(fixture.requests.first?.value(forHTTPHeaderField: "Depth"), "0")
+        XCTAssertTrue(fixture.requests.dropFirst().allSatisfy {
+            $0.httpMethod == "PROPFIND" && $0.value(forHTTPHeaderField: "Depth") == "1"
+        })
     }
 
     func testDirectoryBodyLimitAndMalformedXMLRemainFailures() async throws {

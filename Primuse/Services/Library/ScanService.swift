@@ -586,7 +586,7 @@ final class ScanService {
     /// True while a BGProcessing wake request is actually on file. A finite
     /// background window may only defer a resume when this later wake exists.
     @ObservationIgnored private(set) var hasScheduledBackgroundResume = false
-    @ObservationIgnored private let connectorProvider: ((MusicSource) -> any MusicSourceConnector)?
+    @ObservationIgnored let connectorProvider: ((MusicSource) -> any MusicSourceConnector)?
     @ObservationIgnored private let diagnosticProvider: ((MusicSource, [String]) async -> SourceDiagnosticReport)?
     @ObservationIgnored var automaticScansAllowed: () -> Bool = {
         #if os(iOS)
@@ -1688,7 +1688,13 @@ extension ScanService {
                 if let diagnosticProvider {
                     preflight = await diagnosticProvider(source, diagnosticDirectories)
                 } else {
-                    preflight = await sourceManager.diagnose(source: source, directories: diagnosticDirectories)
+                    let skipsRootListing = folderRoots == nil && canSkipPreflightRootListing(
+                        source: source, directories: normalizedDirs, mode: mode,
+                        checkpoint: checkpoint, sourceManager: sourceManager
+                    )
+                    preflight = await sourceManager.diagnose(
+                        source: source, directories: diagnosticDirectories, skipRootListing: skipsRootListing
+                    )
                 }
                 guard isCurrentScan(source.id, generation: generation),
                       sourceCanContinue(source.id, sourceStore: sourceStore) else {
@@ -3325,20 +3331,13 @@ extension ScanService {
 
         let quickOnly = activeCheckpoint?.isQuickOnly == true
             || (activeCheckpoint == nil && mode == .quick)
-        let supportsStatefulRefresh = connector is any IncrementalMusicSourceConnector
-            || connector is any ResumableSnapshotMusicSourceConnector
-        if activeCheckpoint?.permitsStatefulRefresh != false,
-           mode != .deep,
-           supportsStatefulRefresh,
-           let state = workingState,
-           state.isUsable(sourceID: source.id, scopeFingerprint: scopeFingerprint),
-           !SourceSyncFolderTopologyPolicy.requiresRebuild(
-               sourceType: source.type,
-               state: state
-           ),
-           !state.cursors.isEmpty
-                || (connector is any ResumableSnapshotMusicSourceConnector
-                    && (!state.index.isEmpty || activeCheckpoint?.baiduSnapshotState != nil)) {
+        let (supportsStatefulRefresh, requiresMandatoryCursor, hasUsableIncrementalCursors) = statefulRefreshInfo(
+            connector: connector, state: workingState, checkpoint: activeCheckpoint, directories: effectiveDirectories
+        )
+        if activeCheckpoint?.permitsStatefulRefresh != false, mode != .deep, supportsStatefulRefresh,
+           let state = workingState, state.isUsable(sourceID: source.id, scopeFingerprint: scopeFingerprint),
+           !SourceSyncFolderTopologyPolicy.requiresRebuild(sourceType: source.type, state: state),
+           hasUsableIncrementalCursors {
             var snapshotRestartCount = 0
             quickSyncLoop: while true {
                 do {
@@ -3920,7 +3919,9 @@ extension ScanService {
             }
             let startIndex = catalogStart.start
             let committedAt = Date()
-            if let listings = await scanner.cloudListings { baselineCursors = listings.current }
+            if baselineCursors.isEmpty, let listings = await scanner.cloudListings {
+                baselineCursors = listings.current
+            }
             let candidateState: SourceSyncState
             if !allowsAuthoritativeCatalogPrune, mergeBaseState != nil {
                 candidateState = await Self.offMainNonPruningCandidateSyncState(
@@ -3930,7 +3931,7 @@ extension ScanService {
                     baselineCursors: baselineCursors,
                     scanIndex: scanIndex,
                     nextScanEpoch: nextScanEpoch,
-                    supportsStatefulRefresh: supportsStatefulRefresh,
+                    supportsStatefulRefresh: requiresMandatoryCursor,
                     rootIdentities: rootIdentities,
                     scanReconciliation: scanReconciliation.reconciliation,
                     heldDisappearance: heldDisappearance,
@@ -3956,7 +3957,7 @@ extension ScanService {
                     baselineCursors: baselineCursors,
                     scanIndex: scanIndex,
                     nextScanEpoch: nextScanEpoch,
-                    supportsStatefulRefresh: supportsStatefulRefresh,
+                    supportsStatefulRefresh: requiresMandatoryCursor,
                     rootIdentities: rootIdentities,
                     scanReconciliation: scanReconciliation.reconciliation,
                     heldDisappearance: heldDisappearance,
@@ -5273,41 +5274,16 @@ extension ScanService {
             (upserts, removedIDs, index, localRescan) = (rescan.upserts, rescan.removedIDs, rescan.index, rescan)
             frontier = []
         } else {
-            var upsertsByID: [String: Song] = [:]
-            while !frontier.isEmpty {
-                try Task.checkCancellation()
-                try checkSourceStillEnabled(source.id, sourceStore: sourceStore)
-                guard isCurrentScan(source.id, generation: generation) else {
-                    throw CancellationError()
-                }
-                let result = try await scanner.reconcileChangedDirectories(
-                    frontier,
-                    deletedStableKeys: [],
-                    existingCatalog: existingCatalog,
-                    previouslyRemovedSongIDs: removedIDs,
-                    existingIndex: index,
-                    scanEpoch: nextScanEpoch,
-                    allowedArtworkParents: listed
-                )
-                removedIDs = result.removedSongIDs
-                for id in removedIDs { upsertsByID[id] = nil }
-                for song in result.upserts { upsertsByID[song.id] = song }
-                index = result.index
-                changedCount += result.changedCount
-                listed.formUnion(frontier)
-                let justListed = frontier
-                frontier = Set(index.directoryItems.compactMap { directory in
-                    guard let parent = directory.parentPath,
-                          justListed.contains(SourceSyncSubtreePolicy.scanDirectory(parent, sourceType: source.type)) else { return nil }
-                    let child = SourceSyncSubtreePolicy.scanDirectory(directory.path, sourceType: source.type)
-                    return listed.contains(child) ? nil : child
-                })
-            }
-            try await scanner.reconcileFolderMoves(
-                upserts: &upsertsByID, index: &index, existing: existingCatalog, removedIDs: removedIDs,
-                sourceType: source.type, selectedRoots: directories, epoch: nextScanEpoch
+            let folderResult = try await reconcileFolderRescanSubtree(
+                roots: roots, directories: directories, source: source, generation: generation,
+                state: state, scanner: scanner, existingCatalog: existingCatalog,
+                sourceStore: sourceStore, nextScanEpoch: nextScanEpoch
             )
-            upserts = Array(upsertsByID.values)
+            upserts = folderResult.upserts
+            removedIDs = folderResult.removedIDs
+            index = folderResult.index
+            listed = folderResult.listed
+            changedCount = folderResult.changedCount
         }
         if local == nil {
             plog("📂 \(source.name): folder rescan listed \(listed.count) folder(s), \(changedCount) change(s) in \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
@@ -5423,7 +5399,7 @@ extension ScanService {
         }
 
         let nextScanEpoch = state.scanEpoch + 1
-        if changes.changedParentPaths.isEmpty && changes.deletedStableKeys.isEmpty {
+        if changes.changedParentPaths.isEmpty && changes.changedSubtreeRoots.isEmpty && changes.deletedStableKeys.isEmpty {
             var candidateState = state
             candidateState.cursors = changes.cursors
             candidateState.index = changes.reconciledIndex ?? state.index
@@ -5524,6 +5500,15 @@ extension ScanService {
                 _ = await budgeted.finishSnapshotReconciliationBudget()
                 throw error
             }
+        } else if !changes.changedSubtreeRoots.isEmpty {
+            guard let subtreeResult = try await reconcileQuickSyncChanges(
+                changes, source: source, generation: generation, state: state,
+                scanner: scanner, existingCatalog: existingCatalog, sourceStore: sourceStore,
+                nextScanEpoch: nextScanEpoch, retainedMissingKeys: retainedMissingKeys
+            ) else {
+                return false
+            }
+            result = subtreeResult
         } else {
             result = try await scanner.reconcileChangedDirectories(
                 changes.changedParentPaths,
@@ -6589,7 +6574,7 @@ extension ScanService {
         return live.isEnabled && !live.isDeleted
     }
 
-    private func checkSourceStillEnabled(_ sourceID: String, sourceStore: SourcesStore) throws {
+    func checkSourceStillEnabled(_ sourceID: String, sourceStore: SourcesStore) throws {
         guard let live = sourceStore.source(id: sourceID), !live.isDeleted else {
             removeCheckpoint(for: sourceID); throw CancellationError()
         }

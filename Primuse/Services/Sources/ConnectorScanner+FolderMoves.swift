@@ -163,7 +163,8 @@ extension ConnectorScanner {
                     }
                     missing = missing.filter { !found.contains(($0 as NSString).lastPathComponent.lowercased()) }
                 }
-                if let confirming = connector as? any DestructiveDirectoryListingConfirmingConnector {
+                if let confirming = connector as? any DestructiveDirectoryListingConfirmingConnector,
+                   confirming.requiresDestructiveDirectoryListingConfirmation {
                     subtract(try await confirming.listFiles(at: directory, confirmingPreviouslyObservedPaths: expected))
                 } else {
                     subtract(try await connector.listFiles(at: directory))

@@ -238,11 +238,12 @@ actor ConnectorScanner {
         scanEpoch: Int64,
         requiresCompleteListings: Bool = false,
         allowedArtworkParents: Set<String>? = nil,
+        skipConnect: Bool = false,
         progress: (@Sendable (_ completedCount: Int, _ totalCount: Int, _ currentDirectory: String) async -> Void)? = nil
     ) async throws -> IncrementalResult {
         downloadQuotaExhausted = false
         defer { finishCoverRevisions() }
-        try await connector.connect()
+        if !skipConnect { try await connector.connect() }
         let existing = existingCatalog.map(ScanExistingSongs.init(catalog:))
             ?? ScanExistingSongs(existingSongs, sourceID: sourceID, matchesOriginalPaths: true)
         var updatedByID: [String: Song] = [:]
@@ -280,33 +281,27 @@ actor ConnectorScanner {
         }
 
         let orderedDirectories = directories.sorted()
+        let expectedByDirectory = expectedPathsForReconcile(entriesByParent: entriesByParent, deletedStableKeys: deletedStableKeys)
         var completedDirectoryCount = 0
+        lastRequest = .folderListing
+        let prefetched = (!requiresCompleteListings && connector.directoryListingConcurrency > 1 && orderedDirectories.count > 1)
+            ? startOrderedDirectoryListings(orderedDirectories, expectedPathsByDirectory: expectedByDirectory) : nil
+        defer { prefetched?.cancel() }
+        var prefetchedIterator = prefetched?.stream.makeAsyncIterator()
         for directory in orderedDirectories {
             try Task.checkCancellation()
-            if requiresCompleteListings,
-               let budgeted = connector as? any SnapshotReconciliationBudgetConnector {
-                try await budgeted.reserveSnapshotReconciliationDirectory()
+            let listing: Result<[RemoteFileItem], Error>
+            if prefetchedIterator != nil {
+                guard let next = try await prefetchedIterator?.next() else { break }
+                listing = next.listing
+            } else {
+                listing = try await fetchSerialDirectoryListing(directory, requiresCompleteListings: requiresCompleteListings, expectedPaths: expectedByDirectory[directory] ?? [])
             }
             let oldEntries = entriesByParent[directory] ?? [:]
-            let siblings: [RemoteFileItem]
-            do {
-                siblings = try await askingSource(.folderListing) { try await connector.listFiles(at: directory) }
-            } catch {
-                if !requiresCompleteListings,
-                   Self.isMissingPathError(error),
-                   confirmedDeletedDirectoryPaths.contains(directory) {
-                    completedDirectoryCount += 1
-                    await progress?(completedDirectoryCount, orderedDirectories.count, directory)
-                    continue
-                }
-                let unconfirmedMissing = BaiduSnapshotDirectoryReconciliationPolicy.unconfirmedMissingKeys(
-                    expectedKeys: Set(oldEntries.keys), listedKeys: [],
-                    confirmedDeletedKeys: deletedStableKeys, retainedMissingKeys: retainedMissingKeys
-                )
-                guard requiresCompleteListings, Self.isMissingPathError(error) else { throw error }
-                guard unconfirmedMissing.isEmpty else {
-                    throw ConnectorSnapshotReconciliationError.incompleteDirectory(directory, unconfirmedMissing.sorted())
-                }
+            guard let siblings = try handleDirectoryListing(
+                listing, directory: directory, oldEntries: oldEntries, requiresCompleteListings: requiresCompleteListings,
+                confirmedDeletedDirectoryPaths: confirmedDeletedDirectoryPaths, deletedStableKeys: deletedStableKeys, retainedMissingKeys: retainedMissingKeys
+            ) else {
                 completedDirectoryCount += 1
                 await progress?(completedDirectoryCount, orderedDirectories.count, directory)
                 continue
@@ -582,7 +577,8 @@ actor ConnectorScanner {
                     // 已提交的索引叠上续扫带回来的进度(续扫的为准),都保持紧凑,不合成字典。
                     let identityBaseline = SourceSyncIndexOverlay(lower: identityIndex, upper: walk)
                     let observedChildren: ObservedChildPathIndex?
-                    if connector is any DestructiveDirectoryListingConfirmingConnector {
+                    if let confirming = connector as? any DestructiveDirectoryListingConfirmingConnector,
+                       confirming.requiresDestructiveDirectoryListingConfirmation {
                         // 逐条收进去,不先把整份索引的路径攒成数组。
                         var observed = ObservedChildPathIndex()
                         for (_, entry) in identityBaseline {

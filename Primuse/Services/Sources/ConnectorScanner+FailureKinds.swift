@@ -71,7 +71,8 @@ extension ConnectorScanner {
         of directory: String, from connector: any MusicSourceConnector, expecting observed: Set<String>
     ) async throws -> [RemoteFileItem] {
         try Task.checkCancellation()
-        guard let confirming = connector as? any DestructiveDirectoryListingConfirmingConnector else {
+        guard let confirming = connector as? any DestructiveDirectoryListingConfirmingConnector,
+              confirming.requiresDestructiveDirectoryListingConfirmation else {
             return try await connector.listFiles(at: directory)
         }
         return try await confirming.listFiles(at: directory, confirmingPreviouslyObservedPaths: observed)

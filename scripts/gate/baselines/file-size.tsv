@@ -25,7 +25,7 @@ Primuse/Services/FullscreenPlayerEffectSettings.swift	2081
 Primuse/Services/Library/LocalImportService.swift	1194
 Primuse/Services/Library/MetadataBackfillService.swift	8473
 Primuse/Services/Library/MusicLibrary.swift	15604
-Primuse/Services/Library/ScanService.swift	6598
+Primuse/Services/Library/ScanService.swift	6583
 Primuse/Services/Library/SpokenWordStore.swift	1239
 Primuse/Services/Library/SpotlightIndexService.swift	1864
 Primuse/Services/Metadata/FileMetadataReader.swift	2870
@@ -43,7 +43,7 @@ Primuse/Services/Radio/RadioStationsStore.swift	1235
 Primuse/Services/Sources/CloudDrive/AliyunDriveSource.swift	1032
 Primuse/Services/Sources/CloudDrive/BaiduPanSource.swift	1924
 Primuse/Services/Sources/CloudDrive/U115Source.swift	1053
-Primuse/Services/Sources/ConnectorScanner.swift	2231
+Primuse/Services/Sources/ConnectorScanner.swift	2227
 Primuse/Services/Sources/FnMusicAPI.swift	1153
 Primuse/Services/Sources/LocalBookmarkStore.swift	1151
 Primuse/Services/Sources/LocalFileSource.swift	1867
@@ -57,7 +57,7 @@ Primuse/Services/Sources/SourcesStore.swift	1449
 Primuse/Services/Sources/SubsonicSource.swift	4235
 Primuse/Services/Sources/SynologyScanner.swift	1339
 Primuse/Services/Sources/UPnPSource.swift	1845
-Primuse/Services/Sources/WebDAVSource.swift	1939
+Primuse/Services/Sources/WebDAVSource.swift	1921
 Primuse/Services/ThemeService.swift	1130
 Primuse/Utilities/FileLogger.swift	1093
 Primuse/Views/Components/BatchSelection/BatchTagEditorView.swift	1468
