@@ -9572,3 +9572,5 @@
 "inspection_compute_precise" = "Präzise Messwerte berechnen";
 "inspection_expand_chart" = "Diagramm vergrößern";
 "inspection_collapse_chart" = "Diagramm verkleinern";
+
+"fanart_configure_action" = "Konfigurieren";

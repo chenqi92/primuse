@@ -9478,3 +9478,5 @@
 "inspection_compute_precise" = "Oblicz dokładne statystyki";
 "inspection_expand_chart" = "Powiększ wykres";
 "inspection_collapse_chart" = "Zwiń wykres";
+
+"fanart_configure_action" = "Konfiguruj";

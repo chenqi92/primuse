@@ -9665,3 +9665,5 @@
 "inspection_compute_precise" = "计算精确统计";
 "inspection_expand_chart" = "展开视图";
 "inspection_collapse_chart" = "收起视图";
+
+"fanart_configure_action" = "配置";

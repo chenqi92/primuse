@@ -9478,3 +9478,5 @@
 "inspection_compute_precise" = "Kesin İstatistikleri Hesapla";
 "inspection_expand_chart" = "Grafiği Genişlet";
 "inspection_collapse_chart" = "Grafiği Daralt";
+
+"fanart_configure_action" = "Yapılandır";

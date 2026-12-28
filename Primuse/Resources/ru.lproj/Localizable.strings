@@ -9478,3 +9478,5 @@
 "inspection_compute_precise" = "Рассчитать точную статистику";
 "inspection_expand_chart" = "Развернуть график";
 "inspection_collapse_chart" = "Свернуть график";
+
+"fanart_configure_action" = "Настроить";

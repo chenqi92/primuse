@@ -214,7 +214,7 @@ struct ArtistFanartSettingsRow: View {
     var body: some View {
         #if os(macOS)
         MacSTRow(String(localized: "fanart_settings_title")) {
-            Button(isConfigured ? String(localized: "fanart_status_configured") : String(localized: "configure")) {
+            Button(isConfigured ? String(localized: "fanart_status_configured") : String(localized: "fanart_configure_action")) {
                 showsMacSheet = true
             }
             .buttonStyle(.macSheet)

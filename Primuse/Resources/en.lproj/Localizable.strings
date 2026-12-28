@@ -9341,3 +9341,5 @@
 "inspection_compute_precise" = "Calculate Precise Stats";
 "inspection_expand_chart" = "Expand Chart";
 "inspection_collapse_chart" = "Collapse Chart";
+
+"fanart_configure_action" = "Configure";

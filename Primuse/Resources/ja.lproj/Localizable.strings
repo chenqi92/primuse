@@ -9573,3 +9573,5 @@
 "inspection_compute_precise" = "詳細統計を計算";
 "inspection_expand_chart" = "グラフを拡大";
 "inspection_collapse_chart" = "グラフを縮小";
+
+"fanart_configure_action" = "設定";

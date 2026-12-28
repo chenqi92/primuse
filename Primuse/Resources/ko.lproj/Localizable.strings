@@ -9572,3 +9572,5 @@
 "inspection_compute_precise" = "정밀 통계 계산";
 "inspection_expand_chart" = "차트 확대";
 "inspection_collapse_chart" = "차트 축소";
+
+"fanart_configure_action" = "설정";

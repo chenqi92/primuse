@@ -9478,3 +9478,5 @@
 "inspection_compute_precise" = "Calcular estadísticas precisas";
 "inspection_expand_chart" = "Ampliar gráfica";
 "inspection_collapse_chart" = "Contraer gráfica";
+
+"fanart_configure_action" = "Configurar";
