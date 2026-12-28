@@ -9565,3 +9565,5 @@
 "listen_rule_match_both" = "両方が必要";
 "scrobble_sources_section" = "ソース別に記録";
 "scrobble_sources_footer" = "ソースをオフにすると、そのソースの曲は Last.fm と ListenBrainz に送信されませんが、サーバーへの再生履歴送信は継続されます。";
+
+"playlist_recent_targets_section" = "最近使ったプレイリスト";

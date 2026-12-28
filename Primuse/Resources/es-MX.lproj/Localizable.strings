@@ -9470,3 +9470,5 @@
 "listen_rule_match_both" = "Ambos obligatorios";
 "scrobble_sources_section" = "Enviar por fuente";
 "scrobble_sources_footer" = "Desactivar una fuente detiene el envío de sus pistas a Last.fm y ListenBrainz sin afectar el registro en el servidor.";
+
+"playlist_recent_targets_section" = "Recientes";

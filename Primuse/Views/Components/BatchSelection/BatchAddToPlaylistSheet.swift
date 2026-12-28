@@ -19,6 +19,7 @@ struct BatchAddToPlaylistSheet: View {
     @Environment(SourcesStore.self) private var sourcesStore: SourcesStore?
     @Environment(SourceManager.self) private var sourceManager: SourceManager?
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(RecentPlaylistTargetsPolicy.storageKey) private var recentTargetsRaw = "[]"
 
     @State private var selectedPlaylistID: String?
     @State private var newPlaylistName = ""
@@ -50,6 +51,20 @@ struct BatchAddToPlaylistSheet: View {
         if let folderBatch, let source = sourcesStore?.source(id: folderBatch.sourceID) { return source.name }
         return sourcesStore.flatMap { ServerPlaylistAppendService.source(for: songs, sourcesStore: $0)?.name }
             ?? String(localized: "playlist_kind_server_mirror")
+    }
+
+    private var recentPlaylists: [Playlist] {
+        let all = targetPlaylists + serverPlaylists
+        let ids = RecentPlaylistTargetsPolicy.decode(recentTargetsRaw)
+        return RecentPlaylistTargetsPolicy.recentPlaylists(from: all, recentIDs: ids, id: \.id)
+    }
+
+    private func recordRecentTarget(_ playlistID: String) {
+        let updated = RecentPlaylistTargetsPolicy.record(
+            playlistID: playlistID,
+            into: RecentPlaylistTargetsPolicy.decode(recentTargetsRaw)
+        )
+        recentTargetsRaw = RecentPlaylistTargetsPolicy.encode(updated)
     }
 
     private var appendErrorBinding: Binding<Bool> {
@@ -99,6 +114,7 @@ struct BatchAddToPlaylistSheet: View {
             targetID = library.createPlaylist(name: trimmedNewName).id
         }
         library.add(songIDs: folderBatch?.ids ?? songs.map(\.id), toPlaylist: targetID)
+        recordRecentTarget(targetID)
         onFinish()
         dismiss()
     }
@@ -124,12 +140,14 @@ struct BatchAddToPlaylistSheet: View {
                     )
                 }
                 guard skippedCount == 0 else {
+                    recordRecentTarget(playlistID)
                     partialAppendMessage = String(
                         format: String(localized: "server_playlist_append_partial_message %lld %lld"),
                         songCount - skippedCount, skippedCount
                     )
                     return
                 }
+                recordRecentTarget(playlistID)
                 onFinish()
                 dismiss()
             } catch is CancellationError {
@@ -145,6 +163,21 @@ struct BatchAddToPlaylistSheet: View {
     private var iosBody: some View {
         NavigationStack {
             List {
+                if !recentPlaylists.isEmpty {
+                    Section(String(localized: "playlist_recent_targets_section")) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(recentPlaylists) { playlist in
+                                    iosRecentPlaylistCard(playlist)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                            .padding(.horizontal, 2)
+                        }
+                        .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
+                    }
+                }
+
                 Section {
                     TextField("playlist_name", text: $newPlaylistName)
                         .onChange(of: newPlaylistName) { _, newValue in
@@ -238,6 +271,33 @@ struct BatchAddToPlaylistSheet: View {
         }
     }
 
+    private func iosRecentPlaylistCard(_ playlist: Playlist) -> some View {
+        let isSelected = selectedPlaylistID == playlist.id
+        return Button {
+            selectedPlaylistID = playlist.id
+            newPlaylistName = ""
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                ZStack(alignment: .bottomTrailing) {
+                    PlaylistArtworkView(playlist: playlist, size: 58, cornerRadius: 8)
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white, Color.accentColor)
+                            .padding(3)
+                    }
+                }
+                Text(verbatim: playlist.name)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .frame(width: 58, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func iosPlaylistRow(_ playlist: Playlist) -> some View {
         HStack(spacing: 12) {
             Image(systemName: playlist.id == MusicLibrary.likedSongsPlaylistID
@@ -285,6 +345,20 @@ struct BatchAddToPlaylistSheet: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 10) {
+                    if !recentPlaylists.isEmpty {
+                        Text("playlist_recent_targets_section")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(PMColor.textFaint)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(recentPlaylists) { playlist in
+                                    macRecentPlaylistCard(playlist)
+                                }
+                            }
+                        }
+                        .padding(.bottom, 4)
+                    }
+
                     if targetPlaylists.isEmpty {
                         Text("playlist_picker_empty_hint")
                             .font(.system(size: 12))
@@ -364,6 +438,33 @@ struct BatchAddToPlaylistSheet: View {
         } message: {
             Text(verbatim: partialAppendMessage ?? "")
         }
+    }
+
+    private func macRecentPlaylistCard(_ playlist: Playlist) -> some View {
+        let isSelected = selectedPlaylistID == playlist.id
+        return Button {
+            selectedPlaylistID = playlist.id
+            newPlaylistName = ""
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                ZStack(alignment: .bottomTrailing) {
+                    PlaylistArtworkView(playlist: playlist, size: 54, cornerRadius: 7)
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white, PMColor.brand)
+                            .padding(2)
+                    }
+                }
+                Text(verbatim: playlist.name)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(PMColor.text)
+                    .lineLimit(1)
+                    .frame(width: 54, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func macPlaylistRow(_ playlist: Playlist) -> some View {

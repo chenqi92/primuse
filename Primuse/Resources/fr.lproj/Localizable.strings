@@ -9564,3 +9564,5 @@
 "listen_rule_match_both" = "Les deux requis";
 "scrobble_sources_section" = "Envoyer par source";
 "scrobble_sources_footer" = "Désactiver une source arrête l’envoi de ses morceaux vers Last.fm et ListenBrainz sans affecter le suivi sur le serveur.";
+
+"playlist_recent_targets_section" = "Récents";

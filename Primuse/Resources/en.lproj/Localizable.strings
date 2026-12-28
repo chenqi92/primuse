@@ -9333,3 +9333,5 @@
 "listen_rule_match_both" = "Both required";
 "scrobble_sources_section" = "Report by Source";
 "scrobble_sources_footer" = "Disabling a source stops reporting its tracks to Last.fm and ListenBrainz while keeping server playback reporting intact.";
+
+"playlist_recent_targets_section" = "Recent";

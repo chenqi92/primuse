@@ -9657,3 +9657,5 @@
 "listen_rule_match_both" = "同时满足比例与时长";
 "scrobble_sources_section" = "按音源上报";
 "scrobble_sources_footer" = "关闭某个音源后，该音源的歌曲不会上报到 Last.fm 或 ListenBrainz，服务器自身的播放记录回传不受影响。";
+
+"playlist_recent_targets_section" = "最近使用";

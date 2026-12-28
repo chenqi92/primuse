@@ -9470,3 +9470,5 @@
 "listen_rule_match_both" = "İkisi de gerekli";
 "scrobble_sources_section" = "Kaynağa Göre Bildir";
 "scrobble_sources_footer" = "Bir kaynağı kapatmak parçalarını Last.fm ve ListenBrainz'e göndermeyi durdurur; sunucu oynatma bildirimi etkilenmez.";
+
+"playlist_recent_targets_section" = "Son Kullanılanlar";

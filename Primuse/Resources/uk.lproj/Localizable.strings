@@ -9470,3 +9470,5 @@
 "listen_rule_match_both" = "Обидві умови";
 "scrobble_sources_section" = "Надсилати за джерелом";
 "scrobble_sources_footer" = "Вимкнення джерела припиняє надсилання його треків до Last.fm і ListenBrainz, не впливаючи на облік на сервері.";
+
+"playlist_recent_targets_section" = "Недавні";

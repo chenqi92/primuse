@@ -9470,3 +9470,5 @@
 "listen_rule_match_both" = "Wymagane oba";
 "scrobble_sources_section" = "Wysyłanie według źródła";
 "scrobble_sources_footer" = "Wyłączenie źródła wstrzymuje wysyłanie jego utworów do Last.fm i ListenBrainz bez wpływu na raportowanie do serwera.";
+
+"playlist_recent_targets_section" = "Ostatnie";

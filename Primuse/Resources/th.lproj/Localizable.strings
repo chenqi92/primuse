@@ -9470,3 +9470,5 @@
 "listen_rule_match_both" = "ต้องครบทั้งสองอย่าง";
 "scrobble_sources_section" = "ส่งข้อมูลตามแหล่งเพลง";
 "scrobble_sources_footer" = "การปิดแหล่งเพลงจะหยุดส่งเพลงจากแหล่งนั้นไปยัง Last.fm และ ListenBrainz โดยไม่กระทบการส่งประวัติเล่นกลับเซิร์ฟเวอร์";
+
+"playlist_recent_targets_section" = "ใช้ล่าสุด";

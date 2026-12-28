@@ -9564,3 +9564,5 @@
 "listen_rule_match_both" = "모두 충족 필요";
 "scrobble_sources_section" = "소스별 기록";
 "scrobble_sources_footer" = "소스를 끄면 해당 소스의 트랙은 Last.fm 및 ListenBrainz로 전송되지 않지만, 서버 재생 기록 전송은 유지됩니다.";
+
+"playlist_recent_targets_section" = "최근 사용";
