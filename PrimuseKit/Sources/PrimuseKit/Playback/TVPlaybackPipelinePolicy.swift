@@ -493,14 +493,29 @@ public struct TVRedirectedCDNFailure: Error, Equatable, Sendable, LocalizedError
     }
 }
 
-/// Retries transient transport stalls and retryable cross-origin CDN hop errors
-/// on bounded VOD Range reads from the exact byte offset not yet delivered to
-/// AVFoundation, while never retrying origin quota errors, cancellations,
+/// Retries transient transport stalls, retryable cross-origin CDN hop errors,
+/// and transient origin HTTP 429/5xx failures on bounded VOD Range reads from
+/// the exact byte offset not yet delivered to AVFoundation, while never
+/// retrying long server cooldowns, non-retryable HTTP statuses, cancellations,
 /// offline states, or live streams.
 public enum TVStreamChunkRetryPolicy {
     public static let defaultMaximumRetries = 2
     public static let requestTimeout: TimeInterval = 12
     public static let chunkTransferWallTimeout: TimeInterval = 25
+    public static let maximumRetryAfterSeconds: TimeInterval = 8
+    private static let retryableOriginStatusCodes: Set<Int> = [429, 500, 502, 503, 504]
+
+    public static func isRetryableOriginHTTPFailure(_ failure: HTTPResponseFailure) -> Bool {
+        if let retryAfter = failure.retryAfter {
+            guard retryAfter.isFinite, retryAfter >= 0, retryAfter <= maximumRetryAfterSeconds else {
+                return false
+            }
+        }
+        if let explicit = failure.isRetryable {
+            return explicit
+        }
+        return failure.isRateLimited || retryableOriginStatusCodes.contains(failure.statusCode)
+    }
 
     public static func shouldRetry(
         error: Error,
@@ -515,9 +530,11 @@ public enum TVStreamChunkRetryPolicy {
               !isLiveStream,
               attempt >= 0,
               attempt < maximumRetries,
-              !OperationCancellationPolicy.isCancellation(error),
-              !(error is HTTPResponseFailure) else {
+              !OperationCancellationPolicy.isCancellation(error) else {
             return false
+        }
+        if let failure = error as? HTTPResponseFailure {
+            return isRetryableOriginHTTPFailure(failure)
         }
         if let cdnFailure = error as? TVRedirectedCDNFailure {
             return cdnFailure.statusCode != 429
@@ -528,7 +545,18 @@ public enum TVStreamChunkRetryPolicy {
     }
 
     public static func retryDelayMilliseconds(forAttempt attempt: Int) -> Int {
-        250 * max(1, min(attempt + 1, 4))
+        retryDelayMilliseconds(forAttempt: attempt, error: nil)
+    }
+
+    public static func retryDelayMilliseconds(forAttempt attempt: Int, error: Error?) -> Int {
+        let baseMilliseconds = 250 * max(1, min(attempt + 1, 4))
+        guard let failure = error as? HTTPResponseFailure,
+              let retryAfter = failure.retryAfter,
+              retryAfter.isFinite, retryAfter > 0 else {
+            return baseMilliseconds
+        }
+        let serverMilliseconds = Int(ceil(min(retryAfter, maximumRetryAfterSeconds) * 1_000))
+        return max(baseMilliseconds, serverMilliseconds)
     }
 
     public static func isTransientTransportError(_ error: Error) -> Bool {

@@ -994,47 +994,6 @@ enum CloudPlaybackSource {
 
     nonisolated(unsafe) private static var lastConnectivityFailureBySourceID: [String: TimeInterval] = [:]
 
-    /// A read that failed because the network is gone or not answering, as
-    /// opposed to the server refusing the request. Falling back to a complete
-    /// download cannot help the first kind: it needs the same network.
-    static func isConnectivityFailure(_ error: Error) -> Bool {
-        if error is RemoteMediaHTTPError || error is HTTPResponseFailure
-            || SourceManager.isMissingFileError(error) {
-            return false
-        }
-        if let sourceError = error as? SourceError {
-            switch sourceError {
-            case .connectionFailed, .timeout: return true
-            default: return false
-            }
-        }
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain {
-            switch nsError.code {
-            case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost,
-                 NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost,
-                 NSURLErrorDNSLookupFailed, NSURLErrorDataNotAllowed,
-                 NSURLErrorInternationalRoamingOff, NSURLErrorCannotLoadFromNetwork,
-                 NSURLErrorSecureConnectionFailed:
-                return true
-            default:
-                break
-            }
-        }
-        if nsError.domain == NSPOSIXErrorDomain {
-            switch Int32(nsError.code) {
-            case ETIMEDOUT, ENETDOWN, ENETUNREACH, EHOSTUNREACH, ECONNRESET, ECONNREFUSED, ENOTCONN:
-                return true
-            default:
-                break
-            }
-        }
-        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
-            return isConnectivityFailure(underlying)
-        }
-        return false
-    }
-
     fileprivate static func noteFetchFailure(sourceID: String, error: Error) {
         if ExternalProgressiveStreamPolicy.isStreamConflictOrBrokenRangeError(error) {
             ExternalSingleStreamSourceTracker.shared.recordRangeConflict(sourceID: sourceID)
@@ -1418,33 +1377,18 @@ private final class State: @unchecked Sendable {
     private var sequentialFillStart: Int64 = 0
     private var sequentialFillCursor: Int64 = 0
     private var sequentialFillActive = false
+    private var sequentialFillLastActivityAt: TimeInterval?
     private var sequentialFillFailures = 0
-    /// Decoder reads currently blocked on the sequential fill.
     private var sequentialFillWaiters = 0
-    /// Number of future chunks to fetch in the background after a served read.
-    /// OneDrive keeps a single serialized TCP Range connection, so it uses 0
-    /// to keep that connection reserved for foreground decoder reads.
     private let prefetchAhead: Int
     private let chunkBytes: Int64
     private let startupChunkBytes: Int64?
-    /// A session opened ahead of playback (the prepared next song) reads only
-    /// what its decoder asks for, so it does not compete with the song that
-    /// is playing, until playback takes it over.
     private var readAheadSuspended: Bool
-    /// 缓存文件写不进去了(多半是盘满)。预读、顺序填充和补尾都只能经缓存把字节交给
-    /// 解码器, 再跑只是白下载, 等着它的读取还要空等到超时; 之后每次读取直接向源要。
     private var cacheUnwritable = false
-    /// When this session started serving playback: its creation, or for a
-    /// prepared session the moment playback took it over. nil while it waits.
     private var playbackStartedAt: TimeInterval?
-    /// A zero-prefetch source is explicitly demand-driven. Do not turn its
-    /// first foreground chunk into a full-file background transfer through
-    /// the generic trailing-gap completion path.
     private let allowsTrailingFill: Bool
-    /// Chunk start offsets currently being fetched in background. Stops
-    /// us from racing two prefetches against the same range when SFB
-    /// asks repeatedly while a prefetch is still in flight.
-    private var prefetchInFlight: Set<Int64> = []
+    /// Active background prefetch ranges keyed by their start offset.
+    private var prefetchInFlightRanges: [Int64: Range<Int64>] = [:]
     /// The read position the latest prefetch pass looked ahead from. A
     /// completed prefetch re-runs the pass from here (see `prefetchIfNeeded`).
     private var prefetchStartOffset: Int64 = 0
@@ -1645,7 +1589,7 @@ private final class State: @unchecked Sendable {
             // for `stallLimit`, or the overall limit. Resolving a download
             // link counts against it too, but every response and arriving
             // chunk resets the quiet period.
-            let readDeadline = RangeFetchDeadline()
+            let readDeadline = CloudPlaybackSource.makeReadDeadline()
             let serveStartedUptime = ProcessInfo.processInfo.systemUptime
             let serveStartedAt = Date()
             let window = CloudStartupChunkPolicy.fetchWindow(
@@ -1676,16 +1620,17 @@ private final class State: @unchecked Sendable {
             }()
             let want = chunkEnd - chunkStart
 
-            // Join a running prefetch instead of duplicating its bytes after
-            // an ordinary network round trip. Awaiting it from a user-priority
-            // task also escalates its Swift work; the shared read still has
-            // the same deadline and cancellation boundary as a direct fetch.
+            // Join a running prefetch whose range covers `offset` (even when a
+            // non-grid-aligned seed shifted `chunkStart`) instead of issuing a
+            // duplicate overlapping Range request.
             lock.lock()
-            let prefetchActive = prefetchInFlight.contains(chunkStart)
-            let prefetchTask = prefetchTasks[chunkStart]
-            let joinedProgress = prefetchProgress[chunkStart]
+            let matchedPrefetchKey = CloudPlaybackSource.matchingInFlightPrefetchKey(
+                for: offset, preferredKey: chunkStart, inFlightRanges: prefetchInFlightRanges
+            )
+            let prefetchTask = matchedPrefetchKey.flatMap { prefetchTasks[$0] }
+            let joinedProgress = matchedPrefetchKey.flatMap { prefetchProgress[$0] }
             lock.unlock()
-            if prefetchActive {
+            if let matchedPrefetchKey {
                 let waitStart = Date()
                 let priorityWaiter = Task(priority: .userInitiated) {
                     await prefetchTask?.value
@@ -1707,13 +1652,14 @@ private final class State: @unchecked Sendable {
                         cacheHitCountIncrement(by: cached.count)
                         if elapsed > 0.1 {
                             plog(String(format: "⏳ Cloud stream '%@' waited %.0fms for prefetch chunkStart=%lld (then served from cache)",
-                                        label, elapsed * 1000, chunkStart))
+                                        label, elapsed * 1000, matchedPrefetchKey))
                         }
                         prefetchIfNeeded(startOffset: offset)
+                        startSequentialFillAheadIfNeeded(afterReadOffset: offset)
                         return cached
                     }
                     lock.lock()
-                    let stillInFlight = prefetchInFlight.contains(chunkStart)
+                    let stillInFlight = prefetchInFlightRanges[matchedPrefetchKey] != nil
                     lock.unlock()
                     if !stillInFlight {
                         if let cached = readFromCacheIfAvailable(offset: offset, endOffset: endOffset) {
@@ -1727,21 +1673,21 @@ private final class State: @unchecked Sendable {
                         }
                         let elapsed = Date().timeIntervalSince(waitStart)
                         plog(String(format: "⚠️ Cloud stream '%@' prefetch chunkStart=%lld dropped (waited %.0fms, falling back to user fetch)",
-                                    label, chunkStart, elapsed * 1000))
+                                    label, matchedPrefetchKey, elapsed * 1000))
                         break
                     }
-                    // The prefetch reports its chunks as transfers from this
-                    // source, so a slow one that is still arriving is waited for.
+                    // Judge stall by this specific prefetch's own activity, not
+                    // unrelated traffic on the same sourceID.
                     let verdict = readDeadline.verdict(
                         startedAt: serveStartedUptime,
-                        lastActivityAt: CloudPlaybackSource.lastTransferUptime(sourceID: sourceID),
+                        lastActivityAt: joinedProgress?.lastActivityAt,
                         now: ProcessInfo.processInfo.systemUptime
                     )
                     if verdict != .waiting {
                         prefetchTask?.cancel()
                         markFetchDisabled()
                         errorOut?.pointee = deadlineError(
-                            chunkStart: chunkStart,
+                            chunkStart: matchedPrefetchKey,
                             length: want,
                             elapsed: Date().timeIntervalSince(waitStart),
                             progress: joinedProgress,
@@ -1813,8 +1759,8 @@ private final class State: @unchecked Sendable {
                         let offline = NetworkPathState.isUnavailable
                             && CloudPlaybackSource.isConnectivityFailure(error)
                         guard !Task.isCancelled,
-                              let delay = PlaybackChunkRetryPolicy.delay(
-                                  isTransportFailure: SourceTransportFailure.isTransportFailure(error),
+                              let delay = CloudPlaybackSource.foregroundRetryDelay(
+                                  for: error,
                                   failedAttempts: failedAttempts,
                                   elapsed: Date().timeIntervalSince(serveStartedAt),
                                   networkUnavailable: offline
@@ -1890,12 +1836,9 @@ private final class State: @unchecked Sendable {
                     )
                     return nil
                 }
-                // Format probes must not restart exhausted HTTP requests or
-                // bypass Retry-After. A new playback session may try again.
                 lock.lock()
                 fetchDisabled = true
-                if error is RemoteMediaHTTPError || error is HTTPResponseFailure
-                    || SourceManager.isMissingFileError(error) {
+                if CloudPlaybackSource.isTerminalSessionReadError(error) {
                     terminalReadError = error as NSError
                 }
                 lock.unlock()
@@ -1967,6 +1910,7 @@ private final class State: @unchecked Sendable {
         }
         if let served, !served.isEmpty {
             prefetchIfNeeded(startOffset: offset)
+            startSequentialFillAheadIfNeeded(afterReadOffset: offset)
         }
         return served
     }
@@ -2064,14 +2008,13 @@ private final class State: @unchecked Sendable {
         userInfo: [NSLocalizedDescriptionKey: "Cloud stream session closed"]
     )
 
-    /// 在后台拉 `window` 写进缓存;读这一块的用户读取会等它。
+    /// 在后台拉 `window` 缺失的子区间写进缓存;读这一块的用户读取会等它。
     @discardableResult
     private func launchPrefetch(window: Range<Int64>, continuesAhead: Bool = true) -> PrefetchClaim {
-        let nextChunkStart = window.lowerBound
-        let want = min(window.upperBound - window.lowerBound, totalLength - nextChunkStart)
-        guard want > 0 else { return .covered }
-        let claim = claimPrefetch(offset: nextChunkStart, endOffset: nextChunkStart + want)
-        guard claim == .claimed else { return claim }
+        let claim = claimPrefetch(window: window)
+        guard case .claimed(let trimmed) = claim else { return claim }
+        let nextChunkStart = trimmed.lowerBound
+        let want = trimmed.upperBound - trimmed.lowerBound
         do {
             let startGate = StreamingTaskStartGate()
             let progress = FetchProgress()
@@ -2097,6 +2040,7 @@ private final class State: @unchecked Sendable {
                     guard !Task.isCancelled else { return }
                     guard !data.isEmpty else { return }
                     guard !self.isClosed() else { return }
+                    progress.record(bytes: data.count)
                     CloudPlaybackSource.noteTransferSucceeded(sourceID: self.sourceID)
                     self.writeToCache(offset: nextChunkStart, data: data)
                     // This chunk is cached now: start the farther ones that
@@ -2115,37 +2059,34 @@ private final class State: @unchecked Sendable {
             }
             startGate.open()
         }
-        return .claimed
+        return claim
     }
 
     private enum PrefetchClaim {
         case unavailable
         case covered
         case inFlight
-        case claimed
+        case claimed(Range<Int64>)
     }
 
-    /// Cached ranges are checked before in-flight ones: a prefetch that has
-    /// just written its chunk is still marked in flight until its task ends,
-    /// and the pass it starts from there must see the chunk as cached.
-    private func claimPrefetch(offset: Int64, endOffset: Int64) -> PrefetchClaim {
+    /// Trims cached leading/trailing bytes and checks overlapping in-flight
+    /// prefetches atomically under `lock`.
+    private func claimPrefetch(window: Range<Int64>) -> PrefetchClaim {
         lock.lock()
         defer { lock.unlock() }
-        // Don't prefetch when the last serve failed — letting prefetch
-        // continue would re-trigger the same failure dozens of times
-        // while the user-facing serve waits on its own retry path.
         if closed || fetchDisabled { return .unavailable }
-        if isRangeCovered(offset: offset, endOffset: endOffset) { return .covered }
-        if prefetchInFlight.contains(offset) { return .inFlight }
-        prefetchInFlight.insert(offset)
-        return .claimed
+        guard let trimmed = CloudPlaybackSource.trimmedPrefetchWindow(
+            window, cachedRanges: cachedRanges, totalLength: totalLength
+        ) else { return .covered }
+        if CloudPlaybackSource.hasOverlappingInFlightPrefetch(
+            for: trimmed, inFlightRanges: prefetchInFlightRanges
+        ) {
+            return .inFlight
+        }
+        prefetchInFlightRanges[trimmed.lowerBound] = trimmed
+        return .claimed(trimmed)
     }
 
-    /// Lock manipulation is wrapped in sync helpers because `NSLock`
-    /// is annotated `noasync` under Swift 6 strict concurrency — calling
-    /// `lock.lock()` directly inside the prefetch `Task` body fails to
-    /// build. The helpers themselves aren't `noasync`, so async callers
-    /// can use them freely.
     private func latestPrefetchStartOffset() -> Int64 {
         lock.lock()
         defer { lock.unlock() }
@@ -2154,7 +2095,7 @@ private final class State: @unchecked Sendable {
 
     private func releasePrefetch(offset: Int64) {
         lock.lock()
-        prefetchInFlight.remove(offset)
+        prefetchInFlightRanges[offset] = nil
         prefetchTasks[offset] = nil
         prefetchProgress[offset] = nil
         lock.unlock()
@@ -2168,7 +2109,7 @@ private final class State: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !closed else {
-            prefetchInFlight.remove(offset)
+            prefetchInFlightRanges[offset] = nil
             return false
         }
         prefetchTasks[offset] = task
@@ -2214,6 +2155,7 @@ private final class State: @unchecked Sendable {
             playbackStartedAt = ProcessInfo.processInfo.systemUptime
         }
         lock.unlock()
+        startSequentialFillAheadIfNeeded(afterReadOffset: 0)
     }
 
     private func registerForegroundFetch(_ task: Task<Void, Never>) -> UUID? {
@@ -2235,9 +2177,11 @@ private final class State: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !closed else { return 0 }
-        // A running sequential fill spans the whole song; only reads actually
-        // waiting on it count as playback demand.
-        return foregroundFetchTasks.count + prefetchInFlight.count + sequentialFillWaiters
+        // Count an active sequential fill so queue prewarm waits instead of
+        // competing with an ongoing OneDrive stream.
+        return foregroundFetchTasks.count
+            + prefetchInFlightRanges.count
+            + max(sequentialFillWaiters, sequentialFillActive ? 1 : 0)
     }
 
     private func closeAndCancelForegroundFetches() -> [Task<Void, Never>] {
@@ -2250,10 +2194,11 @@ private final class State: @unchecked Sendable {
         foregroundFetchTasks.removeAll()
         prefetchTasks.removeAll()
         prefetchProgress.removeAll()
-        prefetchInFlight.removeAll()
+        prefetchInFlightRanges.removeAll()
         sequentialFillTask = nil
         sequentialFillID = nil
         sequentialFillActive = false
+        sequentialFillLastActivityAt = nil
         lock.unlock()
         closeCacheWriteHandle()
         return tasks
@@ -2303,8 +2248,8 @@ private final class State: @unchecked Sendable {
         let waitStart = Date()
         // Give up on the fill once the source has gone quiet, not at a fixed
         // time: on a slow network the fill is still the fastest way in.
-        let fillDeadline = RangeFetchDeadline(
-            stallLimit: TimeInterval(Self.sequentialFillStallSeconds)
+        let fillDeadline = CloudPlaybackSource.makeReadDeadline(
+            defaultStallLimit: TimeInterval(Self.sequentialFillStallSeconds)
         )
         let waitStartedUptime = ProcessInfo.processInfo.systemUptime
         while true {
@@ -2328,7 +2273,7 @@ private final class State: @unchecked Sendable {
             guard fillWillServe() else { return nil }
             if fillDeadline.verdict(
                 startedAt: waitStartedUptime,
-                lastActivityAt: CloudPlaybackSource.lastTransferUptime(sourceID: sourceID),
+                lastActivityAt: currentSequentialFillLastActivityAt(),
                 now: ProcessInfo.processInfo.systemUptime
             ) != .waiting {
                 plog("⚠️ Cloud stream '\(label)' sequential fill stalled at \(offset); falling back to range requests")
@@ -2337,6 +2282,29 @@ private final class State: @unchecked Sendable {
             }
             Thread.sleep(forTimeInterval: 0.02)
         }
+    }
+
+    private func startSequentialFillAheadIfNeeded(afterReadOffset offset: Int64) {
+        guard sequentialFetch != nil, !isReadAheadSuspended() else { return }
+        if offset > 0, offset >= max(0, totalLength - CloudPlaybackSource.chunkSize) { return }
+        let nextUncached: Int64? = lock.withLock {
+            CloudPlaybackSource.firstUncachedOffset(
+                from: offset, cachedRanges: cachedRanges, totalLength: totalLength
+            )
+        }
+        guard let nextUncached else { return }
+        _ = ensureSequentialFill(covering: nextUncached)
+    }
+
+    private func currentSequentialFillLastActivityAt() -> TimeInterval? {
+        lock.withLock { sequentialFillLastActivityAt }
+    }
+
+    private func recordSequentialFillActivity(id: UUID) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        if sequentialFillID == id { sequentialFillLastActivityAt = now }
+        lock.unlock()
     }
 
     private func sequentialFillWillReach(_ offset: Int64) -> Bool {
@@ -2373,6 +2341,7 @@ private final class State: @unchecked Sendable {
         sequentialFillStart = offset
         sequentialFillCursor = offset
         sequentialFillActive = true
+        sequentialFillLastActivityAt = nil
         let startGate = StreamingTaskStartGate()
         let task = Task { [weak self] in
             startGate.wait()
@@ -2393,9 +2362,11 @@ private final class State: @unchecked Sendable {
         var finishedCleanly = false
         do {
             let stream = try await fetch(start)
+            recordSequentialFillActivity(id: id)
             for try await chunk in stream {
                 try Task.checkCancellation()
                 guard isCurrentSequentialFill(id) else { return }
+                if !chunk.isEmpty { recordSequentialFillActivity(id: id) }
                 pending.append(chunk)
                 // Small writes keep a waiting decoder fed; larger ones once it
                 // is ahead.
@@ -2442,6 +2413,7 @@ private final class State: @unchecked Sendable {
         if sequentialFillID == id {
             sequentialFillActive = false
             sequentialFillTask = nil
+            sequentialFillLastActivityAt = nil
         }
         lock.unlock()
     }
@@ -2493,6 +2465,7 @@ private final class State: @unchecked Sendable {
         sequentialFillFailures += 1
         sequentialFillActive = false
         sequentialFillID = nil
+        sequentialFillLastActivityAt = nil
         let running = cancelRunning ? sequentialFillTask : nil
         sequentialFillTask = nil
         lock.unlock()
@@ -2889,19 +2862,20 @@ private final class State: @unchecked Sendable {
             disablePersistence: { [self] in disablePersistence() }
         ) { [weak self, fetch, stateLabel] in
             guard let self else { return }
-            if waitsForPlaybackQuiet {
-                await CloudPlaybackSource.waitForPlaybackNetworkQuiet(maximumWait: .seconds(20))
-                guard !Task.isCancelled else { return }
-            }
             do {
-                let data = try await fetch(request.offset, request.length, .background)
-                guard !Task.isCancelled else { return }
-                if !data.isEmpty {
-                    self.writeToCache(
-                        offset: request.offset, data: data,
-                        allowClosedPromotion: self.closedPromotionIsAllowed()
-                    )
-                }
+                try await CloudPlaybackSource.runChunkedTrailingFill(
+                    offset: request.offset,
+                    length: request.length,
+                    waitsForPlaybackQuiet: waitsForPlaybackQuiet,
+                    fetch: fetch,
+                    isCacheUnwritable: { self.isCacheUnwritable() },
+                    writeChunk: { offset, data in
+                        self.writeToCache(
+                            offset: offset, data: data,
+                            allowClosedPromotion: self.closedPromotionIsAllowed()
+                        )
+                    }
+                )
             } catch {
                 plog("⚠️ Cloud stream '\(stateLabel)' trailing fill failed: \(error.localizedDescription)")
             }

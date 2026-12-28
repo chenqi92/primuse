@@ -98,7 +98,8 @@ enum TrustedHTTPTransport {
     /// Login protocols must capture every Set-Cookie before following a
     /// redirect. The supplied session must also reject automatic redirects.
     static func dataWithoutRedirects(
-        for rawRequest: URLRequest, session: URLSession, maxBytes: Int
+        for rawRequest: URLRequest, session: URLSession, maxBytes: Int,
+        priority: RequestExecutor.Priority = .normal
     ) async throws -> (Data, URLResponse) {
         // 自定义请求头按源站在这里统一规整(见 SourceCustomHeaderStore),不在会话里设。
         let request = SourceCustomHeaderStore.shared.normalizing(rawRequest)
@@ -109,7 +110,9 @@ enum TrustedHTTPTransport {
             _ = try await trustedPublicHTTPHost(for: url, request: request)
             return try await PlainHTTPClient.data(for: request, maxBytes: maxBytes)
         }
-        return try await sessionDataWithFnConnectGateway(for: request, session: session, maxBytes: maxBytes)
+        return try await sessionDataWithFnConnectGateway(
+            for: request, session: session, maxBytes: maxBytes, priority: priority
+        )
     }
 
     /// The media session rejects implicit redirects so every hop uses the
@@ -435,13 +438,15 @@ enum TrustedHTTPTransport {
     private static func sessionDataWithFnConnectGateway(
         for request: URLRequest,
         session: URLSession,
-        maxBytes: Int
+        maxBytes: Int,
+        priority: RequestExecutor.Priority = .normal
     ) async throws -> (Data, URLResponse) {
         let prepared = try await FnConnectGatewaySessionStore.shared.applyingHeaders(to: request)
         let first = try await boundedSessionData(
             for: prepared.request,
             session: session,
-            maxBytes: maxBytes
+            maxBytes: maxBytes,
+            priority: priority
         )
         guard prepared.applied,
               let url = prepared.request.url,
@@ -461,7 +466,8 @@ enum TrustedHTTPTransport {
         return try await boundedSessionData(
             for: refreshed,
             session: session,
-            maxBytes: maxBytes
+            maxBytes: maxBytes,
+            priority: priority
         )
     }
 

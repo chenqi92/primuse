@@ -317,7 +317,7 @@ final class TVPlaybackCoordinator {
     private lazy var appleMusicPlayer = TVAppleMusicPlayer()
     /// 目录单曲后面续上相似歌曲的那一趟(见 `TVAppleMusicPlayer.appendSimilarCatalogSongs`)。
     private var appleMusicContinuationTask: Task<Void, Never>?
-    private let registry = StreamResolverRegistry.shared
+    let registry = StreamResolverRegistry.shared
     private var lyricsTask: Task<Void, Never>?
     private var wordLyricsDiscovery: PlaybackWordLyricsDiscovery?
     /// 最近一次为 CUE 分轨找歌词列过的目录。一张专辑接着往下放,每一轨都
@@ -906,19 +906,12 @@ final class TVPlaybackCoordinator {
                     throw error
                 }
             } else {
-                let resolved: ResolvedStream
-                if canAdoptPrepared,
-                   let prepared = await takePreparedStream(for: asset.song, source: source, credential: credential) {
-                    resolved = prepared
-                } else {
-                    resolved = try await resolveStream(
-                        song: asset.song, source: source, credential: credential, requestID: requestID, retried: false
-                    )
-                }
-                resolvedStream = resolved
-                let fetched = try await TVWAVPrefixFetcher.fetchHTTPPrefix(
-                    resolved, maximumLength: maximum, session: Self.lyricsSession, redirectMode: mode
+                let (resolved, fetched) = try await fetchResolvedWAVPrefixWithStaleURLRetry(
+                    song: asset.song, source: source, credential: credential,
+                    requestID: requestID, canAdoptPrepared: canAdoptPrepared,
+                    maximumLength: maximum, session: Self.lyricsSession, redirectMode: mode
                 )
+                resolvedStream = resolved
                 prefix = fetched.data; totalLength = fetched.totalLength; isWholeHTTPResource = fetched.isWholeResource
             }
             guard let store else { throw CancellationError() }
@@ -1880,21 +1873,9 @@ final class TVPlaybackCoordinator {
             }
         }
         // HTTP 源:解析成 URL + 头,整文件下载。
-        let resolved: ResolvedStream
-        if let requestID {
-            resolved = try await resolveStream(
-                song: song, source: source, credential: credential, requestID: requestID, retried: false
-            )
-        } else {
-            resolved = try await BaiduPanStreamResolver.$diagnosticLogger.withValue({ plog($0) }) {
-                try await registry.resolve(for: song, source: source, credential: credential)
-            }
-        }
-        try ensureWanted()
-        var req = URLRequest(url: resolved.url)
-        for (k, v) in resolved.headers { req.setValue(v, forHTTPHeaderField: k) }
-        let (downloadedURL, response) = try await downloadDecodedRequest(
-            req, source: source, budget: initialBudget, requestID: requestID
+        let (downloadedURL, response) = try await downloadHTTPStreamWithStaleURLRetry(
+            song: song, source: source, credential: credential,
+            budget: initialBudget, requestID: requestID, ensureWanted: ensureWanted
         )
         defer { try? FileManager.default.removeItem(at: downloadedURL) }
         try ensureWanted()
@@ -1911,7 +1892,7 @@ final class TVPlaybackCoordinator {
     /// It runs on the request timeout, so a network that drops mid-download
     /// used to leave the spinner up for a minute; stop it once the device has
     /// been offline for a few seconds and report that.
-    private func downloadDecodedRequest(
+    func downloadDecodedRequest(
         _ request: URLRequest, source: MusicSource, budget: Int64, requestID: UUID?
     ) async throws -> (URL, URLResponse) {
         let wentOffline = TVOfflineFlag()
@@ -2224,6 +2205,7 @@ final class TVPlaybackCoordinator {
                 }
             } catch {
                 if error is CancellationError || Task.isCancelled { return }
+                await invalidateCachedStreamURLIfStale(error, source: source, fileID: song.filePath)
                 plog("⚠️ TV prefetch failed for '\(song.title)': \(error.localizedDescription)")
             }
         }
@@ -2264,6 +2246,7 @@ final class TVPlaybackCoordinator {
             )
             return (classified.outcome == .unavailable ? nil : classified.outcome, resolved)
         } catch {
+            await invalidateCachedStreamURLIfStale(error, source: source, fileID: song.filePath)
             return (nil, resolved)
         }
     }
@@ -2349,7 +2332,7 @@ final class TVPlaybackCoordinator {
 
     /// Hands `play` the stream prepared for `song`, once; nil when none was
     /// prepared for it or something it was resolved under has changed.
-    private func takePreparedStream(
+    func takePreparedStream(
         for song: Song,
         source: MusicSource,
         credential: SourceCredential?
@@ -2359,6 +2342,9 @@ final class TVPlaybackCoordinator {
         guard Self.allowsPreparedStart(song) else { return nil }
         let (verdict, age) = await preparedVerdict(prepared, for: song, source: source, credential: credential)
         if case .discard(let reason) = verdict {
+            if reason == "expired" || reason == "network changed" {
+                await registry.invalidateCachedStreamURL(sourceID: source.id, fileID: song.filePath)
+            }
             plog("🎬 TV play: prepared stream for '\(song.title)' not used — \(reason)")
             return nil
         }
@@ -2418,6 +2404,7 @@ final class TVPlaybackCoordinator {
         let refreshAge = Self.preparedStreamRefreshAge(for: source.type)
         let (verdict, age) = await preparedVerdict(prepared, for: song, source: source, credential: credential)
         guard verdict != .adopt || age > refreshAge else { return }
+        await registry.invalidateCachedStreamURL(sourceID: source.id, fileID: song.filePath)
         plog("⏩ TV prefetch: resolving '\(song.title)' again before it starts")
         await prepareStream(for: song, source: source, credential: credential, reuseAge: refreshAge)
     }
@@ -2610,7 +2597,7 @@ final class TVPlaybackCoordinator {
     }
 
     /// 会话过期(.authFailed)时清掉会话并重试一次;OAuth 云盘源在解析器内已尝试过刷新,外层先拉取同步凭据包,只在拿到新凭据时重试。
-    private func resolveStream(song: Song, source: MusicSource, credential: SourceCredential?,
+    func resolveStream(song: Song, source: MusicSource, credential: SourceCredential?,
                               requestID: UUID, retried: Bool) async throws -> ResolvedStream {
         guard let store else { throw CancellationError() }
         do {

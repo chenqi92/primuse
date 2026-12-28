@@ -183,7 +183,12 @@ extension DrimeSource {
         }
     }
 
-    func fetchRangeWithStaleURLRetry(path: String, offset: Int64, length: Int64) async throws -> Data {
+    func fetchRangeWithStaleURLRetry(
+        path: String,
+        offset: Int64,
+        length: Int64,
+        priority: RangeFetchPriority = .userInitiated
+    ) async throws -> Data {
         let token = try await accessToken()
         let entryID = DrimeAPIProtocol.normalizedEntryID(path)
         let hadCachedEntry = entryID.map { entriesByID[$0] != nil } ?? false
@@ -191,10 +196,14 @@ extension DrimeSource {
             let url = try await mediaURL(for: path, token: token)
             if let mediaSession {
                 return try await helper.rangeRequest(
-                    url: url, offset: offset, length: length, accessToken: token, session: mediaSession
+                    url: url, offset: offset, length: length,
+                    accessToken: token, priority: priority, session: mediaSession
                 )
             }
-            return try await helper.rangeRequest(url: url, offset: offset, length: length, accessToken: token)
+            return try await helper.rangeRequest(
+                url: url, offset: offset, length: length,
+                accessToken: token, priority: priority
+            )
         }
         do {
             return try await performOnce()

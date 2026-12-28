@@ -367,7 +367,7 @@ struct TVPlaybackPipelinePolicyTests {
         ) == nil)
     }
 
-    @Test("Transient chunk retry only fires for online non-cancelled VOD transport stalls")
+    @Test("Transient chunk retry covers transport stalls, CDN hops, and bounded origin 429/5xx")
     func streamChunkRetry() {
         #expect(TVStreamChunkRetryPolicy.shouldRetry(
             error: URLError(.timedOut), attempt: 0,
@@ -397,8 +397,34 @@ struct TVPlaybackPipelinePolicyTests {
             error: TVRedirectedCDNFailure(statusCode: 503, retryAfter: 30), attempt: 0,
             isOffline: false, isCancelled: false, isLiveStream: false
         ))
+        for status in [429, 500, 502, 503, 504] {
+            #expect(TVStreamChunkRetryPolicy.shouldRetry(
+                error: HTTPResponseFailure(statusCode: status), attempt: 0,
+                isOffline: false, isCancelled: false, isLiveStream: false
+            ))
+            #expect(TVStreamChunkRetryPolicy.shouldRetry(
+                error: HTTPResponseFailure(statusCode: status, retryAfter: 2), attempt: 1,
+                isOffline: false, isCancelled: false, isLiveStream: false
+            ))
+            #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+                error: HTTPResponseFailure(statusCode: status), attempt: 2,
+                isOffline: false, isCancelled: false, isLiveStream: false
+            ))
+        }
+        #expect(TVStreamChunkRetryPolicy.shouldRetry(
+            error: HTTPResponseFailure(statusCode: 403, retryAfter: 1, isRateLimited: true), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
         #expect(!TVStreamChunkRetryPolicy.shouldRetry(
-            error: HTTPResponseFailure(statusCode: 503), attempt: 0,
+            error: HTTPResponseFailure(statusCode: 403, isRateLimited: false), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: HTTPResponseFailure(statusCode: 404), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: HTTPResponseFailure(statusCode: 503, isRetryable: false), attempt: 0,
             isOffline: false, isCancelled: false, isLiveStream: false
         ))
         #expect(!TVStreamChunkRetryPolicy.shouldRetry(
@@ -417,6 +443,14 @@ struct TVPlaybackPipelinePolicyTests {
             error: URLError(.timedOut), attempt: 0,
             isOffline: false, isCancelled: false, isLiveStream: true
         ))
+        #expect(TVStreamChunkRetryPolicy.retryDelayMilliseconds(
+            forAttempt: 0,
+            error: HTTPResponseFailure(statusCode: 429, retryAfter: 2.5)
+        ) == 2_500)
+        #expect(TVStreamChunkRetryPolicy.retryDelayMilliseconds(
+            forAttempt: 0,
+            error: HTTPResponseFailure(statusCode: 503)
+        ) == 250)
     }
 
     @Test("Loaded media identity matches CUE tracks on one disc image and excludes ISO/STRM")

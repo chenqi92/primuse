@@ -147,13 +147,22 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
     }
 
     func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
+        try await fetchRange(path: path, offset: offset, length: length, priority: .userInitiated)
+    }
+
+    func fetchRange(
+        path: String,
+        offset: Int64,
+        length: Int64,
+        priority: RangeFetchPriority
+    ) async throws -> Data {
         let url = try await getDownloadURL(for: path)
         do {
-            return try await helper.rangeRequest(url: url, offset: offset, length: length, session: rangeSession)
+            return try await helper.rangeRequest(url: url, offset: offset, length: length, priority: priority, session: rangeSession)
         } catch where CloudDriveHelper.isExpiredDownloadLinkError(error) {
             await invalidateDownloadURLAndInFlight(for: path)
             let fresh = try await getDownloadURL(for: path)
-            return try await helper.rangeRequest(url: fresh, offset: offset, length: length, session: rangeSession)
+            return try await helper.rangeRequest(url: fresh, offset: offset, length: length, priority: priority, session: rangeSession)
         }
     }
 

@@ -64,6 +64,14 @@ extension AudioPlayerService {
                         offset: 0,
                         length: 256 * 1024
                     )
+                    if !prefix.isEmpty {
+                        await manager.seedColdStartProbeBytes(
+                            song: song,
+                            head: prefix,
+                            tail: Data(),
+                            fileSize: song.fileSize
+                        )
+                    }
                 }
             }
             guard !prefix.isEmpty else { return .unavailable }

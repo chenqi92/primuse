@@ -444,13 +444,17 @@ enum TVWAVPrefixFetcher {
                     throw StreamResolveError.badServerResponse(http.statusCode)
                 }
             } catch {
-                let canRetryCDN = (error as? TVRedirectedCDNFailure).map {
-                    $0.statusCode != 429 && $0.retryAfter == nil && HTTPMediaRedirectRetryPolicy.isRetryable(statusCode: $0.statusCode)
-                } ?? false
-                if attempt == 0, !Task.isCancelled, !NetworkPathState.isUnavailable,
-                   canRetryCDN || TVStreamChunkRetryPolicy.isTransientTransportError(error) {
+                if TVStreamChunkRetryPolicy.shouldRetry(
+                    error: error,
+                    attempt: attempt,
+                    maximumRetries: 1,
+                    isOffline: NetworkPathState.isUnavailable,
+                    isCancelled: Task.isCancelled,
+                    isLiveStream: false
+                ) {
                     attempt += 1
-                    try? await Task.sleep(for: .milliseconds(250))
+                    let ms = TVStreamChunkRetryPolicy.retryDelayMilliseconds(forAttempt: attempt - 1, error: error)
+                    try? await Task.sleep(for: .milliseconds(ms))
                     continue
                 }
                 throw error

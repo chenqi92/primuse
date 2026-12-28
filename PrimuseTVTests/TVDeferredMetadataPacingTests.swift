@@ -90,23 +90,55 @@ final class TVDeferredMetadataPacingTests: XCTestCase {
         surroundings.hotFromQuestion = 3
         let scanner = scanner(surroundings, reads)
         var delivered: [String] = []
-        let rows = songs(6)
+        let rows = songs(8)
         let task = Task {
             try await scanner.enrichDeferredMetadata(songs: rows, source: source, credential: nil) { batch in
                 delivered += batch.map(\.id)
             }
         }
         for _ in 0..<2_000 where delivered.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
-        XCTAssertEqual(delivered, ["song-0", "song-1"], "What was read is handed over before waiting")
+        XCTAssertFalse(delivered.isEmpty, "What was read is handed over before waiting")
+        XCTAssertLessThan(delivered.count, rows.count, "Must pause before finishing the whole queue")
         try await Task.sleep(for: .milliseconds(1_500))
         let paused = await reads.times.count
-        XCTAssertEqual(paused, 2, "Nothing is read while it is hot")
+        XCTAssertEqual(paused, delivered.count, "Nothing is read while it is hot")
         surroundings.hotFromQuestion = nil
         let failures = try await task.value
         XCTAssertTrue(failures.isEmpty)
         let total = await reads.times.count
-        XCTAssertEqual(total, 6, "No song is read twice or skipped")
-        XCTAssertEqual(delivered, rows.map(\.id))
+        XCTAssertEqual(total, rows.count, "No song is read twice or skipped")
+        XCTAssertEqual(Set(delivered), Set(rows.map(\.id)))
+        XCTAssertEqual(delivered.count, rows.count)
+    }
+
+    func testDeferredMetadataReadsConcurrentlyWhenIdleAndNominal() async throws {
+        let barrier = ConcurrentReadBarrier(target: 2)
+        let scanner = TVSourceScanner(
+            metadataInspections: TVMetadataInspectionStore(url: record),
+            readingEnvironment: { _ in
+                MetadataReadingEnvironment(
+                    thermalState: .nominal,
+                    lowPowerMode: false,
+                    playbackActive: false,
+                    offlineSource: false,
+                    device: .init(platform: .television, activeProcessorCount: 6, physicalMemory: 4 * 1_024 * 1_024 * 1_024)
+                )
+            },
+            readingMode: { .automatic },
+            readMetadata: { song, _, _ in
+                await barrier.enterAndWait()
+                return TVMetadataEnrichmentResult(song: song, status: .enriched, errorDescription: nil, inspectionComplete: true)
+            }
+        )
+        var delivered: [String] = []
+        let rows = songs(4)
+        let failures = try await scanner.enrichDeferredMetadata(songs: rows, source: source, credential: nil) { batch in
+            delivered += batch.map(\.id)
+        }
+        XCTAssertTrue(failures.isEmpty)
+        let peak = await barrier.peakConcurrent
+        XCTAssertGreaterThanOrEqual(peak, 2, "Idle nominal deferred metadata should use bounded concurrency")
+        XCTAssertEqual(Set(delivered), Set(rows.map(\.id)))
     }
 
     func testWaitingForTheDeviceToCoolCanBeCancelled() async throws {
@@ -123,6 +155,33 @@ final class TVDeferredMetadataPacingTests: XCTestCase {
         } catch is CancellationError {}
         let total = await reads.times.count
         XCTAssertEqual(total, 0)
+    }
+}
+
+private actor ConcurrentReadBarrier {
+    private let target: Int
+    private var active = 0
+    private(set) var peakConcurrent = 0
+    private var reachedTarget = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(target: Int) { self.target = target }
+
+    func enterAndWait() async {
+        active += 1
+        peakConcurrent = max(peakConcurrent, active)
+        if active >= target {
+            reachedTarget = true
+            let pending = waiters
+            waiters.removeAll()
+            pending.forEach { $0.resume() }
+        } else if !reachedTarget {
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        active -= 1
     }
 }
 #endif

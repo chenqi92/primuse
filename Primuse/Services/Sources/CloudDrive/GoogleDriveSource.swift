@@ -759,6 +759,15 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
     }
 
     func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
+        try await fetchRange(path: path, offset: offset, length: length, priority: .userInitiated)
+    }
+
+    func fetchRange(
+        path: String,
+        offset: Int64,
+        length: Int64,
+        priority: RangeFetchPriority
+    ) async throws -> Data {
         let resolvedPath = try await resolvedDownloadPath(for: path)
         let token = try await getToken()
         var components = URLComponents(string: "\(Self.apiBase)/files/\(resolvedPath)")!
@@ -780,7 +789,9 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
             refresh: refreshToken,
             isTokenRejection: { if case CloudDriveError.apiError(401, _) = $0 { return true }; return false }
         ) { @Sendable tok in
-            try await self.helper.rangeRequest(url: mediaURL, offset: offset, length: length, accessToken: tok)
+            try await self.helper.rangeRequest(
+                url: mediaURL, offset: offset, length: length, accessToken: tok, priority: priority
+            )
         }
     }
 

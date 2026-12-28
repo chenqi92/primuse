@@ -494,7 +494,7 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
                         ) {
                             attempt += 1
                             plog("📺 loader retry \(attempt)/\(TVStreamChunkRetryPolicy.defaultMaximumRetries) off=\(cursor) — \(error.localizedDescription)")
-                            let ms = TVStreamChunkRetryPolicy.retryDelayMilliseconds(forAttempt: attempt - 1)
+                            let ms = TVStreamChunkRetryPolicy.retryDelayMilliseconds(forAttempt: attempt - 1, error: error)
                             try? await Task.sleep(for: .milliseconds(ms))
                             continue
                         }
@@ -685,6 +685,9 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
         let isCrossOrigin = context.didRedirectCrossOrigin
             || (http.url.map { !HTTPRedirectSecurityPolicy.allows(from: realURL, to: $0) } ?? false)
         if let failure = TVHTTPRangeResponsePolicy.httpFailure(for: http) {
+            if let sourceID = transferSourceID, CloudDriveStreamURLCache.isStaleDownloadURLStatusCode(failure.statusCode) {
+                Task { await StreamResolverRegistry.shared.invalidateCachedStreamURLs(sourceID: sourceID) }
+            }
             if isCrossOrigin {
                 throw TVRedirectedCDNFailure(statusCode: failure.statusCode, retryAfter: failure.retryAfter)
             }

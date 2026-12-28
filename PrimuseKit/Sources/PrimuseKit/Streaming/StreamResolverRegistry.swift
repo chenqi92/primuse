@@ -232,6 +232,33 @@ public actor StreamResolverRegistry {
         )
     }
 
+    public func invalidateCachedStreamURL(sourceID: String, fileID: String) async {
+        for resolver in cloudDriveResolvers() {
+            await resolver.invalidateCachedURL(sourceID: sourceID, fileID: fileID)
+        }
+    }
+
+    public func invalidateCachedStreamURLs(sourceID: String) async {
+        for resolver in cloudDriveResolvers() {
+            await resolver.invalidateCachedURLs(sourceID: sourceID)
+        }
+    }
+
+    private func cloudDriveResolvers() -> [CloudDriveStreamResolver] {
+        var seen = Set<ObjectIdentifier>()
+        var targets: [CloudDriveStreamResolver] = []
+        if seen.insert(ObjectIdentifier(cloudDriveResolver)).inserted {
+            targets.append(cloudDriveResolver)
+        }
+        for resolver in resolvers.values {
+            if let cloud = resolver as? CloudDriveStreamResolver,
+               seen.insert(ObjectIdentifier(cloud)).inserted {
+                targets.append(cloud)
+            }
+        }
+        return targets
+    }
+
     public func invalidateSession(for source: MusicSource) async {
         externalInvalidations[source.id, default: 0] &+= 1
         await resolvers[source.type]?.invalidateSession(sourceID: source.id)

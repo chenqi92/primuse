@@ -104,12 +104,18 @@ public actor CloudDriveStreamResolver: StreamResolver {
     private var tokenRefreshProviders: [MusicSourceType: CloudTokenRefreshProvider] = [:]
     private let session: URLSession
     private let requests: CloudResolverRequests
+    var downloadURLCache: CloudDriveStreamURLCache
+    let clockNow: @Sendable () -> Date
 
-    public init(session: URLSession? = nil, quotaRegistry: RequestQuotaRegistry = .shared) {
+    public init(session: URLSession? = nil, quotaRegistry: RequestQuotaRegistry = .shared,
+                downloadURLCacheCapacity: Int = CloudDriveStreamURLCache.defaultCapacity,
+                now: @escaping @Sendable () -> Date = { Date() }) {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 20
         self.session = session ?? URLSession(configuration: cfg)
         self.requests = CloudResolverRequests(registry: quotaRegistry)
+        self.downloadURLCache = CloudDriveStreamURLCache(capacity: downloadURLCacheCapacity)
+        self.clockNow = now
     }
 
     public func setCredentialRefreshHandler(_ handler: CloudCredentialRefreshHandler?) {
@@ -126,17 +132,17 @@ public actor CloudDriveStreamResolver: StreamResolver {
     public func invalidateSession(sourceID: String) async {
         accessTokens[sourceID] = nil
         refreshedCredentials[sourceID] = nil
+        downloadURLCache.invalidate(sourceID: sourceID)
         accessTokenTasks.removeValue(forKey: sourceID)?.task.cancel()
     }
 
-    public func streamURL(for song: Song,
-                          source: MusicSource,
-                          credential: SourceCredential?) async throws -> URL {
+    public func streamURL(for song: Song, source: MusicSource, credential: SourceCredential?) async throws -> URL {
         let cred = credential ?? SourceCredential()
         return try await CloudResolverRequests.$account.withValue(.init(source: source, credential: cred)) {
-            let token = try await accessToken(for: source, cred: cred, forceRefresh: false)
-            return try await mint(type: source.type, fileID: song.filePath, token: token,
-                cred: refreshedCredentials[source.id] ?? cred)
+            try await cachedOrMintDownloadURL(source: source, fileID: song.filePath) {
+                let token = try await accessToken(for: source, cred: cred, forceRefresh: false)
+                return try await mint(type: source.type, fileID: song.filePath, token: token, cred: refreshedCredentials[source.id] ?? cred)
+            }
         }
     }
 
@@ -174,12 +180,16 @@ public actor CloudDriveStreamResolver: StreamResolver {
                 return ResolvedStream(url: url, headers: ["Authorization": "Bearer \(accessTokens[source.id] ?? token)"])
             case .pan115:
                 // 115:downurl 取直链,播放需带固定 UA(走 resource loader)。
-                let token = try await accessToken(for: source, cred: cred, forceRefresh: false)
-                let url = try await mint115(pickCode: song.filePath, token: token)
+                let url = try await cachedOrMintDownloadURL(source: source, fileID: song.filePath) {
+                    let token = try await accessToken(for: source, cred: cred, forceRefresh: false)
+                    return try await mint115(pickCode: song.filePath, token: token)
+                }
                 return ResolvedStream(url: url, headers: ["User-Agent": Self.pan115UA])
             case .drime:
                 let token = try await accessToken(for: source, cred: cred, forceRefresh: false)
-                let url = try await mint(type: .drime, fileID: song.filePath, token: token, cred: cred)
+                let url = try await cachedOrMintDownloadURL(source: source, fileID: song.filePath) {
+                    try await mint(type: .drime, fileID: song.filePath, token: token, cred: cred)
+                }
                 return ResolvedStream(url: url, headers: ["Authorization": "Bearer \(accessTokens[source.id] ?? token)"])
             default:
                 throw StreamResolveError.unsupportedSourceType(source.type)

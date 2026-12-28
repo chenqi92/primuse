@@ -14,8 +14,8 @@ Primuse/Services/Audio/AudioEngine.swift	2571
 Primuse/Services/Audio/AudioPlayerService+Casting.swift	2798
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1161
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1791
-Primuse/Services/Audio/AudioPlayerService.swift	9345
-Primuse/Services/Audio/CloudPlaybackSource.swift	3100
+Primuse/Services/Audio/AudioPlayerService.swift	9343
+Primuse/Services/Audio/CloudPlaybackSource.swift	3074
 Primuse/Services/Audio/KaraokeSession.swift	1288
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1433
 Primuse/Services/Cloud/CloudKitSyncService.swift	4623
@@ -41,7 +41,7 @@ Primuse/Services/Playlist/ServerPlaylistSyncService.swift	1088
 Primuse/Services/Podcast/PodcastStore.swift	1096
 Primuse/Services/Radio/RadioStationsStore.swift	1235
 Primuse/Services/Sources/CloudDrive/AliyunDriveSource.swift	1032
-Primuse/Services/Sources/CloudDrive/BaiduPanSource.swift	1924
+Primuse/Services/Sources/CloudDrive/BaiduPanSource.swift	1911
 Primuse/Services/Sources/CloudDrive/U115Source.swift	1053
 Primuse/Services/Sources/ConnectorScanner.swift	2227
 Primuse/Services/Sources/FnMusicAPI.swift	1153
@@ -186,12 +186,11 @@ PrimuseKit/Tests/PrimuseKitTests/Streaming/StreamResolverTests.swift	1521
 PrimuseKit/Tests/PrimuseKitTests/Streaming/SynologyAudioStationTests.swift	1237
 PrimuseMacTests/MacResourceRegressionTests.swift	1988
 PrimuseTV/Audio/TVAudioEngine.swift	2818
-PrimuseTV/Audio/TVPlaybackCoordinator.swift	3653
+PrimuseTV/Audio/TVPlaybackCoordinator.swift	3640
 PrimuseTV/Model/TVArtwork.swift	2029
 PrimuseTV/Model/TVServerFeedbackService.swift	1193
 PrimuseTV/Model/TVStore.swift	9840
-PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1053
-PrimuseTV/Services/Protocol/TVSourceScanner.swift	3160
+PrimuseTV/Services/Protocol/TVSourceScanner.swift	3092
 PrimuseTV/Services/TVMetadataScrapeService.swift	1033
 PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1161
 PrimuseTV/Views/TVAISettingsView.swift	1238

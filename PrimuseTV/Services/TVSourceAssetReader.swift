@@ -500,25 +500,32 @@ actor TVSourceAssetReader {
             sourceID: source.id
         )
         do {
-            let resolved = try await BaiduPanStreamResolver.$diagnosticLogger.withValue({ plog($0) }) {
-                try await registry.resolve(for: artwork, source: source, credential: credential)
-            }
-            var request = URLRequest(url: resolved.url)
-            for (name, value) in resolved.headers { request.setValue(value, forHTTPHeaderField: name) }
-            let (data, response) = try await StreamResolverHTTPTransport.data(
-                for: request, session: session, maximumBytes: maximumBytes
-            )
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                pdiag("🖼️ tv artwork fetch failed source=\(source.type.rawValue) ref=\(reference) "
-                    + "http=\((response as? HTTPURLResponse)?.statusCode ?? 0)")
-                if let status = (response as? HTTPURLResponse)?.statusCode {
+            for attempt in 0...1 {
+                let resolved = try await BaiduPanStreamResolver.$diagnosticLogger.withValue({ plog($0) }) {
+                    try await registry.resolve(for: artwork, source: source, credential: credential)
+                }
+                var request = URLRequest(url: resolved.url)
+                for (name, value) in resolved.headers { request.setValue(value, forHTTPHeaderField: name) }
+                let (data, response) = try await StreamResolverHTTPTransport.data(
+                    for: request, session: session, maximumBytes: maximumBytes
+                )
+                if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                    fileSourceRest.succeeded(source.id)
+                    return data
+                }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if CloudDriveStreamURLCache.isStaleDownloadURLStatusCode(status) {
+                    await registry.invalidateCachedStreamURL(sourceID: source.id, fileID: reference)
+                    if attempt == 0 { continue }
+                }
+                pdiag("🖼️ tv artwork fetch failed source=\(source.type.rawValue) ref=\(reference) http=\(status)")
+                if status > 0 {
                     fileSourceRest.failed(source.id, credential: credential, error: HTTPResponseFailure(statusCode: status),
                                           elapsed: startedAt.duration(to: .now))
                 }
                 return nil
             }
-            fileSourceRest.succeeded(source.id)
-            return data
+            return nil
         } catch is CancellationError {
             return nil
         } catch {

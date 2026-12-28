@@ -16,8 +16,10 @@ public enum PlaybackResourcePriorityPolicy {
     public static let memoryPressureCooldownSeconds: TimeInterval = 60
     /// 播放优先开启且正在出声时，后台响度/曲目结构分析的最小低干扰占空比（3%）。
     public static let throttledBackgroundAnalysisDutyCycle: Double = 0.03
-    /// 整轨内存缓冲开启时，在线 Range 流的块预读窗口上限。
+    /// 整轨内存缓冲开启时，非受限高速源的在线 Range 流块预读窗口上限。
     public static let boostedStreamPrefetchChunks: Int = 16
+    /// 整轨内存缓冲开启时，受限并发源（basePrefetchAhead == 1，如 115/OpenList/WebDAV/FTP/群晖）的安全预读上限。
+    public static let constrainedBoostedStreamPrefetchChunks: Int = 2
 
     public static func shouldLoadFileIntoMemory(
         memoryPlaybackEnabled: Bool,
@@ -39,13 +41,23 @@ public enum PlaybackResourcePriorityPolicy {
         isUnderMemoryPressure: Bool,
         totalLengthBytes: Int64
     ) -> Int {
+        let clampedBase = max(0, basePrefetchAhead)
         guard memoryPlaybackEnabled,
               !isUnderMemoryPressure,
               totalLengthBytes > 0,
               totalLengthBytes <= maxMemoryPlaybackTrackBytes else {
-            return basePrefetchAhead
+            return clampedBase
         }
-        return max(basePrefetchAhead, boostedStreamPrefetchChunks)
+        // 零预取源（如 OneDrive 顺序流式传输）必须保持 0，避免并发 Range 与顺序拉流重复下载。
+        guard clampedBase > 0 else { return 0 }
+        // 受限源（115/OpenList/WebDAV/InfiniCloud/FTP/群晖等）保持保守上限，防止触发限速或连接排队。
+        if clampedBase == 1 {
+            return constrainedBoostedStreamPrefetchChunks
+        }
+        if clampedBase < 4 {
+            return min(boostedStreamPrefetchChunks, clampedBase * 2)
+        }
+        return max(clampedBase, boostedStreamPrefetchChunks)
     }
 
     public static func effectiveBackgroundDutyCycle(

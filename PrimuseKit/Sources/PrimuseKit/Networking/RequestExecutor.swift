@@ -86,11 +86,39 @@ public struct HTTPResponseFailure: Error, Sendable, LocalizedError {
 /// Long server cooldowns are returned as HTTPResponseFailure with the remaining
 /// delay instead of holding a task open or shortening the server's limit.
 public actor RequestExecutor {
+    private struct Waiter {
+        let id: UUID
+        let priority: Priority
+        let sequence: UInt64
+        let continuation: CheckedContinuation<Void, Error>
+    }
+
     private var cooldownUntil: TimeInterval = 0
     private var cooldownFailure = HTTPResponseFailure(statusCode: 429)
     private var nextStart: TimeInterval = 0
     private var active = 0
-    private var waiters: [(UUID, CheckedContinuation<Void, Error>)] = []
+    private var waiters: [Waiter] = []
+    private var nextWaiterSequence: UInt64 = 0
+
+    /// Scheduling priority for admission when all concurrency slots are busy.
+    /// Higher priorities jump ahead of lower ones; same-priority callers stay FIFO.
+    public enum Priority: Int, Comparable, Sendable {
+        case background = 0
+        case normal = 1
+        case high = 2
+
+        public static func < (lhs: Priority, rhs: Priority) -> Bool {
+            lhs.rawValue < rhs.rawValue
+        }
+
+        public var urlSessionTaskPriority: Float {
+            switch self {
+            case .high: return 0.9
+            case .normal: return URLSessionTask.defaultPriority
+            case .background: return 0.2
+            }
+        }
+    }
 
     /// Only opt in when repeating the complete operation is safe, including after
     /// a response is lost. Writes and paid generation default to no replay.
@@ -185,20 +213,31 @@ public actor RequestExecutor {
         minimumInterval: TimeInterval? = nil,
         replay: Replay = .never,
         timeout: TimeInterval? = nil,
+        priority: Priority = .normal,
+        maximumAttempts: Int? = nil,
+        retriesTransportFailures: Bool? = nil,
         _ send: @escaping @Sendable () async throws -> (Data, URLResponse)
     ) async throws -> (data: Data, response: HTTPURLResponse) {
         let timing = self.timing
-        return try await execute(minimumInterval: minimumInterval, replay: replay, timeout: timeout, operation: {
-            let (data, response) = try await send()
-            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            guard (200...299).contains(http.statusCode) else {
-                throw HTTPResponseFailure(
-                    statusCode: http.statusCode, body: data,
-                    retryAfter: HTTPResponseFailure.retryDelay(from: http, now: timing.date())
-                )
+        return try await execute(
+            minimumInterval: minimumInterval,
+            replay: replay,
+            timeout: timeout,
+            priority: priority,
+            maximumAttempts: maximumAttempts,
+            retriesTransportFailures: retriesTransportFailures,
+            operation: {
+                let (data, response) = try await send()
+                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                guard (200...299).contains(http.statusCode) else {
+                    throw HTTPResponseFailure(
+                        statusCode: http.statusCode, body: data,
+                        retryAfter: HTTPResponseFailure.retryDelay(from: http, now: timing.date())
+                    )
+                }
+                return (data, http)
             }
-            return (data, http)
-        })
+        )
     }
 
     /// Uses the same scheduler for bounded Range reads, streamed file downloads,
@@ -215,6 +254,9 @@ public actor RequestExecutor {
         replay: Replay = .never,
         timeout: TimeInterval? = nil,
         replayWindow: TimeInterval? = nil,
+        priority: Priority = .normal,
+        maximumAttempts: Int? = nil,
+        retriesTransportFailures: Bool? = nil,
         recover: (@Sendable (Error) async throws -> Bool)? = nil,
         operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
@@ -225,6 +267,8 @@ public actor RequestExecutor {
         precondition(timeout > 0 && timeout.isFinite)
         let window = replayWindow ?? timeout
         precondition(window >= 0 && window.isFinite)
+        let attempts = maximumAttempts.map { max(1, min($0, policy.maximumAttempts)) } ?? policy.maximumAttempts
+        let retryTransport = retriesTransportFailures ?? policy.retriesTransportFailures
         let started = timing.now()
         let deadline = started + min(timeout, policy.timeout)
         let replayDeadline = min(deadline, started + window)
@@ -233,7 +277,9 @@ public actor RequestExecutor {
             group.addTask {
                 try await self.run(
                     replay: replay, deadline: deadline, replayDeadline: replayDeadline,
-                    minimumInterval: interval, recover: recover, operation
+                    minimumInterval: interval, priority: priority,
+                    maximumAttempts: attempts, retriesTransportFailures: retryTransport,
+                    recover: recover, operation
                 )
             }
             group.addTask {
@@ -249,16 +295,21 @@ public actor RequestExecutor {
 
     private func run<Value: Sendable>(
         replay: Replay, deadline: TimeInterval, replayDeadline: TimeInterval, minimumInterval: TimeInterval,
+        priority: Priority, maximumAttempts: Int, retriesTransportFailures: Bool,
         recover: (@Sendable (Error) async throws -> Bool)?,
         _ send: @Sendable () async throws -> Value
     ) async throws -> Value {
-        for attempt in 1...policy.maximumAttempts {
-            do { return try await perform(deadline: deadline, minimumInterval: minimumInterval, send) }
+        for attempt in 1...maximumAttempts {
+            do {
+                return try await perform(
+                    deadline: deadline, minimumInterval: minimumInterval, priority: priority, send
+                )
+            }
             catch {
                 try Task.checkCancellation()
-                guard attempt < policy.maximumAttempts else { throw error }
+                guard attempt < maximumAttempts else { throw error }
                 if let recover, try await recover(error) { continue }
-                guard replay == .idempotent, isTransient(error) else { throw error }
+                guard replay == .idempotent, isTransient(error, retriesTransportFailures: retriesTransportFailures) else { throw error }
                 let backoff = min(0.5 * pow(2, Double(attempt - 1)), 8)
                 let serverDelay = (error as? HTTPResponseFailure)?.retryAfter ?? 0
                 let delay = max(backoff + max(0, jitter(backoff * 0.25)),
@@ -271,12 +322,12 @@ public actor RequestExecutor {
         preconditionFailure("An attempt either returns or throws")
     }
 
-    private func isTransient(_ error: Error) -> Bool {
+    private func isTransient(_ error: Error, retriesTransportFailures: Bool) -> Bool {
         if let failure = error as? HTTPResponseFailure {
             return failure.isRetryable ?? (failure.isRateLimited ||
                 [408, 429, 500, 502, 503, 504].contains(failure.statusCode))
         }
-        guard policy.retriesTransportFailures, let error = error as? URLError else { return false }
+        guard retriesTransportFailures, let error = error as? URLError else { return false }
         // 没网时重试只会原样失败，还把错误往上交的时间拖长了好几秒。
         if [.notConnectedToInternet, .dataNotAllowed].contains(error.code), timing.networkUnavailable() {
             return false
@@ -298,14 +349,14 @@ public actor RequestExecutor {
     }
 
     private func perform<Value: Sendable>(
-        deadline: TimeInterval, minimumInterval: TimeInterval,
+        deadline: TimeInterval, minimumInterval: TimeInterval, priority: Priority,
         _ send: @Sendable () async throws -> Value
     ) async throws -> Value {
         try Task.checkCancellation()
         // Waiting before the first send is safe even for a non-replayable write.
         // Reject long cooldowns before occupying a bounded admission slot.
         try checkCooldown(maximumWait: policy.maximumRetryWait, deadline: deadline)
-        try await acquire()
+        try await acquire(priority: priority)
         defer { release() }
         var cooldownWaitDeadline: TimeInterval?
         while true {
@@ -343,7 +394,7 @@ public actor RequestExecutor {
         }
     }
 
-    private func acquire() async throws {
+    private func acquire(priority: Priority) async throws {
         let id = UUID()
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -352,8 +403,15 @@ public actor RequestExecutor {
                 return
             }
             guard waiters.count < policy.maximumPendingRequests else { throw AdmissionError.queueFull }
+            let sequence = nextWaiterSequence
+            nextWaiterSequence &+= 1
             try await withCheckedThrowingContinuation { continuation in
-                waiters.append((id, continuation))
+                waiters.append(Waiter(
+                    id: id,
+                    priority: priority,
+                    sequence: sequence,
+                    continuation: continuation
+                ))
             }
         } onCancel: {
             Task { await self.cancelWaiter(id) }
@@ -361,12 +419,24 @@ public actor RequestExecutor {
     }
 
     private func cancelWaiter(_ id: UUID) {
-        guard let index = waiters.firstIndex(where: { $0.0 == id }) else { return }
-        waiters.remove(at: index).1.resume(throwing: CancellationError())
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
     }
 
     private func release() {
-        if waiters.isEmpty { active -= 1 }
-        else { waiters.removeFirst().1.resume() }
+        guard !waiters.isEmpty else {
+            active -= 1
+            return
+        }
+        var bestIndex = 0
+        for index in 1..<waiters.count {
+            let candidate = waiters[index]
+            let best = waiters[bestIndex]
+            if candidate.priority > best.priority
+                || (candidate.priority == best.priority && candidate.sequence < best.sequence) {
+                bestIndex = index
+            }
+        }
+        waiters.remove(at: bestIndex).continuation.resume()
     }
 }

@@ -22,86 +22,6 @@ private enum TVMetadataError: Error {
     case invalidDescriptor
 }
 
-private actor TVResolvedStreamMetadataReader: ByteRangeReader {
-    private let resolved: ResolvedStream
-    private let session: URLSession
-    private var knownContentLength: Int64?
-
-    init(resolved: ResolvedStream, contentLength: Int64, session: URLSession) {
-        self.resolved = resolved
-        self.session = session
-        knownContentLength = contentLength > 0 ? contentLength : nil
-    }
-
-    func contentLength() async throws -> Int64 {
-        try Task.checkCancellation()
-        if let knownContentLength { return knownContentLength }
-        let (_, total) = try await fetch(offset: 0, length: 2)
-        knownContentLength = total
-        return total
-    }
-
-    func read(offset: Int64, length: Int64) async throws -> Data {
-        try Task.checkCancellation()
-        guard offset >= 0, length > 0 else { return Data() }
-        let (data, total) = try await fetch(offset: offset, length: length)
-        try Task.checkCancellation()
-        if let knownContentLength, knownContentLength != total {
-            throw URLError(.badServerResponse)
-        }
-        knownContentLength = total
-        return data
-    }
-
-    private func fetch(offset: Int64, length: Int64) async throws -> (Data, Int64) {
-        guard let range = SafeByteRange.httpHeader(offset: offset, length: length) else {
-            return (Data(), knownContentLength ?? 0)
-        }
-        var request = URLRequest(url: resolved.url)
-        for (key, value) in resolved.headers { request.setValue(value, forHTTPHeaderField: key) }
-        request.setValue(range, forHTTPHeaderField: "Range")
-        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        request.timeoutInterval = 12
-
-        let (data, response) = try await StreamResolverHTTPTransport.data(
-            for: request,
-            session: session,
-            maximumBytes: Int(clamping: length),
-            redirectMode: resolved.headers[FnMusicAPIProtocol.authxHeaderField] != nil ? .fnMusic : .media
-        )
-        try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
-        }
-        switch http.statusCode {
-        case 206:
-            guard let total = HTTPByteRangeResponsePolicy.validatedTotalLength(
-                contentRange: http.value(forHTTPHeaderField: "Content-Range"),
-                contentLength: http.value(forHTTPHeaderField: "Content-Length")
-                    .flatMap(Int64.init),
-                bodyLength: data.count,
-                requestedOffset: offset,
-                requestedLength: length
-            ) else {
-                throw URLError(.badServerResponse)
-            }
-            return (data, total)
-        case 200:
-            guard offset == 0,
-                  HTTPByteRangeResponsePolicy.acceptsWholeResourceResponse(
-                    bodyLength: data.count,
-                    requestedOffset: offset,
-                    requestedLength: length
-                  ) else {
-                throw URLError(.badServerResponse)
-            }
-            return (data, Int64(data.count))
-        default:
-            throw StreamResolveError.badServerResponse(http.statusCode)
-        }
-    }
-}
-
 /// One pool is created per scan. Protocol readers, resolved cloud URLs and the
 /// HTTP session are reused across header/tail/sidecar reads and CUE tracks.
 actor TVMetadataReaderPool {
@@ -182,7 +102,15 @@ actor TVMetadataReaderPool {
         guard !isClosed, ["http", "https"].contains(stream.url.scheme?.lowercased() ?? "") else {
             throw TVMetadataError.readerUnavailable
         }
-        return TVResolvedStreamMetadataReader(resolved: stream, contentLength: song.fileSize, session: session)
+        let registryRef = registry
+        let sourceID = source.id
+        let filePath = song.filePath
+        return TVResolvedStreamMetadataReader(
+            resolved: stream,
+            contentLength: song.fileSize,
+            session: session,
+            onStaleURL: { await registryRef.invalidateCachedStreamURL(sourceID: sourceID, fileID: filePath) }
+        )
     }
 
     func reader(path: String, size: Int64) async throws -> any ByteRangeReader {
@@ -217,7 +145,14 @@ actor TVMetadataReaderPool {
                 try await registry.resolve(for: placeholder, source: source, credential: credential)
             }
             try Task.checkCancellation()
-            reader = TVResolvedStreamMetadataReader(resolved: resolved, contentLength: size, session: session)
+            let registryRef = registry
+            let sourceID = source.id
+            reader = TVResolvedStreamMetadataReader(
+                resolved: resolved,
+                contentLength: size,
+                session: session,
+                onStaleURL: { await registryRef.invalidateCachedStreamURL(sourceID: sourceID, fileID: path) }
+            )
         }
         guard !isClosed else {
             Task { await reader.close() }
@@ -252,7 +187,11 @@ actor TVMetadataReaderPool {
             data = try await task.value
         } catch {
             if rangeTasks[key]?.id == taskID { rangeTasks[key] = nil }
-            throw error
+            guard CloudDriveStreamURLCache.shouldInvalidateCachedURL(for: error) else { throw error }
+            if let stale = readers.removeValue(forKey: path) { await stale.close() }
+            await registry.invalidateCachedStreamURL(sourceID: source.id, fileID: path)
+            let refreshedReader = try await self.reader(path: path, size: size)
+            data = try await refreshedReader.read(offset: offset, length: length)
         }
         if rangeTasks[key]?.id == taskID { rangeTasks[key] = nil }
         if length <= Self.maximumIndividualCachedRangeBytes,

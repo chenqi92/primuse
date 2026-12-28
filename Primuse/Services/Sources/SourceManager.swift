@@ -14195,11 +14195,11 @@ extension SourceManager {
         }
     }
 
-    /// A server or proxy that ignores `Range`: it answered a bounded read with
-    /// more than the window, or a connector said so outright.
-    private static func isRangeIgnoredFailure(_ error: Error) -> Bool {
+    /// Server or proxy ignored `Range` (whole-file or HTTP 200 response).
+    nonisolated static func isRangeIgnoredFailure(_ error: Error) -> Bool {
         if error is SpeculativeRangeReadError { return true }
         if (error as? URLError)?.code == .dataLengthExceedsMaximum { return true }
+        if case CloudDriveError.apiError(200, _) = error { return true }
         let message: String
         if let sourceError = error as? SourceError,
            case .connectionFailed(let text) = sourceError {
@@ -14253,7 +14253,7 @@ extension SourceManager {
 
     /// The seed already on disk for `song`, if any, so lengthening it only
     /// fetches what is missing. A live session's file is not a seed.
-    private func existingPrewarmSeed(for song: Song) async -> (head: Data, tail: Data)? {
+    func existingPrewarmSeed(for song: Song) async -> (head: Data, tail: Data)? {
         guard audioCacheReadsAreAllowed(for: song.sourceID), song.fileSize > 0 else { return nil }
         let partial = URL(fileURLWithPath: cacheURL(for: song).path + ".partial")
         guard !CloudPlaybackSource.activeSessionPaths().contains(partial.path) else { return nil }

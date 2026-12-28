@@ -8,6 +8,15 @@ extension U115Source {
     private static let diagnosticProbeReadBytes: Int64 = 1024
 
     func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
+        try await fetchRange(path: path, offset: offset, length: length, priority: .userInitiated)
+    }
+
+    func fetchRange(
+        path: String,
+        offset: Int64,
+        length: Int64,
+        priority: RangeFetchPriority
+    ) async throws -> Data {
         guard length > 0 else { return Data() }
         let url = try await getDownloadURL(for: path)
         do {
@@ -16,6 +25,7 @@ extension U115Source {
                 offset: offset,
                 length: length,
                 userAgent: Self.userAgent,
+                priority: priority,
                 session: rangeSession
             )
         } catch let error where Self.isExpiredLink(error) {
@@ -29,6 +39,7 @@ extension U115Source {
                     offset: offset,
                     length: length,
                     userAgent: Self.userAgent,
+                    priority: priority,
                     session: rangeSession
                 )
             } catch let retryError where Self.allowsPlainPrefixFallback(
@@ -36,7 +47,9 @@ extension U115Source {
                 offset: offset,
                 length: length
             ) {
-                return try await fetchBoundedPrefixWithoutRange(url: fresh, maxLength: length)
+                return try await fetchBoundedPrefixWithoutRange(
+                    url: fresh, maxLength: length, priority: priority
+                )
             }
         }
     }
@@ -82,9 +95,15 @@ extension U115Source {
         return false
     }
 
-    private func fetchBoundedPrefixWithoutRange(url: URL, maxLength: Int64) async throws -> Data {
+    private func fetchBoundedPrefixWithoutRange(
+        url: URL,
+        maxLength: Int64,
+        priority: RangeFetchPriority
+    ) async throws -> Data {
         let session = rangeSession
-        return try await helper.scheduledOperation(url: url, timeoutSeconds: 60) {
+        return try await helper.scheduledOperation(
+            url: url, timeoutSeconds: 60, priority: priority.executorPriority
+        ) {
             var request = Self.downloadRequest(url)
             request.timeoutInterval = 60
             let (bytes, response) = try await session.bytes(for: request)

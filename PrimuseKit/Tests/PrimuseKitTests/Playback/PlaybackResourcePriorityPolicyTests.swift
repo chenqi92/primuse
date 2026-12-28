@@ -57,6 +57,48 @@ struct PlaybackResourcePriorityPolicyTests {
         ) == 4)
     }
 
+    @Test("Memory buffer respects zero-prefetch and constrained-source caps")
+    func constrainedSourcePrefetchCaps() {
+        // OneDrive (basePrefetchAhead == 0) must stay 0 so it never double-downloads over sequential fill.
+        #expect(PlaybackResourcePriorityPolicy.effectiveStreamPrefetchAhead(
+            basePrefetchAhead: 0,
+            memoryPlaybackEnabled: true,
+            isUnderMemoryPressure: false,
+            totalLengthBytes: 40 * 1_024 * 1_024
+        ) == 0)
+
+        // Constrained sources (115/OpenList/WebDAV/InfiniCloud/FTP/Synology, base == 1) stay conservatively capped.
+        #expect(PlaybackResourcePriorityPolicy.effectiveStreamPrefetchAhead(
+            basePrefetchAhead: 1,
+            memoryPlaybackEnabled: true,
+            isUnderMemoryPressure: false,
+            totalLengthBytes: 40 * 1_024 * 1_024
+        ) == PlaybackResourcePriorityPolicy.constrainedBoostedStreamPrefetchChunks)
+        #expect(PlaybackResourcePriorityPolicy.constrainedBoostedStreamPrefetchChunks <= 3)
+
+        // Moderate bases (2..3) scale proportionally instead of jumping straight to 16.
+        #expect(PlaybackResourcePriorityPolicy.effectiveStreamPrefetchAhead(
+            basePrefetchAhead: 2,
+            memoryPlaybackEnabled: true,
+            isUnderMemoryPressure: false,
+            totalLengthBytes: 40 * 1_024 * 1_024
+        ) == 4)
+        #expect(PlaybackResourcePriorityPolicy.effectiveStreamPrefetchAhead(
+            basePrefetchAhead: 3,
+            memoryPlaybackEnabled: true,
+            isUnderMemoryPressure: false,
+            totalLengthBytes: 40 * 1_024 * 1_024
+        ) == 6)
+
+        // Tracks above the 256 MiB memory buffer cap keep their base prefetch window.
+        #expect(PlaybackResourcePriorityPolicy.effectiveStreamPrefetchAhead(
+            basePrefetchAhead: 4,
+            memoryPlaybackEnabled: true,
+            isUnderMemoryPressure: false,
+            totalLengthBytes: PlaybackResourcePriorityPolicy.maxMemoryPlaybackTrackBytes + 1
+        ) == 4)
+    }
+
     @Test("Playback priority throttles background analysis duty cycle only during active audio playback")
     func backgroundDutyCycleThrottling() {
         #expect(PlaybackResourcePriorityPolicy.effectiveBackgroundDutyCycle(

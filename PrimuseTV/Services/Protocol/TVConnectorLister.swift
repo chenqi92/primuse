@@ -16,6 +16,7 @@ actor TVConnectorLister: TVDirectoryLister {
     private let prepare: (@Sendable () async -> Void)?
     private var prepared = false
     private var connected = false
+    private var readyTask: Task<Void, Error>?
 
     /// - Parameters:
     ///   - rootPath: 该连接器认的根。路径传空或 "/" 时用它替换。
@@ -36,11 +37,13 @@ actor TVConnectorLister: TVDirectoryLister {
     }
 
     nonisolated var usesStableProviderSongIdentity: Bool { stableIdentity }
+    nonisolated var directoryListingConcurrency: Int { connector.directoryListingConcurrency }
 
     // 只有扫描会启动缓存。浏览器、播放和强制重读一直使用实时列表。
     private var folderCache: TVCloudFolderCache?
     private var pCloudVersion: TVCloudFolderCache.Version?
     private var checkedAccount = false
+    private var pCloudAccountTask: Task<TVCloudFolderCache.Version?, Error>?
     private var folders: [String: BaiduDirectoryRefresh.Metadata] = [:]
 
     func beginScan(sourceID: String, roots: [String], deep: Bool) {
@@ -48,7 +51,61 @@ actor TVConnectorLister: TVDirectoryLister {
         guard connector is BaiduPanSource || connector is PCloudSource else { return }
         checkedAccount = false
         pCloudVersion = nil
+        pCloudAccountTask?.cancel()
+        pCloudAccountTask = nil
         folderCache = TVCloudFolderCache(sourceID: sourceID, roots: roots, deep: deep)
+    }
+
+    private func ensureReady() async throws {
+        if prepared && connected { return }
+        if let existing = readyTask {
+            try await existing.value
+            return
+        }
+        let prepareClosure = prepare
+        let connectorRef = connector
+        let task = Task<Void, Error> {
+            if let prepareClosure { await prepareClosure() }
+            try await connectorRef.connect()
+        }
+        readyTask = task
+        do {
+            try await task.value
+            prepared = true
+            connected = true
+            readyTask = nil
+        } catch {
+            readyTask = nil
+            throw error
+        }
+    }
+
+    private func resolvePCloudVersion(_ pcloud: PCloudSource) async throws -> TVCloudFolderCache.Version? {
+        if checkedAccount { return pCloudVersion }
+        if let existing = pCloudAccountTask {
+            return try await existing.value
+        }
+        let task = Task<TVCloudFolderCache.Version?, Error> {
+            do {
+                let user = try await pcloud.accountIdentifier()
+                let token = try await pcloud.currentAccountChangeToken()
+                return .pcloud(Data(SHA256.hash(data: Data((user + "\0" + token).utf8))))
+            } catch {
+                try Task.checkCancellation()
+                return nil
+            }
+        }
+        pCloudAccountTask = task
+        do {
+            let version = try await task.value
+            pCloudVersion = version
+            checkedAccount = true
+            pCloudAccountTask = nil
+            return version
+        } catch {
+            pCloudAccountTask = nil
+            throw error
+        }
     }
 
     private func verifiedEntries(_ target: String, cache: TVCloudFolderCache,
@@ -77,28 +134,12 @@ actor TVConnectorLister: TVDirectoryLister {
     }
 
     func list(_ path: String) async throws -> [TVDirEntry] {
-        if !prepared {
-            await prepare?()
-            prepared = true
-        }
-        if !connected {
-            try await connector.connect()
-            connected = true
-        }
+        try await ensureReady()
         let target = (path.isEmpty || path == "/") ? rootPath : path
         if let folderCache, let pcloud = connector as? PCloudSource {
-            if !checkedAccount {
-                checkedAccount = true
-                do {
-                    let user = try await pcloud.accountIdentifier()
-                    let token = try await pcloud.currentAccountChangeToken()
-                    pCloudVersion = .pcloud(Data(SHA256.hash(data: Data((user + "\0" + token).utf8))))
-                } catch {
-                    try Task.checkCancellation()
-                    return try await liveEntries(target)
-                }
+            guard let version = try await resolvePCloudVersion(pcloud) else {
+                return try await liveEntries(target)
             }
-            guard let version = pCloudVersion else { return try await liveEntries(target) }
             if let entries = folderCache.read(target, version: version) { return entries }
             let entries = try await liveEntries(target)
             folderCache.store(entries, path: target, version: version)

@@ -52,93 +52,13 @@ extension TVDirEntry: SidecarDirectoryItem {
 /// 目录列举器(浏览源的文件夹树)。先实现 SMB,其它协议后续补。
 protocol TVDirectoryLister: Sendable {
     var usesStableProviderSongIdentity: Bool { get }
+    var directoryListingConcurrency: Int { get }
     func list(_ path: String) async throws -> [TVDirEntry]
 }
 
 extension TVDirectoryLister {
     var usesStableProviderSongIdentity: Bool { false }
-}
-
-private struct TVRoutedDirectoryListerCandidate: Sendable {
-    let kind: SourceConnectionCandidateKind
-    let endpoint: SourceConnectionEndpoint?
-    let lister: any TVDirectoryLister
-}
-
-/// Directory browsing is read-only, so a failed list operation can safely be
-/// replayed against the next saved route without duplicating a mutation.
-private actor TVRoutedDirectoryLister: TVDirectoryLister {
-    private let sourceID: String
-    private let candidates: [TVRoutedDirectoryListerCandidate]
-    private var activeIndex: Int?
-    private var routeGeneration: UInt64?
-
-    init(sourceID: String, candidates: [TVRoutedDirectoryListerCandidate]) {
-        self.sourceID = sourceID
-        self.candidates = candidates
-    }
-
-    func list(_ path: String) async throws -> [TVDirEntry] {
-        guard candidates.isEmpty == false else { throw TVScanError.connectFailed }
-        let currentGeneration = await SourceConnectionRuntime.shared.routeGeneration()
-        if routeGeneration != currentGeneration {
-            activeIndex = nil
-            routeGeneration = currentGeneration
-        }
-        var lastError: Error = TVScanError.connectFailed
-        let runtime = SourceConnectionRuntime.shared
-        var activeKind = await runtime.preferredKind(
-            for: sourceID, availableKinds: candidates.map(\.kind)
-        )
-        if activeIndex == nil, candidates.count > 1, candidates.contains(where: { $0.kind.isAlternative }) {
-            let routes = candidates.map { SourceConnectionCandidate(kind: $0.kind, endpoint: $0.endpoint) }
-            if let winner = await runtime.probeAdditionalRoutes(routes, for: sourceID) {
-                activeKind = winner
-            }
-            try Task.checkCancellation()
-        }
-        let orderedIndices = candidates.indices.sorted { lhs, rhs in
-            if candidates[lhs].kind == activeKind { return true }
-            if candidates[rhs].kind == activeKind { return false }
-            if lhs == activeIndex { return true }
-            if rhs == activeIndex { return false }
-            return lhs < rhs
-        }
-
-        for index in orderedIndices {
-            do {
-                let entries = try await candidates[index].lister.list(path)
-                activeIndex = index
-                await SourceConnectionRuntime.shared.record(
-                    candidates[index].kind,
-                    for: sourceID
-                )
-                return entries
-            } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
-                // 没登录 Palveni Connect:当作没有这条线路。
-                continue
-            } catch {
-                lastError = error
-                if TVSourceConnectionFailoverPolicy.abandonsStalledPrivateRoute(
-                    after: error,
-                    kind: candidates[index].kind,
-                    hasAlternative: candidates.count > 1,
-                    routeEstablished: activeIndex == index
-                ) {
-                    await SourceConnectionRuntime.shared.recordLocalHandshakeFailure(for: sourceID)
-                    continue
-                }
-                guard await TVSourceConnectionFailoverPolicy.confirmsUnreachableEndpoint(
-                    after: error, endpoint: candidates[index].endpoint
-                ) else {
-                    throw error
-                }
-                activeIndex = nil
-                await SourceConnectionRuntime.shared.recordFailure(of: candidates[index].kind, for: sourceID)
-            }
-        }
-        throw lastError
-    }
+    var directoryListingConcurrency: Int { 1 }
 }
 
 /// 飞牛音乐是服务端整库，不提供文件夹树。扫描流程仍需要一个 lister 来完成
@@ -1175,7 +1095,7 @@ extension TVSourceScanner {
 
     private static let daoLiYuPageSize = 100
 
-    private struct DirectoryWork: Sendable {
+    struct DirectoryWork: Sendable {
         let path: String
         let depth: Int
     }
@@ -1800,6 +1720,8 @@ extension TVSourceScanner {
             }
         }
 
+        let listingConcurrency = Self.effectiveDirectoryListingConcurrency(for: lister)
+        var prefetchedListings: [String: Result<[TVDirEntry], any Error>] = [:]
         do {
             // A resumed walk already published completed directories. Seed the results or the pending tag reads
             // from the stored rows without emitting the same skeletons again.
@@ -1837,9 +1759,21 @@ extension TVSourceScanner {
                 guard work.depth <= Self.maximumScanDepth else { throw TVScanError.maximumDepthExceeded }
                 state.pendingDirectories = TVScanPipelinePolicy.normalizedScanRoots(queue.map(\.path))
                 currentFile = work.path
+                let listingResult: Result<[TVDirEntry], any Error>
+                if let cached = prefetchedListings.removeValue(forKey: work.path) {
+                    listingResult = cached
+                } else {
+                    let batch = Self.selectConcurrentListingBatch(
+                        from: queue, concurrency: listingConcurrency, maximumDepth: Self.maximumScanDepth,
+                        alreadyPrefetched: Set(prefetchedListings.keys), admits: { listingRetries.admits($0) }
+                    )
+                    let fetched = await Self.listDirectoryBatch(batch, using: lister, concurrency: listingConcurrency)
+                    for item in fetched.dropFirst() { prefetchedListings[item.work.path] = item.result }
+                    listingResult = fetched.first?.result ?? .failure(CancellationError())
+                }
                 let entries: [TVDirEntry]
                 do {
-                    entries = try await lister.list(work.path)
+                    entries = try listingResult.get()
                     listingRetries.noteListed()
                 } catch {
                     if listingRetries.postpones(work.path, isTemporary: ScanDirectoryFailureKind.isWorthAnotherTry(error)) {
@@ -1848,9 +1782,7 @@ extension TVSourceScanner {
                         queue.append(queue.removeFirst())
                         continue
                     }
-                    // 断点里还记着、网盘上已经删掉或挪走的子文件夹,账号没有读权限的子文件夹(和 iPhone、Mac 同一规则):
-                    // 跳过它接着走完,不再整次扫描失败、下次从断点续扫又卡在同一处。它底下的歌
-                    // 这次没列到也不当作删了 —— 这次不清理,下次完整扫描列到上级目录时再对上。
+                    // 跳过已删除或无权限的子文件夹，保留其余扫描结果。
                     guard !(error is CancellationError), ScanUnreadableDirectoryPolicy.skips(
                             isUnreadable: ScanDirectoryFailureKind.isUnreadable(error), isSelectedRoot: selectedRoots.contains(work.path))
                           || ScanDirectoryFailurePolicy.disposition(

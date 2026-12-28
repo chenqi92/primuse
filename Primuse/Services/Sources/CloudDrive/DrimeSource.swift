@@ -439,10 +439,6 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
         try await deleteEntryIDs(entryIDs, token: token)
     }
 
-    func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
-        try await fetchRangeWithStaleURLRetry(path: path, offset: offset, length: length)
-    }
-
     func displayName(for path: String) async throws -> String? {
         let token = try await accessToken()
         return try await resolvedFileEntry(for: path, token: token).name

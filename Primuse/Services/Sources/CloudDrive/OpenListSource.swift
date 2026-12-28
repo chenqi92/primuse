@@ -179,11 +179,23 @@ actor OpenListSource: MusicSourceConnector {
     }
 
     func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
+        try await fetchRange(path: path, offset: offset, length: length, priority: .userInitiated)
+    }
+
+    func fetchRange(
+        path: String,
+        offset: Int64,
+        length: Int64,
+        priority: RangeFetchPriority
+    ) async throws -> Data {
         guard let rangeHeader = SafeByteRange.httpHeader(offset: offset, length: length) else { return Data() }
         try await connect()
         let link = try await mediaLink(for: path)
+        let requestPriority = priority.executorPriority
         do {
-            return try await rangeData(link: link, path: path, rangeHeader: rangeHeader, offset: offset, length: length)
+            return try await rangeData(
+                link: link, path: path, rangeHeader: rangeHeader, offset: offset, length: length, priority: requestPriority
+            )
         } catch where Self.isStaleLinkFailure(error) {
             // 直链过期、签名换了、换了网络出口被网盘拒绝:丢掉记着的,从服务端重新取一次再试。
             plog("🗂️ OpenList link refresh source=\(sourceID.prefix(8)) reason=\(Self.failureTag(error))")
@@ -191,7 +203,9 @@ actor OpenListSource: MusicSourceConnector {
             await mediaLinkCoalescer.invalidate(forKey: path)
             await client.forgetCachedLink(for: path)
             let fresh = try await mediaLink(for: path)
-            return try await rangeData(link: fresh, path: path, rangeHeader: rangeHeader, offset: offset, length: length)
+            return try await rangeData(
+                link: fresh, path: path, rangeHeader: rangeHeader, offset: offset, length: length, priority: requestPriority
+            )
         }
     }
 
@@ -312,21 +326,30 @@ actor OpenListSource: MusicSourceConnector {
         path: String,
         rangeHeader: String,
         offset: Int64,
-        length: Int64
+        length: Int64,
+        priority: RequestExecutor.Priority
     ) async throws -> Data {
         let headers = link.headers
         let limit = Int(clamping: max(0, length)) + 64 * 1_024
+        let initialRequest = request(for: link, rangeHeader: rangeHeader)
+        let session = mediaSession
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await TrustedHTTPTransport.mediaResponseFollowingRedirects(
-                for: request(for: link, rangeHeader: rangeHeader),
-                session: mediaSession,
-                redirectRequest: { Self.redirected($0, $1, headers: headers) },
-                load: { request, session in
-                    try await TrustedHTTPTransport.dataWithoutRedirects(for: request, session: session, maxBytes: limit)
-                },
-                discard: { _ in }
-            )
+            (data, response) = try await helper.scheduledOperation(
+                url: link.url, timeoutSeconds: 60, priority: priority
+            ) {
+                try await TrustedHTTPTransport.mediaResponseFollowingRedirects(
+                    for: initialRequest,
+                    session: session,
+                    redirectRequest: { Self.redirected($0, $1, headers: headers) },
+                    load: { request, session in
+                        try await TrustedHTTPTransport.dataWithoutRedirects(
+                            for: request, session: session, maxBytes: limit, priority: priority
+                        )
+                    },
+                    discard: { _ in }
+                )
+            }
         } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
             // 回了整个文件而不是这一段:交给播放层改走整首下载。
             throw CloudDriveError.apiError(200, "Server ignored byte-range request")

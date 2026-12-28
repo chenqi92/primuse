@@ -104,7 +104,8 @@ enum TCPRangeFetcher {
         offset: Int64,
         length: Int64,
         userAgent: String?,
-        timeoutSeconds: TimeInterval
+        timeoutSeconds: TimeInterval,
+        priority: RequestExecutor.Priority = .normal
     ) async throws -> Data {
         guard let host = url.host else { throw FetchError.badURL }
         let rawPort = UInt16(exactly: url.port ?? 443) ?? 443
@@ -112,7 +113,8 @@ enum TCPRangeFetcher {
         let endpoint = await TCPConnectionPool.shared.endpoint(host: host, port: port)
         return try await endpoint.fetch(
             url: url, offset: offset, length: length,
-            userAgent: userAgent, timeoutSeconds: timeoutSeconds
+            userAgent: userAgent, timeoutSeconds: timeoutSeconds,
+            priority: priority
         )
     }
 }
@@ -135,12 +137,20 @@ private actor TCPConnectionPool {
 ///
 /// Allows up to `maxConnections` concurrent HTTP/1.1 requests in flight (each on
 /// its own exclusive keep-alive connection so request/response framing never
-/// interleaves) while queuing additional callers and reusing warm connections LIFO.
+/// interleaves) while queuing additional callers in priority order and reusing warm connections LIFO.
 actor TCPBoundedConnectionPool<Connection: Sendable> {
+    private struct Waiter {
+        let id: UUID
+        let priority: RequestExecutor.Priority
+        let sequence: UInt64
+        let continuation: CheckedContinuation<Connection?, Error>
+    }
+
     let maxConnections: Int
     private var idleConnections: [Connection] = []
     private var activeCount = 0
-    private var waiters: [(UUID, CheckedContinuation<Connection?, Error>)] = []
+    private var waiters: [Waiter] = []
+    private var nextWaiterSequence: UInt64 = 0
 
     init(maxConnections: Int) {
         self.maxConnections = max(1, maxConnections)
@@ -149,7 +159,10 @@ actor TCPBoundedConnectionPool<Connection: Sendable> {
     var currentActiveCount: Int { activeCount }
     var currentIdleCount: Int { idleConnections.count }
 
-    func acquire(isAlive: @Sendable (Connection) -> Bool) async throws -> Connection? {
+    func acquire(
+        priority: RequestExecutor.Priority = .normal,
+        isAlive: @Sendable (Connection) -> Bool
+    ) async throws -> Connection? {
         try Task.checkCancellation()
         if let warm = popLiveIdle(isAlive: isAlive) {
             activeCount += 1
@@ -162,8 +175,15 @@ actor TCPBoundedConnectionPool<Connection: Sendable> {
         let id = UUID()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
+            let sequence = nextWaiterSequence
+            nextWaiterSequence &+= 1
             return try await withCheckedThrowingContinuation { continuation in
-                waiters.append((id, continuation))
+                waiters.append(Waiter(
+                    id: id,
+                    priority: priority,
+                    sequence: sequence,
+                    continuation: continuation
+                ))
             }
         } onCancel: {
             Task { await self.cancelWaiter(id) }
@@ -173,8 +193,16 @@ actor TCPBoundedConnectionPool<Connection: Sendable> {
     func release(_ connection: Connection?, isAlive: @Sendable (Connection) -> Bool) {
         let reusable = connection.flatMap { isAlive($0) ? $0 : nil }
         if !waiters.isEmpty {
-            let next = waiters.removeFirst()
-            next.1.resume(returning: reusable)
+            var bestIndex = 0
+            for index in 1..<waiters.count {
+                let candidate = waiters[index]
+                let best = waiters[bestIndex]
+                if candidate.priority > best.priority
+                    || (candidate.priority == best.priority && candidate.sequence < best.sequence) {
+                    bestIndex = index
+                }
+            }
+            waiters.remove(at: bestIndex).continuation.resume(returning: reusable)
             return
         }
         activeCount = max(0, activeCount - 1)
@@ -191,8 +219,8 @@ actor TCPBoundedConnectionPool<Connection: Sendable> {
     }
 
     private func cancelWaiter(_ id: UUID) {
-        guard let index = waiters.firstIndex(where: { $0.0 == id }) else { return }
-        waiters.remove(at: index).1.resume(throwing: CancellationError())
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
     }
 }
 
@@ -217,9 +245,10 @@ private actor TCPHostEndpoint {
         offset: Int64,
         length: Int64,
         userAgent: String?,
-        timeoutSeconds: TimeInterval
+        timeoutSeconds: TimeInterval,
+        priority: RequestExecutor.Priority = .normal
     ) async throws -> Data {
-        let leased = try await pool.acquire { !$0.isDead }
+        let leased = try await pool.acquire(priority: priority) { !$0.isDead }
         var released = false
         func finish(_ reusable: PooledConnection?) async {
             guard !released else { return }

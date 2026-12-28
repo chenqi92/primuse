@@ -4294,9 +4294,7 @@ extension AudioPlayerService {
             if let profile { recordInspectedContainerCodec(sampleEntry: profile.codecFourCC, for: song) }
         } else if sourceManager != nil || isExternalURLItem(song) {
             do {
-                let profiles = try await ISOBaseMediaAudioProfileParser.readRemote(fileSize: song.fileSize) { offset, length in
-                    try await self.fetchSystemAudioMetadataRange(for: song, url: url, offset: offset, length: length)
-                }
+                let profiles = try await probeRemoteSystemAudioProfiles(for: song, url: url)
                 if let audio = profiles.first {
                     recordInspectedContainerCodec(sampleEntry: audio.codecFourCC, for: song)
                 }
@@ -4335,7 +4333,7 @@ extension AudioPlayerService {
         plog("🎵 Container codec for '\(song.title)' read at playback: \(codec.rawValue)")
     }
 
-    private func fetchSystemAudioMetadataRange(
+    func fetchSystemAudioMetadataRange(
         for song: Song,
         url: URL,
         offset: Int64,

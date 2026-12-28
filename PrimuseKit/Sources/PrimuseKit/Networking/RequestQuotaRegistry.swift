@@ -136,21 +136,23 @@ public actor RequestQuotaRegistry {
     public func execute(
         for quota: RequestQuota, replay: RequestExecutor.Replay = .never,
         timeout: TimeInterval? = nil,
+        priority: RequestExecutor.Priority = .normal,
         _ send: @escaping @Sendable () async throws -> (Data, URLResponse)
     ) async throws -> (data: Data, response: HTTPURLResponse) {
         try await withExecutor(for: quota) { executor in
-            try await executor.execute(replay: replay, timeout: timeout, send)
+            try await executor.execute(replay: replay, timeout: timeout, priority: priority, send)
         }
     }
 
     public func execute<Value: Sendable>(
         for quota: RequestQuota, replay: RequestExecutor.Replay = .never,
         timeout: TimeInterval? = nil,
+        priority: RequestExecutor.Priority = .normal,
         recover: (@Sendable (Error) async throws -> Bool)? = nil,
         operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
         try await withExecutor(for: quota) { executor in
-            try await executor.execute(replay: replay, timeout: timeout,
+            try await executor.execute(replay: replay, timeout: timeout, priority: priority,
                                        recover: recover, operation: operation)
         }
     }

@@ -547,6 +547,119 @@ struct RequestExecutorTests {
             #expect(failure.retryAfter == 3600)
         }
     }
+
+    @Test("Priority lanes admit high before normal before background and stay FIFO within each tier")
+    func priorityLaneAdmissionOrder() async throws {
+        let clock = ControlledClock()
+        let executor = RequestExecutor(policy: .init(maximumConcurrentRequests: 1), timing: clock.timing)
+        let blocker = HeldResponse()
+        let order = LockedOrder()
+
+        let active = Task { try await executor.execute(priority: .normal) { try await blocker.read() } }
+        defer { active.cancel() }
+        try await blocker.waitUntilStarted()
+
+        let bg1 = Task {
+            try await executor.execute(priority: .background) { order.append("bg-1"); return reply(200) }
+        }
+        try await clock.waitForSleep(at: 30, count: 2)
+        let bg2 = Task {
+            try await executor.execute(priority: .background) { order.append("bg-2"); return reply(200) }
+        }
+        try await clock.waitForSleep(at: 30, count: 3)
+        let normal1 = Task {
+            try await executor.execute(priority: .normal) { order.append("normal-1"); return reply(200) }
+        }
+        try await clock.waitForSleep(at: 30, count: 4)
+        let high1 = Task {
+            try await executor.execute(priority: .high) { order.append("high-1"); return reply(200) }
+        }
+        try await clock.waitForSleep(at: 30, count: 5)
+        let normal2 = Task {
+            try await executor.execute(priority: .normal) { order.append("normal-2"); return reply(200) }
+        }
+        try await clock.waitForSleep(at: 30, count: 6)
+        let high2 = Task {
+            try await executor.execute(priority: .high) { order.append("high-2"); return reply(200) }
+        }
+        try await clock.waitForSleep(at: 30, count: 7)
+
+        await blocker.finish(reply(200))
+        _ = try await active.value
+        _ = try await high1.value
+        _ = try await high2.value
+        _ = try await normal1.value
+        _ = try await normal2.value
+        _ = try await bg1.value
+        _ = try await bg2.value
+
+        #expect(order.values == ["high-1", "high-2", "normal-1", "normal-2", "bg-1", "bg-2"])
+    }
+
+    @Test("Priority maps to bounded URLSessionTask priority tiers")
+    func urlSessionTaskPriorityMapping() {
+        #expect(RequestExecutor.Priority.high > .normal)
+        #expect(RequestExecutor.Priority.normal > .background)
+        #expect(abs(RequestExecutor.Priority.high.urlSessionTaskPriority - 0.9) < 0.001)
+        #expect(abs(RequestExecutor.Priority.normal.urlSessionTaskPriority - URLSessionTask.defaultPriority) < 0.001)
+        #expect(abs(RequestExecutor.Priority.background.urlSessionTaskPriority - 0.2) < 0.001)
+    }
+
+    @Test("Per-call maximumAttempts and transport retry override bound idempotent retries")
+    func perCallRetryOverrides() async throws {
+        let clock = ControlledClock()
+        let executor = RequestExecutor(
+            policy: .init(maximumAttempts: 5, maximumRetryWait: 8, rateLimitStatusCodes: [429]),
+            timing: clock.timing,
+            jitter: { _ in 0 }
+        )
+        let httpAttempts = LockedOrder()
+        let httpTask = Task {
+            try await executor.execute(
+                replay: .idempotent,
+                maximumAttempts: 2,
+                retriesTransportFailures: false,
+                operation: { () async throws -> Int in
+                    httpAttempts.append("attempt")
+                    throw HTTPResponseFailure(statusCode: 503)
+                }
+            )
+        }
+        defer { httpTask.cancel() }
+        try await clock.waitForSleep(at: 0.5)
+        clock.advance(to: 0.5)
+        do {
+            _ = try await httpTask.value
+            Issue.record("Expected 503 after 2 attempts")
+        } catch let failure as HTTPResponseFailure {
+            #expect(failure.statusCode == 503)
+        }
+        #expect(httpAttempts.values.count == 2)
+
+        let transportAttempts = LockedOrder()
+        do {
+            _ = try await executor.execute(
+                replay: .idempotent,
+                maximumAttempts: 3,
+                retriesTransportFailures: false,
+                operation: { () async throws -> Int in
+                    transportAttempts.append("attempt")
+                    throw URLError(.networkConnectionLost)
+                }
+            )
+            Issue.record("Expected transport failure without executor replay")
+        } catch let error as URLError {
+            #expect(error.code == .networkConnectionLost)
+        }
+        #expect(transportAttempts.values.count == 1)
+    }
+}
+
+private final class LockedOrder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+    func append(_ value: String) { lock.withLock { items.append(value) } }
+    var values: [String] { lock.withLock { items } }
 }
 
 private actor RateLimitedServer {

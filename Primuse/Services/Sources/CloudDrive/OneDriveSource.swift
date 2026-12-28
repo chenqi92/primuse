@@ -594,6 +594,15 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
     #endif
 
     func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
+        try await fetchRange(path: path, offset: offset, length: length, priority: .userInitiated)
+    }
+
+    func fetchRange(
+        path: String,
+        offset: Int64,
+        length: Int64,
+        priority: RangeFetchPriority
+    ) async throws -> Data {
         // OneDrive returns a short-lived pre-authenticated downloadUrl per
         // item. Range requests against that URL don't need our Bearer token.
         // Cache it for ~50min (Microsoft documents 1h validity, leave margin).
@@ -601,7 +610,7 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
         do {
             return try await helper.rangeRequest(
                 url: fileURL, offset: offset, length: length,
-                userAgent: Self.rangeUserAgent, forceTCP: Self.usesTCPRangeTransport, session: rangeSession
+                userAgent: Self.rangeUserAgent, forceTCP: Self.usesTCPRangeTransport, priority: priority, session: rangeSession
             )
         } catch where CloudDriveHelper.isExpiredDownloadLinkError(error) {
             // URL expired between cache and use — invalidate and retry once.
@@ -609,7 +618,7 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
             let fresh = try await getDownloadURL(for: path)
             return try await helper.rangeRequest(
                 url: fresh, offset: offset, length: length,
-                userAgent: Self.rangeUserAgent, forceTCP: Self.usesTCPRangeTransport, session: rangeSession
+                userAgent: Self.rangeUserAgent, forceTCP: Self.usesTCPRangeTransport, priority: priority, session: rangeSession
             )
         }
     }
