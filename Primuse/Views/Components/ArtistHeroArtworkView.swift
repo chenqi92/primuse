@@ -168,6 +168,7 @@ struct ArtistHeroArtworkView: View {
                 artistName: artist.name, image: cgImage, exifOrientation: orientation,
                 allowNetwork: false
             )
+            let cachedWordmark = await ArtistFanartAssetLoader.shared.cachedWordmarkImage(forArtistKey: artist.name)
             guard !Task.isCancelled, self.request == request else { return }
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
@@ -177,7 +178,7 @@ struct ArtistHeroArtworkView: View {
                 unprocessedArtistID = nil
                 onImageChange(image)
                 applyBackground(cachedBackground ?? result.sourceBackground ?? result.edgeColor)
-                onNameArtworkChange(nil)
+                onNameArtworkChange(cachedWordmark)
             }
             // The portrait does not wait for the optional MusicKit metadata.
             // A matching, verified Apple color may refine the page background;

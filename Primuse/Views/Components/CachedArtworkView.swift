@@ -223,7 +223,7 @@ struct CachedArtworkView: View {
     private static let inFlightTracker = InFlightFetchTracker()
     private nonisolated static let memoryRevisions = ArtworkMemoryRevisions()
 
-    private enum Bucket: String, Sendable, CaseIterable {
+    enum Bucket: String, Sendable, CaseIterable {
         case icon, thumb, smallCard, card, full
 
         var maximumPixels: Int {
@@ -2016,56 +2016,14 @@ struct CachedArtworkView: View {
         // Catalog artist photos have a separate namespace from old scrapes
         // and source portraits, so neither can mask a newly available photo.
         if let artistID, let artistName {
-            let isAppleMusicArtist = await AppServices.shared.musicLibrary.artistHasAppleMusicSongsOffTheMain(
-                artistID, allowCatalogEstimate: true
+            return await loadArtistPortrait(
+                artistID: artistID,
+                artistName: artistName,
+                effectiveRef: effectiveRef,
+                bucket: bucket,
+                cacheKey: cacheKey,
+                sourceManager: sourceManager
             )
-            if let data = await ArtworkFetchService.shared.fetchArtistImage(
-                artistName: artistName, artistID: artistID, isAppleMusicArtist: isAppleMusicArtist),
-               let image = finalize(data: data, bucket: bucket, cacheKey: cacheKey) { return image }
-            let owned = SourceOwnedArtworkReference.resolve(effectiveRef)
-            let baseID = owned.map { _ in
-                SubsonicArtistArtworkRequest.cacheID(artistID: artistID, reference: effectiveRef ?? "")
-            } ?? artistID
-            let pixels = ArtistArtworkResolutionPolicy.requestedPixels(for: bucket.maximumPixels)
-            let requestedID = ArtistArtworkResolutionPolicy.cacheID(baseID: baseID, maximumPixels: pixels)
-            let isServerArtist = SubsonicArtistArtworkRequest.isServerArtist(effectiveRef)
-            let store = MetadataAssetStore.shared
-            let result = await ArtistArtworkResolutionPolicy.resolve(
-                cached: {
-                    await store.cachedArtistImage(forArtistID: requestedID,
-                        maximumAge: isServerArtist ? SubsonicArtistArtworkRequest.refreshInterval : nil)
-                },
-                fetch: {
-                    guard let owned else { return nil }
-                    return await sourceManager.artworkData(for: owned.reference, sourceID: owned.sourceID,
-                        maximumBytes: maximumSourceArtworkBytes,
-                        purpose: pixels > SubsonicArtworkPolicy.thumbnailPixels ? .fullResolution : .thumbnail)
-                },
-                store: { data in _ = await store.storeArtistImage(data, forArtistID: requestedID) },
-                fallback: {
-                    // Keep expired and pre-upgrade 480px portraits available offline.
-                    // They are not evidence of a successful full-resolution request.
-                    for fallbackID in [requestedID, baseID, artistID] {
-                        if let data = await store.cachedArtistImage(forArtistID: fallbackID),
-                           !isServerArtist || !SourceArtworkDataValidator.isDefaultArtistPlaceholder(data) {
-                            return data
-                        }
-                    }
-                    // If no older portrait exists, try a single thumbnail request.
-                    // Its known medium/small fallback may be displayed, never promoted.
-                    guard pixels > SubsonicArtworkPolicy.thumbnailPixels, let owned,
-                          !Task.isCancelled,
-                          let data = await sourceManager.artworkData(for: owned.reference,
-                            sourceID: owned.sourceID, maximumBytes: maximumSourceArtworkBytes,
-                            purpose: .thumbnail), !Task.isCancelled else { return nil }
-                    _ = await store.storeArtistImage(data, forArtistID: baseID)
-                    return data
-                }
-            )
-            guard let result else { return nil }
-            // Keep fallback portraits on disk, without making a memory hit
-            // suppress the catalog retry after authorization/network recovery.
-            return decode(result.data, bucket: bucket)
         }
 
         // Explicit local artwork takes precedence over MusicKit. Other Apple
@@ -2249,7 +2207,7 @@ struct CachedArtworkView: View {
 
     /// Decode + write to memory cache. NSCache is thread-safe so this can
     /// happen on the cooperative pool.
-    private nonisolated static func finalize(
+    nonisolated static func finalize(
         data: Data,
         bucket: Bucket,
         cacheKey: String
@@ -2476,7 +2434,7 @@ struct CachedArtworkView: View {
     /// pool, not the main thread. Uses ImageIO's thumbnail API which both
     /// downsamples and force-decodes the bitmap so SwiftUI never re-decodes
     /// at draw time.
-    private nonisolated static func decode(_ data: Data, bucket: Bucket) -> PlatformImage? {
+    nonisolated static func decode(_ data: Data, bucket: Bucket) -> PlatformImage? {
         let maxPixel = bucket.maximumPixels
         // ImageIO 没有 SVG 解码器，矢量图走栅格化器。放在 ImageIO 之前是因为
         // 下面那两道完整性检查都是按位图容器写的，SVG 一进去就被判为坏图。

@@ -62,11 +62,11 @@ Primuse/Services/ThemeService.swift	1130
 Primuse/Utilities/FileLogger.swift	1093
 Primuse/Views/Components/BatchSelection/BatchTagEditorView.swift	1468
 Primuse/Views/Components/BatchSelection/SongBatchActionBar.swift	1022
-Primuse/Views/Components/CachedArtworkView.swift	2807
+Primuse/Views/Components/CachedArtworkView.swift	2765
 Primuse/Views/Components/MediaDetailActionBar.swift	1628
 Primuse/Views/Components/MinimalShell.swift	1253
 Primuse/Views/Components/SongRowView.swift	2645
-Primuse/Views/Components/StoredCoverArtView.swift	2261
+Primuse/Views/Components/StoredCoverArtView.swift	2257
 Primuse/Views/ContentView.swift	3772
 Primuse/Views/Home/HomeFoldersSection.swift	2278
 Primuse/Views/Home/HomeForYouSection.swift	1021

@@ -12,6 +12,7 @@ struct TVScraperSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showImport = false
     @State private var showsRules = false
+    @State private var showsFanartSettings = false
 
     private var settings: ScraperSettingsStore { store.scraperSettings }
 
@@ -44,6 +45,7 @@ struct TVScraperSettingsView: View {
             TVScraperImportView().environment(store)
         }
         .tvFullScreenCover(isPresented: $showsRules) { ScrapeRulesEditor(settings: settings) }
+        .tvFullScreenCover(isPresented: $showsFanartSettings) { ArtistFanartSettingsView() }
         .onAppear {
             #if DEBUG
             // 截图:TV_SCREEN=settings 配 TV_SCRAPER_IMPORT=1 直接打开导入页。
@@ -92,6 +94,14 @@ struct TVScraperSettingsView: View {
                     set: { settings.artistProfilesEnabled = $0 }
                 )
             )
+            TVAIDivider()
+            TVAIActionRow(
+                icon: "photo.on.rectangle.angled",
+                title: String(localized: "fanart_settings_title"),
+                subtitle: FanartCredentialsStore.isConfigured
+                    ? String(localized: "fanart_status_configured")
+                    : String(localized: "not_configured")
+            ) { showsFanartSettings = true }
         }
     }
 

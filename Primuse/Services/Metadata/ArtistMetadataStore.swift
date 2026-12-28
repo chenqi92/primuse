@@ -442,7 +442,7 @@ extension ArtistMetadataStore {
                     self?.inFlightWaiters[id] = nil
                 }
                 do {
-                    let profile = try await client.fetchProfile(
+                    let mbProfile = try? await client.fetchProfile(
                         name: artistName,
                         albums: albums,
                         recordID: id,
@@ -452,18 +452,47 @@ extension ArtistMetadataStore {
                         now: nowProvider()
                     )
                     try Task.checkCancellation()
-                    guard let self else { return profile }
-                    guard let profile else {
-                        self.setRetryAfter(nowProvider().addingTimeInterval(Self.notFoundCooldown), for: id)
-                        self.setNotFound(true, for: id)
-                        self.setFailure(nil, for: id)
+                    let customResult = await CustomArtistScraperRunner.fetchMerged(
+                        artistName: artistName,
+                        mbid: mbProfile?.musicBrainzID ?? knownMBID,
+                        album: albums.first?.title,
+                        languageCode: languageCode
+                    )
+                    try Task.checkCancellation()
+                    let effectiveMBID = mbProfile?.musicBrainzID ?? customResult?.musicBrainzID ?? knownMBID
+                    let assetResult = await ArtistFanartAssetLoader.shared.fetchAndCache(
+                        artistKey: artistName,
+                        artistName: artistName,
+                        mbid: effectiveMBID,
+                        album: albums.first?.title,
+                        languageCode: languageCode,
+                        customResult: customResult
+                    )
+                    try Task.checkCancellation()
+                    guard let self else { return mbProfile }
+                    let mergedProfile = Self.merging(
+                        profile: mbProfile,
+                        custom: customResult,
+                        recordID: id,
+                        artistName: artistName,
+                        now: nowProvider()
+                    )
+                    guard let profile = mergedProfile else {
+                        if assetResult.portraitSource == nil && !assetResult.hasWordmark {
+                            self.setRetryAfter(nowProvider().addingTimeInterval(Self.notFoundCooldown), for: id)
+                            self.setNotFound(true, for: id)
+                            self.setFailure(nil, for: id)
+                        }
                         return nil
                     }
                     // Cache the image before the record appears so the page shows portrait and credit together;
                     // a failed download keeps the metadata and only leaves the portrait hidden.
-                    if let portrait = profile.portrait {
+                    if let portrait = profile.portrait, assetResult.portraitSource == nil {
                         await portraitLoader.prefetch(portrait)
                         try Task.checkCancellation()
+                    }
+                    if assetResult.portraitSource != nil || assetResult.hasWordmark {
+                        NotificationCenter.default.post(name: .primuseArtworkDidCache, object: nil, userInfo: ["artistID": id])
                     }
                     self.save(profile)
                     return profile
@@ -505,6 +534,43 @@ extension ArtistMetadataStore {
                 self?.cancelWaiter(waiterID, for: id)
             }
         }
+    }
+
+    private static func merging(
+        profile: ArtistMetadataRecord?,
+        custom: ArtistCustomScrapeResult?,
+        recordID: String,
+        artistName: String,
+        now: Date
+    ) -> ArtistMetadataRecord? {
+        if var merged = profile {
+            if let custom {
+                if merged.musicBrainzID == nil { merged.musicBrainzID = custom.musicBrainzID }
+                if merged.entityType == nil { merged.entityType = custom.entityType }
+                if merged.origin == nil { merged.origin = custom.origin }
+                if merged.countryCode == nil { merged.countryCode = custom.countryCode }
+                if merged.lifeSpan == nil { merged.lifeSpan = custom.lifeSpan }
+                if merged.disambiguation == nil { merged.disambiguation = custom.biography }
+                if !custom.aliases.isEmpty {
+                    let existing = Set(merged.aliases.map { $0.lowercased() })
+                    merged.aliases.append(contentsOf: custom.aliases.filter { !existing.contains($0.lowercased()) })
+                }
+            }
+            return merged
+        }
+        guard let custom, !custom.isEmpty else { return nil }
+        return ArtistMetadataRecord(
+            id: recordID,
+            artistName: custom.artistName ?? artistName,
+            musicBrainzID: custom.musicBrainzID,
+            entityType: custom.entityType,
+            origin: custom.origin,
+            countryCode: custom.countryCode,
+            lifeSpan: custom.lifeSpan,
+            disambiguation: custom.biography,
+            aliases: custom.aliases,
+            updatedAt: now
+        )
     }
 
     private func cancelWaiter(_ waiterID: UUID, for id: String) {

@@ -124,6 +124,11 @@ struct ArtistMetadataSectionView: View {
             resolvedRelations = ResolvedRelationArtists(artistID: currentArtistID, byKey: matched)
         }
         .task(id: ArtistCommonsPortraitTaskKey(record: record)) {
+            let hasHigherPrecedence = await ArtistFanartAssetLoader.shared.hasCachedPortrait(forArtistKey: artist.name)
+            guard !hasHigherPrecedence else {
+                portraitImage = nil
+                return
+            }
             let image = await ArtistCommonsPortraitView.cachedImage(for: ArtistCommonsPortraitTaskKey(record: record))
             guard !Task.isCancelled else { return }
             portraitImage = image
@@ -536,6 +541,7 @@ struct ArtistProfilesSettingsRow: View {
             MacSTToggle(isOn: Binding(snapshot: settings.artistProfilesEnabled, set: { settings.artistProfilesEnabled = $0 }))
         }
         .settingsAnchor("scraping.artistProfiles")
+        ArtistFanartSettingsRow()
         #else
         Toggle(isOn: $settings.artistProfilesEnabled) {
             SettingsInfoLabel("artist_profile_setting_title") {
@@ -543,6 +549,7 @@ struct ArtistProfilesSettingsRow: View {
             }
         }
         .settingsAnchor("scraping.artistProfiles")
+        ArtistFanartSettingsRow()
         #endif
     }
 }

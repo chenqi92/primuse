@@ -3,7 +3,7 @@ import Foundation
 /// A finite set of data conversions. Rules cannot call functions, evaluate expressions, or perform I/O.
 public struct ScraperJSONRule: Codable, Equatable, Sendable {
     public enum Format: String, Codable, Sendable {
-        case json, text, empty, none, motionArtwork
+        case json, text, empty, none, motionArtwork, fanartArtist
         case albumCatalogSearch, albumCatalogDetail, albumCatalogCover, albumCatalogLyrics
         case envelopeCatalogSearch, envelopeCatalogDetail, envelopeCatalogCover, envelopeCatalogLyrics
         case hashCatalogSearch, hashCatalogDetail, hashCatalogCover, hashCatalogLyrics
@@ -13,11 +13,12 @@ public struct ScraperJSONRule: Codable, Equatable, Sendable {
     }
     public struct Field: Codable, Equatable, Sendable {
         public var path: String?
+        public var paths: [String]?
         public var value: String?
         public var join: String?
         public var scale: Double?
-        public init(path: String? = nil, value: String? = nil, join: String? = nil, scale: Double? = nil) {
-            self.path = path; self.value = value; self.join = join; self.scale = scale
+        public init(path: String? = nil, paths: [String]? = nil, value: String? = nil, join: String? = nil, scale: Double? = nil) {
+            self.path = path; self.paths = paths; self.value = value; self.join = join; self.scale = scale
         }
     }
     public var format: Format
@@ -29,10 +30,29 @@ public struct ScraperJSONRule: Codable, Equatable, Sendable {
         self.format = format; self.path = path; self.fields = fields; self.array = array; self.artworkBaseURL = artworkBaseURL
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case format, path, fields, artworkBaseURL, array
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.format = try c.decodeIfPresent(Format.self, forKey: .format) ?? .json
+        self.path = try c.decodeIfPresent(String.self, forKey: .path)
+        self.fields = try c.decodeIfPresent([String: Field].self, forKey: .fields)
+        self.artworkBaseURL = try c.decodeIfPresent(String.self, forKey: .artworkBaseURL)
+        self.array = try c.decodeIfPresent(Bool.self, forKey: .array)
+    }
+
     public func validate() throws {
         guard (artworkBaseURL?.utf8.count ?? 0) <= 8192, (fields?.count ?? 0) <= 64, (path?.count ?? 0) <= 512,
-              fields?.values.allSatisfy({ ($0.path?.count ?? 0) <= 512 && ($0.value?.utf8.count ?? 0) <= 8192
-                  && ($0.join?.count ?? 0) <= 32 && ($0.scale?.isFinite ?? true) }) != false else {
+              fields?.values.allSatisfy({
+                  ($0.path?.count ?? 0) <= 512
+                      && ($0.paths?.count ?? 0) <= 16
+                      && ($0.paths?.allSatisfy { $0.count <= 512 } ?? true)
+                      && ($0.value?.utf8.count ?? 0) <= 8192
+                      && ($0.join?.count ?? 0) <= 32
+                      && ($0.scale?.isFinite ?? true)
+              }) != false else {
             throw RuleError.invalidRule
         }
     }
@@ -65,7 +85,20 @@ public struct ScraperJSONRule: Codable, Equatable, Sendable {
         let mapped = try rows.prefix(Self.maximumItems).map { row in
             let result = fields.reduce(into: [String: Any]()) { result, entry in
                 let field = entry.value
-                var value: Any? = field.value ?? Self.lookup(field.path ?? entry.key, in: row, externalID: externalID)
+                var value: Any? = field.value
+                if value == nil {
+                    var candidatePaths: [String] = []
+                    if let primary = field.path { candidatePaths.append(primary) }
+                    if let fallbacks = field.paths { candidatePaths.append(contentsOf: fallbacks) }
+                    if candidatePaths.isEmpty { candidatePaths.append(entry.key) }
+                    for candidatePath in candidatePaths {
+                        let resolved = Self.lookup(candidatePath, in: row, externalID: externalID)
+                        if let resolved, !(resolved is NSNull), !Self.isEmptyValue(resolved) {
+                            value = resolved
+                            break
+                        }
+                    }
+                }
                 if let separator = field.join, let values = value as? [Any] {
                     value = values.prefix(Self.maximumItems).map(Self.text).joined(separator: separator)
                 }
@@ -144,6 +177,12 @@ public struct ScraperJSONRule: Codable, Equatable, Sendable {
         }
         return wildcard ? values : values.first
     }
+    private static func isEmptyValue(_ value: Any) -> Bool {
+        if let string = value as? String { return string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if let array = value as? [Any] { return array.isEmpty }
+        return false
+    }
+
     private static func text(_ value: Any?) -> String {
         if let value = value as? String { return value }
         if let value = value as? NSNumber { return value.stringValue }
@@ -170,6 +209,14 @@ public struct ScraperJSONRule: Codable, Equatable, Sendable {
         }
         let parts = (externalID ?? "").components(separatedBy: "|")
         switch format {
+        case .fanartArtist:
+            guard let assets = ArtistFanartPolicy.parseAssets(fromObject: object) else { return nil }
+            var output: [String: Any] = [:]
+            if let name = assets.artistName { output["name"] = name }
+            if let mbid = assets.musicBrainzID { output["mbid"] = mbid }
+            if let portrait = assets.portraitURL { output["portraitURL"] = portrait.absoluteString }
+            if let wordmark = assets.wordmarkURL { output["wordmarkURL"] = wordmark.absoluteString }
+            return output
         case .albumCatalogMotionArtwork, .hashCatalogMotionArtwork:
             let albumCatalog = format == .albumCatalogMotionArtwork
             if let status = object[albumCatalog ? "code" : "status"], number(status) != (albumCatalog ? 200 : 1) {

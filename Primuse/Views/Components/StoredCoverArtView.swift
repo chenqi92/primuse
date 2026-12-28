@@ -1216,11 +1216,7 @@ struct LibraryArtworkEditorSheet: View {
                     Text("artwork_storage_hint")
                 }
 
-                if owner.kind == .album {
-                    Section {
-                        AlbumMotionCoverRow(albumID: owner.id)
-                    }
-                }
+                ownerSpecialSection
 
                 if !folderPictures.isEmpty {
                     Section("artwork_choose_folder_image") {
@@ -2044,7 +2040,7 @@ struct LibraryArtworkEditorSheet: View {
         }
     }
 
-    private func processUpload(_ data: Data) {
+    func processUpload(_ data: Data) {
         isProcessing = true
         errorMessage = nil
         Task {

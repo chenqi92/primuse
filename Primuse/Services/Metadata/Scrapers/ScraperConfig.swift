@@ -20,6 +20,7 @@ struct ScraperConfig: Codable, Sendable, Identifiable {
     var detail: EndpointConfig?
     var cover: EndpointConfig?
     var dynamicCover: EndpointConfig?
+    var artist: EndpointConfig?
     var lyrics: EndpointConfig?
     var lyricsFallback: LyricsFallbackConfig?
     var responseValidation: ScraperResponseValidation?
@@ -40,6 +41,7 @@ struct ScraperConfig: Codable, Sendable, Identifiable {
 
     var supportsMetadata: Bool { capabilities.contains("metadata") }
     var supportsCover: Bool { capabilities.contains("cover") }
+    var supportsArtist: Bool { capabilities.contains("artist") && artist != nil }
     var supportsLyrics: Bool { capabilities.contains("lyrics") }
     /// 在 capabilities 里声明 "lyricsWordLevel" 即视为支持逐字歌词
     var supportsWordLevelLyrics: Bool { capabilities.contains("lyricsWordLevel") }
@@ -60,6 +62,7 @@ struct ScraperConfig: Codable, Sendable, Identifiable {
         detail: EndpointConfig? = nil,
         cover: EndpointConfig? = nil,
         dynamicCover: EndpointConfig? = nil,
+        artist: EndpointConfig? = nil,
         lyrics: EndpointConfig? = nil,
         lyricsFallback: LyricsFallbackConfig? = nil,
         responseValidation: ScraperResponseValidation? = nil,
@@ -82,6 +85,7 @@ struct ScraperConfig: Codable, Sendable, Identifiable {
         self.detail = detail
         self.cover = cover
         self.dynamicCover = dynamicCover
+        self.artist = artist
         self.lyrics = lyrics
         self.lyricsFallback = lyricsFallback
         self.responseValidation = responseValidation
@@ -127,7 +131,7 @@ struct ScraperConfig: Codable, Sendable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, name, version, icon, color, rateLimit, headers, capabilities
         case sslTrustDomains, cookie
-        case search, detail, cover, dynamicCover, lyrics, lyricsFallback, responseValidation
+        case search, detail, cover, dynamicCover, artist, lyrics, lyricsFallback, responseValidation
         case secrets
         case modifiedAt, isDeleted, deletedAt
     }
@@ -148,6 +152,7 @@ struct ScraperConfig: Codable, Sendable, Identifiable {
         self.detail = try c.decodeIfPresent(EndpointConfig.self, forKey: .detail)
         self.cover = try c.decodeIfPresent(EndpointConfig.self, forKey: .cover)
         self.dynamicCover = try c.decodeIfPresent(EndpointConfig.self, forKey: .dynamicCover)
+        self.artist = try c.decodeIfPresent(EndpointConfig.self, forKey: .artist)
         self.lyrics = try c.decodeIfPresent(EndpointConfig.self, forKey: .lyrics)
         self.lyricsFallback = try c.decodeIfPresent(LyricsFallbackConfig.self, forKey: .lyricsFallback)
         self.responseValidation = try c.decodeIfPresent(ScraperResponseValidation.self, forKey: .responseValidation)
@@ -175,6 +180,7 @@ struct ScraperConfig: Codable, Sendable, Identifiable {
         try c.encodeIfPresent(detail, forKey: .detail)
         try c.encodeIfPresent(cover, forKey: .cover)
         try c.encodeIfPresent(dynamicCover, forKey: .dynamicCover)
+        try c.encodeIfPresent(artist, forKey: .artist)
         try c.encodeIfPresent(lyrics, forKey: .lyrics)
         try c.encodeIfPresent(lyricsFallback, forKey: .lyricsFallback)
         try c.encodeIfPresent(responseValidation, forKey: .responseValidation)
@@ -188,7 +194,8 @@ struct ScraperConfig: Codable, Sendable, Identifiable {
 enum ScraperNetworkScope {
     static func endpoints(_ config: ScraperConfig) -> [String: EndpointConfig] {
         ["search": config.search, "detail": config.detail, "cover": config.cover,
-         "lyrics": config.lyrics, "dynamicCover": config.dynamicCover].compactMapValues { $0 }
+         "lyrics": config.lyrics, "dynamicCover": config.dynamicCover,
+         "artist": config.artist].compactMapValues { $0 }
     }
     static func origin(_ url: URL) -> String? {
         guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
@@ -197,7 +204,28 @@ enum ScraperNetworkScope {
         return "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
     }
     static func origin(template: String, trustDomains: [String]) -> String? {
-        URL(string: ConfigurableScraper.enforceHTTPPolicy(template, trustDomains: trustDomains)).flatMap(origin)
+        let enforced = ConfigurableScraper.enforceHTTPPolicy(template, trustDomains: trustDomains)
+        // Permit `{{placeholder}}` only in path/query/fragment; placeholders inside scheme/host remain rejected.
+        let sanitized: String
+        if let schemeRange = enforced.range(of: "://") {
+            let afterScheme = enforced[schemeRange.upperBound...]
+            if let pathStart = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) {
+                let authority = String(enforced[..<pathStart])
+                guard !authority.contains("{") && !authority.contains("}") else { return nil }
+                let tail = String(enforced[pathStart...]).replacingOccurrences(
+                    of: #"\{\{[A-Za-z0-9_.\[\]]+\}\}"#,
+                    with: "placeholder",
+                    options: .regularExpression
+                )
+                sanitized = authority + tail
+            } else {
+                guard !enforced.contains("{") && !enforced.contains("}") else { return nil }
+                sanitized = enforced
+            }
+        } else {
+            sanitized = enforced
+        }
+        return URL(string: sanitized).flatMap(origin)
     }
     static func credentialOrigins(_ config: ScraperConfig) -> Set<String> {
         let urls = endpoints(config).values.filter { $0.method.uppercased() != "LOCAL" }.map(\.url)
