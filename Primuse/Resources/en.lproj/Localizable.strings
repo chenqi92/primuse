@@ -9317,3 +9317,10 @@
 "subsonic_linked_storage_preview_invalid" = "Sample path does not match the server prefix.";
 "subsonic_linked_storage_source_missing" = "Linked storage source is unavailable.";
 "subsonic_linked_storage_path_unmapped" = "Track path could not be mapped to the linked storage.";
+"library_song_row_show_album_name" = "Show Album Name";
+"library_song_row_show_more_button" = "Show More Button (⋯)";
+"playlist_display_mode" = "View Mode";
+"playlist_display_mode_list" = "List";
+"playlist_display_mode_covers" = "Covers";
+"playlist_compact_header" = "Compact Header";
+"playlist_hide_header_comments" = "Hide Description & Comments";

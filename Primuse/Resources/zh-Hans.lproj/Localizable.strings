@@ -9641,3 +9641,10 @@
 "subsonic_linked_storage_preview_invalid" = "示例路径与服务端前缀不匹配";
 "subsonic_linked_storage_source_missing" = "关联的存储音源不可用";
 "subsonic_linked_storage_path_unmapped" = "歌曲路径无法映射到关联存储";
+"library_song_row_show_album_name" = "显示专辑名称";
+"library_song_row_show_more_button" = "显示行尾更多按钮（⋯）";
+"playlist_display_mode" = "视图方式";
+"playlist_display_mode_list" = "列表";
+"playlist_display_mode_covers" = "封面网格";
+"playlist_compact_header" = "紧凑头部布局";
+"playlist_hide_header_comments" = "隐藏简介与备注";

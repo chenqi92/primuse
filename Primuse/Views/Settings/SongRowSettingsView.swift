@@ -36,6 +36,14 @@ struct SongRowSettingsRows: View {
         .settingsAnchor("library.songRowShowsDislikeIcon")
         .accessibilityIdentifier("library.songRowShowsDislikeIcon")
 
+        Toggle("library_song_row_show_album_name", isOn: $preferences.showsAlbumName)
+        .settingsAnchor("library.songRowShowsAlbumName")
+        .accessibilityIdentifier("library.songRowShowsAlbumName")
+
+        Toggle("library_song_row_show_more_button", isOn: $preferences.showsActionButton)
+        .settingsAnchor("library.songRowShowsMoreButton")
+        .accessibilityIdentifier("library.songRowShowsMoreButton")
+
         Toggle("library_song_row_playlist_more_button", isOn: $preferences.showsActionButtonInPlaylists)
         .settingsAnchor("library.songRowPlaylistMoreButton")
         .accessibilityIdentifier("library.songRowPlaylistMoreButton")

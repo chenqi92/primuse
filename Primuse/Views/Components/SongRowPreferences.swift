@@ -74,6 +74,14 @@ final class SongRowPreferences {
     var showsActionButtonInPlaylists: Bool {
         didSet { persist(showsActionButtonInPlaylists, forKey: Self.playlistActionButtonKey) }
     }
+    /// 歌曲行副标题是否显示专辑名（关闭后仅显示艺人/时长）。
+    var showsAlbumName: Bool {
+        didSet { persist(showsAlbumName, forKey: Self.showsAlbumNameKey) }
+    }
+    /// 歌曲行尾部是否显示 ⋯ 按钮（关闭后仍可长按打开完整菜单）。
+    var showsActionButton: Bool {
+        didSet { persist(showsActionButton, forKey: Self.showsActionButtonKey) }
+    }
     var actionButtonAxis: SongRowActionButtonAxis {
         didSet { persist(actionButtonAxis.rawValue, forKey: Self.actionButtonAxisKey) }
     }
@@ -98,6 +106,8 @@ final class SongRowPreferences {
         showsSourceBadge = stored.showsSourceBadge
         showsDislikeMarker = stored.showsDislikeMarker
         showsActionButtonInPlaylists = stored.showsActionButtonInPlaylists
+        showsAlbumName = stored.showsAlbumName
+        showsActionButton = stored.showsActionButton
         actionButtonAxis = stored.actionButtonAxis
         hiddenMenuActions = stored.hiddenMenuActions
         qualityBadgeContent = stored.qualityBadgeContent
@@ -131,6 +141,8 @@ extension SongRowPreferences {
     nonisolated static let showsSourceBadgeKey = "primuse.library.songRow.showsSource"
     nonisolated static let showsDislikeMarkerKey = "primuse.library.songRow.showsDislikeIcon"
     nonisolated static let playlistActionButtonKey = "primuse.library.songRow.playlistMoreButton"
+    nonisolated static let showsAlbumNameKey = "primuse.library.songRow.showsAlbumName"
+    nonisolated static let showsActionButtonKey = "primuse.library.songRow.showsMoreButton"
     nonisolated static let actionButtonAxisKey = "primuse.library.songRow.moreButtonAxis"
     nonisolated static let hiddenMenuActionsKey = "primuse.library.songRow.hiddenMenuActions"
     nonisolated static let qualityBadgeContentKey = "primuse.library.songRow.qualityBadge"
@@ -152,6 +164,8 @@ extension SongRowPreferences {
         if showsActionButtonInPlaylists != stored.showsActionButtonInPlaylists {
             showsActionButtonInPlaylists = stored.showsActionButtonInPlaylists
         }
+        if showsAlbumName != stored.showsAlbumName { showsAlbumName = stored.showsAlbumName }
+        if showsActionButton != stored.showsActionButton { showsActionButton = stored.showsActionButton }
         if actionButtonAxis != stored.actionButtonAxis { actionButtonAxis = stored.actionButtonAxis }
         if hiddenMenuActions != stored.hiddenMenuActions { hiddenMenuActions = stored.hiddenMenuActions }
         if qualityBadgeContent != stored.qualityBadgeContent { qualityBadgeContent = stored.qualityBadgeContent }
@@ -216,6 +230,8 @@ private struct SongRowStoredPreferences {
     let showsSourceBadge: Bool
     let showsDislikeMarker: Bool
     let showsActionButtonInPlaylists: Bool
+    let showsAlbumName: Bool
+    let showsActionButton: Bool
     let actionButtonAxis: SongRowActionButtonAxis
     let hiddenMenuActions: SongRowMenuActions
     let qualityBadgeContent: AudioQualityBadgeContent
@@ -224,6 +240,8 @@ private struct SongRowStoredPreferences {
         showsSourceBadge = defaults.object(forKey: SongRowPreferences.showsSourceBadgeKey) as? Bool ?? true
         showsDislikeMarker = defaults.object(forKey: SongRowPreferences.showsDislikeMarkerKey) as? Bool ?? true
         showsActionButtonInPlaylists = defaults.object(forKey: SongRowPreferences.playlistActionButtonKey) as? Bool ?? false
+        showsAlbumName = defaults.object(forKey: SongRowPreferences.showsAlbumNameKey) as? Bool ?? true
+        showsActionButton = defaults.object(forKey: SongRowPreferences.showsActionButtonKey) as? Bool ?? true
         actionButtonAxis = defaults.string(forKey: SongRowPreferences.actionButtonAxisKey)
             .flatMap(SongRowActionButtonAxis.init(rawValue:)) ?? .horizontal
         hiddenMenuActions = SongRowMenuActions(rawValue: defaults.integer(forKey: SongRowPreferences.hiddenMenuActionsKey))

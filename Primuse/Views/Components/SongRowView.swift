@@ -418,11 +418,9 @@ struct SongRowView: View {
         let unreachable = isUnreachableNow
         let restriction = unreachable ? nil : appleMusicRestriction
         let unreachableDimming: Double = unreachable || restriction != nil ? 0.45 : 1
-        // 够宽时专辑与时长从副标题里挪到 Spacer 之后的对齐列；两者只能出现一次。
-        // 列在整份列表里要占同样的位置，所以读取中、时长还没回填的行也照样占位，
-        // 只是内容为空——否则徽标与 ⋯ 会一行一个位置。
         let columns = songRowColumns
-        let showsAlbumColumn = columns.showsAlbum && showAlbum
+        let effectiveShowAlbum = showAlbum && SongRowPreferences.shared.showsAlbumName
+        let showsAlbumColumn = columns.showsAlbum && effectiveShowAlbum
         let showsDurationColumn = columns.showsDuration && showsDuration
         let style = rowStyle
         HStack(spacing: style.artworkSpacing) {
@@ -537,7 +535,7 @@ struct SongRowView: View {
                         // 分隔点只加在前面已经有东西的时候：不带艺人标签的歌（NAS 上常见）
                         // 不该以「· 3:49」开头。音质徽章自成一块，后面本来就不加点。
                         let artist = library.artistDisplayName(for: song)
-                        let album = showAlbum && !showsAlbumColumn ? song.albumDisplayTitle : nil
+                        let album = effectiveShowAlbum && !showsAlbumColumn ? song.albumDisplayTitle : nil
                         // 独立 MV 时长可能尚未回填, 不显示 0:00
                         let durationInSubtitle = showsDuration && !showsDurationColumn && song.duration > 0
                         let leadsWithStatus = song.isStandaloneMusicVideo || unreachable || restriction != nil
@@ -593,7 +591,7 @@ struct SongRowView: View {
             SongRowOfflineStatusBadge(song: song, reservesSpace: columns.isActive)
 
             #if !os(macOS)
-            if showsActions {
+            if showsActions && SongRowPreferences.shared.showsActionButton {
                 songActionMenu
             }
             #endif
@@ -2154,7 +2152,7 @@ struct SongRowStyle: Equatable, Sendable {
     var showsQualityBadge: Bool
 
     static let standard = SongRowStyle(
-        artworkSize: 44,
+        artworkSize: 48,
         artworkCornerRadius: 6,
         artworkSpacing: 10,
         textSpacing: 2,

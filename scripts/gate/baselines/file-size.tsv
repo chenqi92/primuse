@@ -65,7 +65,7 @@ Primuse/Views/Components/BatchSelection/SongBatchActionBar.swift	1022
 Primuse/Views/Components/CachedArtworkView.swift	2765
 Primuse/Views/Components/MediaDetailActionBar.swift	1628
 Primuse/Views/Components/MinimalShell.swift	1253
-Primuse/Views/Components/SongRowView.swift	2645
+Primuse/Views/Components/SongRowView.swift	2643
 Primuse/Views/Components/StoredCoverArtView.swift	2257
 Primuse/Views/ContentView.swift	3772
 Primuse/Views/Home/HomeFoldersSection.swift	2278
@@ -82,8 +82,8 @@ Primuse/Views/Library/LibraryInsightCard.swift	1011
 Primuse/Views/Library/LibraryView.swift	2351
 Primuse/Views/Library/LyricsEditorView.swift	3769
 Primuse/Views/Library/LyricsSourcesView.swift	1070
-Primuse/Views/Library/PlaylistDetailView.swift	2776
-Primuse/Views/Library/PlaylistListView.swift	1549
+Primuse/Views/Library/PlaylistDetailView.swift	2774
+Primuse/Views/Library/PlaylistListView.swift	1540
 Primuse/Views/Library/SongListView.swift	7049
 Primuse/Views/Library/SpokenWordLibraryView.swift	2978
 Primuse/Views/Library/TagEditorView.swift	2697

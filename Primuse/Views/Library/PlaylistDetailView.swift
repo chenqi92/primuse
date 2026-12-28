@@ -25,6 +25,8 @@ struct PlaylistDetailView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage(CollectionCoverWall.preferenceKey) private var usesCoverWallHeader = CollectionCoverWall.defaultEnabled
     @AppStorage(PlaylistDetailDisplayPreferences.recordRackKey) private var usesRecordRack = false
+    @AppStorage(PlaylistDetailDisplayPreferences.compactHeaderKey) private var prefersCompactHeader = false
+    @AppStorage(PlaylistDetailDisplayPreferences.hidesHeaderCommentsKey) private var hidesHeaderComments = false
     #elseif os(macOS)
     @Environment(\.locale) private var locale
     @State private var tableLayout = MacSongTableLayout(scope: .playlist)
@@ -500,10 +502,9 @@ struct PlaylistDetailView: View {
         }
     }
 
-    /// 手机横屏 (纵向紧凑) 才把头部换成矮横带。Mac 没有纵向尺寸等级, 恒为 false。
     private var usesCompactHeaderLayout: Bool {
         #if os(iOS)
-        heightClass.isCompact
+        heightClass.isCompact || prefersCompactHeader
         #else
         false
         #endif
@@ -1174,7 +1175,12 @@ struct PlaylistDetailView: View {
     @ViewBuilder
     private var playlistDescription: some View {
         let text = (currentPlaylist ?? playlist).descriptionText
-        if !text.isEmpty {
+        #if os(iOS)
+        let showsDescription = !hidesHeaderComments && !text.isEmpty
+        #else
+        let showsDescription = !text.isEmpty
+        #endif
+        if showsDescription {
             Button { descriptionExpanded.toggle() } label: {
                 Text(verbatim: text)
                     .font(.subheadline)
@@ -1188,14 +1194,6 @@ struct PlaylistDetailView: View {
         }
     }
 
-    /// 竖屏是「居中大封面 + 标题 + 计数 + 操作行」的竖排; 手机横屏纵向只剩三百多点,
-    /// 同一批视图换成「左封面 + 右信息与操作」的矮横带, 曲目表才进得了首屏。
-    ///
-    /// 两种排布共用同一棵子树 —— `AnyLayout` 只换布局不换视图身份, 旋转时行上的
-    /// 长按菜单不会被连根替换。竖屏的取值全部照抄原来的常量: 外层 8 的间距加上
-    /// 计数行之后那 12 的上边距, 还原成原来「计数 → 操作行」之间的 20。
-    ///
-    /// `topInset`: 头部顶到屏幕上沿时状态栏加导航栏那一截, 封面墙往上铺过去, 单封面头部往下让开。
     @ViewBuilder
     private func playlistHeader(topInset: CGFloat = 0) -> some View {
         #if os(iOS)

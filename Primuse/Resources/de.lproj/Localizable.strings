@@ -9548,3 +9548,10 @@
 "subsonic_linked_storage_preview_invalid" = "Beispielpfad passt nicht zum Server-Präfix.";
 "subsonic_linked_storage_source_missing" = "Verknüpfte Speicherquelle nicht verfügbar.";
 "subsonic_linked_storage_path_unmapped" = "Titelpfad konnte nicht dem verknüpften Speicher zugeordnet werden.";
+"library_song_row_show_album_name" = "Albumnamen anzeigen";
+"library_song_row_show_more_button" = "Mehr-Taste (⋯) anzeigen";
+"playlist_display_mode" = "Ansicht";
+"playlist_display_mode_list" = "Liste";
+"playlist_display_mode_covers" = "Cover";
+"playlist_compact_header" = "Kompakte Kopfzeile";
+"playlist_hide_header_comments" = "Kommentare & Beschreibung ausblenden";

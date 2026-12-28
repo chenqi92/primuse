@@ -9454,3 +9454,10 @@
 "subsonic_linked_storage_preview_invalid" = "เส้นทางตัวอย่างไม่ตรงกับคำนำหน้าเซิร์ฟเวอร์";
 "subsonic_linked_storage_source_missing" = "ไม่พบแหล่งจัดเก็บที่เชื่อมโยง";
 "subsonic_linked_storage_path_unmapped" = "ไม่สามารถจับคู่เส้นทางเพลงไปยังที่จัดเก็บที่เชื่อมโยงได้";
+"library_song_row_show_album_name" = "แสดงชื่ออัลบั้ม";
+"library_song_row_show_more_button" = "แสดงปุ่มเพิ่มเติม (⋯)";
+"playlist_display_mode" = "รูปแบบมุมมอง";
+"playlist_display_mode_list" = "รายการ";
+"playlist_display_mode_covers" = "ปก";
+"playlist_compact_header" = "ส่วนหัวแบบกะทัดรัด";
+"playlist_hide_header_comments" = "ซ่อนคำอธิบายและความคิดเห็น";

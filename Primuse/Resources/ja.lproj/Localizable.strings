@@ -9549,3 +9549,10 @@
 "subsonic_linked_storage_preview_invalid" = "サンプルパスがサーバー接頭辞と一致しません。";
 "subsonic_linked_storage_source_missing" = "リンク先のストレージソースが利用できません。";
 "subsonic_linked_storage_path_unmapped" = "曲のパスをリンク先ストレージにマッピングできませんでした。";
+"library_song_row_show_album_name" = "アルバム名を表示";
+"library_song_row_show_more_button" = "その他ボタン（⋯）を表示";
+"playlist_display_mode" = "表示形式";
+"playlist_display_mode_list" = "リスト";
+"playlist_display_mode_covers" = "カバー";
+"playlist_compact_header" = "コンパクトヘッダー";
+"playlist_hide_header_comments" = "説明とコメントを隠す";

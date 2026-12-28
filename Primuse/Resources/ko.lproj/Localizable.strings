@@ -9548,3 +9548,10 @@
 "subsonic_linked_storage_preview_invalid" = "샘플 경로가 서버 접두사와 일치하지 않습니다.";
 "subsonic_linked_storage_source_missing" = "연결된 저장소 소스를 사용할 수 없습니다.";
 "subsonic_linked_storage_path_unmapped" = "곡 경로를 연결된 저장소에 매핑할 수 없습니다.";
+"library_song_row_show_album_name" = "앨범 이름 표시";
+"library_song_row_show_more_button" = "더 보기 버튼(⋯) 표시";
+"playlist_display_mode" = "보기 방식";
+"playlist_display_mode_list" = "목록";
+"playlist_display_mode_covers" = "커버";
+"playlist_compact_header" = "컴팩트 헤더";
+"playlist_hide_header_comments" = "설명 및 댓글 숨기기";

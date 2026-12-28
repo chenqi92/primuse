@@ -9525,3 +9525,10 @@
 "subsonic_linked_storage_preview_invalid" = "範例路徑與伺服器前綴不相符";
 "subsonic_linked_storage_source_missing" = "關聯的儲存音源無法使用";
 "subsonic_linked_storage_path_unmapped" = "歌曲路徑無法對應到關聯儲存";
+"library_song_row_show_album_name" = "顯示專輯名稱";
+"library_song_row_show_more_button" = "顯示行尾更多按鈕（⋯）";
+"playlist_display_mode" = "檢視方式";
+"playlist_display_mode_list" = "列表";
+"playlist_display_mode_covers" = "封面網格";
+"playlist_compact_header" = "精簡頁首版面";
+"playlist_hide_header_comments" = "隱藏簡介與備註";

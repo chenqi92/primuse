@@ -55,6 +55,7 @@ struct PlaylistListView: View {
     @AppStorage(LibraryPinStorage.defaultsKey) private var favoritesRawValue = ""
     @AppStorage(DislikedSongsPlaylistPolicy.showsInPlaylistListKey) var showsDislikedPlaylist = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
     @AppStorage(PlaylistListOrder.storageKey) private var listOrderRawValue = PlaylistListOrder.custom.rawValue
+    @AppStorage(PlaylistListDisplayMode.storageKey) private var displayModeRawValue = PlaylistListDisplayMode.list.rawValue
     /// 顶栏排序菜单绑定到稳定 `@State` 存储，避免闭包 `Binding` 在 iOS 18 导航栏反复失效触发主线程卡死。
     @State private var listOrder: PlaylistListOrder = .resolved(
         UserDefaults.standard.string(forKey: PlaylistListOrder.storageKey) ?? PlaylistListOrder.custom.rawValue
@@ -561,15 +562,24 @@ struct PlaylistListView: View {
                 playlistManageList
             } else {
                 let sections = pageSections
-                List { playlistSections(sections) }
-                .serverCatalogPullToRefresh(isEnabled: !isOrderingPlaylists && !isManagingPlaylists)
-                #if os(iOS)
-                .environment(\.editMode, .constant(isOrderingPlaylists ? .active : .inactive))
-                #endif
-                .overlay { pageEmptyOverlay(isEmpty: sections.isEmpty) }
-                #if os(iOS)
-                .libraryPageFind(text: $findText, prompt: "filter_playlists_placeholder")
-                #endif
+                if PlaylistListDisplayMode.resolved(displayModeRawValue) == .covers, !isOrderingPlaylists {
+                    playlistCoversGrid(pagePlaylists)
+                        .serverCatalogPullToRefresh(isEnabled: !isOrderingPlaylists && !isManagingPlaylists)
+                        .overlay { pageEmptyOverlay(isEmpty: pagePlaylists.isEmpty) }
+                        #if os(iOS)
+                        .libraryPageFind(text: $findText, prompt: "filter_playlists_placeholder")
+                        #endif
+                } else {
+                    List { playlistSections(sections) }
+                    .serverCatalogPullToRefresh(isEnabled: !isOrderingPlaylists && !isManagingPlaylists)
+                    #if os(iOS)
+                    .environment(\.editMode, .constant(isOrderingPlaylists ? .active : .inactive))
+                    #endif
+                    .overlay { pageEmptyOverlay(isEmpty: sections.isEmpty) }
+                    #if os(iOS)
+                    .libraryPageFind(text: $findText, prompt: "filter_playlists_placeholder")
+                    #endif
+                }
             }
         }
         #if os(iOS)
@@ -777,6 +787,10 @@ struct PlaylistListView: View {
                 Label("playlist_order_action", systemImage: "line.3.horizontal")
             }
         }
+        Picker("playlist_display_mode", selection: $displayModeRawValue) {
+            Label("playlist_display_mode_list", systemImage: "list.bullet").tag(PlaylistListDisplayMode.list.rawValue)
+            Label("playlist_display_mode_covers", systemImage: "square.grid.2x2").tag(PlaylistListDisplayMode.covers.rawValue)
+        }
         Button {
             isManagingPlaylists = true
         } label: {
@@ -828,29 +842,6 @@ struct PlaylistListView: View {
         #else
         return 0
         #endif
-    }
-
-    func playlistRow(_ playlist: Playlist, usesZoomSource: Bool = false) -> some View {
-        let summary = library.songSummary(forPlaylist: playlist.id)
-        return HStack(spacing: 12) {
-            PlaylistArtworkView(playlist: playlist, size: 48, cornerRadius: 8)
-                .if(usesZoomSource) { $0.mediaZoomSource(.playlist, id: playlist.id, shape: .roundedRect(8)) }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(playlist.name).font(.body)
-                HStack(spacing: 4) {
-                    Text(String(
-                        format: String(localized: "carplay_playlist_song_count_format"),
-                        summary.count
-                    ))
-                    Text("·")
-                    Text(playlist.updatedAt, style: .date)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
     }
 
     private func smartPlaylistRow(_ smart: SmartPlaylist, usesZoomSource: Bool = false) -> some View {

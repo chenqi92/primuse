@@ -9454,3 +9454,10 @@
 "subsonic_linked_storage_preview_invalid" = "المسار التجريبي لا يطابق بادئة الخادم.";
 "subsonic_linked_storage_source_missing" = "مصدر التخزين المرتبط غير متاح.";
 "subsonic_linked_storage_path_unmapped" = "تعذر تعيين مسار الأغنية إلى التخزين المرتبط.";
+"library_song_row_show_album_name" = "إظهار اسم الألبوم";
+"library_song_row_show_more_button" = "إظهار زر المزيد (⋯)";
+"playlist_display_mode" = "طريقة العرض";
+"playlist_display_mode_list" = "قائمة";
+"playlist_display_mode_covers" = "الأغلفة";
+"playlist_compact_header" = "رأس مضغوط";
+"playlist_hide_header_comments" = "إخفاء التعليقات والوصف";

@@ -9454,3 +9454,10 @@
 "subsonic_linked_storage_preview_invalid" = "Örnek yol sunucu ön ekiyle eşleşmiyor.";
 "subsonic_linked_storage_source_missing" = "Bağlı depolama kaynağı kullanılamıyor.";
 "subsonic_linked_storage_path_unmapped" = "Parça yolu bağlı depolamaya eşlenemedi.";
+"library_song_row_show_album_name" = "Albüm Adını Göster";
+"library_song_row_show_more_button" = "Daha Fazla Düğmesini (⋯) Göster";
+"playlist_display_mode" = "Görünüm Modu";
+"playlist_display_mode_list" = "Liste";
+"playlist_display_mode_covers" = "Kapaklar";
+"playlist_compact_header" = "Kompakt Başlık";
+"playlist_hide_header_comments" = "Açıklama ve Yorumları Gizle";

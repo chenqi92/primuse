@@ -9454,3 +9454,10 @@
 "subsonic_linked_storage_preview_invalid" = "Пример пути не совпадает с префиксом сервера.";
 "subsonic_linked_storage_source_missing" = "Связанный источник хранилища недоступен.";
 "subsonic_linked_storage_path_unmapped" = "Не удалось сопоставить путь трека со связанным хранилищем.";
+"library_song_row_show_album_name" = "Показывать название альбома";
+"library_song_row_show_more_button" = "Показывать кнопку «Ещё» (⋯)";
+"playlist_display_mode" = "Режим просмотра";
+"playlist_display_mode_list" = "Список";
+"playlist_display_mode_covers" = "Обложки";
+"playlist_compact_header" = "Компактный заголовок";
+"playlist_hide_header_comments" = "Скрыть описание и комментарии";

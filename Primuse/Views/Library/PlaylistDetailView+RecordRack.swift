@@ -11,6 +11,8 @@ enum PlaylistDetailDisplayPreferences {
     static let coverTintKey = "primuse.playlist.coverTint.v1"
     static let coverTintByDefault = false
     static let recordRackKey = "primuse.playlist.recordRack.v1"
+    static let compactHeaderKey = "primuse.playlist.compactHeader.v1"
+    static let hidesHeaderCommentsKey = "primuse.playlist.hidesHeaderComments.v1"
 }
 
 /// 歌单页「⋯」里的「显示」一组,和专辑页「⋯」里的「歌曲封面」一样就地开关。Mac 的歌单是曲目表,
@@ -23,6 +25,10 @@ struct PlaylistRowDisplayMenuSection: View {
     private var tintsFromCover = PlaylistDetailDisplayPreferences.coverTintByDefault
     @AppStorage(PlaylistDetailDisplayPreferences.recordRackKey)
     private var usesRecordRack = false
+    @AppStorage(PlaylistDetailDisplayPreferences.compactHeaderKey)
+    private var prefersCompactHeader = false
+    @AppStorage(PlaylistDetailDisplayPreferences.hidesHeaderCommentsKey)
+    private var hidesHeaderComments = false
     #endif
 
     var body: some View {
@@ -30,6 +36,12 @@ struct PlaylistRowDisplayMenuSection: View {
             #if os(iOS)
             Toggle(isOn: $usesRecordRack) {
                 Label("queue_record_rack", systemImage: "rectangle.stack")
+            }
+            Toggle(isOn: $prefersCompactHeader) {
+                Label("playlist_compact_header", systemImage: "rectangle.compress.vertical")
+            }
+            Toggle(isOn: $hidesHeaderComments) {
+                Label("playlist_hide_header_comments", systemImage: "text.bubble")
             }
             #endif
             Toggle(isOn: $showsAlbum) {

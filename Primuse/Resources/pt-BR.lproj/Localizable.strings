@@ -9454,3 +9454,10 @@
 "subsonic_linked_storage_preview_invalid" = "O caminho de exemplo não corresponde ao prefixo do servidor.";
 "subsonic_linked_storage_source_missing" = "A fonte de armazenamento vinculada não está disponível.";
 "subsonic_linked_storage_path_unmapped" = "Não foi possível mapear o caminho da faixa para o armazenamento vinculado.";
+"library_song_row_show_album_name" = "Mostrar nome do álbum";
+"library_song_row_show_more_button" = "Mostrar botão Mais (⋯)";
+"playlist_display_mode" = "Modo de exibição";
+"playlist_display_mode_list" = "Lista";
+"playlist_display_mode_covers" = "Capas";
+"playlist_compact_header" = "Cabeçalho compacto";
+"playlist_hide_header_comments" = "Ocultar descrição e comentários";

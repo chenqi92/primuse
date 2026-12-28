@@ -9454,3 +9454,10 @@
 "subsonic_linked_storage_preview_invalid" = "Приклад шляху не відповідає префіксу сервера.";
 "subsonic_linked_storage_source_missing" = "Пов'язане джерело сховища недоступне.";
 "subsonic_linked_storage_path_unmapped" = "Не вдалося зіставити шлях треку зі сховищем.";
+"library_song_row_show_album_name" = "Показувати назву альбому";
+"library_song_row_show_more_button" = "Показувати кнопку «Ще» (⋯)";
+"playlist_display_mode" = "Режим перегляду";
+"playlist_display_mode_list" = "Список";
+"playlist_display_mode_covers" = "Обкладинки";
+"playlist_compact_header" = "Компактний заголовок";
+"playlist_hide_header_comments" = "Приховати опис і коментарі";

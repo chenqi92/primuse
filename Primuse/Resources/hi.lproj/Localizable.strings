@@ -9454,3 +9454,10 @@
 "subsonic_linked_storage_preview_invalid" = "उदाहरण पथ सर्वर उपसर्ग से मेल नहीं खाता।";
 "subsonic_linked_storage_source_missing" = "लिंक किया गया स्टोरेज स्रोत उपलब्ध नहीं है।";
 "subsonic_linked_storage_path_unmapped" = "ट्रैक का पथ लिंक किए गए स्टोरेज से मैप नहीं हो सका।";
+"library_song_row_show_album_name" = "एल्बम का नाम दिखाएँ";
+"library_song_row_show_more_button" = "अधिक बटन (⋯) दिखाएँ";
+"playlist_display_mode" = "दृश्य मोड";
+"playlist_display_mode_list" = "सूची";
+"playlist_display_mode_covers" = "कवर";
+"playlist_compact_header" = "कॉम्पैक्ट हेडर";
+"playlist_hide_header_comments" = "विवरण और टिप्पणियाँ छिपाएँ";
