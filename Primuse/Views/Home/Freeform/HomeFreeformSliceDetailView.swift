@@ -171,10 +171,35 @@ struct HomeFreeformSliceDetailView: View {
                 }
 
                 if !matchedSongIDs.isEmpty {
+                    let sliceContainerID = HomeFreeformPlaybackCoordinator.sliceResumeID(destination)
+                    let _ = PlaylistResumeLedger.shared.revision
+                    let resumeOffer = HomeFreeformPlaybackCoordinator.resumeOffer(
+                        containerID: sliceContainerID,
+                        songIDs: matchedSongIDs,
+                        player: player
+                    )
                     HStack(spacing: 8) {
+                        if let resumeOffer {
+                            Button {
+                                HomeFreeformPlaybackCoordinator.resumeTrackableSongIDs(
+                                    matchedSongIDs,
+                                    containerID: sliceContainerID,
+                                    offer: resumeOffer,
+                                    player: player
+                                )
+                            } label: {
+                                Label(String(localized: "playlist_resume_continue"), systemImage: "play.circle.fill")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(tint)
+                        }
                         Button {
-                            HomeFreeformPlaybackCoordinator.playSongIDs(
-                                matchedSongIDs, shuffled: false, player: player
+                            HomeFreeformPlaybackCoordinator.playTrackableSongIDs(
+                                matchedSongIDs,
+                                containerID: sliceContainerID,
+                                shuffled: false,
+                                player: player
                             )
                         } label: {
                             Label(String(localized: "play"), systemImage: "play.fill")

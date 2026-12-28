@@ -300,6 +300,7 @@ struct HomeFreeformSectionStyleRenderer: View {
     var onPlayItem: (HomeFreeformCardItem, Bool) -> Void
     var onOpenDetailItem: (HomeFreeformCardItem) -> Void
     var onPlayBlock: (Bool) -> Void
+    var onResumeItem: ((HomeFreeformCardItem) -> Void)? = nil
 
     private var blockTint: Color {
         Color(freeformHex: resolved.tintHex ?? block.tintHex) ?? Color.accentColor
@@ -940,6 +941,11 @@ struct HomeFreeformSectionStyleRenderer: View {
 
     @ViewBuilder
     func itemContextMenu(_ item: HomeFreeformCardItem) -> some View {
+        if let onResumeItem, HomeFreeformPlaybackCoordinator.hasSavedResumePoint(for: item) {
+            Button { onResumeItem(item) } label: {
+                Label(String(localized: "playlist_resume_continue"), systemImage: "play.circle.fill")
+            }
+        }
         Button {
             onPlayItem(item, false)
         } label: {

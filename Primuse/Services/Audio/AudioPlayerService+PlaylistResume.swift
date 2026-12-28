@@ -17,17 +17,34 @@ enum PlaylistResumeTracking {
     static var restoredActivePlaylist = false
     /// 正在记哪张歌单,存下来:重启后接着放恢复的队列时还能接着记。
     static let activePlaylistKey = "primuse.playlistResume.activePlaylist.v1"
+    /// 首页自由排版区块/切片/专辑/艺人等非歌单容器的续播键前缀。
+    static let freeformContainerPrefix = "freeform:"
+    /// 本次点播关联的自定义续播容器 ID（由自由排版起播前写入，点播开始后即消费）。
+    static var pendingCustomContainerID: String? = nil
     /// 和位置放在同一份文件里,不写 standard(见 `PlaybackProgressDefaults`)。
     static let defaults = PlaybackProgressDefaults.migrating([activePlaylistKey])
 }
 
 extension AudioPlayerService {
-    /// 一次新的点播开始了(`prepareSongloftStart` 最前面)。先把正在记的那张写到此刻,再换成这次点的歌单
-    /// (不是从歌单点的就不记)。
+    /// 为即将发起的自由排版区块/集合点播登记续播容器键。
+    func beginFreeformResumeContainer(_ containerID: String?) {
+        PlaylistResumeTracking.pendingCustomContainerID = containerID
+    }
+
+    /// 一次新的点播开始了(`prepareSongloftStart` 最前面)。先把正在记的那张写到此刻,再换成这次点的歌单或自由排版容器。
     func playlistResumeRequestStarted(_ item: RecentPlaybackItem?) {
         flushPlaylistResumeProgress()
         PlaylistResumeTracking.restoredActivePlaylist = true
-        PlaylistResumeRecorder.shared.begin(playlistID: item?.kind == .playlist ? item?.entityID : nil)
+        let pendingCustom = PlaylistResumeTracking.pendingCustomContainerID
+        PlaylistResumeTracking.pendingCustomContainerID = nil
+        let targetID: String? = if let pendingCustom, !pendingCustom.isEmpty {
+            pendingCustom
+        } else if item?.kind == .playlist {
+            item?.entityID
+        } else {
+            nil
+        }
+        PlaylistResumeRecorder.shared.begin(playlistID: targetID)
         // 新队列装上之前放着的还是上一首:当它已经报过,换到新队列的歌时才算换歌。
         PlaylistResumeTracking.reportedSongID = currentSong?.id
         PlaylistResumeTracking.reportedSongIsEligible = false
@@ -43,15 +60,25 @@ extension AudioPlayerService {
     /// 在这里补上「换了点播」;装上的不是这张歌单的点播就不再记。
     func playlistResumeQueueInstalled(_ song: Song, recentItem: RecentPlaybackItem?) {
         let recorder = PlaylistResumeRecorder.shared
-        if !PlaylistResumeTracking.awaitingInstall {
+        let wasAwaitingInstall = PlaylistResumeTracking.awaitingInstall
+        if !wasAwaitingInstall {
             flushPlaylistResumeProgress()
             PlaylistResumeTracking.reportedSongID = currentSong?.id
             PlaylistResumeTracking.reportedSongIsEligible = false
         }
         PlaylistResumeTracking.awaitingInstall = false
         PlaylistResumeTracking.restoredActivePlaylist = true
-        let requested = recentItem?.kind == .playlist ? recentItem?.entityID : nil
-        if recorder.playlistID != requested { recorder.begin(playlistID: nil) }
+        if let pendingCustom = PlaylistResumeTracking.pendingCustomContainerID, !pendingCustom.isEmpty {
+            PlaylistResumeTracking.pendingCustomContainerID = nil
+            recorder.begin(playlistID: pendingCustom)
+        } else {
+            let isActiveFreeform = wasAwaitingInstall
+                && (recorder.playlistID?.hasPrefix(PlaylistResumeTracking.freeformContainerPrefix) == true)
+            let requested = recentItem?.kind == .playlist ? recentItem?.entityID : nil
+            if !isActiveFreeform && recorder.playlistID != requested {
+                recorder.begin(playlistID: nil)
+            }
+        }
         // 点的正是放着的这首(接着放、不重新起播):下一跳当作换到它,记下位置、接上「继续播放」的秒数。
         if song.id == currentSong?.id { PlaylistResumeTracking.reportedSongID = nil }
         let defaults = PlaylistResumeTracking.defaults
@@ -137,6 +164,7 @@ extension AudioPlayerService {
     /// 「下一首播放」插进来的别处的歌不记。智能歌单没有便宜的成员表,从它点播的这一段都算。
     private func playlistResumeIsMember(_ songID: String) -> Bool {
         guard let playlistID = PlaylistResumeRecorder.shared.playlistID, let library else { return false }
+        if playlistID.hasPrefix(PlaylistResumeTracking.freeformContainerPrefix) { return true }
         if library.allSmartPlaylists.contains(where: { $0.id == playlistID && !$0.isDeleted }) { return true }
         return library.contains(songID: songID, inPlaylist: playlistID)
     }

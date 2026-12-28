@@ -323,38 +323,40 @@ enum HomeFreeformPlaybackCoordinator {
             let queue = blockPlayableIDs.isEmpty ? [song.id] : blockPlayableIDs
             playSongIDs(queue, startingWith: song, shuffled: shuffled, player: player)
 
-        case .slice(_, let songIDs):
-            playSongIDs(songIDs, shuffled: shuffled, player: player)
+        case .slice(let destination, let songIDs):
+            playTrackableSongIDs(songIDs, containerID: sliceResumeID(destination), shuffled: shuffled, player: player)
 
         case .album(let album):
+            let containerID = "\(PlaylistResumeTracking.freeformContainerPrefix)album:\(album.id)"
             Task {
                 guard let reader = PlaybackCatalogAccess.reader(for: library),
                       let ids = try? await reader.read({ catalog -> [String] in
                           let rows = try catalog.albumSongRowList(albumID: album.id).rowids
                           return try catalog.songs(rowids: rows).map(\.id)
                       }), !ids.isEmpty else { return }
-                playSongIDs(ids, shuffled: shuffled, player: player)
+                playTrackableSongIDs(ids, containerID: containerID, shuffled: shuffled, player: player)
             }
 
         case .artist(let artist):
+            let containerID = "\(PlaylistResumeTracking.freeformContainerPrefix)artist:\(artist.id)"
             Task {
                 guard let reader = PlaybackCatalogAccess.reader(for: library),
                       let ids = try? await reader.read({ catalog -> [String] in
                           let rows = try catalog.artistSongRowList(artistID: artist.id).rowids
                           return try catalog.songs(rowids: Array(rows.prefix(300))).map(\.id)
                       }), !ids.isEmpty else { return }
-                playSongIDs(ids, shuffled: shuffled, player: player)
+                playTrackableSongIDs(ids, containerID: containerID, shuffled: shuffled, player: player)
             }
 
         case .playlist(let playlist, _):
             let removed = library.locallyRemovedMirrorSongs(in: playlist.id)
             let ids = library.songIDs(forPlaylist: playlist.id).filter { !removed.contains($0) }
-            playSongIDs(ids, shuffled: shuffled, player: player)
+            playTrackableSongIDs(ids, containerID: playlist.id, shuffled: shuffled, player: player)
 
         case .smartPlaylist(let smart, _):
             Task {
                 let ids = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: PlayHistoryStore.shared)
-                playSongIDs(ids, shuffled: shuffled, player: player)
+                playTrackableSongIDs(ids, containerID: smart.id, shuffled: shuffled, player: player)
             }
 
         case .listeningIntent(let intent):

@@ -586,8 +586,17 @@ struct HomeFreeformBlockSectionView: View {
                             },
                             onOpenDetailItem: { openDetail(for: $0, resolved: resolved) },
                             onPlayBlock: { shuffled in
-                                HomeFreeformPlaybackCoordinator.playSongIDs(
-                                    resolved.playableSongIDs, shuffled: shuffled, player: player
+                                HomeFreeformPlaybackCoordinator.playTrackableSongIDs(
+                                    resolved.playableSongIDs,
+                                    containerID: HomeFreeformPlaybackCoordinator.blockResumeID(block.id),
+                                    shuffled: shuffled,
+                                    player: player
+                                )
+                            },
+                            onResumeItem: { item in
+                                HomeFreeformPlaybackCoordinator.resumeItem(
+                                    item, within: resolved.playableSongIDs,
+                                    library: library, player: player, radioStore: radioStore
                                 )
                             }
                         )
@@ -725,32 +734,82 @@ struct HomeFreeformBlockSectionView: View {
             Spacer(minLength: 8)
 
             if !resolved.playableSongIDs.isEmpty {
-                Button {
-                    HomeFreeformPlaybackCoordinator.playSongIDs(
-                        resolved.playableSongIDs, shuffled: false, player: player
-                    )
-                } label: {
-                    Image(systemName: "play.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minWidth: 36, minHeight: 36)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color(freeformHex: resolved.tintHex ?? block.tintHex) ?? .accentColor)
-                .contextMenu {
-                    Button {
-                        HomeFreeformPlaybackCoordinator.playSongIDs(
-                            resolved.playableSongIDs, shuffled: false, player: player
-                        )
-                    } label: {
-                        Label(String(localized: "play"), systemImage: "play.fill")
+                let blockContainerID = HomeFreeformPlaybackCoordinator.blockResumeID(block.id)
+                let _ = PlaylistResumeLedger.shared.revision
+                let resumeOffer = HomeFreeformPlaybackCoordinator.resumeOffer(
+                    containerID: blockContainerID,
+                    songIDs: resolved.playableSongIDs,
+                    player: player
+                )
+                let blockTintColor = Color(freeformHex: resolved.tintHex ?? block.tintHex) ?? .accentColor
+                HStack(spacing: 6) {
+                    if let resumeOffer {
+                        Button {
+                            HomeFreeformPlaybackCoordinator.resumeTrackableSongIDs(
+                                resolved.playableSongIDs,
+                                containerID: blockContainerID,
+                                offer: resumeOffer,
+                                player: player
+                            )
+                        } label: {
+                            Label(String(localized: "playlist_resume_continue"), systemImage: "play.circle.fill")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(blockTintColor.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(blockTintColor)
+                        .accessibilityIdentifier("home.freeform.resume.\(block.id)")
                     }
                     Button {
-                        HomeFreeformPlaybackCoordinator.playSongIDs(
-                            resolved.playableSongIDs, shuffled: true, player: player
+                        HomeFreeformPlaybackCoordinator.playTrackableSongIDs(
+                            resolved.playableSongIDs,
+                            containerID: blockContainerID,
+                            shuffled: false,
+                            player: player
                         )
                     } label: {
-                        Label(String(localized: "shuffle"), systemImage: "shuffle")
+                        Image(systemName: "play.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minWidth: 36, minHeight: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(blockTintColor)
+                    .contextMenu {
+                        if let resumeOffer {
+                            Button {
+                                HomeFreeformPlaybackCoordinator.resumeTrackableSongIDs(
+                                    resolved.playableSongIDs,
+                                    containerID: blockContainerID,
+                                    offer: resumeOffer,
+                                    player: player
+                                )
+                            } label: {
+                                Label(String(localized: "playlist_resume_continue"), systemImage: "play.circle.fill")
+                            }
+                        }
+                        Button {
+                            HomeFreeformPlaybackCoordinator.playTrackableSongIDs(
+                                resolved.playableSongIDs,
+                                containerID: blockContainerID,
+                                shuffled: false,
+                                player: player
+                            )
+                        } label: {
+                            Label(String(localized: "play"), systemImage: "play.fill")
+                        }
+                        Button {
+                            HomeFreeformPlaybackCoordinator.playTrackableSongIDs(
+                                resolved.playableSongIDs,
+                                containerID: blockContainerID,
+                                shuffled: true,
+                                player: player
+                            )
+                        } label: {
+                            Label(String(localized: "shuffle"), systemImage: "shuffle")
+                        }
                     }
                 }
             }
