@@ -5,12 +5,12 @@ struct AlbumDetailView: View {
     @AppStorage(LibraryRowNumberPreferences.storageKey)
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @Environment(AudioPlayerService.self) private var player
-    @Environment(MusicLibrary.self) private var library
+    @Environment(MusicLibrary.self) var library
     @Environment(SourceManager.self) private var sourceManager
-    @Environment(SourcesStore.self) private var sourcesStore
-    @Environment(MetadataBackfillService.self) private var backfill
-    @Environment(MusicScraperService.self) private var scraperService
-    @Environment(ScraperSettingsStore.self) private var scraperSettings
+    @Environment(SourcesStore.self) var sourcesStore
+    @Environment(MetadataBackfillService.self) var backfill
+    @Environment(MusicScraperService.self) var scraperService
+    @Environment(ScraperSettingsStore.self) var scraperSettings
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
@@ -31,12 +31,13 @@ struct AlbumDetailView: View {
 
     @AppStorage("album.showsTrackArtwork") private var showsTrackArtwork = true
 
-    @State private var scrapeNotice: ScrapeStartNotice?
+    @State var scrapeNotice: ScrapeStartNotice?
     @State private var showArtworkEditor = false
     @State private var coverReadAlbumID: String?
     @State private var coverReadToast = PMToastPresenter()
     /// 「批量编辑标签」:整张专辑的歌一起改同一项(流派、年份、专辑名…),不用先进多选。
     @State private var showsBatchTagEditor = false
+    @State private var showsAlbumMetadataSearch = false
     @State private var showsRestoreFileTagsConfirmation = false
     @State private var serverMediaShareTarget: ServerMediaShareTarget?
     @State private var selection = SongSelectionModel()
@@ -235,17 +236,6 @@ struct AlbumDetailView: View {
         }
     }
 
-    /// 这张专辑里有手动编辑或刮削改过、不再跟随文件标签的歌。
-    private var hasUserEditedSongs: Bool {
-        songs.contains { $0.userMetadataEditedAt != nil }
-    }
-
-    private func restoreFileTags() {
-        let songIDs = songs.map(\.id)
-        plog("🔁 restore file tags album=\(album.id.prefix(12)) songs=\(songIDs.count)")
-        Task { await backfill.restoreFileTags(songIDs: songIDs) }
-    }
-
     #if os(iOS)
     /// 整页底色取自这张专辑的封面 —— 跟封面视图挑的是同一首歌(优先用曲库目录记忆的首选封面歌)。
     private var artworkTintSong: Song? {
@@ -331,6 +321,9 @@ struct AlbumDetailView: View {
         }
         .sheet(isPresented: $showsBatchTagEditor) {
             BatchTagEditorView(songs: songs)
+        }
+        .sheet(isPresented: $showsAlbumMetadataSearch) {
+            AlbumMetadataView(songs: songs)
         }
         .sheet(isPresented: $showArtworkEditor) {
             LibraryArtworkEditorSheet(
@@ -458,12 +451,6 @@ struct AlbumDetailView: View {
         return LibraryDetailFavoriteToggle(isLiked: favorites.isLiked(album)) {
             favorites.toggle(album)
         }
-    }
-
-    private func scrapeAlbum(parts: ScrapeParts, replacing: Bool = false) {
-        guard scraperSettings.hasEnabledSource(for: parts) else { return scrapeNotice = .noSource }
-        if replacing { return scrapeNotice = .replaceCovers(CoverReplacementRequest(selected: songs, in: sourcesStore)) }
-        ScrapeStartFeedback.began(scraperService.scrapeMissingMetadata(songs: songs, in: library, parts: parts))
     }
 
     #if os(iOS)
@@ -610,9 +597,10 @@ struct AlbumDetailView: View {
                 .disabled(!canRereadAlbumCover)
                 .accessibilityIdentifier("albumDetail.rereadCover")
                 if !songs.isEmpty {
-                    Button { showsBatchTagEditor = true } label: { Label("batch_edit_title", systemImage: "square.and.pencil") }
-                    ScrapePartsMenu { scrapeAlbum(parts: $0, replacing: $1) }
-                    TagRereadMenuButton(target: .album(album))
+                    albumMetadataMenuItems(
+                        openBatchTagEditor: { showsBatchTagEditor = true },
+                        openAlbumMetadataSearch: { showsAlbumMetadataSearch = true }
+                    )
                 }
                 // 只在有改过的歌时出现。
                 if hasUserEditedSongs {
@@ -1098,6 +1086,10 @@ struct AlbumDetailView: View {
                   enabled: !songs.isEmpty) {
                 showsBatchTagEditor = true
             },
+            .init(icon: "square.stack", title: String(localized: "album_metadata_search"),
+                  enabled: !songs.isEmpty) {
+                showsAlbumMetadataSearch = true
+            },
             .init(icon: "wand.and.stars", title: String(localized: "scrape_missing_metadata"),
                   trailing: songs.count.formatted(), enabled: !songs.isEmpty) { scrapeAlbum(parts: .all) },
             .init(icon: "text.quote", title: String(localized: "scrape_parts_lyrics_only"),
@@ -1514,7 +1506,7 @@ private struct AlbumArtistLinkFlow: Layout {
 /// 随机时这首和下一首连着放(#335)的链环。单独成一个视图:只有它读那两份记录,
 /// 改了连播只重画这一个小图标,不重画整张曲目表。
 private struct AlbumShuffleLinkGlyph: View {
-    @Environment(MusicLibrary.self) private var library
+    @Environment(MusicLibrary.self) var library
     let songID: String
     let nextSongID: String?
 

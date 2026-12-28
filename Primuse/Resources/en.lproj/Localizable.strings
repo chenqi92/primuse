@@ -9287,3 +9287,4 @@
 "music_haptics_custom_sensitivity" = "Hit Sensitivity";
 "music_haptics_custom_texture" = "Sustained Texture";
 "music_haptics_custom_reset" = "Reset Custom Profile";
+"album_metadata_match_all_as_one" = "Match All Together as One Album";

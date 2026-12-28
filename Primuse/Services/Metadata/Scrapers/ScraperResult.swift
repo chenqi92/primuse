@@ -172,11 +172,14 @@ enum AlbumMetadataMatching {
         var options: [String: [String]] = [:]
         for song in songs {
             let title = normalizedTitle(song.title)
-            let candidates = tracks.filter { track in
-                if let disc = song.discNumber, disc > 0,
-                   let remoteDisc = track.discNumber, remoteDisc != disc { return false }
+            let durationCompatible = tracks.filter { track in
                 if song.duration > 0, let milliseconds = track.durationMs, milliseconds > 0,
                    abs(song.duration - Double(milliseconds) / 1000) > 8 { return false }
+                return true
+            }
+            let candidates = durationCompatible.filter { track in
+                if let disc = song.discNumber, disc > 0,
+                   let remoteDisc = track.discNumber, remoteDisc != disc { return false }
                 return true
             }
             let titled = candidates.filter { !title.isEmpty && normalizedTitle($0.title) == title }
@@ -188,7 +191,16 @@ enum AlbumMetadataMatching {
             if !titled.isEmpty {
                 let exact = titled.filter { candidate in numbered.contains { $0.externalId == candidate.externalId } }
                 options[song.id] = (exact.isEmpty ? titled : exact).map(\.externalId)
+            } else if !title.isEmpty {
+                // Previously separate singles often carry disc 1 even when the album places them on disc 2+.
+                let crossDiscTitled = durationCompatible.filter { normalizedTitle($0.title) == title }
+                if crossDiscTitled.count == 1 {
+                    options[song.id] = [crossDiscTitled[0].externalId]
+                }
             } else if isNumberOnlyTitle(song.title) {
+                options[song.id] = numbered.map(\.externalId)
+            }
+            if options[song.id] == nil, isNumberOnlyTitle(song.title) {
                 options[song.id] = numbered.map(\.externalId)
             }
         }
@@ -197,13 +209,16 @@ enum AlbumMetadataMatching {
         return unique.filter { uses[$0.value]?.count == 1 }
     }
 
-    static func proposals(song: Song, track: ScraperDetail) -> [TagCleanupProposal] {
+    static func proposals(song: Song, track: ScraperDetail, album: ScraperAlbum? = nil) -> [TagCleanupProposal] {
+        let resolvedAlbum = nonEmpty(track.album) ?? nonEmpty(album?.title)
+        let resolvedAlbumArtist = nonEmpty(track.albumArtist) ?? nonEmpty(album?.artist)
+        let resolvedYear = track.year ?? album?.year
         let values: [(TagCleanupField, String?, String?)] = [
             (.title, song.title, track.title),
             (.artist, song.artistName, track.artist),
-            (.albumArtist, song.albumArtistName, track.albumArtist),
-            (.album, song.albumTitle, track.album),
-            (.year, song.year.map(String.init), track.year.map(String.init)),
+            (.albumArtist, song.albumArtistName, resolvedAlbumArtist),
+            (.album, song.albumTitle, resolvedAlbum),
+            (.year, song.year.map(String.init), resolvedYear.map(String.init)),
             (.genre, song.genre, track.genres?.joined(separator: "; ")),
             (.trackNumber, song.trackNumber.map(String.init), track.trackNumber.map(String.init)),
             (.discNumber, song.discNumber.map(String.init), track.discNumber.map(String.init)),
@@ -214,6 +229,11 @@ enum AlbumMetadataMatching {
             return TagCleanupProposal(songID: song.id, field: field, oldValue: old,
                                       newValue: proposed, reason: .unifiedSpelling)
         }
+    }
+
+    private static func nonEmpty(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
     }
 
     private static func normalizedTitle(_ text: String) -> String {

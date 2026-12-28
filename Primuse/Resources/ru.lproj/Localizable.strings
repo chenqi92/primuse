@@ -9424,3 +9424,4 @@
 "music_haptics_custom_sensitivity" = "Чувствительность";
 "music_haptics_custom_texture" = "Фоновая текстура";
 "music_haptics_custom_reset" = "Сбросить настройки";
+"album_metadata_match_all_as_one" = "Сопоставить всё вместе как один альбом";

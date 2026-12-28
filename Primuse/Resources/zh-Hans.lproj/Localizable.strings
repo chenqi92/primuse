@@ -9611,3 +9611,4 @@
 "music_haptics_custom_sensitivity" = "触发灵敏度";
 "music_haptics_custom_texture" = "持续质感";
 "music_haptics_custom_reset" = "恢复自定义默认";
+"album_metadata_match_all_as_one" = "将全部所选曲目合并为同一张专辑匹配";

@@ -113,6 +113,51 @@ final class AlbumMetadataTests: XCTestCase {
         XCTAssertEqual(groups.first { $0.artist == "Artist B" }?.songs.map(\.id), ["other"])
     }
 
+    @MainActor
+    func testCombinedGroupMergesSeparateSinglesAndProposalsFallBackToSelectedAlbum() {
+        var singleA = song("a", title: "Opening")
+        singleA.albumTitle = "Opening - Single"
+        singleA.artistName = "Artist A"
+        singleA.discNumber = 1
+        singleA.trackNumber = 1
+        singleA.filePath = "/Singles/Opening.flac"
+
+        var singleB = song("b", title: "Finale")
+        singleB.albumTitle = "Finale - Single"
+        singleB.artistName = "Artist A"
+        singleB.discNumber = 1
+        singleB.trackNumber = 1
+        singleB.filePath = "/Other/Finale.flac"
+
+        XCTAssertEqual(AlbumMetadataGroup.groups(for: [singleA, singleB]).count, 2)
+        let combined = AlbumMetadataGroup.combined(for: [singleA, singleB, singleA])
+        XCTAssertEqual(combined?.songs.map(\.id), ["a", "b"])
+        XCTAssertEqual(combined?.artist, "Artist A")
+
+        let tracks = [
+            track("t1", title: "Opening", number: 2, disc: 1),
+            track("t2", title: "Finale", number: 4, disc: 2),
+        ]
+        let matched = AlbumMetadataMatching.assignments(songs: [singleA, singleB], tracks: tracks)
+        XCTAssertEqual(matched, ["a": "t1", "b": "t2"])
+
+        let album = ScraperAlbum(
+            externalID: "alb-1",
+            title: "Full Album",
+            artist: "Artist A",
+            year: 2026,
+            trackCount: 12,
+            edition: nil
+        )
+        let proposals = AlbumMetadataMatching.proposals(song: singleB, track: tracks[1], album: album)
+        let updated = BatchTagEditService.song(singleB, applying: proposals)
+        XCTAssertEqual(updated.albumTitle, "Full Album")
+        XCTAssertEqual(updated.albumArtistName, "Artist A")
+        XCTAssertEqual(updated.year, 2026)
+        XCTAssertEqual(updated.discNumber, 2)
+        XCTAssertEqual(updated.trackNumber, 4)
+    }
+
     func testMusicBrainzKeepsReleaseTrackIDsAndMultipleDiscs() async throws {
         let session = fixtureSession()
         defer { session.invalidateAndCancel() }

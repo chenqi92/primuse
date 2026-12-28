@@ -33,6 +33,38 @@ struct AlbumMetadataGroup: Identifiable {
         }.sorted { $0.title == $1.title ? $0.id < $1.id : $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
+    /// Merges all selected songs (such as previously separate singles) into one group so one album search
+    /// matches every track and writes the target album and album artist tags back together.
+    static func combined(for songs: [Song]) -> Self? {
+        var seen = Set<String>()
+        let unique = songs.filter { seen.insert($0.id).inserted }
+        guard !unique.isEmpty else { return nil }
+        let sorted = unique.sorted {
+            if ($0.discNumber ?? 1) != ($1.discNumber ?? 1) { return ($0.discNumber ?? 1) < ($1.discNumber ?? 1) }
+            if ($0.trackNumber ?? 0) != ($1.trackNumber ?? 0) { return ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0) }
+            return $0.filePath.localizedStandardCompare($1.filePath) == .orderedAscending
+        }
+        let title = mostFrequent(sorted.compactMap { nonempty($0.albumTitle) })
+            ?? nonempty((albumFolder(sorted[0].filePath) as NSString).lastPathComponent)
+            ?? sorted[0].title
+        let artist = mostFrequent(sorted.compactMap { nonempty($0.albumArtistName) ?? nonempty($0.artistName) })
+        return Self(id: "combined|" + sorted.map(\.id).joined(separator: ","), title: title, artist: artist, songs: sorted)
+    }
+
+    private static func mostFrequent(_ values: [String]) -> String? {
+        guard !values.isEmpty else { return nil }
+        var counts: [String: Int] = [:]
+        var firstOrder: [String: Int] = [:]
+        for (index, value) in values.enumerated() {
+            counts[value, default: 0] += 1
+            if firstOrder[value] == nil { firstOrder[value] = index }
+        }
+        return counts.max { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value < rhs.value }
+            return (firstOrder[lhs.key] ?? 0) > (firstOrder[rhs.key] ?? 0)
+        }?.key
+    }
+
     private static func nonempty(_ text: String?) -> String? {
         guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         return text
@@ -60,18 +92,38 @@ struct AlbumMetadataView: View {
                 if groups.count == 1, let group = groups.first {
                     AlbumMetadataSearchView(group: group, isPushed: false)
                 } else {
-                    List(groups) { group in
-                        NavigationLink {
-                            AlbumMetadataSearchView(group: group, isPushed: true)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(verbatim: group.title)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(PMColor.text)
-                                Text(verbatim: [group.artist, String(group.songs.count)].compactMap { $0 }.joined(separator: " · "))
-                                    .font(.system(size: 11.5)).foregroundStyle(PMColor.textMuted)
+                    List {
+                        if let combined = AlbumMetadataGroup.combined(for: songs) {
+                            Section {
+                                NavigationLink {
+                                    AlbumMetadataSearchView(group: combined, isPushed: true)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("album_metadata_match_all_as_one")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(PMColor.text)
+                                        Text(verbatim: [combined.artist, String(format: String(localized: "album_metadata_tracks_format"), combined.songs.count)].compactMap { $0 }.joined(separator: " · "))
+                                            .font(.system(size: 11.5)).foregroundStyle(PMColor.textMuted)
+                                    }
+                                    .padding(.vertical, 3)
+                                }
                             }
-                            .padding(.vertical, 3)
+                        }
+                        Section {
+                            ForEach(groups) { group in
+                                NavigationLink {
+                                    AlbumMetadataSearchView(group: group, isPushed: true)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(verbatim: group.title)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(PMColor.text)
+                                        Text(verbatim: [group.artist, String(group.songs.count)].compactMap { $0 }.joined(separator: " · "))
+                                            .font(.system(size: 11.5)).foregroundStyle(PMColor.textMuted)
+                                    }
+                                    .padding(.vertical, 3)
+                                }
+                            }
                         }
                     }
                     .listStyle(.inset)
@@ -92,14 +144,32 @@ struct AlbumMetadataView: View {
                 if groups.count == 1, let group = groups.first {
                     AlbumMetadataSearchView(group: group)
                 } else {
-                    List(groups) { group in
-                        NavigationLink {
-                            AlbumMetadataSearchView(group: group)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: group.title)
-                                Text(verbatim: [group.artist, String(group.songs.count)].compactMap { $0 }.joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(.secondary)
+                    List {
+                        if let combined = AlbumMetadataGroup.combined(for: songs) {
+                            Section {
+                                NavigationLink {
+                                    AlbumMetadataSearchView(group: combined)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("album_metadata_match_all_as_one")
+                                            .font(.headline)
+                                        Text(verbatim: [combined.artist, String(format: String(localized: "album_metadata_tracks_format"), combined.songs.count)].compactMap { $0 }.joined(separator: " · "))
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                        Section {
+                            ForEach(groups) { group in
+                                NavigationLink {
+                                    AlbumMetadataSearchView(group: group)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(verbatim: group.title)
+                                        Text(verbatim: [group.artist, String(group.songs.count)].compactMap { $0 }.joined(separator: " · "))
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
                             }
                         }
                     }
@@ -344,7 +414,7 @@ private struct AlbumMetadataSearchView: View {
         let matched = group.songs.map { library.song(id: $0.id) ?? $0 }
             .filter { assignments[$0.id].flatMap { byID[$0] } != nil }
         let proposals = matched.flatMap { song in
-            AlbumMetadataMatching.proposals(song: song, track: byID[assignments[song.id]!]!)
+            AlbumMetadataMatching.proposals(song: song, track: byID[assignments[song.id]!]!, album: selectedAlbum)
         }
         review = TagChangeReviewInput(songs: matched, proposals: proposals, coverData: nil, showsReasons: false)
     }

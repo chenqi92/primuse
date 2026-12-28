@@ -9518,3 +9518,4 @@
 "music_haptics_custom_sensitivity" = "반응 민감도";
 "music_haptics_custom_texture" = "지속 질감";
 "music_haptics_custom_reset" = "사용자 지정 초기화";
+"album_metadata_match_all_as_one" = "모두 하나의 앨범으로 함께 일치시키기";

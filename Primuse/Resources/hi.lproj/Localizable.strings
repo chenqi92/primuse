@@ -9424,3 +9424,4 @@
 "music_haptics_custom_sensitivity" = "संवेदनशीलता";
 "music_haptics_custom_texture" = "निरंतर टेक्सचर";
 "music_haptics_custom_reset" = "कस्टम प्रोफ़ाइल रीसेट करें";
+"album_metadata_match_all_as_one" = "सभी को एक एल्बम के रूप में मिलाएँ";

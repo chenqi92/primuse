@@ -9519,3 +9519,4 @@
 "music_haptics_custom_sensitivity" = "反応感度";
 "music_haptics_custom_texture" = "持続テクスチャ";
 "music_haptics_custom_reset" = "カスタム設定をリセット";
+"album_metadata_match_all_as_one" = "選択した曲を1枚のアルバムとしてまとめて照合";

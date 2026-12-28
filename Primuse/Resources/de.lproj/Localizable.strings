@@ -9518,3 +9518,4 @@
 "music_haptics_custom_sensitivity" = "Empfindlichkeit";
 "music_haptics_custom_texture" = "Dauertextur";
 "music_haptics_custom_reset" = "Eigene Werte zurücksetzen";
+"album_metadata_match_all_as_one" = "Alle zusammen als ein Album abgleichen";

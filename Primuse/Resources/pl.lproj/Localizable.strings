@@ -9424,3 +9424,4 @@
 "music_haptics_custom_sensitivity" = "Czułość";
 "music_haptics_custom_texture" = "Ciągła tekstura";
 "music_haptics_custom_reset" = "Resetuj profil";
+"album_metadata_match_all_as_one" = "Dopasuj wszystko razem jako jeden album";

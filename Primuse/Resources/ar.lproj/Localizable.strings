@@ -9424,3 +9424,4 @@
 "music_haptics_custom_sensitivity" = "حساسية النبض";
 "music_haptics_custom_texture" = "الملمس المستمر";
 "music_haptics_custom_reset" = "إعادة تعيين المخصص";
+"album_metadata_match_all_as_one" = "مطابقة الكل معًا كألبوم واحد";

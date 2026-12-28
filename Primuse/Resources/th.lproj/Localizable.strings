@@ -9424,3 +9424,4 @@
 "music_haptics_custom_sensitivity" = "ความไวต่อจังหวะ";
 "music_haptics_custom_texture" = "สัมผัสต่อเนื่อง";
 "music_haptics_custom_reset" = "รีเซ็ตค่ากำหนดเอง";
+"album_metadata_match_all_as_one" = "จับคู่ทั้งหมดรวมเป็นอัลบั้มเดียว";

@@ -9495,3 +9495,4 @@
 "music_haptics_custom_sensitivity" = "觸發靈敏度";
 "music_haptics_custom_texture" = "持續質感";
 "music_haptics_custom_reset" = "恢復自訂預設";
+"album_metadata_match_all_as_one" = "將全部所選曲目合併為同一張專輯配對";

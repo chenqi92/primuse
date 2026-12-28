@@ -9518,3 +9518,4 @@
 "music_haptics_custom_sensitivity" = "Sensibilité";
 "music_haptics_custom_texture" = "Texture continue";
 "music_haptics_custom_reset" = "Réinitialiser le profil";
+"album_metadata_match_all_as_one" = "Associer tout ensemble comme un seul album";

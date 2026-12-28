@@ -9424,3 +9424,4 @@
 "music_haptics_custom_sensitivity" = "Hassasiyet";
 "music_haptics_custom_texture" = "Sürekli Doku";
 "music_haptics_custom_reset" = "Özel Profili Sıfırla";
+"album_metadata_match_all_as_one" = "Tümünü Tek Albüm Olarak Eşleştir";
