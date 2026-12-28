@@ -9335,3 +9335,5 @@
 "scrobble_sources_footer" = "Disabling a source stops reporting its tracks to Last.fm and ListenBrainz while keeping server playback reporting intact.";
 
 "playlist_recent_targets_section" = "Recent";
+
+"eq_allow_unrestricted_gain" = "Disable Anti-Clipping Attenuation";

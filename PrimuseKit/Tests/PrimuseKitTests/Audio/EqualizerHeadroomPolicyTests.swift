@@ -92,4 +92,42 @@ struct EqualizerHeadroomPolicyTests {
         #expect(preamp([0, 0, 0, 0, 0, 6, 0, 0, 0, 0], sampleRate: 0) == 0)
         #expect(preamp([0, 0, 0, 0, 0, .nan, 0, 0, 0, 0]) == 0)
     }
+
+    @Test("Optional anti-clipping bypass removes preamp attenuation while default keeps protection")
+    func bypassAntiClippingDisablesAttenuation() {
+        let boosted: [Float] = [6, 5, 4, 3, 1, 0, 0, 0, 0, 0]
+        #expect(EqualizerHeadroomPolicy.preampDB(
+            bandGainsDB: boosted,
+            frequencies: frequencies,
+            bandwidthOctaves: 1,
+            sampleRate: 48_000,
+            bypassAntiClipping: false
+        ) < -7.0)
+        #expect(EqualizerHeadroomPolicy.preampDB(
+            bandGainsDB: boosted,
+            frequencies: frequencies,
+            bandwidthOctaves: 1,
+            sampleRate: 48_000,
+            bypassAntiClipping: true
+        ) == 0)
+        #expect(EqualizerHeadroomPolicy.transitionPreampDB(
+            ceilingBandGainsDB: boosted,
+            frequencies: frequencies,
+            bandwidthOctaves: 1,
+            sampleRate: 48_000,
+            bypassAntiClipping: true
+        ) == 0)
+
+        let preset = EQPreset.custom(bands: boosted)
+        let protected = EQRenderConfiguration.make(preset: preset, sampleRate: 48_000, enabled: true)
+        let unrestricted = EQRenderConfiguration.make(
+            preset: preset,
+            sampleRate: 48_000,
+            enabled: true,
+            bypassAntiClipping: true
+        )
+        #expect((protected?.preampDB ?? 0) < -7.0)
+        #expect(unrestricted?.preampDB == 0)
+        #expect(unrestricted?.filters.count == protected?.filters.count)
+    }
 }

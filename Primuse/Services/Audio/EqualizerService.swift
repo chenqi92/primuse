@@ -27,6 +27,14 @@ final class EqualizerService {
             if !promptsOnHeadphoneChange { deviceSuggestion = nil }
         }
     }
+    /// 关闭防削波压低衰减以允许直接增益放大，默认关闭。
+    var bypassAntiClipping = false {
+        didSet {
+            guard !suppressPersist else { return }
+            defaults.set(bypassAntiClipping, forKey: EqualizerHeadroomPolicy.bypassAntiClippingKey)
+            curveDidChange()
+        }
+    }
     var bands: [Float] = Array(repeating: 0, count: PrimuseConstants.eqBandCount)
 
     /// 有频段提升时整体压低的量(dB,≤ 0),关着时为 0。
@@ -78,6 +86,7 @@ final class EqualizerService {
     @ObservationIgnored private var compiledPreset: EQPreset?
     @ObservationIgnored private var compiledRate: Double = 0
     @ObservationIgnored private var compiledEnabled = false
+    @ObservationIgnored private var compiledBypassAntiClipping = false
 }
 
 extension EqualizerService {
@@ -177,6 +186,10 @@ extension EqualizerService {
 
     func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
+    }
+
+    func setBypassAntiClipping(_ bypass: Bool) {
+        bypassAntiClipping = bypass
     }
 
     func reset() {
@@ -492,11 +505,20 @@ extension EqualizerService {
     }
 
     private func updatePreampDB() {
-        guard compiledPreset != currentPreset || compiledRate != graphSampleRate || compiledEnabled != isEnabled else { return }
+        guard compiledPreset != currentPreset
+                || compiledRate != graphSampleRate
+                || compiledEnabled != isEnabled
+                || compiledBypassAntiClipping != bypassAntiClipping else { return }
         compiledPreset = currentPreset
         compiledRate = graphSampleRate
         compiledEnabled = isEnabled
-        renderConfiguration = EQRenderConfiguration.make(preset: currentPreset, sampleRate: graphSampleRate, enabled: isEnabled)
+        compiledBypassAntiClipping = bypassAntiClipping
+        renderConfiguration = EQRenderConfiguration.make(
+            preset: currentPreset,
+            sampleRate: graphSampleRate,
+            enabled: isEnabled,
+            bypassAntiClipping: bypassAntiClipping
+        )
         unsupportedSampleRate = renderConfiguration == nil
         preampDB = Float(renderConfiguration?.preampDB ?? 0)
     }
@@ -528,6 +550,7 @@ extension EqualizerService {
         defaults.set(customBands.map(Double.init), forKey: Keys.customBands)
         defaults.set(currentPreset.id, forKey: Keys.presetId)
         defaults.set(isEnabled, forKey: Keys.enabled)
+        defaults.set(bypassAntiClipping, forKey: EqualizerHeadroomPolicy.bypassAntiClippingKey)
         defaults.set(library.encoded(), forKey: EQPresetLibrary.storageKey)
     }
 
@@ -545,6 +568,7 @@ extension EqualizerService {
         suppressPersist = true
         defer { suppressPersist = false }
         promptsOnHeadphoneChange = defaults.bool(forKey: Keys.promptsOnHeadphoneChange)
+        bypassAntiClipping = defaults.bool(forKey: EqualizerHeadroomPolicy.bypassAntiClippingKey)
         let count = PrimuseConstants.eqBandCount
         library = EQPresetLibrary.decode(defaults.data(forKey: EQPresetLibrary.storageKey))
 

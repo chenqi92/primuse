@@ -9566,3 +9566,5 @@
 "scrobble_sources_footer" = "소스를 끄면 해당 소스의 트랙은 Last.fm 및 ListenBrainz로 전송되지 않지만, 서버 재생 기록 전송은 유지됩니다.";
 
 "playlist_recent_targets_section" = "최근 사용";
+
+"eq_allow_unrestricted_gain" = "클리핑 방지 감쇠 끄기";

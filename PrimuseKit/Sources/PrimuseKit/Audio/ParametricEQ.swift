@@ -138,7 +138,12 @@ public struct EQRenderConfiguration: Sendable, Equatable {
 
     public init(filters: [EQBiquad], preampDB: Double) { self.filters = filters; self.preampDB = preampDB }
 
-    public static func make(preset: EQPreset, sampleRate: Double, enabled: Bool) -> EQRenderConfiguration? {
+    public static func make(
+        preset: EQPreset,
+        sampleRate: Double,
+        enabled: Bool,
+        bypassAntiClipping: Bool = false
+    ) -> EQRenderConfiguration? {
         guard enabled else { return .flat }
         guard sampleRate.isFinite, sampleRate >= 8_000, preset.isValid else { return nil }
         let filters: [EQBiquad]
@@ -150,6 +155,9 @@ public struct EQRenderConfiguration: Sendable, Equatable {
         } else {
             filters = graphicFilters(bands: preset.bands, sampleRate: sampleRate)
             requestedPreamp = 0
+        }
+        if bypassAntiClipping {
+            return EQRenderConfiguration(filters: filters, preampDB: requestedPreamp)
         }
         let peak = preset.parametric == nil
             ? -Double(EqualizerHeadroomPolicy.preampDB(bandGainsDB: preset.bands,

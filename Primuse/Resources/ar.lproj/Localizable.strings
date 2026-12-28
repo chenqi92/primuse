@@ -9472,3 +9472,5 @@
 "scrobble_sources_footer" = "يؤدي إيقاف مصدر إلى إيقاف إرسال مقاطعه إلى Last.fm وListenBrainz مع الإبقاء على تقارير التشغيل للخادم.";
 
 "playlist_recent_targets_section" = "المستخدمة مؤخراً";
+
+"eq_allow_unrestricted_gain" = "تعطيل خفض منع التقطيع";

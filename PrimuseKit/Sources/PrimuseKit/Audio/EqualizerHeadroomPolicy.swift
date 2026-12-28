@@ -7,6 +7,9 @@ import Foundation
 /// 十段全 +12 时最高到 +19.2 dB。滤波器按 RBJ 峰值均衡（带宽以倍频程计）建模，
 /// 与 AVAudioUnitEQ `.parametric` 频段实测的频响逐点一致。
 public enum EqualizerHeadroomPolicy {
+    /// 可选关闭防削波压低衰减（允许均衡器直接放大信号）。默认 false 保持防削波保护。
+    public static let bypassAntiClippingKey = "primuse.eq.bypassAntiClipping.v1"
+
     /// 低于这个量的提升不压：听不出差别，也免得曲线几乎是平的时候提示一个 -0.0 dB。
     static let ignoredBoostDB = 0.05
 
@@ -15,8 +18,10 @@ public enum EqualizerHeadroomPolicy {
         bandGainsDB: [Float],
         frequencies: [Float],
         bandwidthOctaves: Float,
-        sampleRate: Double
+        sampleRate: Double,
+        bypassAntiClipping: Bool = false
     ) -> Float {
+        if bypassAntiClipping { return 0 }
         let peak = peakGainDB(
             bandGainsDB: bandGainsDB,
             frequencies: frequencies,
@@ -53,9 +58,11 @@ public enum EqualizerHeadroomPolicy {
         ceilingBandGainsDB: [Float],
         frequencies: [Float],
         bandwidthOctaves: Float,
-        sampleRate: Double
+        sampleRate: Double,
+        bypassAntiClipping: Bool = false
     ) -> Float {
-        preampDB(
+        if bypassAntiClipping { return 0 }
+        return preampDB(
             bandGainsDB: ceilingBandGainsDB,
             frequencies: frequencies,
             bandwidthOctaves: bandwidthOctaves,

@@ -9472,3 +9472,5 @@
 "scrobble_sources_footer" = "Wyłączenie źródła wstrzymuje wysyłanie jego utworów do Last.fm i ListenBrainz bez wpływu na raportowanie do serwera.";
 
 "playlist_recent_targets_section" = "Ostatnie";
+
+"eq_allow_unrestricted_gain" = "Wyłącz tłumienie zapobiegające przesterowaniu";

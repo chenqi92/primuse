@@ -9566,3 +9566,5 @@
 "scrobble_sources_footer" = "Désactiver une source arrête l’envoi de ses morceaux vers Last.fm et ListenBrainz sans affecter le suivi sur le serveur.";
 
 "playlist_recent_targets_section" = "Récents";
+
+"eq_allow_unrestricted_gain" = "Désactiver l’atténuation anti-écrêtage";

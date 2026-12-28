@@ -9543,3 +9543,5 @@
 "scrobble_sources_footer" = "關閉某個音源後，該音源的歌曲不會上報到 Last.fm 或 ListenBrainz，伺服器自身的播放紀錄回傳不受影響。";
 
 "playlist_recent_targets_section" = "最近使用";
+
+"eq_allow_unrestricted_gain" = "關閉防削波衰減（允許直接放大）";

@@ -9472,3 +9472,5 @@
 "scrobble_sources_footer" = "किसी स्रोत को बंद करने पर उसके ट्रैक Last.fm और ListenBrainz को नहीं भेजे जाते, जबकि सर्वर प्लेबैक रिपोर्ट जारी रहती है।";
 
 "playlist_recent_targets_section" = "हाल के";
+
+"eq_allow_unrestricted_gain" = "एंटी-क्लिपिंग क्षीणन बंद करें";

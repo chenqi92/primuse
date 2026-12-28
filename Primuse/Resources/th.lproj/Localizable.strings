@@ -9472,3 +9472,5 @@
 "scrobble_sources_footer" = "การปิดแหล่งเพลงจะหยุดส่งเพลงจากแหล่งนั้นไปยัง Last.fm และ ListenBrainz โดยไม่กระทบการส่งประวัติเล่นกลับเซิร์ฟเวอร์";
 
 "playlist_recent_targets_section" = "ใช้ล่าสุด";
+
+"eq_allow_unrestricted_gain" = "ปิดการลดระดับป้องกันเสียงแตก";

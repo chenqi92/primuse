@@ -9566,3 +9566,5 @@
 "scrobble_sources_footer" = "Wenn eine Quelle deaktiviert ist, werden ihre Titel nicht an Last.fm und ListenBrainz gemeldet; die Server-Wiedergabemeldung bleibt unverändert.";
 
 "playlist_recent_targets_section" = "Zuletzt verwendet";
+
+"eq_allow_unrestricted_gain" = "Anti-Clipping-Absenkung deaktivieren";

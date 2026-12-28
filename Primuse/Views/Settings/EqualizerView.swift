@@ -142,6 +142,13 @@ struct EqualizerView: View {
                         .padding(.horizontal)
                 }
 
+                Toggle("eq_allow_unrestricted_gain", isOn: Binding(
+                    snapshot: eq.bypassAntiClipping,
+                    set: { eq.setBypassAntiClipping($0) }
+                ))
+                .disabled(!eq.isEnabled)
+                .padding(.horizontal)
+
                 Divider()
                     .padding(.horizontal)
 

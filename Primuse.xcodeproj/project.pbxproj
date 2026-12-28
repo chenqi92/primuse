@@ -135,6 +135,7 @@
 		05CF83B2D37163E0716947EA /* LyricsFileExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A237C1B0305942D1BDB29C7 /* LyricsFileExporter.swift */; };
 		05CFBD9B31206121C94D8E86 /* ConnectorScanner+FailureKinds.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7450180A86BE17020873A24 /* ConnectorScanner+FailureKinds.swift */; };
 		05DA248AC02B47FBD4170E0B /* AmbientSoundSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3E8B9498726D59C0537F3E /* AmbientSoundSettingsSection.swift */; };
+		05DCA047D737693326DB0C08 /* MacEqualizerFaderCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F63FCABDD0DCD4B409F5923A /* MacEqualizerFaderCard.swift */; };
 		05E7BB1E8BF12EC6FF94C88D /* CloudSyncChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD05C51C265711C2B7239F9B /* CloudSyncChannel.swift */; };
 		05E8112727F8488159E4EBC0 /* AISongTaggingBatchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200D390F94848C84CA2F870D /* AISongTaggingBatchService.swift */; };
 		05EC63780D0D0DF50EDC290B /* MetadataReadingEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4566CFF97DD7733A198C5533 /* MetadataReadingEnvironment.swift */; };
@@ -2536,6 +2537,7 @@
 		6B6A2FE073B553BD83ADDECE /* MedleyListeningRecordToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15AC33FC81F8E806A0DFD4BB /* MedleyListeningRecordToggle.swift */; };
 		6B85210F058C84E396B2A43B /* PlaybackWordLyricsDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C2B682A62F4394D846BA786 /* PlaybackWordLyricsDiscovery.swift */; };
 		6B981CEF8EF05356009EB8AB /* FrameRateMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C30817B25ED4D5EA488C5AD /* FrameRateMonitor.swift */; };
+		6BA0F6A322B477F3BEEEF463 /* MacEqualizerFaderCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F63FCABDD0DCD4B409F5923A /* MacEqualizerFaderCard.swift */; };
 		6BA760AFE34C8C40F08B5935 /* DuplicateCleanupSelectionPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AD6D0166145F71D5F407F34 /* DuplicateCleanupSelectionPolicy.swift */; };
 		6BA8C3EF2889342DA00368E4 /* TVClassicTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08553E30190B9E6100FC7457 /* TVClassicTabBar.swift */; };
 		6BB70FAFADEDF9854FDC1FD4 /* SidecarWriteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0CD6571B6CA1E276A954F2F /* SidecarWriteService.swift */; };
@@ -10129,6 +10131,7 @@
 		F62C173AD847E916318258AE /* MediaServerSource+ServerSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MediaServerSource+ServerSearch.swift"; sourceTree = "<group>"; };
 		F6360A4F7AB6FD691D0DD833 /* UploadedArtworkLoaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadedArtworkLoaderTests.swift; sourceTree = "<group>"; };
 		F63834C23F5064EED74FFB86 /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist; name = fr; path = fr.lproj/AppIntentVocabulary.plist; sourceTree = "<group>"; };
+		F63FCABDD0DCD4B409F5923A /* MacEqualizerFaderCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacEqualizerFaderCard.swift; sourceTree = "<group>"; };
 		F649236169BE0C87635679F9 /* SourceOfflineDownloadFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceOfflineDownloadFlow.swift; sourceTree = "<group>"; };
 		F652918A8A39CEF7841384ED /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		F658CC4A8CD1A9A65FF2DB39 /* DiagnosticRegressionR0AFH5AndMQEEZYTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticRegressionR0AFH5AndMQEEZYTests.swift; sourceTree = "<group>"; };
@@ -12637,6 +12640,7 @@
 				D09F74F18E7CED7C6CDC0960 /* MacDetailContainer.swift */,
 				197E141E1C514FBCF557FCB1 /* MacDiagnosticsWindowView.swift */,
 				79E1C57E802F5786D9663FDC /* MacDirectHALOutputRows.swift */,
+				F63FCABDD0DCD4B409F5923A /* MacEqualizerFaderCard.swift */,
 				62914AC41C30C5F4612ABBB2 /* MacExclusiveOutputSettingsRows.swift */,
 				C3E3DD208CD378E081F4194C /* MacGlobalHotKeySettingsView.swift */,
 				9311EB17888867F8F602D640 /* MacHomeAlbumPickHero.swift */,
@@ -18812,6 +18816,7 @@
 				4BD73D0896517A5789F2EE45 /* MacDetailContainer.swift in Sources */,
 				4E5D4EC2CE22FCC60D23C509 /* MacDiagnosticsWindowView.swift in Sources */,
 				E99DFA611C013EBB1BBC74BC /* MacDirectHALOutputRows.swift in Sources */,
+				6BA0F6A322B477F3BEEEF463 /* MacEqualizerFaderCard.swift in Sources */,
 				634D1560C2757F9788870153 /* MacExclusiveOutputSettingsRows.swift in Sources */,
 				8CA41367C94CA365EF3D9CA4 /* MacGlobalHotKeyController.swift in Sources */,
 				247D9EFB3D17D3B850D6A309 /* MacGlobalHotKeySettingsView.swift in Sources */,
@@ -21089,6 +21094,7 @@
 				0B877004E9BC6105414BD7A5 /* MacDetailContainer.swift in Sources */,
 				F6935C8AF097EE9FF1B03E52 /* MacDiagnosticsWindowView.swift in Sources */,
 				F4D102B3F525E12668660876 /* MacDirectHALOutputRows.swift in Sources */,
+				05DCA047D737693326DB0C08 /* MacEqualizerFaderCard.swift in Sources */,
 				EBBF05777F9BD305EF16B135 /* MacExclusiveOutputSettingsRows.swift in Sources */,
 				9590988BE1E1A0A83B92317F /* MacGlobalHotKeyController.swift in Sources */,
 				B160B485A45395EF2310483C /* MacGlobalHotKeySettingsView.swift in Sources */,

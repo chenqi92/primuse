@@ -9472,3 +9472,5 @@
 "scrobble_sources_footer" = "Вимкнення джерела припиняє надсилання його треків до Last.fm і ListenBrainz, не впливаючи на облік на сервері.";
 
 "playlist_recent_targets_section" = "Недавні";
+
+"eq_allow_unrestricted_gain" = "Вимкнути послаблення захисту від кліпінгу";

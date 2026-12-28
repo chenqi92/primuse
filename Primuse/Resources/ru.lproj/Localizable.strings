@@ -9472,3 +9472,5 @@
 "scrobble_sources_footer" = "Отключение источника прекращает отправку его треков в Last.fm и ListenBrainz, не затрагивая передачу истории на сервер.";
 
 "playlist_recent_targets_section" = "Недавние";
+
+"eq_allow_unrestricted_gain" = "Отключить ослабление защиты от клиппинга";

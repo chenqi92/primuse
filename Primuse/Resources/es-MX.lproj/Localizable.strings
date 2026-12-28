@@ -9472,3 +9472,5 @@
 "scrobble_sources_footer" = "Desactivar una fuente detiene el envío de sus pistas a Last.fm y ListenBrainz sin afectar el registro en el servidor.";
 
 "playlist_recent_targets_section" = "Recientes";
+
+"eq_allow_unrestricted_gain" = "Desactivar atenuación antirecorte";
