@@ -33,11 +33,10 @@ struct NowPlayingProvider: TimelineProvider {
             ))
         } else {
             let loadedState = PlaybackState.load()
-            let lyrics = lyricsSnapshot(for: loadedState, family: context.family)
-            let state = WidgetLyricsPresentationPolicy.playbackStateAlignedWithLyrics(
-                loadedState,
-                lyrics: lyrics
-            )
+            let lyrics = lyricsSnapshot(for: loadedState, family: context.family).flatMap {
+                LyricsProvider.timelineBatch(for: $0, from: now, maximumFutureEntries: 0).entries.first?.snapshot
+            }
+            let state = WidgetLyricsPresentationPolicy.playbackStateAlignedWithLyrics(loadedState, lyrics: lyrics)
             let sample = Self.playbackSample(for: state, lyrics: lyrics, capturedAt: now)
             completion(NowPlayingEntry(
                 date: now,
@@ -1558,10 +1557,10 @@ private struct ClassicMediumNowPlayingView: View {
             if let lyric {
                 Text(verbatim: lyric)
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(WidgetDesign.brandTint)
-                    .widgetAccentable()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .foregroundStyle(WidgetDesign.brandTint).widgetAccentable()
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity)
+                    .modifier(WidgetLyricHandoff(key: lyric))
                     .padding(.top, 4)
             } else {
                 Text(secondaryMetadata(state))

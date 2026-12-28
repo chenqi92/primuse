@@ -26,17 +26,61 @@ public enum WidgetLyricsPresentationPolicy {
     public static let compactMaximumRowCount = 3
     public static let largeMaximumRowCount = 8
 
-    /// Returns the last line that has started at `playbackPosition`.
+    public static let timelineCapacity = 96
+
+    /// Apply the same handoff as Now Playing to the cues, never to the playback
+    /// clock shared with the progress bar. A seek can then reuse these cues.
+    public static func displayLines(_ lines: [LyricLine]) -> [WidgetLyricLine] {
+        let lookahead: TimeInterval = lines.contains(where: \.containsWordLevelContent) ? 0.10 : 0.25
+        return lines.map {
+            WidgetLyricLine(time: $0.isSynchronized ? $0.timestamp - lookahead : $0.timestamp, text: $0.text)
+        }
+    }
+
+    /// Retain just the published clock in the player. A first sample can be
+    /// paused while the decoder starts, or a seek may arrive without a state event.
+    public struct Clock: Sendable {
+        private let origin: Date
+        private let position: TimeInterval
+        let rate: Double
+
+        public init(_ snapshot: LyricsSnapshot) {
+            origin = snapshot.updatedAt
+            position = WidgetLyricsPresentationPolicy.playbackPosition(in: snapshot)
+            rate = snapshot.isPlaying ? WidgetPlaybackTimingPolicy.normalizedRate(snapshot.playbackRate) : 0
+        }
+
+        func projectedPosition(at date: Date) -> TimeInterval {
+            position + max(0, date.timeIntervalSince(origin)) * rate
+        }
+
+        public func needsRealignment(at date: Date, actualPosition: TimeInterval) -> Bool {
+            // Allow two half-second engine samples of jitter during playback.
+            let tolerance = rate == 0 ? 0.25 : max(1, rate)
+            return abs(actualPosition - projectedPosition(at: date)) > tolerance
+        }
+    }
+
+    /// The text window may span several timelines. The app refreshes before the
+    /// prepared entries run out even if WidgetKit deferred the continuation.
+    public static func publicationWindow(
+        lineCount: Int, currentIndex: Int?
+    ) -> (text: Range<Int>, coverage: Range<Int>) {
+        let anchor = currentIndex ?? -1
+        let lower = lineCount > 600 ? max(0, anchor - 40) : 0
+        let text = lower..<(lineCount > 600 ? min(lineCount, lower + 240) : lineCount)
+        let needsContinuation = lineCount - 1 - anchor > timelineCapacity
+        let refill = needsContinuation ? anchor + timelineCapacity * 3 / 4 : lineCount
+        let first = lineCount > timelineCapacity ? max(-1, anchor - 1) : -1
+        return (text, first..<refill)
+    }
+
+    /// Simultaneous translated or backing lines must not displace the main voice.
     public static func anchorIndex(
         for playbackPosition: TimeInterval,
         in lines: [WidgetLyricLine]
     ) -> Int {
-        guard !lines.isEmpty else { return 0 }
-        var index = 0
-        for (candidate, line) in lines.enumerated() where line.time <= playbackPosition {
-            index = candidate
-        }
-        return index
+        LyricPlaybackPositionPolicy.activeLineIndex(in: lines, at: playbackPosition, timestamp: \.time) ?? 0
     }
 
     /// New snapshots preserve the exact playback position. Legacy snapshots
@@ -57,30 +101,27 @@ public enum WidgetLyricsPresentationPolicy {
     public static func timeline(
         for snapshot: LyricsSnapshot,
         from now: Date,
-        maximumFutureEntries: Int
+        maximumFutureEntries: Int = timelineCapacity
     ) -> (entries: [(date: Date, index: Int)], nextReloadDate: Date?) {
         let lines = snapshot.lines
-        let rate = snapshot.playbackRate.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 1
-        let elapsed = snapshot.isPlaying ? max(0, now.timeIntervalSince(snapshot.updatedAt)) : 0
-        let position = playbackPosition(in: snapshot) + elapsed * rate
+        let clock = Clock(snapshot)
+        let position = clock.projectedPosition(at: now)
         let current = lines.first.map { $0.time <= position ? anchorIndex(for: position, in: lines) : -1 } ?? -1
         var entries = [(date: now, index: current)]
         guard snapshot.isPlaying, maximumFutureEntries > 0 else { return (entries, nil) }
 
-        var index = current + 1
-        while index < lines.count {
+        var lastStart = current >= 0 ? lines[current].time : -TimeInterval.infinity
+        for index in (current + 1)..<lines.count {
             let start = lines[index].time
-            while index + 1 < lines.count, lines[index + 1].time == start {
-                index += 1
-            }
-            if start.isFinite, start > position {
+            if start.isFinite, start > position,
+               start - lastStart > LyricPlaybackPositionPolicy.sameRowTolerance {
                 if entries.count > maximumFutureEntries {
                     // Keep planned entries available while WidgetKit requests the next batch.
                     return (entries, entries[max(1, (entries.count - 1) * 3 / 4)].date)
                 }
-                entries.append((now.addingTimeInterval((start - position) / rate), index))
+                entries.append((now.addingTimeInterval((start - position) / clock.rate), index))
+                lastStart = start
             }
-            index += 1
         }
         return (entries, nil)
     }

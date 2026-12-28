@@ -132,7 +132,7 @@ final class MacWidgetLyricsPublisher {
                 if !self.hasCleared { self.publish(nil); self.hasCleared = true }
                 return
             }
-            let widgetLines = lines.map { WidgetLyricLine(time: $0.timestamp, text: $0.text) }
+            let widgetLines = WidgetLyricsPresentationPolicy.displayLines(lines)
             let playback = PlaybackState.load()
             let latestRate = WidgetPlaybackTimingPolicy.normalizedRate(latest.playbackRate)
             let snapshot = LyricsSnapshot(

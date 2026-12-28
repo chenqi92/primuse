@@ -16323,24 +16323,6 @@ private struct NowPlayingMoreMenuLabel: View {
 
 // MARK: - LyricsScrollView (隔离的歌词渲染子 view)
 
-private struct LyricsPulseScale: ViewModifier {
-    let isActive: Bool
-    let isEnabled: Bool
-    let anchor: UnitPoint
-
-    func body(content: Content) -> some View {
-        content.keyframeAnimator(initialValue: 0.0, trigger: isActive) { view, progress in
-            view.scaleEffect(
-                LyricPulseMotionPolicy.scale(at: progress, isEnabled: isActive && isEnabled),
-                anchor: anchor
-            )
-        } keyframes: { _ in
-            MoveKeyframe(0)
-            LinearKeyframe(1, duration: LyricPulseMotionPolicy.duration)
-        }
-    }
-}
-
 /// Reserves the largest footprint a lyric row can occupy while its render-layer
 /// emphasis animates. `scaleEffect` deliberately does not affect SwiftUI layout;
 /// without this stable envelope a wrapped active row can draw outside its
@@ -16608,17 +16590,16 @@ final class LyricRowAnchorYs {
     var values: [Int: CGFloat] = [:]
 }
 
-/// 歌词列表此刻滚到哪、视口多高。只在「层叠弹性」换句那一刻读（算这次要滚多远），
+/// 歌词列表此刻滚到哪、视口多高。只在换句时读取滚动距离，
 /// 放在引用盒子里，滚动时写入不触发重绘。
 struct LyricScrollMetrics: Equatable {
     var offsetY: CGFloat
     var viewportHeight: CGFloat
 }
 
-final class LyricCascadeTracker {
+final class LyricHandoffTracker {
     var metrics: LyricScrollMetrics?
-    /// 上一次层叠换句的时刻：离得太近（上一次还没落稳）就照旧整体平滑滚动。
-    var lastCascadeAt: Date = .distantPast
+    var lastAdvance = -TimeInterval.infinity
 }
 
 /// 拖动歌词时横在定位线上的标尺：一根两端淡出的细线，时间和播放键收在歌词
@@ -16901,13 +16882,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
     @AppStorage(LyricLineSpacing.preferenceKey) private var lineSpacingRawValue = LyricLineSpacing.defaultValue.rawValue
     @AppStorage(PlayerAppearancePreferences.lyricsMotionKey)
     private var lyricsMotionRawValue = PlayerLyricsMotion.defaultValue.rawValue
-    /// 「层叠弹性」时每一格额外的纵向偏移:换句那一刻整份歌词瞬间滚到位、各格先补回这段滚动差
-    /// (看上去一动不动),下一帧各格按自己的延迟以弹簧回到 0。一次换句只变两次,不随时间走。
-    @State private var cascadeOffset: CGFloat = 0
-    /// 每层叠一次加一,各格的弹簧动画认它;`cascadeActiveRow` 是那一次的当前句,各格按离它几行算晚多久出发。
-    @State private var cascadeGeneration = 0
-    @State private var cascadeActiveRow = -1
-    @State private var cascadeTracker = LyricCascadeTracker()
+    @State private var handoffTracker = LyricHandoffTracker()
+    @State private var lineHandoff: LyricLineHandoff?
     @State private var lyricsPinchScale: CGFloat = 1.0
     @State private var isPinchingLyrics = false
     /// 这次亲手拖动开始时的滚动位置。往上翻过 `chromeCollapseScrollDistance` 才收起控件:
@@ -17140,8 +17116,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             resetLyricsInteraction()
             rowAnchorYs.values.removeAll()
             scrollRestoreState.invalidate()
-            cascadeOffset = 0
-            cascadeTracker.lastCascadeAt = .distantPast
+            handoffTracker.lastAdvance = -.infinity
         }
         .onChange(of: commentSongID) { previous, current in
             guard previous != current else { return }
@@ -17374,7 +17349,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                         viewportHeight: geometry.containerSize.height
                     )
                 } action: { _, metrics in
-                    cascadeTracker.metrics = metrics
+                    handoffTracker.metrics = metrics
                     collapseChromeIfScrolledUp(offsetY: metrics.offsetY)
                 }
                 .onScrollPhaseChange { oldPhase, newPhase, context in
@@ -17446,7 +17421,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                         viewportHeight: geometry.containerSize.height
                     )
                 } action: { _, metrics in
-                    cascadeTracker.metrics = metrics
+                    handoffTracker.metrics = metrics
                     collapseChromeIfScrolledUp(offsetY: metrics.offsetY)
                 }
                 .onScrollPhaseChange { oldPhase, newPhase, context in
@@ -17499,7 +17474,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             isFollowingPlayback: presentation?.isFollowingPlayback ?? true,
             songID: songID, lyricsRevision: lyricsRevision, isSceneActive: isSceneActive,
             preparesHiddenPosition: preparesHiddenPosition, presentation: presentation,
-            onTargetChanged: { previous, target in
+            onTargetChanged: { _, target in
                 if suppressedAnimatedTarget == target {
                     suppressedAnimatedTarget = nil
                     return
@@ -17507,7 +17482,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 suppressedAnimatedTarget = nil
                 guard isLyricsSceneActive, !isRestoringVisualPosition, !isPinchingLyrics, let target,
                       Date().timeIntervalSince(lastUserScrollTime) >= Self.manualScrollGracePeriod else { return }
-                scroll(to: target, proxy: proxy, animated: animatesOnlyWhilePlaying ? player.isPlaying : true, following: previous)
+                scroll(to: target, proxy: proxy, animated: animatesOnlyWhilePlaying ? player.isPlaying : true)
                 recordAlignedScrollState(target: target, viewportSize: viewportSize)
             },
             onViewportSettled: {
@@ -17538,7 +17513,11 @@ struct LyricsScrollView: View, @MainActor Equatable {
     }
 
     private func restoreScrollPositionIfNeeded(proxy: ScrollViewProxy, viewportSize: CGSize) async {
-        await presentation?.prepareHiddenRows(count: lyrics.count, usesLazyRows: usesLazyRows)
+        // 放开预排行数后，等列表拿到完整的行 ID 再定位。旧的滚动代理可能还只看得到空列表。
+        if let presentation, presentation.hiddenRowLimit != nil {
+            await presentation.prepareHiddenRows(count: lyrics.count, usesLazyRows: usesLazyRows)
+            return
+        }
         guard !Task.isCancelled else { return }
         isRestoringVisualPosition = true
         defer { isRestoringVisualPosition = false }
@@ -17761,7 +17740,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
         var body: some View {
             let awake = isSceneActive && (presentation?.isSurfaceAwake ?? true)
             let active = awake && (presentation?.isVisible ?? true)
-            let identity = "\(songID ?? "")|\(lyricsRevision)|\(awake)|\(active)"
+            let rowsReady = presentation?.hiddenRowLimit == nil
+            let identity = "\(songID ?? "")|\(lyricsRevision)|\(awake)|\(active)|\(rowsReady)"
             Color.clear
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
@@ -17806,17 +17786,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
         let reduceMotion: Bool
     }
 
-    private var playbackFollowTaskIdentity: PlaybackFollowTaskIdentity {
-        PlaybackFollowTaskIdentity(
-            showsSimulatedWordTiming: showsSimulatedWordTiming,
-            songID: songID,
-            lyricsRevision: lyricsRevision,
-            isPlaying: player.isPlaying,
-            isSceneActive: isLyricsSceneActive,
-            reduceMotion: reduceMotion
-        )
-    }
-
     /// 亲手开始拖动时记下起点, 停下或改成程序滚动时清掉。
     private func trackUserScrollStart(from oldPhase: ScrollPhase, to newPhase: ScrollPhase, offsetY: CGFloat) {
         if newPhase == .interacting, oldPhase != .interacting, !isPinchingLyrics, onUserScroll != nil {
@@ -17838,6 +17807,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
     /// 恢复任务被生命周期切换取消后，不再有松手回调来清理浏览或捏合状态。
     /// 一并清掉临时状态，避免自动跟随已恢复、歌词却仍被当作正在浏览而保持清晰。
     private func resetLyricsInteraction() {
+        lineHandoff = nil
         if lineAutoFollowResumeTask != nil {
             lineAutoFollowResumeTask?.cancel()
             lineAutoFollowResumeTask = nil
@@ -17862,6 +17832,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
         // 按住后拖动了就是滚动，滚动自己有保护期；长按记录不再留着挡后面的点按。
         lastSurfaceLongPressAt = .distantPast
         guard !isManuallyBrowsingLyrics else { return }
+        lineHandoff = nil
         withAnimation(.easeOut(duration: 0.18)) {
             isManuallyBrowsingLyrics = true
         }
@@ -17960,19 +17931,9 @@ struct LyricsScrollView: View, @MainActor Equatable {
         }
     }
 
-    /// - Parameter previous: 自动跟随换句时上一次的目标。给了且选的是「层叠弹性」时先试层叠,
-    ///   条件不满足(间奏、跳得远、换得太快、省电……)照旧整体平滑滚动。
-    private func scroll(
-        to target: LyricsScrollTarget,
-        proxy: ScrollViewProxy,
-        animated: Bool,
-        following previous: LyricsScrollTarget? = nil
-    ) {
+    private func scroll(to target: LyricsScrollTarget, proxy: ScrollViewProxy, animated: Bool) {
         let resolvedTarget = lazyRowScrollTarget(for: target)
-        if animated, let previous,
-           cascadeScroll(from: previous, to: target, resolvedTarget: resolvedTarget, proxy: proxy) {
-            return
-        }
+        lineHandoff = nil
         let update = {
             proxy.scrollTo(
                 resolvedTarget,
@@ -18005,83 +17966,25 @@ struct LyricsScrollView: View, @MainActor Equatable {
         Self.lyricsActiveVisualScale * CGFloat(usesPulseStyle ? LyricPulseMotionPolicy.maximumScale : 1)
     }
 
-    private var animatesLyricPulse: Bool {
-        guard usesPulseStyle,
+    private func handoff(to index: Int) -> LyricLineHandoff? {
+        let now = ProcessInfo.processInfo.systemUptime
+        defer { handoffTracker.lastAdvance = now }
+        guard !isSpokenWordTranscript, !isManuallyBrowsingLyrics, activeInterlude == nil,
               visualActivityPolicy.shouldRunWordTimeline,
-              !isManuallyBrowsingLyrics,
-              !isPinchingLyrics,
-              !isRestoringVisualPosition,
-              activeInterlude == nil,
-              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return false }
+              let anchorY = rowAnchorYs.values[index], let metrics = handoffTracker.metrics,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return nil }
         switch ProcessInfo.processInfo.thermalState {
-        case .serious, .critical: return false
-        default: return true
-        }
-    }
-
-    /// 层叠换句:整份歌词瞬间滚到位、各格先补回滚动差(看上去一动不动),等这一帧画出来,
-    /// 各格再按离当前句几行晚一点以弹簧回到原位 —— 唱过的和当前句先走,下面一行接一行跟上。
-    /// 只在一句接一句地往下走时做;条件不满足返回 false,由调用方照旧整体平滑滚动。
-    private func cascadeScroll(
-        from previous: LyricsScrollTarget,
-        to target: LyricsScrollTarget,
-        resolvedTarget: LyricsScrollTarget,
-        proxy: ScrollViewProxy
-    ) -> Bool {
-        guard usesCascadeStyle,
-              !reduceMotion,
-              !isManuallyBrowsingLyrics,
-              !isPinchingLyrics,
-              case .line = previous,
-              case .line(let targetID) = target,
-              activeInterlude == nil,
-              lyrics.indices.contains(currentLineIndex),
-              lyrics[currentLineIndex].id == targetID,
-              let anchorY = rowAnchorYs.values[currentLineIndex],
-              let metrics = cascadeTracker.metrics,
-              !ProcessInfo.processInfo.isLowPowerModeEnabled
-        else { return false }
-        switch ProcessInfo.processInfo.thermalState {
-        case .serious, .critical: return false
+        case .serious, .critical: return nil
         default: break
         }
-        // 自动跟随把这一句的定位点对到视口同一比例处,滚完的位置就是这一句的定位点减去那一截。
-        let distance = anchorY - metrics.viewportHeight * Self.lyricsVisualAnchor - metrics.offsetY
-        let now = Date()
-        guard LyricCascadeMotionPolicy.shouldCascade(
-            scrollDistance: Double(distance),
-            viewportHeight: Double(metrics.viewportHeight),
-            sinceLastCascade: now.timeIntervalSince(cascadeTracker.lastCascadeAt)
-        ) else { return false }
-        cascadeTracker.lastCascadeAt = now
-        let activeRow = currentLineIndex
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            cascadeOffset = distance
-            proxy.scrollTo(resolvedTarget, anchor: UnitPoint(x: 0.5, y: Self.lyricsVisualAnchor))
-        }
-        // 两次改动并进同一帧就成了一下跳到位,等补偏移的那一帧画出来再放开。
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(20))
-            cascadeActiveRow = activeRow
-            cascadeGeneration &+= 1
-            cascadeOffset = 0
-        }
-        return true
-    }
-
-    /// 这一格回原位用的弹簧;不是层叠时为 nil(补偏移那一下也不动画,见 `cascadeScroll`)。
-    private func cascadeAnimation(forRow index: Int) -> Animation? {
-        guard usesCascadeStyle else { return nil }
-        return .spring(
-            response: LyricCascadeMotionPolicy.springResponse,
-            dampingFraction: LyricCascadeMotionPolicy.springDampingFraction
+        return LyricLineHandoff(
+            from: currentLineIndex, to: index,
+            distance: anchorY - metrics.viewportHeight * Self.lyricsVisualAnchor - metrics.offsetY,
+            viewportHeight: metrics.viewportHeight, elapsed: now - handoffTracker.lastAdvance,
+            style: usesCascadeStyle ? .cascade : (usesPulseStyle ? .pulse : .standard)
         )
-        .delay(LyricCascadeMotionPolicy.delay(forRow: index, activeRow: cascadeActiveRow))
     }
 
-    /// 层叠时离当前句越远越淡;拖着浏览时不淡,方便看清要找的那句。
     private func cascadeDepthOpacity(forRow index: Int) -> Double {
         guard usesCascadeStyle, !isManuallyBrowsingLyrics else { return 1 }
         return LyricCascadeMotionPolicy.depthOpacity(forRow: index, activeRow: currentLineIndex)
@@ -18195,7 +18098,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             isIntroActive: index == 0 && activeInterlude == .intro,
             isInterludeActive: activeInterlude == .afterLine(index),
             activeBackgroundMask: activeBackgroundMask(for: line, at: scrollDriver.polledTime),
-            pulses: usesPulseStyle && isActive && animatesLyricPulse
+            pulses: lineHandoff?.activeRow == index
         )
     }
 
@@ -18300,8 +18203,10 @@ struct LyricsScrollView: View, @MainActor Equatable {
                         )
                     }
                 }
-                .offset(y: usesCascadeStyle ? cascadeOffset : 0)
-                .animation(cascadeAnimation(forRow: index), value: cascadeGeneration)
+                .modifier(LyricLineHandoffEffect(
+                    handoff: isPinchingLyrics || reduceMotion ? nil : lineHandoff,
+                    row: index, anchor: alignment.scaleAnchor(in: lyricLayoutDirection)
+                ))
             }
             .if(!usesLazyRows) { $0.id(LyricsScrollTarget.line(id: line.id)) }
             .opacity(browsedOpacity(index: index, base: activity.opacity))
@@ -18323,8 +18228,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
                         isActive: activeInterlude == .afterLine(index),
                         alignment: alignment
                     )
-                    .offset(y: usesCascadeStyle ? cascadeOffset : 0)
-                    .animation(cascadeAnimation(forRow: index), value: cascadeGeneration)
                 }
                 .id(LyricsScrollTarget.interlude(afterLineID: line.id))
             }
@@ -18344,8 +18247,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
                     alignment: duetAlignment(for: first, isDuet: isDuet),
                     spacingEdge: .bottom
                 )
-                .offset(y: usesCascadeStyle ? cascadeOffset : 0)
-                .animation(cascadeAnimation(forRow: 0), value: cascadeGeneration)
             }
             .id(LyricsScrollTarget.intro)
         }
@@ -18539,13 +18440,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
         // `lyricsScaleAnchor` (meant for the left-to-right envelope layout)
         // would flip twice and grow right-to-left lyrics off the right edge.
         .scaleEffect(visualScale, anchor: rowAlignment.scaleAnchor(in: .leftToRight))
-        .if(usesPulseStyle) { view in
-            view.modifier(LyricsPulseScale(
-                isActive: isActive,
-                isEnabled: isActive && animatesLyricPulse,
-                anchor: rowAlignment.scaleAnchor(in: .leftToRight)
-            ))
-        }
         .environment(\.layoutDirection, lyricLayoutDirection)
     }
 
@@ -18749,7 +18643,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
     private static let wordLevelLineLookahead: TimeInterval = 0.10
     /// Line-level and word-level takeovers share one curve so scrolling,
     /// highlight, and scale read as a single continuous gesture.
-    private static let lyricsTransitionDuration: TimeInterval = 0.54
+    private static let lyricsTransitionDuration = LyricLineHandoff.scrollDuration
     /// Keep the active line in the upper-middle of the compact phone viewport.
     /// 42% left too little room for upcoming lyrics once the header and bottom
     /// controls were present, which made a missed follow update more obvious.
@@ -18770,6 +18664,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             if activeInterlude != nil { activeInterlude = nil }
             return nil
         }
+        if disableAnimations { lineHandoff = nil }
         let time = player.interpolatedTime()
         scrollDriver.polledTime = time
         if !player.isPlaying || disableAnimations {
@@ -18851,13 +18746,15 @@ struct LyricsScrollView: View, @MainActor Equatable {
                   isLyricsSceneActive,
                   !isRestoringVisualPosition,
                   !isPinchingLyrics,
-                  !usesCascadeStyle,
+                  !isManuallyBrowsingLyrics,
                   Date().timeIntervalSince(lastUserScrollTime) >= Self.manualScrollGracePeriod,
                   (scrollDriver.animatesOnlyWhilePlaying ? player.isPlaying : true) {
             // 换句状态更新与 ScrollView 滚屏合并进同一帧同一条平滑事务,消除两帧分裂提交。
             let resolved = lazyRowScrollTarget(for: target)
+            let step = interlude == nil ? handoff(to: activeIndex) : nil
             suppressedAnimatedTarget = target
             withAnimation(.smooth(duration: Self.lyricsTransitionDuration, extraBounce: 0)) {
+                lineHandoff = step
                 update()
                 proxy.scrollTo(resolved, anchor: UnitPoint(x: 0.5, y: Self.lyricsVisualAnchor))
             }
@@ -19799,8 +19696,7 @@ private struct PlayerLyricsSurfaceVisibility: ViewModifier {
         content
             .allowsHitTesting(showsContent && allowsInteraction)
             .accessibilityHidden(!showsContent || !allowsInteraction)
-            // 显隐事务不传进列表的布局和当前句恢复；换句本身仍使用原有动画。
-            .transaction { $0.animation = nil }
+            .transaction(value: showsContent) { $0.animation = nil }
             .opacity(showsContent ? 1 : 0)
             .animation(
                 NowPlayingLyricsHandoffAnimation.opacity(

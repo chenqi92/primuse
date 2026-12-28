@@ -384,7 +384,7 @@ final class AudioPlayerService {
             currentTimeAnchor = Date()
             #if os(iOS)
             publishLockScreenLyricsIfNeeded()
-            refreshSmallLyricsWidgetOnLineChange()
+            if clockTime != oldValue { refreshLyricsWidgetsIfNeeded() }
             #endif
         }
     }
@@ -1239,8 +1239,9 @@ final class AudioPlayerService {
     @ObservationIgnored private var hasInstalledLyricsWidgetSurface = false
     @ObservationIgnored private var lastWidgetLyricsDemandAt = Date.distantPast
     @ObservationIgnored private var hasInstalledSmallLyricsWidget = false
-    @ObservationIgnored private var publishedWidgetLyricsRange: Range<Int>?
-    @ObservationIgnored private var lastSmallWidgetLyricIndex: Int?
+    @ObservationIgnored private var publishedWidgetLyricsCoverage: Range<Int>?
+    @ObservationIgnored private var publishedWidgetLyricsClock: WidgetLyricsPresentationPolicy.Clock?
+    @ObservationIgnored private var lastWidgetLyricIndex: Int?
 
     private var widgetLyricsSharingEnabled: Bool {
         WidgetSettings.syncEnabled()
@@ -1744,21 +1745,28 @@ final class AudioPlayerService {
         loadLyricsForSystemSurfacesIfNeeded(for: currentSong)
     }
 
-    private func refreshSmallLyricsWidgetOnLineChange() {
-        guard hasInstalledSmallLyricsWidget, isCarPlayConnected, isPlaying, !isLoading,
-              !systemSynchronizedLyrics.isEmpty, let window = publishedWidgetLyricsRange else { return }
-        let index = LyricPlaybackPositionPolicy.activeLineIndex(in: systemLyrics, at: currentTime, lookahead: 0)
-        guard index != lastSmallWidgetLyricIndex else { return }
+    private func refreshLyricsWidgetsIfNeeded() {
+        guard let coverage = publishedWidgetLyricsCoverage, isPlaying, !isLoading,
+              !systemSynchronizedLyrics.isEmpty else { return }
+        if publishedWidgetLyricsClock?.needsRealignment(at: currentTimeAnchor, actualPosition: clockTime) == true {
+            publishWidgetLyricsIfNeeded()
+            return
+        }
+        let refreshEachLine = hasInstalledSmallLyricsWidget && isCarPlayConnected
+        guard refreshEachLine || coverage.lowerBound > -1 || coverage.upperBound < systemLyrics.count else { return }
+        let index = LyricPlaybackPositionPolicy.activeLineIndex(in: systemLyrics, at: currentTime)
+        guard index != lastWidgetLyricIndex else { return }
+        if !coverage.contains(index ?? -1) {
+            publishWidgetLyricsIfNeeded()
+            return
+        }
+        lastWidgetLyricIndex = index
+        guard refreshEachLine else { return }
         guard widgetLyricsSharingEnabled else {
             hasInstalledSmallLyricsWidget = false
             clearWidgetLyricsSnapshotIfNeeded()
             return
         }
-        if let index, !window.contains(index) || (index == window.upperBound - 1 && window.upperBound < systemLyrics.count) {
-            publishWidgetLyricsIfNeeded()
-            return
-        }
-        lastSmallWidgetLyricIndex = index
         // CarPlay can coalesce the precomputed timeline down to one entry per minute.
         // The extension can select the current line from the snapshot already on disk.
         WidgetCenter.shared.reloadTimelines(ofKind: "LyricsWidget")
@@ -1782,11 +1790,10 @@ final class AudioPlayerService {
         let position = isActivelyPlaying ? interpolatedTime(at: sampledAt, rate: rate) : max(0, currentTime)
         // 有声书整本的文字稿上万行:小组件只看当前这句前后,只写这一段,
         // 不然每次刷新都要把整份文稿编码进共享的 UserDefaults(#420)。
-        let window = Self.widgetLyricsWindow(in: systemLyrics, at: position)
-        let windowLines = window.count == systemLyrics.count ? systemLyrics : Array(systemLyrics[window])
-        let widgetLines = windowLines.map {
-            WidgetLyricLine(time: $0.timestamp, text: $0.text)
-        }
+        let index = LyricPlaybackPositionPolicy.activeLineIndex(in: systemLyrics, at: position)
+        let window = WidgetLyricsPresentationPolicy.publicationWindow(lineCount: systemLyrics.count, currentIndex: index)
+        let windowLines = window.text == systemLyrics.indices ? systemLyrics : Array(systemLyrics[window.text])
+        let widgetLines = WidgetLyricsPresentationPolicy.displayLines(windowLines)
         let anchor = WidgetLyricsPresentationPolicy.anchorIndex(
             for: position,
             in: widgetLines
@@ -1810,7 +1817,7 @@ final class AudioPlayerService {
         ].joined(separator: "|")
         guard signature != lastPublishedWidgetLyricsSignature else { return }
 
-        LyricsSnapshot(
+        let snapshot = LyricsSnapshot(
             songID: song.id,
             title: nowPlayingItemText.title,
             artist: nowPlayingItemText.subtitle ?? "",
@@ -1822,35 +1829,22 @@ final class AudioPlayerService {
             isPlaying: isActivelyPlaying,
             writingDirection: direction,
             updatedAt: sampledAt
-        ).save()
+        )
+        snapshot.save()
+        publishedWidgetLyricsClock = .init(snapshot)
         lastPublishedWidgetLyricsSignature = signature
-        publishedWidgetLyricsRange = window
-        lastSmallWidgetLyricIndex = LyricPlaybackPositionPolicy.activeLineIndex(in: systemLyrics, at: position, lookahead: 0)
+        publishedWidgetLyricsCoverage = window.coverage
+        lastWidgetLyricIndex = index
         WidgetCenter.shared.reloadTimelines(ofKind: "LyricsWidget")
         WidgetCenter.shared.reloadTimelines(ofKind: "NowPlayingWidget")
         WidgetCenter.shared.reloadTimelines(ofKind: "NowPlayingClassicWidget")
     }
 
-    /// 写给小组件的那一段歌词:行数不多时整份;很长时从当前句往前 40 行、往后 200 行,
-    /// 够小组件一条时间线往后排的几句。
-    private nonisolated static func widgetLyricsWindow(in lines: [LyricLine], at position: TimeInterval) -> Range<Int> {
-        let limit = 600
-        guard lines.count > limit else { return lines.indices }
-        var low = 0
-        var high = lines.count
-        while low < high {
-            let mid = (low + high) / 2
-            if lines[mid].timestamp <= position { low = mid + 1 } else { high = mid }
-        }
-        let start = max(0, low - 1 - 40)
-        let end = min(lines.count, start + 240)
-        return start..<end
-    }
-
     private func clearWidgetLyricsSnapshotIfNeeded() {
         lastPublishedWidgetLyricsSignature = nil
-        publishedWidgetLyricsRange = nil
-        lastSmallWidgetLyricIndex = nil
+        publishedWidgetLyricsCoverage = nil
+        publishedWidgetLyricsClock = nil
+        lastWidgetLyricIndex = nil
         guard LyricsSnapshot.load() != nil else { return }
         LyricsSnapshot.clear()
         WidgetCenter.shared.reloadTimelines(ofKind: "LyricsWidget")

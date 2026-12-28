@@ -1,6 +1,73 @@
 import PrimuseKit
 import SwiftUI
 
+/// 列表始终平滑滚到原生锚点。每行只画自己的弹簧与列表之间的差值，首尾都不移动排版框。
+struct LyricLineHandoff: Equatable {
+    static let scrollDuration = 0.58
+    private static let scroll = Spring.smooth(duration: scrollDuration)
+    private static let lead = Spring(response: 0.59, dampingRatio: 0.68)
+    private static let follower = Spring(
+        response: LyricCascadeMotionPolicy.springResponse,
+        dampingRatio: LyricCascadeMotionPolicy.springDampingFraction
+    )
+
+    let activeRow: Int
+    let distance: CGFloat
+    let style: PlayerLyricsMotion
+
+    init?(from previous: Int, to current: Int, distance: CGFloat, viewportHeight: CGFloat,
+          elapsed: TimeInterval, style: PlayerLyricsMotion) {
+        guard previous >= 0, current == previous + 1, distance > 0,
+              LyricCascadeMotionPolicy.shouldCascade(
+                scrollDistance: distance, viewportHeight: viewportHeight, sinceLastCascade: elapsed
+              ) else { return nil }
+        activeRow = current
+        // 多行译文和大字号会把行高撑大，限制相邻行的相对位移，避免回弹挤到上一句。
+        self.distance = min(distance, 80)
+        self.style = style
+    }
+
+    func applies(to row: Int) -> Bool {
+        row == activeRow || (style == .cascade && row > activeRow
+            && row <= activeRow + LyricCascadeMotionPolicy.maximumDelayedRows + 4)
+    }
+
+    func delay(for row: Int) -> TimeInterval {
+        LyricCascadeMotionPolicy.delay(forRow: row, activeRow: activeRow)
+    }
+
+    func offset(for row: Int, at time: TimeInterval) -> CGFloat {
+        guard applies(to: row), time > 0, time.isFinite else { return 0 }
+        let localTime = max(0, time - delay(for: row))
+        let spring = row == activeRow ? Self.lead : Self.follower
+        let delta = Self.scroll.value(target: 1.0, time: time) - spring.value(target: 1.0, time: localTime)
+        // 视口边缘逐行收掉延迟，最末一行动起来时不会撞上没有参与动画的下一行。
+        let tail = max(0, row - activeRow - LyricCascadeMotionPolicy.maximumDelayedRows)
+        let weight = 1 - Double(tail) / 5
+        let settle = min(1, max(0, (LyricPulseMotionPolicy.duration - localTime) / 0.10))
+        return distance * delta * weight * settle
+    }
+}
+
+struct LyricLineHandoffEffect: ViewModifier {
+    let handoff: LyricLineHandoff?
+    let row: Int
+    let anchor: UnitPoint
+
+    func body(content: Content) -> some View {
+        let step = handoff.flatMap { $0.applies(to: row) ? $0 : nil }
+        let duration = LyricPulseMotionPolicy.duration + (step?.delay(for: row) ?? 0)
+        content.keyframeAnimator(initialValue: 0.0, trigger: step?.activeRow) { view, time in
+            let pulses = step?.style == .pulse && step?.activeRow == row
+            view.scaleEffect(LyricPulseMotionPolicy.scale(at: time / duration, isEnabled: pulses), anchor: anchor)
+                .offset(y: step?.offset(for: row, at: time) ?? 0)
+        } keyframes: { _ in
+            MoveKeyframe(0)
+            LinearKeyframe(duration, duration: step == nil ? 0 : duration)
+        }
+    }
+}
+
 /// 歌词切歌过渡修饰符：仅在切歌或解析落地时提供轻柔淡出 / 淡入，
 /// 正常播放期间的逐行滚动、逐字高亮和手动浏览不触发额外重绘或闪烁。
 struct NowPlayingLyricsTransition: ViewModifier {

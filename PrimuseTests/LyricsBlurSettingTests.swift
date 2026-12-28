@@ -62,11 +62,7 @@ final class LyricsBlurSettingTests: XCTestCase {
             LyricsContentParser.parseText(raw), selection: .automatic, showsBundledTranslations: true
         ).lines
         try await withLyricsScreen(lines, at: 4.7, motion: "standard", blursInactiveLyrics: false) { player, view, _ in
-            @MainActor func firstScroll(in view: UIView) -> UIScrollView? {
-                if let scroll = view as? UIScrollView { return scroll }
-                return view.subviews.lazy.compactMap { firstScroll(in: $0) }.first
-            }
-            let scroll = try XCTUnwrap(firstScroll(in: view))
+            let scroll = try XCTUnwrap(Self.firstScroll(in: view))
             let anchor = scroll.contentOffset.y
             for time in [7.5, 12.2, 14.5, 6.3] {
                 player.currentTime = time
@@ -78,6 +74,77 @@ final class LyricsBlurSettingTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testNaturalChangesScrollThroughIntermediatePositions() async throws {
+        try XCTSkipIf(!UIView.areAnimationsEnabled || UIAccessibility.isReduceMotionEnabled)
+        for style in PlayerLyricsMotion.allCases {
+            let wordTimed = style != .cascade
+            let lines = (0..<(wordTimed ? 64 : 20)).map { index in
+                let time = Double(index * 2)
+                let text = "云从长桥那头来 \(index)"
+                return LyricLine(timestamp: time, text: text,
+                    syllables: wordTimed ? [.init(text: text, start: time, end: time + 2)] : nil)
+            }
+            try await withLyricsScreen(lines, at: 13.35, motion: style.rawValue, blursInactiveLyrics: false,
+                                       retained: style != .pulse) { player, view, _ in
+                let scroll = try XCTUnwrap(Self.firstScroll(in: view))
+                let start = scroll.contentOffset.y
+                player.isPlaying = true
+                defer { player.isPlaying = false }
+                var offsets: [CGFloat] = []
+                for _ in 0..<75 {
+                    try await Task.sleep(for: .milliseconds(20))
+                    offsets.append(scroll.contentOffset.y - start)
+                }
+                let travel = try XCTUnwrap(offsets.last)
+                XCTAssertGreaterThan(travel, 20, style.rawValue)
+                let middle = offsets.filter { $0 > travel * 0.1 && $0 < travel * 0.9 }
+                XCTAssertGreaterThan(Set(middle).count, 3, "换句不能一帧跳到终点：\(style.rawValue)")
+                XCTAssertLessThanOrEqual(try XCTUnwrap(offsets.max()), travel + 1)
+                XCTAssertEqual(try XCTUnwrap(offsets.dropLast(5).last), travel, accuracy: 1)
+            }
+        }
+    }
+
+    func testHandoffReboundsAndSettlesWithoutAccumulatingOffsets() throws {
+        for style in PlayerLyricsMotion.allCases {
+            let step = try XCTUnwrap(LyricLineHandoff(from: 6, to: 7, distance: 72, viewportHeight: 450,
+                                                      elapsed: 2, style: style))
+            let timeline = (0...120).map { Double($0) / 100 }
+            let y = timeline.map { step.offset(for: 7, at: $0) }
+            XCTAssertEqual(y.first, 0)
+            XCTAssertEqual(y.last, 0)
+            XCTAssertLessThan(try XCTUnwrap(y.min()), -2)
+            let scroll = Spring.smooth(duration: LyricLineHandoff.scrollDuration)
+            let travel = zip(timeline, y).map { time, offset in
+                72 * scroll.value(target: 1.0, time: time) - offset
+            }
+            XCTAssertGreaterThan(try XCTUnwrap(travel.max()), 73)
+            XCTAssertLessThan(try XCTUnwrap(travel.max()), 78)
+            XCTAssertEqual(try XCTUnwrap(travel.last), 72, accuracy: 0.1)
+            XCTAssertEqual(step.offset(for: 6, at: 0.15), 0)
+            if style == .cascade {
+                XCTAssertGreaterThan(step.offset(for: 9, at: 0.15), step.offset(for: 8, at: 0.15))
+                XCTAssertGreaterThan(step.offset(for: 8, at: 0.15), 0)
+                XCTAssertEqual(step.offset(for: 12, at: 1.2), 0)
+            } else {
+                XCTAssertEqual(step.offset(for: 8, at: 0.15), 0)
+            }
+        }
+    }
+
+    func testSeeksFastChangesAndRestoresSkipTheExtraBounce() {
+        for (previous, next, distance, elapsed) in [(-1, 0, 60.0, 2.0), (3, 2, -40, 2),
+                                                   (3, 5, 90, 2), (3, 4, 60, 0.3), (3, 4, 500, 2)] {
+            XCTAssertNil(LyricLineHandoff(from: previous, to: next, distance: distance, viewportHeight: 450,
+                                          elapsed: elapsed, style: .cascade))
+        }
+    }
+
+    private static func firstScroll(in view: UIView) -> UIScrollView? {
+        if let scroll = view as? UIScrollView { return scroll }
+        return view.subviews.lazy.compactMap { firstScroll(in: $0) }.first
     }
 
     private func edgeEnergy(motion: String, blursInactiveLyrics: Bool) async throws -> Double {
@@ -95,7 +162,7 @@ final class LyricsBlurSettingTests: XCTestCase {
     }
 
     private func withLyricsScreen<T>(
-        _ lines: [LyricLine], at time: TimeInterval, motion: String, blursInactiveLyrics: Bool,
+        _ lines: [LyricLine], at time: TimeInterval, motion: String, blursInactiveLyrics: Bool, retained: Bool = false,
         inspect: @MainActor (AudioPlayerService, UIView, @MainActor () -> UIImage) async throws -> T
     ) async throws -> T {
         let suite = "LyricsBlurSettingTests.\(UUID().uuidString)"
@@ -109,15 +176,27 @@ final class LyricsBlurSettingTests: XCTestCase {
             activateAudioSession: { _ in }
         )
         player.currentTime = time
-        let content = LyricsScrollView(
+        let presentation = retained ? NowPlayingLyricsPresentation() : nil
+        presentation?.isVisible = true
+        let lyrics = LyricsScrollView(
             document: PlayerLyricsDocument(lines), lyricsWritingDirection: .leftToRight, lyricsRevision: 0,
             isResolvingLyrics: false, player: player, songID: "blur-setting-\(motion)",
             commentSongID: nil, commentAnchors: [:],
-            isSceneActive: true, isScrapingCurrentSong: false, canTranscribeAudio: false,
+            isSceneActive: true, presentation: presentation, preparesHiddenPosition: retained,
+            isScrapingCurrentSong: false, canTranscribeAudio: false,
             isScrapeActionUnavailable: true, onAutomaticScrape: {}, onTranscribeAudio: {},
             onBackgroundTap: {}, onShareLyricLine: { _ in },
             translatedTextByLineID: [:], translationActivity: .idle
         )
+        let content = Group {
+            if let presentation {
+                PlayerLyricsViewportSlot(collapsesChromeOnScroll: true)
+                    .modifier(PlayerLyricsViewportOverlay(isActive: true, presentation: presentation,
+                                                           prewarmsLyrics: true) { _ in lyrics })
+            } else {
+                lyrics
+            }
+        }
         .defaultAppStorage(defaults)
         .environment(\.colorScheme, .dark)
         .frame(width: 390, height: 540)

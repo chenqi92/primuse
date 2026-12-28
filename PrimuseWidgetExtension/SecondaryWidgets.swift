@@ -78,7 +78,7 @@ struct LyricsProvider: TimelineProvider {
         // Project forward from the playback position captured at `updatedAt`.
         // We emit one entry per upcoming line so WidgetKit advances the
         // highlight on cue without polling the main app.
-        let batch = Self.timelineBatch(for: snap, from: now, maximumFutureEntries: context.family == .systemSmall ? 96 : 12)
+        let batch = Self.timelineBatch(for: snap, from: now)
         completion(Timeline(
             entries: batch.entries,
             policy: reloadPolicy(continuationDate: batch.nextReloadDate)
@@ -118,7 +118,11 @@ struct LyricsProvider: TimelineProvider {
     /// Builds entries whose `anchorIndex` advances as playback progresses,
     /// computed purely from the saved line timings + `updatedAt`. Paused
     /// snapshots yield a single static entry.
-    static func timelineBatch(for snap: LyricsSnapshot, from now: Date, maximumFutureEntries: Int = 12) -> LyricsTimelineBatch {
+    static func timelineBatch(
+        for snap: LyricsSnapshot,
+        from now: Date,
+        maximumFutureEntries: Int = WidgetLyricsPresentationPolicy.timelineCapacity
+    ) -> LyricsTimelineBatch {
         let timeline = WidgetLyricsPresentationPolicy.timeline(for: snap, from: now, maximumFutureEntries: maximumFutureEntries)
         return LyricsTimelineBatch(
             entries: timeline.entries.map { LyricsEntry(date: $0.date, snapshot: snap.with(anchorIndex: $0.index)) },
@@ -180,11 +184,11 @@ struct LyricsWidgetView: View {
     @ViewBuilder private func content(_ snap: LyricsSnapshot) -> some View {
         if family == .systemSmall {
             WidgetCanvas(padding: 14, showsContours: false) {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(spacing: 6) {
                     if snap.lines.indices.contains(snap.anchorIndex) {
                         Text(verbatim: snap.title)
                             .font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(spacing: 4) {
                             Text(verbatim: snap.lines[snap.anchorIndex].text)
                                 .font(.headline.bold()).foregroundStyle(.primary)
                                 .lineLimit(4).minimumScaleFactor(0.85).layoutPriority(1)
@@ -194,7 +198,8 @@ struct LyricsWidgetView: View {
                                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                        .modifier(WidgetLyricHandoff(key: snap.anchorIndex))
                         .modifier(WidgetLyricsDirectionModifier(direction: WidgetLyricsPresentationPolicy.writingDirection(
                             for: snap.lines, preferredDirection: snap.writingDirection
                         )))
@@ -203,7 +208,8 @@ struct LyricsWidgetView: View {
                         Text(verbatim: snap.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else if family == .systemLarge {
             WidgetCanvas(padding: 16, showsContours: false, coverImageName: snap.coverImageName, tint: WidgetDesign.brandTint) {
@@ -266,6 +272,23 @@ struct LyricsWidgetView: View {
                 }
             }
         }
+    }
+}
+
+struct WidgetLyricHandoff<Key: Hashable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let key: Key
+
+    func body(content: Content) -> some View {
+        ZStack {
+            content.id(key)
+                .transition(reduceMotion ? .identity : .asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: 5)),
+                    removal: .opacity.combined(with: .offset(y: -5))
+                ))
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: key)
+        .clipped()
     }
 }
 
@@ -361,9 +384,9 @@ struct AdaptiveWidgetLyricsView: View {
             }
             .frame(
                 width: geometry.size.width,
-                height: geometry.size.height,
-                alignment: .topLeading
+                height: geometry.size.height
             )
+            .modifier(WidgetLyricHandoff(key: anchorIndex))
             .modifier(WidgetLyricsDirectionModifier(direction: writingDirection))
         }
     }
@@ -437,7 +460,7 @@ struct AdaptiveWidgetLyricsView: View {
             maximumRowCount: maximumRowCount
         )
 
-        return VStack(alignment: .leading, spacing: rowSpacing) {
+        return VStack(spacing: rowSpacing) {
             ForEach(rows) { row in
                 let isCurrent = row.role == .current
                 Text(verbatim: row.text)
@@ -446,17 +469,17 @@ struct AdaptiveWidgetLyricsView: View {
                         weight: rowWeight(for: row.role)
                     ))
                     .foregroundStyle(rowColor(for: row.role))
-                    .multilineTextAlignment(.leading)
+                    .multilineTextAlignment(.center)
                     .lineLimit(isCurrent ? currentLineLimit : adjacentLineLimit)
                     .minimumScaleFactor(isCurrent ? currentMinimumScaleFactor : 1)
                     .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, isCurrent && typography == .standaloneLarge ? 1.5 : 0)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                     .layoutPriority(isCurrent ? 2 : 1)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
     }
 }
 

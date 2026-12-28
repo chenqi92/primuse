@@ -134,7 +134,7 @@ struct WidgetLyricsPresentationPolicyTests {
         var snapshot = LyricsSnapshot(songID: "river", title: "灯影", artist: "桥边",
                                       coverImageName: nil, lines: verses, anchorIndex: 0,
                                       playbackPosition: 0, playbackRate: 2, isPlaying: true, updatedAt: start)
-        let timeline = WidgetLyricsPresentationPolicy.timeline(for: snapshot, from: start, maximumFutureEntries: 96)
+        let timeline = WidgetLyricsPresentationPolicy.timeline(for: snapshot, from: start)
         #expect(timeline.entries.map(\.index) == [-1] + Array(verses.indices))
         #expect(timeline.entries.map(\.date) == (0...40).map { start.addingTimeInterval(Double($0) * 2) })
         #expect(timeline.nextReloadDate == nil)
@@ -161,7 +161,9 @@ struct WidgetLyricsPresentationPolicyTests {
                                     coverImageName: nil, lines: verses, anchorIndex: 0, isPlaying: true, updatedAt: start)
         let batch = WidgetLyricsPresentationPolicy.timeline(for: legacy, from: start, maximumFutureEntries: 96)
         #expect(batch.entries.count == 97)
-        #expect(batch.entries[13].index == 14)
+        #expect(batch.entries[13].index == 13)
+        let duringPair = WidgetLyricsPresentationPolicy.timeline(for: legacy, from: start.addingTimeInterval(13.5))
+        #expect(duringPair.entries.prefix(2).map(\.index) == [13, 15])
         #expect(Set(batch.entries.map(\.date)).count == batch.entries.count)
         let refill = try #require(batch.nextReloadDate)
         let lastPrepared = try #require(batch.entries.last)
@@ -170,6 +172,75 @@ struct WidgetLyricsPresentationPolicyTests {
         #expect(continuation.entries.contains { $0.date == lastPrepared.date && $0.index == lastPrepared.index })
         #expect(continuation.entries.last?.index == verses.indices.last)
         #expect(continuation.nextReloadDate == nil)
+    }
+
+    @Test func wordLevelHandoffKeepsTheOriginalClockAfterDelayedRenderAndSeek() throws {
+        let start = Date(timeIntervalSinceReferenceDate: 100)
+        let source = [
+            LyricLine(timestamp: 2, text: "云在河湾"),
+            LyricLine(timestamp: 10, text: "纸船点灯", syllables: [
+                LyricSyllable(text: "纸船", start: 10, end: 11, endTiming: .explicit),
+                LyricSyllable(text: "点灯", start: 11, end: 12, endTiming: .explicit)
+            ]),
+            LyricLine(timestamp: 10.001, text: "河岸的回声"),
+            LyricLine(timestamp: 16, text: "小桥入梦")
+        ]
+        let cues = WidgetLyricsPresentationPolicy.displayLines(source)
+        let snapshot = LyricsSnapshot(songID: "boats", title: "灯船", artist: "桥畔",
+                                      coverImageName: nil, lines: cues, anchorIndex: 0,
+                                      playbackPosition: 4, playbackRate: 2, isPlaying: true, updatedAt: start)
+        let batch = WidgetLyricsPresentationPolicy.timeline(for: snapshot, from: start.addingTimeInterval(1))
+        #expect(batch.entries.map(\.index) == [0, 1, 3])
+        #expect(abs(batch.entries[1].date.timeIntervalSince(start) - 2.95) < 0.001)
+        let late = WidgetLyricsPresentationPolicy.timeline(for: snapshot, from: start.addingTimeInterval(3))
+        #expect(late.entries.map(\.index) == [1, 3])
+
+        let paused = PlaybackState(currentSongID: "boats", isPlaying: false, currentTime: 9.95,
+                                   duration: 20, updatedAt: start.addingTimeInterval(12))
+        let aligned = try #require(WidgetLyricsPresentationPolicy.snapshotAlignedWithPlayback(snapshot, playback: paused))
+        #expect(aligned.playbackPosition == 9.95)
+        #expect(aligned.anchorIndex == LyricPlaybackPositionPolicy.activeLineIndex(in: source, at: 9.95, lookahead: 0.1))
+        let still = WidgetLyricsPresentationPolicy.timeline(for: aligned, from: start.addingTimeInterval(60))
+        #expect(still.entries.map(\.index) == [1])
+        let lineOnly = WidgetLyricsPresentationPolicy.displayLines([source[0], source[3]])
+        #expect(WidgetLyricsPresentationPolicy.anchorIndex(for: 15.8, in: lineOnly) == 1)
+    }
+
+    @Test func clockDetectsStalePausedSnapshotsAndSeeksWithoutReloadingNormalTicks() {
+        let start = Date(timeIntervalSinceReferenceDate: 120)
+        var snapshot = LyricsSnapshot(songID: "boats", title: "灯船", artist: "桥畔",
+                                      coverImageName: nil, lines: lines, anchorIndex: 2,
+                                      playbackPosition: 2, playbackRate: 1.5, isPlaying: false, updatedAt: start)
+        let paused = WidgetLyricsPresentationPolicy.Clock(snapshot)
+        #expect(!paused.needsRealignment(at: start.addingTimeInterval(20), actualPosition: 2))
+        #expect(paused.needsRealignment(at: start.addingTimeInterval(20), actualPosition: 2.5))
+        snapshot.isPlaying = true
+        let playing = WidgetLyricsPresentationPolicy.Clock(snapshot)
+        let tick = start.addingTimeInterval(8)
+        #expect(!playing.needsRealignment(at: tick, actualPosition: 13.5))
+        #expect(playing.needsRealignment(at: tick, actualPosition: 1))
+        #expect(playing.needsRealignment(at: tick, actualPosition: 30))
+    }
+
+    @Test func publicationCoversOrdinarySongsAndRefillsLongTextBeforeExhaustion() {
+        let song = WidgetLyricsPresentationPolicy.publicationWindow(lineCount: 64, currentIndex: nil)
+        #expect(song.text == 0..<64)
+        #expect(song.coverage == -1..<64)
+        let longSong = WidgetLyricsPresentationPolicy.publicationWindow(lineCount: 140, currentIndex: nil)
+        #expect(longSong.text == 0..<140)
+        #expect(longSong.coverage.contains(40))
+        #expect(longSong.coverage.upperBound < WidgetLyricsPresentationPolicy.timelineCapacity)
+        let book = WidgetLyricsPresentationPolicy.publicationWindow(lineCount: 10_000, currentIndex: 700)
+        #expect(book.text == 660..<900)
+        #expect(!book.coverage.contains(3))
+        #expect(!book.coverage.contains(-1))
+        let refill = book.coverage.upperBound
+        #expect(refill > 700 && refill < 700 + WidgetLyricsPresentationPolicy.timelineCapacity)
+        let next = WidgetLyricsPresentationPolicy.publicationWindow(lineCount: 10_000, currentIndex: refill)
+        #expect(next.text.contains(refill) && next.text.overlaps(book.text))
+        #expect(next.coverage.contains(refill))
+        let tail = WidgetLyricsPresentationPolicy.publicationWindow(lineCount: 10_000, currentIndex: 9_940)
+        #expect(tail.text.upperBound == 10_000 && tail.coverage.contains(9_999))
     }
 
     @Test func newerPlaybackSampleRealignsLyricsAndDifferentSongInvalidatesThem() throws {
