@@ -1289,6 +1289,7 @@ struct MetadataScrapingView: View {
     @State private var showImportSheet = false
     @State private var importText = ""
     @State private var shareTarget: ShareTarget?
+    @State private var lastSharedScraperFileURL: URL?
 
     /// 分享 sheet 用 — URL 不是 Identifiable，包一层。
     struct ShareTarget: Identifiable {
@@ -1686,9 +1687,16 @@ struct MetadataScrapingView: View {
         .sheet(item: $editingConfigSource) { source in
             editConfigSheet(source: source)
         }
-        .sheet(item: $shareTarget) { target in
-            ShareSheet(items: [target.url])
+        #if os(iOS)
+        .sheet(item: $shareTarget, onDismiss: cleanupSharedScraperFile) { target in
+            ShareSheet(items: [target.url]) { ScraperConfigShareExporter.cleanup(fileURL: target.url) }
         }
+        .onDisappear(perform: cleanupSharedScraperFile)
+        #else
+        .sheet(item: $shareTarget) { target in
+            ShareSheet(items: [target.url]) { ScraperConfigShareExporter.cleanup(fileURL: target.url) }
+        }
+        #endif
         // 挂在页面上而不是那一节上：Form 的节是懒加载的，滚出屏幕时挂在上面的弹框会失效。
         .alert(
             "lyrics_embed_confirm_title",
@@ -1820,36 +1828,12 @@ struct MetadataScrapingView: View {
         lyricsEmbeddingModeRaw = mode.rawValue
     }
 
-    /// 把指定源的 ScraperConfig（含 secrets）写入临时文件返回 URL，供 ShareSheet 使用。
-    /// 注意：分享出去的 JSON 包含 secrets，因此目标只能是用户私下分享（AirDrop / 信任的私人聊天）。
     private func makeShareableConfigFile(for source: ScraperSourceConfig) -> URL? {
-        guard case .custom(let configId) = source.type,
-              let config = ScraperConfigStore.shared.config(for: configId) else { return nil }
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        // ScraperConfig.encode(to:) 默认跳 secrets，先编出主体，再 inject secrets 拼成完整 bundle。
-        guard let mainData = try? encoder.encode(config),
-              var dict = (try? JSONSerialization.jsonObject(with: mainData)) as? [String: Any] else { return nil }
-        if let secrets = config.secrets, !secrets.isEmpty {
-            dict["secrets"] = secrets
-        }
-        guard let bundleData = try? SafeJSONSerialization.data(
-            withJSONObject: dict,
-            options: [.prettyPrinted, .sortedKeys]
-        ) else { return nil }
-
-        let safeId = configId.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(safeId.isEmpty ? "scraper" : safeId).json")
-        do {
-            try bundleData.write(to: url, options: .atomic)
-            return url
-        } catch {
-            plog("⚠️ Share scraper config: write temp file failed: \(error.localizedDescription)")
-            return nil
-        }
+        let url = ScraperConfigShareExporter.exportFile(for: source)
+        lastSharedScraperFileURL = url
+        return url
     }
+    private func cleanupSharedScraperFile() { ScraperConfigShareExporter.cleanup(fileURL: lastSharedScraperFileURL); lastSharedScraperFileURL = nil }
 
     private var importScraperSheet: some View {
         NavigationStack {

@@ -67,6 +67,7 @@ public actor SMBConnection {
         var treeID: UInt32
         var asyncID: UInt64?
         var verifySignature: Bool
+        var requireEncryption: Bool
         var completedResult: Result<SMBResponsePDU, Error>?
         var continuation: CheckedContinuation<SMBResponsePDU, Error>?
     }
@@ -286,11 +287,20 @@ public actor SMBConnection {
 
         try await acquireCredits(totalCharge)
 
-        let shouldEncrypt = allowEncrypt
-            && !isGuestSession
-            && encryptionKey != nil
-            && cipher != nil
+        let needsEncrypt = allowEncrypt
             && (sessionEncrypted || configuration.requireEncryption || specs.contains { encryptedTrees.contains($0.treeID) })
+        if needsEncrypt {
+            guard !isGuestSession, encryptionKey != nil, decryptionKey != nil, cipher != nil else {
+                throw SMBError.encryptionFailed("SMB encryption is required but session cipher/keys are unavailable")
+            }
+        }
+        let shouldEncrypt = needsEncrypt
+
+        if allowEncrypt && !shouldEncrypt && (signingRequired || configuration.requireSigning) {
+            guard !isGuestSession, signingKey != nil else {
+                throw SMBError.signatureVerificationFailed
+            }
+        }
 
         var compoundWriter = BinaryWriter(capacity: specs.reduce(0) { $0 + 64 + $1.body.count + 8 })
         var assignedMsgIDs: [UInt64] = []
@@ -362,7 +372,7 @@ public actor SMBConnection {
         }
 
         // Pre-register every MessageId slot synchronously BEFORE transmitting over the wire so fast replies can never race.
-        let verifySig = !shouldEncrypt && !isGuestSession && signingKey != nil && signingRequired
+        let verifySig = !shouldEncrypt && !isGuestSession && signingKey != nil && (signingRequired || configuration.requireSigning)
         for (idx, msgID) in assignedMsgIDs.enumerated() {
             let spec = specs[idx]
             inFlight[msgID] = InFlightEntry(
@@ -370,6 +380,7 @@ public actor SMBConnection {
                 treeID: spec.treeID,
                 asyncID: nil,
                 verifySignature: verifySig,
+                requireEncryption: shouldEncrypt || (allowEncrypt && encryptedTrees.contains(spec.treeID)),
                 completedResult: nil,
                 continuation: nil
             )
@@ -452,10 +463,11 @@ public actor SMBConnection {
                 flags.insert(.asyncCommand)
                 asyncID = aid
             }
-            let shouldEncrypt = !isGuestSession
-                && encryptionKey != nil
-                && cipher != nil
-                && (sessionEncrypted || configuration.requireEncryption || encryptedTrees.contains(entry.treeID))
+            let needsEncrypt = sessionEncrypted || configuration.requireEncryption || encryptedTrees.contains(entry.treeID)
+            if needsEncrypt {
+                guard !isGuestSession, encryptionKey != nil, cipher != nil else { continue }
+            }
+            let shouldEncrypt = needsEncrypt
             let shouldSign = !shouldEncrypt && !isGuestSession && signingKey != nil
 
             if shouldSign { flags.insert(.signed) }
@@ -561,6 +573,11 @@ public actor SMBConnection {
             }
         }
 
+        if sessionEncrypted && !wasEncrypted {
+            markDisconnected(error: SMBError.protocolViolation("Received unencrypted SMB frame on an encrypted session"))
+            return
+        }
+
         let slices: [(header: SMB2Header, rawPDU: Data)]
         do {
             slices = try SMB2Header.splitCompoundChain(decryptedPayload)
@@ -577,6 +594,14 @@ public actor SMBConnection {
                 continue
             }
 
+            if let entry = inFlight[header.messageID],
+               !wasEncrypted && (entry.requireEncryption || encryptedTrees.contains(entry.treeID)) {
+                let err = SMBError.protocolViolation("Received unencrypted SMB frame for encrypted share (treeID=\(entry.treeID))")
+                resolveSlot(messageID: header.messageID, with: .failure(err))
+                markDisconnected(error: err)
+                return
+            }
+
             // Interim async response (`STATUS_PENDING` with `SMB2_FLAGS_ASYNC_COMMAND`)
             if header.status == .pending && header.flags.contains(.asyncCommand) {
                 if var entry = inFlight[header.messageID] {
@@ -590,12 +615,23 @@ public actor SMBConnection {
                 continue
             }
 
-            if !wasEncrypted && entry.verifySignature && header.flags.contains(.signed),
-               let key = signingKey {
-                let valid = (try? SMBCrypto.verifyPDUSignature(rawPDU, algorithm: signingAlgorithm, signingKey: key)) ?? false
-                if !valid {
-                    resolveSlot(messageID: header.messageID, with: .failure(SMBError.signatureVerificationFailed))
-                    continue
+            if !wasEncrypted {
+                if entry.verifySignature {
+                    guard header.flags.contains(.signed), let key = signingKey else {
+                        resolveSlot(messageID: header.messageID, with: .failure(SMBError.signatureVerificationFailed))
+                        continue
+                    }
+                    let valid = (try? SMBCrypto.verifyPDUSignature(rawPDU, algorithm: signingAlgorithm, signingKey: key)) ?? false
+                    if !valid {
+                        resolveSlot(messageID: header.messageID, with: .failure(SMBError.signatureVerificationFailed))
+                        continue
+                    }
+                } else if header.flags.contains(.signed), let key = signingKey {
+                    let valid = (try? SMBCrypto.verifyPDUSignature(rawPDU, algorithm: signingAlgorithm, signingKey: key)) ?? false
+                    if !valid {
+                        resolveSlot(messageID: header.messageID, with: .failure(SMBError.signatureVerificationFailed))
+                        continue
+                    }
                 }
             }
 

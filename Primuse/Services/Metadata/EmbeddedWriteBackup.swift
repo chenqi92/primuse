@@ -40,26 +40,33 @@ enum EmbeddedWriteBackup {
     }
 
     /// 恢复失败时备份留在原处，不删：那是原文件仅存的一份。
-    private static func restore(_ url: URL, from backup: URL) {
+    @discardableResult
+    static func restore(_ url: URL, from backup: URL) -> Bool {
         if (try? hasSameBytes(url, backup)) == true {
             try? FileManager.default.removeItem(at: backup)
-            return
+            return true
         }
         do {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: backup)
-            return
+            return true
         } catch {
             plog("⚠️ Atomic restore of \(url.lastPathComponent) failed (\(error.localizedDescription)); copying the backup back")
         }
         do {
             try copyBytes(from: backup, into: url)
             try? FileManager.default.removeItem(at: backup)
+            return true
         } catch {
             plog("⚠️ Could not restore \(url.lastPathComponent); the original is kept at \(backup.path): \(error.localizedDescription)")
+            return false
         }
     }
 
     private static func copyBytes(from source: URL, into destination: URL) throws {
+        if !FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.copyItem(at: source, to: destination)
+            return
+        }
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
         let output = try FileHandle(forWritingTo: destination)

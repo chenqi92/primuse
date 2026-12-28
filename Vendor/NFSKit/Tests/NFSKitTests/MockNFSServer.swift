@@ -16,11 +16,25 @@ final class MockNFSServer: @unchecked Sendable {
     private var nextHandleID: UInt64 = 100
     private(set) var lastObservedAuthUID: UInt32 = 0
     private(set) var lastObservedAuthGID: UInt32 = 0
+    private var maxReadReplyBytes: Int?
+    private var maxWriteAcceptBytes: Int?
+    private var zeroByteNonEOFReadAtOffset: Int?
 
-    init(exports: [String], initialFiles: [String: Data], rootUID: UInt32, rootGID: UInt32) {
+    init(
+        exports: [String],
+        initialFiles: [String: Data],
+        rootUID: UInt32,
+        rootGID: UInt32,
+        maxReadReplyBytes: Int? = nil,
+        maxWriteAcceptBytes: Int? = nil,
+        zeroByteNonEOFReadAtOffset: Int? = nil
+    ) {
         self.exports = exports
         self.rootUID = rootUID
         self.rootGID = rootGID
+        self.maxReadReplyBytes = maxReadReplyBytes
+        self.maxWriteAcceptBytes = maxWriteAcceptBytes
+        self.zeroByteNonEOFReadAtOffset = zeroByteNonEOFReadAtOffset
         _ = handleForPath("/")
         for (rawPath, content) in initialFiles {
             let norm = Self.norm(rawPath)
@@ -213,7 +227,16 @@ final class MockNFSServer: @unchecked Sendable {
             guard let path = handleToPath[fh], let content = files[path] else {
                 w.writeUInt32(2); w.writeBool(false); return w.data
             }
-            let slice = off < content.count ? Data(content[off..<min(content.count, off + cnt)]) : Data()
+            if let stallAt = zeroByteNonEOFReadAtOffset, off >= stallAt {
+                w.writeUInt32(0)
+                w.writeBool(false)
+                w.writeUInt32(0)
+                w.writeBool(false)
+                w.writeOpaque(Data())
+                return w.data
+            }
+            let effectiveCnt = maxReadReplyBytes.map { min(cnt, $0) } ?? cnt
+            let slice = off < content.count ? Data(content[off..<min(content.count, off + effectiveCnt)]) : Data()
             w.writeUInt32(0)
             w.writeBool(false)
             w.writeUInt32(UInt32(slice.count))
@@ -259,15 +282,18 @@ final class MockNFSServer: @unchecked Sendable {
             guard let path = handleToPath[fh] else {
                 w.writeUInt32(2); writeEmptyWcc(&w); return w.data
             }
+            let accepted = maxWriteAcceptBytes.map { min($0, chunk.count) } ?? chunk.count
             var cur = files[path] ?? Data()
-            if cur.count < off + chunk.count {
-                cur.append(Data(count: (off + chunk.count) - cur.count))
+            if accepted > 0 {
+                if cur.count < off + accepted {
+                    cur.append(Data(count: (off + accepted) - cur.count))
+                }
+                cur.replaceSubrange(off..<(off + accepted), with: chunk.prefix(accepted))
+                files[path] = cur
             }
-            cur.replaceSubrange(off..<(off + chunk.count), with: chunk)
-            files[path] = cur
             w.writeUInt32(0)
             writeEmptyWcc(&w)
-            w.writeUInt32(UInt32(chunk.count))
+            w.writeUInt32(UInt32(accepted))
             w.writeUInt32(2)
             w.writeFixedOpaque(Data(repeating: 0, count: 8))
 
@@ -495,7 +521,14 @@ final class MockNFSServer: @unchecked Sendable {
                 guard let cfh = currentFH, let p = handleToPath[cfh], let data = files[p] else {
                     overallStatus = 2; resOps.writeUInt32(2); break
                 }
-                let slice = off < data.count ? Data(data[off..<min(data.count, off + cnt)]) : Data()
+                if let stallAt = zeroByteNonEOFReadAtOffset, off >= stallAt {
+                    resOps.writeUInt32(0)
+                    resOps.writeBool(false)
+                    resOps.writeOpaque(Data())
+                    break
+                }
+                let effectiveCnt = maxReadReplyBytes.map { min(cnt, $0) } ?? cnt
+                let slice = off < data.count ? Data(data[off..<min(data.count, off + effectiveCnt)]) : Data()
                 resOps.writeUInt32(0)
                 resOps.writeBool(off + slice.count >= data.count)
                 resOps.writeOpaque(slice)
@@ -508,14 +541,17 @@ final class MockNFSServer: @unchecked Sendable {
                 guard let cfh = currentFH, let p = handleToPath[cfh] else {
                     overallStatus = 2; resOps.writeUInt32(2); break
                 }
+                let accepted = maxWriteAcceptBytes.map { min($0, chunk.count) } ?? chunk.count
                 var cur = files[p] ?? Data()
-                if cur.count < off + chunk.count {
-                    cur.append(Data(count: (off + chunk.count) - cur.count))
+                if accepted > 0 {
+                    if cur.count < off + accepted {
+                        cur.append(Data(count: (off + accepted) - cur.count))
+                    }
+                    cur.replaceSubrange(off..<(off + accepted), with: chunk.prefix(accepted))
+                    files[p] = cur
                 }
-                cur.replaceSubrange(off..<(off + chunk.count), with: chunk)
-                files[p] = cur
                 resOps.writeUInt32(0)
-                resOps.writeUInt32(UInt32(chunk.count))
+                resOps.writeUInt32(UInt32(accepted))
                 resOps.writeUInt32(2)
                 resOps.writeFixedOpaque(Data(repeating: 0, count: 8))
 

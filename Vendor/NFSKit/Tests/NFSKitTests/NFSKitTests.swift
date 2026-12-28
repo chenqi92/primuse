@@ -206,6 +206,79 @@ struct NFSKitTests {
         await client.unmount()
     }
 
+    @Test("NFSv3 & NFSv4 short reads, short writes, and truncated non-EOF downloads preserve integrity")
+    func nfsShortReadsShortWritesAndTruncatedDownloadIntegrity() async throws {
+        let content = Data((0..<120_000).map { UInt8(($0 * 29 + 11) & 0xFF) })
+        let uploadPayload = Data((0..<110_000).map { UInt8(($0 * 13 + 5) & 0xFF) })
+        let tempIn = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nfskit-short-in-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempIn) }
+        try uploadPayload.write(to: tempIn)
+
+        for version in [NFSProtocolVersion.v3, .v4] {
+            let shortServer = MockNFSServer(
+                exports: ["/"],
+                initialFiles: ["/Albums/Track.flac": content],
+                rootUID: 0,
+                rootGID: 0,
+                maxReadReplyBytes: 4_097,
+                maxWriteAcceptBytes: 5_555
+            )
+            let client = NFSClient(
+                configuration: .init(
+                    host: "127.0.0.1",
+                    port: 2049,
+                    version: version,
+                    timeout: 10,
+                    maxConcurrentReadChunks: 4
+                ),
+                transportFactory: shortServer.makeTransport
+            )
+            try await client.mount(exportPath: "/")
+
+            // Single-chunk short read (<= rtmax) loops to full length
+            let single = try await client.read("/Albums/Track.flac", offset: 1234, length: 12_000)
+            #expect(single == content[1234..<13_234])
+
+            // Multi-chunk pipelined short read loops every chunk without truncating
+            let full = try await client.read("/Albums/Track.flac", offset: 0, length: content.count)
+            #expect(full == content)
+
+            // Short write upload loops every chunk without dropping tail bytes
+            try await client.upload(from: tempIn, to: "/Albums/Uploaded.flac")
+            let roundTripped = try await client.read("/Albums/Uploaded.flac", offset: 0, length: uploadPayload.count)
+            #expect(roundTripped == uploadPayload)
+            await client.unmount()
+
+            // Zero-byte non-EOF read during download throws and never promotes truncated .part file
+            let truncServer = MockNFSServer(
+                exports: ["/"],
+                initialFiles: ["/Albums/Track.flac": content],
+                rootUID: 0,
+                rootGID: 0,
+                maxReadReplyBytes: 16_384,
+                zeroByteNonEOFReadAtOffset: 32_768
+            )
+            let truncClient = NFSClient(
+                configuration: .init(host: "127.0.0.1", port: 2049, version: version, timeout: 10),
+                transportFactory: truncServer.makeTransport
+            )
+            try await truncClient.mount(exportPath: "/")
+            let dlDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nfskit-dl-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: dlDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dlDir) }
+            let dest = dlDir.appendingPathComponent("Track.flac")
+
+            await #expect(throws: NFSError.self) {
+                try await truncClient.download("/Albums/Track.flac", to: dest)
+            }
+            #expect(!FileManager.default.fileExists(atPath: dest.path))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: dlDir.path).isEmpty)
+            await truncClient.unmount()
+        }
+    }
+
     @Test("Instant Swift Task cancellation aborts in-flight RPC without blocking")
     func instantTaskCancellation() async throws {
         let hangingTransport = HangingNFSTransport()

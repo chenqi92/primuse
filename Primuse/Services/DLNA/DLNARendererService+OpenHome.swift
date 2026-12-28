@@ -211,25 +211,21 @@ extension DLNARendererService {
         artworkFallbackTask = nil
         guard song.sourceID == "dlna", song.coverArtFileName == nil else { return }
 
-        let songID = song.id
-        let title = song.title
-        let artist = song.artistName
-        let album = song.albumTitle
+        let songID = song.id, title = song.title, artist = song.artistName, album = song.albumTitle
         let duration = song.duration > 0 ? song.duration : nil
-
         artworkFallbackTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let metadataService = MetadataService()
-            guard let data = await metadataService.fetchOnlineCoverData(
-                title: title,
-                artist: artist,
-                album: album,
-                duration: duration
+            await NetworkMonitor.shared.waitForInitialPath()
+            let isGlobalOffline = OfflineModeState.decode(UserDefaults.standard.data(forKey: OfflineModeState.storageKey)).isGlobalOffline
+            guard !Task.isCancelled, AutomaticOnlineArtworkGate.allowsAutomaticFetch(
+                settings: ScraperSettings.load(), isGlobalOfflineMode: isGlobalOffline,
+                allowsAutomaticInternetRequests: NetworkMonitor.shared.allowsAutomaticInternetRequests
+            ) else { return }
+            guard let data = await MetadataService().fetchOnlineCoverData(
+                title: title, artist: artist, album: album, duration: duration
             ), !Task.isCancelled else { return }
             guard let reference = await MetadataAssetStore.shared.storeAttributedCover(
-                data,
-                songID: songID,
-                origin: .scraped
+                data, songID: songID, origin: .scraped
             ), !Task.isCancelled else { return }
             self.player.applyDLNAResolvedArtwork(reference, toSongID: songID)
         }

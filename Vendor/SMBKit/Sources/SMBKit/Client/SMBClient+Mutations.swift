@@ -127,41 +127,43 @@ extension SMBClient {
             }
 
             let maxInFlight = min(self.configuration.maxPipelineConcurrency, slices.count)
-            try await withThrowingTaskGroup(of: Int.self) { group in
+            let writtenTotal = try await withThrowingTaskGroup(of: Int.self) { group in
                 var nextIdx = 0
                 for _ in 0..<maxInFlight {
                     let s = slices[nextIdx]
                     nextIdx += 1
                     group.addTask {
-                        let wBody = SMBTreeOperations.buildWriteBody(fileID: fid, offset: s.offset, data: s.chunk)
-                        let wResp = try await conn.sendSingle(
-                            SMBPendingRequestSpec(command: .write, treeID: treeID, body: wBody, expectedMaxResponsePayload: 128)
+                        try await Self.writeFullSlice(
+                            connection: conn,
+                            treeID: treeID,
+                            fileID: fid,
+                            offset: s.offset,
+                            data: s.chunk
                         )
-                        guard wResp.header.status.isSuccess else {
-                            throw SMBError.serverStatus(wResp.header.status, command: .write)
-                        }
-                        return try SMBTreeOperations.parseWriteResponse(wResp.rawPDU)
                     }
                 }
-                var writtenTotal: Int64 = 0
+                var total: Int64 = 0
                 while let count = try await group.next() {
-                    writtenTotal += Int64(count)
-                    progress?(writtenTotal)
+                    total += Int64(count)
+                    progress?(total)
                     if nextIdx < slices.count {
                         let s = slices[nextIdx]
                         nextIdx += 1
                         group.addTask {
-                            let wBody = SMBTreeOperations.buildWriteBody(fileID: fid, offset: s.offset, data: s.chunk)
-                            let wResp = try await conn.sendSingle(
-                                SMBPendingRequestSpec(command: .write, treeID: treeID, body: wBody, expectedMaxResponsePayload: 128)
+                            try await Self.writeFullSlice(
+                                connection: conn,
+                                treeID: treeID,
+                                fileID: fid,
+                                offset: s.offset,
+                                data: s.chunk
                             )
-                            guard wResp.header.status.isSuccess else {
-                                throw SMBError.serverStatus(wResp.header.status, command: .write)
-                            }
-                            return try SMBTreeOperations.parseWriteResponse(wResp.rawPDU)
                         }
                     }
                 }
+                return total
+            }
+            guard writtenTotal == Int64(data.count) else {
+                throw SMBError.protocolViolation("SMB2_WRITE completed \(writtenTotal) of \(data.count) bytes")
             }
 
             let flushBody = SMBTreeOperations.buildFlushBody(fileID: fid)
@@ -169,6 +171,40 @@ extension SMBClient {
                 SMBPendingRequestSpec(command: .flush, treeID: treeID, body: flushBody, expectedMaxResponsePayload: 128)
             )
         }
+    }
+
+    private static func writeFullSlice(
+        connection: SMBConnection,
+        treeID: UInt32,
+        fileID: SMBFileID,
+        offset: UInt64,
+        data: Data
+    ) async throws -> Int {
+        guard !data.isEmpty else { return 0 }
+        var writtenTotal = 0
+        while writtenTotal < data.count {
+            try Task.checkCancellation()
+            let remaining = data[(data.startIndex + writtenTotal)..<data.endIndex]
+            let wBody = SMBTreeOperations.buildWriteBody(
+                fileID: fileID,
+                offset: offset + UInt64(writtenTotal),
+                data: Data(remaining)
+            )
+            let wResp = try await connection.sendSingle(
+                SMBPendingRequestSpec(command: .write, treeID: treeID, body: wBody, expectedMaxResponsePayload: 128)
+            )
+            guard wResp.header.status.isSuccess else {
+                throw SMBError.serverStatus(wResp.header.status, command: .write)
+            }
+            let written = try SMBTreeOperations.parseWriteResponse(wResp.rawPDU)
+            guard written > 0, written <= remaining.count else {
+                throw SMBError.protocolViolation(
+                    "SMB2_WRITE reported invalid byte count \(written) for \(remaining.count) remaining bytes"
+                )
+            }
+            writtenTotal += written
+        }
+        return writtenTotal
     }
 
     /// Streams a local file of arbitrary size to an SMB share using bounded memory (`maxPipelineConcurrency * chunkSize`).
@@ -243,14 +279,13 @@ extension SMBClient {
                         break
                     }
                     group.addTask {
-                        let wBody = SMBTreeOperations.buildWriteBody(fileID: fid, offset: next.offset, data: next.data)
-                        let wResp = try await conn.sendSingle(
-                            SMBPendingRequestSpec(command: .write, treeID: treeID, body: wBody, expectedMaxResponsePayload: 128)
+                        try await Self.writeFullSlice(
+                            connection: conn,
+                            treeID: treeID,
+                            fileID: fid,
+                            offset: next.offset,
+                            data: next.data
                         )
-                        guard wResp.header.status.isSuccess else {
-                            throw SMBError.serverStatus(wResp.header.status, command: .write)
-                        }
-                        return try SMBTreeOperations.parseWriteResponse(wResp.rawPDU)
                     }
                 }
 
@@ -262,14 +297,13 @@ extension SMBClient {
                     if !reachedEOF {
                         if let next = try readNextChunk(from: handle, currentOffset: &readCursor) {
                             group.addTask {
-                                let wBody = SMBTreeOperations.buildWriteBody(fileID: fid, offset: next.offset, data: next.data)
-                                let wResp = try await conn.sendSingle(
-                                    SMBPendingRequestSpec(command: .write, treeID: treeID, body: wBody, expectedMaxResponsePayload: 128)
+                                try await Self.writeFullSlice(
+                                    connection: conn,
+                                    treeID: treeID,
+                                    fileID: fid,
+                                    offset: next.offset,
+                                    data: next.data
                                 )
-                                guard wResp.header.status.isSuccess else {
-                                    throw SMBError.serverStatus(wResp.header.status, command: .write)
-                                }
-                                return try SMBTreeOperations.parseWriteResponse(wResp.rawPDU)
                             }
                         } else {
                             reachedEOF = true
@@ -313,14 +347,24 @@ extension SMBClient {
                 try Task.checkCancellation()
                 let step = Int(min(Int64(windowSize), total - offset))
                 let chunk = try await reader.read(offset: offset, length: step)
+                guard !chunk.isEmpty else {
+                    throw SMBError.protocolViolation(
+                        "Truncated SMB download for '\(path)': received \(offset) of \(total) bytes"
+                    )
+                }
                 try handle.write(contentsOf: chunk)
                 offset += Int64(chunk.count)
                 progress?(offset, total)
-                if chunk.isEmpty { break }
+            }
+            guard offset == total else {
+                throw SMBError.protocolViolation(
+                    "Truncated SMB download for '\(path)': received \(offset) of \(total) bytes"
+                )
             }
             if total == 0 {
                 progress?(0, 0)
             }
+            try handle.synchronize()
             try handle.close()
             if fm.fileExists(atPath: localURL.path) {
                 _ = try fm.replaceItemAt(localURL, withItemAt: stagingURL)

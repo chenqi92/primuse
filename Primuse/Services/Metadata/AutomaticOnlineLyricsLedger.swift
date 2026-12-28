@@ -122,3 +122,24 @@ enum AutomaticOnlineLyricsGate {
         }
     }
 }
+
+/// 自动在线封面兜底（如 DLNA/OpenHome 接收端）的开关与网络门槛：
+/// 离线模式、禁止自动联网、封面字段规则为跳过、或没有用户显式启用的封面刮削源时，一律不发请求。
+enum AutomaticOnlineArtworkGate {
+    static func allowsAutomaticFetch(
+        settings: ScraperSettings,
+        isGlobalOfflineMode: Bool,
+        allowsAutomaticInternetRequests: Bool,
+        hasOpenSubsonicTargets: Bool = OpenSubsonicScraperTargetResolver.hasUsableTargets()
+    ) -> Bool {
+        guard allowsAutomaticInternetRequests, !isGlobalOfflineMode else { return false }
+        guard settings.fieldRules.request(parts: .cover, overwriteByDefault: false).fields.contains(.cover) else {
+            return false
+        }
+        return settings.enabledSources.contains { config in
+            guard config.type.supportsCover, !config.type.isEnabledByDefault else { return false }
+            if config.type == .openSubsonic { return hasOpenSubsonicTargets }
+            return true
+        }
+    }
+}

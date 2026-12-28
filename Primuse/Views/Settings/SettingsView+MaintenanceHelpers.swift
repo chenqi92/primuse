@@ -217,9 +217,14 @@ struct ScraperImportSummaryView: View {
 /// 弹出系统分享面板（AirDrop / 微信 / 邮件 / 文件 / 等）。
 struct ShareSheet: UIViewControllerRepresentable {
     let items: [Any]
+    var onComplete: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let onComplete {
+            controller.completionWithItemsHandler = { _, _, _, _ in onComplete() }
+        }
+        return controller
     }
 
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
@@ -265,19 +270,14 @@ struct CloudSharingControllerView: UIViewControllerRepresentable {
 /// 在第一次显示时拉起系统分享面板, 然后立即 dismiss 自身。
 struct ShareSheet: View {
     let items: [Any]
+    var onComplete: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Color.clear
-            .frame(width: 1, height: 1)
-            .onAppear {
-                let picker = NSSharingServicePicker(items: items)
-                if let window = NSApp.keyWindow,
-                   let view = window.contentView {
-                    picker.show(relativeTo: .zero, of: view, preferredEdge: .minY)
-                }
-                dismiss()
-            }
+        Color.clear.frame(width: 1, height: 1).onAppear {
+            MacShareSheetCoordinator.present(items: items, onComplete: onComplete)
+            dismiss()
+        }
     }
 }
 

@@ -20,8 +20,11 @@ public struct TrailingTagPreservation: Sendable {
     private struct Tail {
         /// APEv2 从头(有的话)到尾标;没有时为空。
         var ape = Data()
-        /// 128 字节;没有时为空。
+        /// 128 字节有效 ID3v1;没有时为空。
         var id3 = Data()
+        /// FLAC 文件末尾偶然以 "TAG" 开头的 128 字节原始音频数据（非合法 ID3v1）。
+        /// 若底层标签库在写回时误将其当作 ID3v1 覆写，需要按原字节完整恢复。
+        var rawFLACTrailer = Data()
         var start: UInt64
         var bytes: Data { ape + id3 }
     }
@@ -39,8 +42,24 @@ public struct TrailingTagPreservation: Sendable {
     /// 标签库写完、别的改写都做完之后调用。
     @discardableResult
     public func restore(at url: URL, format: AudioFormat, changing fields: EmbeddedTagFields, values: Values) throws -> Bool {
-        guard !original.bytes.isEmpty else { return false }
-        let saved = try Self.tail(of: url, format: format)
+        if format == .flac, !original.rawFLACTrailer.isEmpty {
+            let handle = try FileHandle(forUpdating: url)
+            defer { try? handle.close() }
+            let size = try handle.seekToEnd()
+            guard size >= UInt64(Self.id3Length) else { return false }
+            let tailOffset = size - UInt64(Self.id3Length)
+            try handle.seek(toOffset: tailOffset)
+            let current = Data(try handle.read(upToCount: Self.id3Length) ?? Data())
+            guard current != original.rawFLACTrailer else { return false }
+            // TagLib::FLAC::File::save() overwrites the last 128 bytes whenever they start with "TAG";
+            // restore the original compressed FLAC audio bytes verbatim.
+            try handle.seek(toOffset: tailOffset)
+            try handle.write(contentsOf: original.rawFLACTrailer)
+            try handle.synchronize()
+            return true
+        }
+        guard format == .mp3 || format == .flac, !original.bytes.isEmpty else { return false }
+        let saved = try Self.tail(of: url, format: format, assumeTrailingID3v1: !original.id3.isEmpty)
         // 标签库把整个旧标签去掉时(全清空),按没有内容处理。
         let ape = original.ape.isEmpty ? saved.ape : Self.apeTag(original.ape, changing: fields, values: values)
         let id3 = original.id3.isEmpty ? saved.id3 : Self.id3Tag(original.id3, written: saved.id3, changing: fields)
@@ -55,9 +74,46 @@ public struct TrailingTagPreservation: Sendable {
         return true
     }
 
+    /// Distinguishes a genuine ID3v1 tag from compressed FLAC audio bytes that happen to begin with "TAG".
+    public static func isPlausibleID3v1(_ bytes: Data) -> Bool {
+        guard bytes.count == id3Length, bytes.starts(with: "TAG".utf8) else { return false }
+        // Year (93..<97): empty (NUL/space) or leading ASCII digits followed only by NUL/space.
+        var seenYearPad = false
+        for byte in bytes[93..<97] {
+            if byte == 0x00 || byte == 0x20 {
+                seenYearPad = true
+            } else if !seenYearPad && byte >= 0x30 && byte <= 0x39 {
+                continue
+            } else {
+                return false
+            }
+        }
+        func isValidTextField(_ range: Range<Int>, allowWhitespaceControls: Bool) -> Bool {
+            var seenNul = false
+            for byte in bytes[range] {
+                if seenNul {
+                    if byte != 0x00 && byte != 0x20 { return false }
+                } else if byte == 0x00 {
+                    seenNul = true
+                } else if byte < 0x20 || byte == 0x7F {
+                    if !(allowWhitespaceControls && (byte == 0x09 || byte == 0x0A || byte == 0x0D)) {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+        let commentEnd = bytes[125] == 0 ? 125 : 127
+        return isValidTextField(3..<33, allowWhitespaceControls: false)
+            && isValidTextField(33..<63, allowWhitespaceControls: false)
+            && isValidTextField(63..<93, allowWhitespaceControls: false)
+            && isValidTextField(97..<commentEnd, allowWhitespaceControls: true)
+    }
+
     // MARK: 读末尾
 
-    private static func tail(of url: URL, format: AudioFormat) throws -> Tail {
+    private static func tail(of url: URL, format: AudioFormat, assumeTrailingID3v1: Bool = false) throws -> Tail {
+        guard format == .mp3 || format == .flac else { return Tail(start: 0) }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let size = try handle.seekToEnd()
@@ -69,10 +125,15 @@ public struct TrailingTagPreservation: Sendable {
         if size >= UInt64(id3Length) {
             let bytes = try read(size - UInt64(id3Length), id3Length)
             if bytes.count == id3Length, bytes.starts(with: "TAG".utf8) {
-                tail.id3 = bytes
-                tail.start -= UInt64(id3Length)
+                if format == .mp3 || assumeTrailingID3v1 || isPlausibleID3v1(bytes) {
+                    tail.id3 = bytes
+                    tail.start -= UInt64(id3Length)
+                } else {
+                    tail.rawFLACTrailer = bytes
+                }
             }
         }
+        // APEv2 trailing tags apply to MP3 only.
         guard format == .mp3, tail.start >= UInt64(apeFrameLength) else { return tail }
         let footer = try read(tail.start - UInt64(apeFrameLength), apeFrameLength)
         guard footer.count == apeFrameLength, footer.starts(with: "APETAGEX".utf8) else { return tail }

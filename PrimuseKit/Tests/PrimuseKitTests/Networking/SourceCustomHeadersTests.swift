@@ -460,4 +460,125 @@ final class SourceCustomHeadersTests: XCTestCase {
         XCTAssertEqual(route(false, headers: false), .directHTTP(lan))
         XCTAssertEqual(route(false, headers: false, direct: nil), .fallbackResolvedURL)
     }
+
+    func testAuthenticatedRedirectPolicyStripsSensitiveHeadersCrossOriginAndRejectsHTTPSDowngrade() {
+        let sensitiveHeaders = [
+            "Authorization": "Bearer secret-token",
+            "Proxy-Authorization": "Basic proxy-secret",
+            "Cookie": "sid=topsecret",
+            "Referer": "https://nas.example.com/private/track",
+            "Range": "bytes=0-1023",
+        ]
+
+        // Every standard redirect code strips Authorization, Proxy-Authorization, Cookie, Referer cross-origin.
+        for status in [301, 302, 303, 307, 308] {
+            let fromURL = URL(string: "https://nas.example.com/dav/song.flac")!
+            let toURL = URL(string: "https://cdn.other.net/presigned?sig=abc")!
+            let response = HTTPURLResponse(
+                url: fromURL,
+                statusCode: status,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Location": toURL.absoluteString]
+            )!
+            let sanitized = HTTPAuthenticatedRedirectPolicy.sanitizedRedirectRequest(
+                from: request(fromURL.absoluteString, headers: sensitiveHeaders),
+                response: response,
+                newRequest: request(toURL.absoluteString, headers: sensitiveHeaders)
+            )
+            XCTAssertNotNil(sanitized, "status \(status) cross-origin HTTPS redirect should succeed")
+            XCTAssertNil(sanitized?.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(sanitized?.value(forHTTPHeaderField: "Proxy-Authorization"))
+            XCTAssertNil(sanitized?.value(forHTTPHeaderField: "Cookie"))
+            XCTAssertNil(sanitized?.value(forHTTPHeaderField: "Referer"))
+            XCTAssertEqual(sanitized?.value(forHTTPHeaderField: "Range"), "bytes=0-1023")
+        }
+
+        // Different port on same host is cross-origin and must strip sensitive headers.
+        let crossPortResp = HTTPURLResponse(
+            url: URL(string: "https://nas.example.com:5006/a")!,
+            statusCode: 302,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Location": "https://nas.example.com:8443/b"]
+        )!
+        let crossPort = HTTPAuthenticatedRedirectPolicy.sanitizedRedirectRequest(
+            from: request("https://nas.example.com:5006/a", headers: sensitiveHeaders),
+            response: crossPortResp,
+            newRequest: request("https://nas.example.com:8443/b", headers: sensitiveHeaders)
+        )
+        XCTAssertNotNil(crossPort)
+        XCTAssertNil(crossPort?.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertNil(crossPort?.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertNil(crossPort?.value(forHTTPHeaderField: "Referer"))
+
+        // Same-origin preserves Authorization / Cookie / Referer.
+        let sameOriginResp = HTTPURLResponse(
+            url: URL(string: "https://nas.example.com/old")!,
+            statusCode: 307,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Location": "https://nas.example.com/new"]
+        )!
+        let sameOrigin = HTTPAuthenticatedRedirectPolicy.sanitizedRedirectRequest(
+            from: request("https://nas.example.com/old", headers: sensitiveHeaders),
+            response: sameOriginResp,
+            newRequest: request("https://nas.example.com/new", headers: sensitiveHeaders)
+        )
+        XCTAssertEqual(sameOrigin?.value(forHTTPHeaderField: "Authorization"), "Bearer secret-token")
+        XCTAssertEqual(sameOrigin?.value(forHTTPHeaderField: "Cookie"), "sid=topsecret")
+        XCTAssertEqual(sameOrigin?.value(forHTTPHeaderField: "Referer"), "https://nas.example.com/private/track")
+
+        // HTTPS -> HTTP downgrades are rejected (both same-host and cross-host).
+        for target in ["http://nas.example.com/plain", "http://cdn.other.net/plain"] {
+            let downgradeResp = HTTPURLResponse(
+                url: URL(string: "https://nas.example.com/secure")!,
+                statusCode: 302,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Location": target]
+            )!
+            XCTAssertNil(
+                HTTPAuthenticatedRedirectPolicy.sanitizedRedirectRequest(
+                    from: request("https://nas.example.com/secure", headers: sensitiveHeaders),
+                    response: downgradeResp,
+                    newRequest: request(target, headers: sensitiveHeaders)
+                ),
+                "HTTPS -> HTTP downgrade to \(target) must be rejected"
+            )
+        }
+
+        // Redirect hop count is bounded via SourceCustomHeaderRedirectDelegate.
+        let delegate = SourceCustomHeaderRedirectDelegate()
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: URL(string: "https://nas.example.com/start")!)
+        for hop in 0..<HTTPAuthenticatedRedirectPolicy.maximumRedirects {
+            let resp = HTTPURLResponse(
+                url: URL(string: "https://nas.example.com/hop-\(hop)")!,
+                statusCode: 302,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Location": "https://cdn.other.net/hop-\(hop + 1)"]
+            )!
+            final class Box: @unchecked Sendable { var request: URLRequest? }
+            let box = Box()
+            delegate.urlSession(
+                session, task: task, willPerformHTTPRedirection: resp,
+                newRequest: request("https://cdn.other.net/hop-\(hop + 1)", headers: sensitiveHeaders)
+            ) { box.request = $0 }
+            XCTAssertNotNil(box.request)
+            XCTAssertNil(box.request?.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(box.request?.value(forHTTPHeaderField: "Cookie"))
+            XCTAssertNil(box.request?.value(forHTTPHeaderField: "Referer"))
+        }
+        let overflowResp = HTTPURLResponse(
+            url: URL(string: "https://cdn.other.net/hop-5")!,
+            statusCode: 302,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Location": "https://cdn.other.net/hop-6"]
+        )!
+        final class OverflowBox: @unchecked Sendable { var request: URLRequest? }
+        let overflowBox = OverflowBox()
+        delegate.urlSession(
+            session, task: task, willPerformHTTPRedirection: overflowResp,
+            newRequest: request("https://cdn.other.net/hop-6", headers: sensitiveHeaders)
+        ) { overflowBox.request = $0 }
+        XCTAssertNil(overflowBox.request, "Exceeding redirect hop limit must be rejected")
+    }
 }

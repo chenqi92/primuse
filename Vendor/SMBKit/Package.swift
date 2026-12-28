@@ -20,5 +20,10 @@ let package = Package(
             name: "SMBKit",
             path: "Sources/SMBKit"
         ),
+        .testTarget(
+            name: "SMBKitTests",
+            dependencies: ["SMBKit"],
+            path: "Tests/SMBKitTests"
+        ),
     ]
 )

@@ -161,8 +161,7 @@ enum EmbeddedMetadataWriter {
     /// Writes the edits into `fileURL` and reads the result back. Either the
     /// file ends up carrying the edits and passing the read-back, or it keeps
     /// its original bytes: every failure, a failed verification included,
-    /// restores the file from a backup taken beforehand. Per-field lyrics
-    /// writes keep their own transaction.
+    /// restores the file from a backup taken beforehand.
     /// `beforeVerification` runs after the last byte is written and before the
     /// read-back; tests use it to inject a failed verification.
     static func writeAndVerify(
@@ -173,9 +172,6 @@ enum EmbeddedMetadataWriter {
         let fileExtension = fileURL.pathExtension.lowercased()
         guard supportedExtensions.contains(fileExtension) else {
             throw EmbeddedMetadataWriterError.unsupportedFormat(fileExtension)
-        }
-        if case .field = edits.lyrics {
-            return try await writeInPlace(edits, to: fileURL, beforeVerification: beforeVerification)
         }
         return try await EmbeddedWriteBackup.protecting(fileURL) {
             try await writeInPlace(edits, to: fileURL, beforeVerification: beforeVerification)
@@ -198,12 +194,15 @@ enum EmbeddedMetadataWriter {
                 throw EmbeddedMetadataWriterError.verificationFailed("lyrics")
             }
             do {
-                let report = try await EmbeddedLyricsFieldWriter.apply(
+                let report = try await EmbeddedLyricsFieldWriter.applyWithoutBackup(
                     request.operation,
                     to: fileURL,
                     fileExtension: fileExtension
                 )
+                try beforeVerification?(fileURL)
+                let verified = try currentTags(at: fileURL)
                 EmbeddedLyricsFieldReports.record(report, for: request.id)
+                return verified
             } catch EmbeddedMetadataWriterError.lyricsFieldNotLocated {
                 EmbeddedLyricsFieldReports.record(.notLocated, for: request.id)
                 throw EmbeddedMetadataWriterError.lyricsFieldNotLocated
@@ -211,7 +210,6 @@ enum EmbeddedMetadataWriter {
                 EmbeddedLyricsFieldReports.record(.notPreferred, for: request.id)
                 throw EmbeddedMetadataWriterError.lyricsNotPreferred
             }
-            return try currentTags(at: fileURL)
         }
 
         guard let format = AudioFormat.from(fileExtension: fileExtension) else {
@@ -411,9 +409,7 @@ enum EmbeddedMetadataWriter {
             }
             return try EmbeddedTagPreservation.restoring(from: source, in: restored, format: format, changing: fields)
         }
-        if fileExtension != "m4a" {
-            try trailing.restore(at: fileURL, format: format, changing: changing, values: edits.trailingTagValues(extended: effectiveExtended))
-        }
+        try trailing.restore(at: fileURL, format: format, changing: changing, values: edits.trailingTagValues(extended: effectiveExtended))
 
         try beforeVerification?(fileURL)
         let verifiedFile = try AudioFile(readingPropertiesAndMetadataFrom: fileURL)
@@ -430,8 +426,15 @@ enum EmbeddedMetadataWriter {
             if edits.writes(.trackNumber) { try require(verified.trackNumber == tags.trackNumber, field: "track number") }
             if edits.writes(.discNumber) { try require(verified.discNumber == tags.discNumber, field: "disc number") }
         }
-        if let coverData = edits.coverData, existingCoverEdit == nil {
-            try require(verified.coverData == coverData, field: "cover artwork")
+        if let coverData = edits.coverData {
+            if existingCoverEdit != nil {
+                let savedTag = try OrderedTagContainer.tagSnapshot(in: savedBytes, format: format)
+                let savedPictures = try EmbeddedPictureArchive.pictures(in: savedTag, format: format)
+                let savedCover = savedPictures.first(where: { $0.role == 3 }) ?? savedPictures.first
+                try require(savedCover?.data == coverData, field: "cover artwork")
+            } else {
+                try require(verified.coverData == coverData, field: "cover artwork")
+            }
         }
         if case .set(let expected) = effectiveExtended.comment {
             try require(comparableLyrics(verified.comment) == comparableLyrics(expected), field: "comment")
@@ -491,15 +494,7 @@ enum EmbeddedMetadataWriter {
     /// write that was nothing, and every other edited tag was lost (the edit
     /// then failed verification).
     private static func repairM4AItemList(at fileURL: URL, albumWasWritten: Bool) throws {
-        let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
-        guard let rewrites = M4AMetadataAtomRepair.rewrites(in: data, albumWasWritten: albumWasWritten), !rewrites.isEmpty else { return }
-        let handle = try FileHandle(forUpdating: fileURL)
-        defer { try? handle.close() }
-        for rewrite in rewrites {
-            try handle.seek(toOffset: UInt64(rewrite.offset))
-            try handle.write(contentsOf: rewrite.bytes)
-        }
-        try handle.synchronize()
+        try M4AMetadataAtomRepair.repairFile(at: fileURL, albumWasWritten: albumWasWritten)
     }
 
     /// SFBAudioEngine currently emits an empty APIC MIME field even though it
@@ -667,7 +662,7 @@ enum EmbeddedMetadataWriter {
     }
 
     /// 没有要改的时返回 nil。
-    private static func applyingExtendedEdits(
+    static func applyingExtendedEdits(
         _ ext: EmbeddedMetadataEdits.ExtendedTagEdits, originalSnapshot: Data, to saved: Data, fileExtension: String
     ) throws -> Data? {
         var data = saved
@@ -707,7 +702,24 @@ enum EmbeddedMetadataWriter {
                     appending.append(.init(ordinal: 0, key: "COMM", payload: payload))
                 }
             }
-            if case .set(let v) = ext.mood { dropFrames.insert("TMOO"); dropTXXX.insert("MOOD"); queueText("TMOO", v) }
+            if case .set(let v) = ext.mood {
+                dropFrames.insert("TMOO"); dropTXXX.insert("MOOD")
+                if version == 4 {
+                    queueText("TMOO", v)
+                } else if let s = normalized(v) {
+                    let isASCII = s.utf8.allSatisfy { $0 < 128 }
+                    let payload: Data
+                    if isASCII {
+                        payload = Data([0x00]) + Data("MOOD".utf8) + Data([0x00]) + Data(s.utf8)
+                    } else {
+                        payload = Data([0x01, 0xFF, 0xFE])
+                            + ("MOOD".data(using: .utf16LittleEndian) ?? Data())
+                            + Data([0x00, 0x00, 0xFF, 0xFE])
+                            + (s.data(using: .utf16LittleEndian) ?? Data())
+                    }
+                    appending.append(.init(ordinal: 0, key: "TXXX", payload: payload))
+                }
+            }
             if case .set(let v) = ext.language { dropFrames.formUnion(["TLAN", "TLA"]); dropTXXX.insert("LANGUAGE"); queueText("TLAN", v) }
             if case .set(let v) = ext.composer { dropFrames.formUnion(["TCOM", "TCM"]); dropTXXX.insert("COMPOSER"); queueText("TCOM", v) }
             if case .set(let v) = ext.bpm {
