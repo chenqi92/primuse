@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "आम फ़िल्टर";
 "home_freeform_suggestions_empty" = "आपकी लाइब्रेरी में अभी समूह बनाने के लिए भाषा, शैली या दशक के टैग नहीं हैं। दूसरे टैब से कोई स्रोत चुनें।";
 "home_freeform_library_categories_title" = "मेरी लाइब्रेरी";
+"home_freeform_show_header_play_buttons" = "सेक्शन के दाएँ प्ले बटन दिखाएँ";
+"home_freeform_header_play_button" = "हेडर प्ले बटन";
+"home_freeform_play_button_follow_scheme" = "लेआउट के अनुसार";
+"home_freeform_play_button_show" = "दिखाएँ";
+"home_freeform_play_button_hide" = "छिपाएँ";

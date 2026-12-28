@@ -9,19 +9,20 @@ struct MacHomeArtistsRow: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: style == .portraitCard ? PMSpace.m16 : PMSpace.l) {
+            LazyHStack(alignment: .top, spacing: style.isCard ? PMSpace.m16 : PMSpace.l) {
                 ForEach(artists) { @Sendable artist in LazyItemCell {
                     MacHomeDetailLink(artist: artist) {
-                        switch style {
-                        case .round: chip(artist)
-                        case .portraitCard: card(artist)
+                        if style.isCard {
+                            card(artist)
+                        } else {
+                            chip(artist)
                         }
                     }
                 } }
             }
             .padding(.horizontal, 2)
             // 卡片的投影不被这一排裁掉。
-            .padding(.vertical, style == .portraitCard ? 4 : 0)
+            .padding(.vertical, style.isCard ? 4 : 0)
         }
         // 系统"总是显示滚动条"设置下 showsIndicators 不生效, 直接在底层
         // NSScrollView 上强制隐藏横向滚动条。
@@ -50,13 +51,14 @@ struct MacHomeArtistsRow: View {
         .frame(width: 100)
     }
 
-    /// 大小、圆角和旁边在听的书、播客那几排的封面卡一样；艺人名印在顶栏报头里，卡片下方只留曲目数。
+    /// 大小、圆角和旁边在听的书、播客那几排的封面卡一样；艺人名印在卡片里，下方只留曲目数。
     private func card(_ artist: Artist) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HomeArtistCardFace(
                 artist: artist,
                 side: MacHomeShelfCardMetrics.side,
-                cornerRadius: MacHomeShelfCardMetrics.cornerRadius
+                cornerRadius: MacHomeShelfCardMetrics.cornerRadius,
+                cardStyle: style.resolvedCardStyle
             )
             .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
             Text(LibraryCountText.songs(artist.songCount))

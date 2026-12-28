@@ -30,6 +30,7 @@ extension ArtistDetailView {
 
     /// 全部播放、随机播放跳过「不喜欢」的歌(`ArtistPlaybackQueue`)。
     func playAll(shuffled: Bool) {
+        guard NavigationTransitionPlaybackGate.allowsPlayback(for: .artist, id: artist.id) else { return }
         let disliked = library.dislikedSongIDs
         if let ids = wholeArtistSongIDs {
             guard let start = ArtistPlaybackQueue.ids(ids, disliked: disliked) else { return }
@@ -44,6 +45,7 @@ extension ArtistDetailView {
 
     /// 点常听歌曲里的一首:从它放起,后面接这位艺人别的歌,跳过其中「不喜欢」的;点的这一首照放。
     func playSong(_ song: Song) {
+        guard NavigationTransitionPlaybackGate.allowsPlayback(for: .artist, id: artist.id) else { return }
         let disliked = library.dislikedSongIDs
         if let ids = wholeArtistSongIDs, let start = ArtistPlaybackQueue.ids(ids, disliked: disliked, startingAt: song.id) {
             SiriMediaInteractionDonor.donate(song: song)

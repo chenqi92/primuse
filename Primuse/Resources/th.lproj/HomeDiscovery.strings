@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "ตัวกรองที่ใช้บ่อย";
 "home_freeform_suggestions_empty" = "คลังเพลงของคุณยังไม่มีแท็กภาษา แนวเพลง หรือทศวรรษสำหรับจัดกลุ่ม เลือกแหล่งข้อมูลจากแท็บอื่นแทน";
 "home_freeform_library_categories_title" = "คลังเพลงของฉัน";
+"home_freeform_show_header_play_buttons" = "แสดงปุ่มเล่นด้านขวาของบล็อก";
+"home_freeform_header_play_button" = "ปุ่มเล่นที่หัวข้อ";
+"home_freeform_play_button_follow_scheme" = "ตามเค้าโครง";
+"home_freeform_play_button_show" = "แสดง";
+"home_freeform_play_button_hide" = "ซ่อน";

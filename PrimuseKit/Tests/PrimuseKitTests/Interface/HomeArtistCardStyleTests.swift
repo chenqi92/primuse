@@ -20,7 +20,13 @@ struct HomeArtistStyleStorageTests {
         #expect(HomeSectionLayoutConfiguration.decode("").artistStyle == .round)
         #expect(HomeSectionLayoutConfiguration.decode(#"{"styles":{"topArtists":"grid"}}"#).artistStyle == .round)
         // 存下来的名字是给以后的版本和别的设备读的，改了名字，选过的样式就丢了。
-        #expect(HomeArtistStyle.allCases.map(\.rawValue) == ["round", "portraitCard"])
+        #expect(HomeArtistStyle.allCases.map(\.rawValue) == ["round", "portraitCard", "brandBand", "thisIs"])
+        #expect(!HomeArtistStyle.round.isCard)
+        #expect(HomeArtistStyle.round.resolvedCardStyle == .portraitCard)
+        for cardStyle in [HomeArtistStyle.portraitCard, .brandBand, .thisIs] {
+            #expect(cardStyle.isCard)
+            #expect(cardStyle.resolvedCardStyle == cardStyle)
+        }
     }
 
     @Test("The look is stored apart from the arrangement, and going back leaves nothing behind")
@@ -82,10 +88,13 @@ struct HomeArtistStyleStorageTests {
     func coverSizeFollowsTheLook() {
         var layout = HomeSectionLayoutConfiguration()
         #expect(!layout.supportsCoverSize(for: .topArtists))
-        layout.artistStyle = .portraitCard
-        #expect(layout.supportsCoverSize(for: .topArtists))
-        layout.setStyle(.grid, for: .topArtists)
-        #expect(!layout.supportsCoverSize(for: .topArtists))
+        for cardStyle in [HomeArtistStyle.portraitCard, .brandBand, .thisIs] {
+            layout.setStyle(.carousel, for: .topArtists)
+            layout.artistStyle = cardStyle
+            #expect(layout.supportsCoverSize(for: .topArtists), "\(cardStyle)")
+            layout.setStyle(.grid, for: .topArtists)
+            #expect(!layout.supportsCoverSize(for: .topArtists), "\(cardStyle)")
+        }
         // 别的块不受影响。
         #expect(layout.supportsCoverSize(for: .radio))
         #expect(!layout.supportsCoverSize(for: .forYou))
@@ -134,18 +143,65 @@ struct HomeArtistStyleStorageTests {
         #expect(blocks[1].isVisible)
         #expect(blocks[1].displayStyle == .colorBlocks)
     }
+
+    @Test("Freeform section header play buttons can be toggled all at once or per individual block")
+    func freeformHeaderPlayButtonsGlobalAndSingleOverride() throws {
+        let a = HomeFreeformBlock(id: "recent", source: .dynamicFeed(.recentlyPlayed))
+        let b = HomeFreeformBlock(id: "forYou", source: .dynamicFeed(.forYou))
+        var scheme = HomeFreeformScheme(id: "s1", name: "Daily", blocks: [a, b])
+
+        #expect(scheme.showsHeaderPlayButtons)
+        #expect(scheme.showsPlayButton(for: scheme.blocks[0]))
+        #expect(scheme.showsPlayButton(for: scheme.blocks[1]))
+
+        // 单独关掉第一块，第二块照常显示。
+        scheme.setBlockHeaderPlayButton(false, blockID: "recent")
+        #expect(!scheme.showsPlayButton(for: scheme.blocks[0]))
+        #expect(scheme.showsPlayButton(for: scheme.blocks[1]))
+
+        // 一次性关闭整套方案：全部区块右侧播放键隐藏；随后可再单独打开某一块。
+        scheme.setAllHeaderPlayButtons(false)
+        #expect(!scheme.showsHeaderPlayButtons)
+        #expect(!scheme.showsPlayButton(for: scheme.blocks[0]))
+        #expect(!scheme.showsPlayButton(for: scheme.blocks[1]))
+
+        scheme.setBlockHeaderPlayButton(true, blockID: "forYou")
+        #expect(!scheme.showsPlayButton(for: scheme.blocks[0]))
+        #expect(scheme.showsPlayButton(for: scheme.blocks[1]))
+
+        let workspace = HomeFreeformWorkspace(activeMode: .freeform(schemeID: "s1"), schemes: [scheme])
+        let encoded = workspace.encoded()
+        let restored = try #require(HomeFreeformWorkspace.decode(encoded).activeFreeformScheme)
+        #expect(restored == scheme)
+        #expect(!restored.showsPlayButton(for: restored.blocks[0]))
+        #expect(restored.showsPlayButton(for: restored.blocks[1]))
+
+        // 老版本存档没有这两个字段时默认开启右侧播放键。
+        let legacyJSON = encoded
+            .replacingOccurrences(of: #""showsHeaderPlayButtons":false,"#, with: "")
+            .replacingOccurrences(of: #""headerPlayButton":"shown","#, with: "")
+        let legacy = try #require(HomeFreeformWorkspace.decode(legacyJSON).activeFreeformScheme)
+        #expect(legacy.showsHeaderPlayButtons)
+        #expect(legacy.showsPlayButton(for: legacy.blocks[0]))
+        #expect(legacy.showsPlayButton(for: legacy.blocks[1]))
+    }
 }
 
 @Suite("Home artists: how a portrait card is divided")
 struct HomeArtistCardLayoutTests {
-    @Test("A colour band on the upper third, the picture below it, no gap in between", arguments: [
+    @Test("An angled colour band on top and an overlapping picture viewport underneath, with no gap anywhere", arguments: [
         88.0, 100, 104, 107.5, 119.33, 132, 160, 172,
     ])
     func bandAndPicture(side: Double) {
         let layout = HomeArtistCardLayout(side: side)
-        #expect(layout.bandHeight == layout.bandHeight.rounded(), "\(side)")
-        #expect(abs(layout.bandHeight - side / 3) <= 0.5)
-        #expect(layout.bandHeight + layout.pictureHeight == side)
+        #expect(layout.bandLeadingHeight == layout.bandLeadingHeight.rounded(), "\(side)")
+        #expect(layout.bandTrailingHeight == layout.bandTrailingHeight.rounded(), "\(side)")
+        #expect(layout.bandLeadingHeight > layout.bandTrailingHeight, "Slants up from left to right")
+        #expect(layout.photoTopY < layout.bandTrailingHeight, "Photo tucks under the entire diagonal with no seam")
+        #expect(layout.photoTopY + layout.pictureHeight == side)
+        #expect(layout.bandBottomY(atX: 0) == layout.bandLeadingHeight)
+        #expect(layout.bandBottomY(atX: side) == layout.bandTrailingHeight)
+        #expect(abs(layout.bandBottomY(atX: side * 0.5) - layout.bandHeight) <= 0.5)
     }
 
     @Test("A square photo keeps the head and is cut below the shoulders")
@@ -155,9 +211,9 @@ struct HomeArtistCardLayoutTests {
         #expect(frame == layout.pictureFrame(aspectRatio: nil), "The photo must not jump when it arrives")
         #expect(frame.height == 132)
         #expect(abs(frame.offset + 6.6) < 0.001)
-        // 上面让掉一点点，下面多裁。
+        // 上面让掉一点点，下面多裁（斜切视口上移到 19%，肩膀露得更完整，下边仍比上边多裁两倍半以上）。
         let hiddenBelow = frame.height + frame.offset - layout.pictureHeight
-        #expect(hiddenBelow > -frame.offset * 4)
+        #expect(hiddenBelow > -frame.offset * 2.5)
     }
 
     @Test("Photos of any shape fill the card's width and never leave a strip empty", arguments: [
@@ -222,33 +278,76 @@ struct HomeArtistCardLayoutTests {
         #expect(HomeArtistCardLayout.pictureSide(cardSide: 120, displayScale: 0) == 120)
     }
 
-    @Test("The masthead fits inside the upper band and anchors the top-left corner", arguments: [
+    @Test("The masthead fits inside the leading side of the diagonal band and formats ranks", arguments: [
         88.0, 100, 114, 120, 132, 148, 160, 172,
     ])
-    func mastheadGeometryAndTopRow(side: Double) {
+    func mastheadGeometryAndRanks(side: Double) {
         let layout = HomeArtistCardLayout(side: side)
         let masthead = layout.masthead
         #expect(masthead.showsMetaRow)
-        #expect(masthead.topPadding + masthead.metaFontSize + masthead.titleFontSize + masthead.bottomPadding <= layout.bandHeight)
+        #expect(masthead.topPadding + masthead.titleFontSize + masthead.lineSpacing + masthead.metaFontSize <= layout.bandLeadingHeight)
+        #expect(masthead.watermarkFontSize > masthead.titleFontSize)
         #expect(HomeArtistCardLayout(side: 60).masthead.showsMetaRow == false)
         #expect(HomeArtistCardLayout(side: 0).masthead.titleFontSize == 0)
-
-        let both = HomeArtistCardLayout.mastheadTopRow(albumText: "19 Albums", rank: 1)
-        #expect(both.leading == "19 Albums")
-        #expect(both.trailing == "01")
-
-        let albumOnly = HomeArtistCardLayout.mastheadTopRow(albumText: "3 Albums", rank: nil)
-        #expect(albumOnly.leading == "3 Albums")
-        #expect(albumOnly.trailing == nil)
-
-        let rankOnly = HomeArtistCardLayout.mastheadTopRow(albumText: nil, rank: 2)
-        #expect(rankOnly.leading == "02", "When there are no albums, the rank moves to top-left so it never sits empty")
-        #expect(rankOnly.trailing == nil)
-
-        let neither = HomeArtistCardLayout.mastheadTopRow(albumText: "  ", rank: 0)
-        #expect(neither.leading == nil)
-        #expect(neither.trailing == nil)
+        #expect(HomeArtistCardLayout.rankText(1) == "01")
+        #expect(HomeArtistCardLayout.rankText(12) == "12")
         #expect(HomeArtistCardLayout.rankText(105) == "105")
+        #expect(HomeArtistCardLayout.rankText(0) == nil)
+        #expect(HomeArtistCardLayout.rankText(nil) == nil)
+    }
+
+    @Test("Only clean portraits that cross the diagonal without covering the album label pop out in 3D")
+    func cutoutPopOutPolicy() {
+        // 居中半身人像：头顶越过斜切线，不压左上角文字。
+        let centeredPortrait = HomeArtistCutoutPolicy.shouldPopOut(
+            maskWidth: 100, maskHeight: 100, aspectRatio: 1.0, hasAlbumSubtitle: true
+        ) { col, row in
+            let dx = Double(col - 54) / 22.0
+            let dy = Double(row - 52) / 38.0
+            return dx * dx + dy * dy <= 1.0
+        }
+        #expect(centeredPortrait)
+
+        // 非人像（如贴纸插画）：前景为 0，退回几何斜切。
+        let noPerson = HomeArtistCutoutPolicy.shouldPopOut(
+            maskWidth: 100, maskHeight: 100, aspectRatio: 1.0, hasAlbumSubtitle: true
+        ) { _, _ in false }
+        #expect(!noPerson)
+
+        // 远景小人物全部在斜切线以下：无需生成破界覆叠层。
+        let belowDiagonal = HomeArtistCutoutPolicy.shouldPopOut(
+            maskWidth: 100, maskHeight: 100, aspectRatio: 1.0, hasAlbumSubtitle: false
+        ) { col, row in
+            (35...65).contains(col) && (58...95).contains(row)
+        }
+        #expect(!belowDiagonal)
+
+        // 满画幅特写（>82%）不破界，避免把整条斜切顶栏盖没。
+        let macroBlob = HomeArtistCutoutPolicy.shouldPopOut(
+            maskWidth: 100, maskHeight: 100, aspectRatio: 1.0, hasAlbumSubtitle: false
+        ) { col, row in
+            (2...97).contains(col) && (2...97).contains(row)
+        }
+        #expect(!macroBlob)
+
+        // 偏左高人像：有专辑副标题时若大面积压住专辑数字则避让；无副标题时允许破界。
+        let farLeftMask: (Int, Int) -> Bool = { col, row in
+            (6...40).contains(col) && (2...75).contains(row)
+        }
+        #expect(!HomeArtistCutoutPolicy.shouldPopOut(
+            maskWidth: 100, maskHeight: 100, aspectRatio: 1.0, hasAlbumSubtitle: true, isForeground: farLeftMask
+        ))
+        #expect(HomeArtistCutoutPolicy.shouldPopOut(
+            maskWidth: 100, maskHeight: 100, aspectRatio: 1.0, hasAlbumSubtitle: false, isForeground: farLeftMask
+        ))
+
+        // 原图顶边本身已把人物头顶截平的特写不做破界，避免在色带半空露出横切边缘。
+        let severedTop: (Int, Int) -> Bool = { col, row in
+            (36...74).contains(col) && (0...85).contains(row)
+        }
+        #expect(!HomeArtistCutoutPolicy.shouldPopOut(
+            maskWidth: 100, maskHeight: 100, aspectRatio: 1.0, hasAlbumSubtitle: true, isForeground: severedTop
+        ))
     }
 }
 
@@ -346,8 +445,11 @@ struct HomeArtistCardToneTests {
                 let band = ProgressArtworkGradientPolicy.relativeLuminance(tone.band)
                 let ink = ProgressArtworkGradientPolicy.relativeLuminance(tone.ink)
                 let secondary = ProgressArtworkGradientPolicy.relativeLuminance(tone.secondaryInk)
+                let posterBlock = ProgressArtworkGradientPolicy.relativeLuminance(tone.posterBlock)
+                let posterInk = ProgressArtworkGradientPolicy.relativeLuminance(tone.posterInk)
                 #expect((max(band, ink) + 0.05) / (min(band, ink) + 0.05) > 4.5, "Masthead ink \(source) dark=\(isDark)")
                 #expect((max(band, secondary) + 0.05) / (min(band, secondary) + 0.05) > 3.0, "Masthead meta \(source) dark=\(isDark)")
+                #expect((max(posterBlock, posterInk) + 0.05) / (min(posterBlock, posterInk) + 0.05) > 4.5, "Poster ink \(source) dark=\(isDark)")
                 #expect(tone.band != tone.ground, "The band has to stand out from the ground")
             }
         }

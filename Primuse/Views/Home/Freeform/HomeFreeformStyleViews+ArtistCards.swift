@@ -69,10 +69,23 @@ extension HomeFreeformSectionStyleRenderer {
     @ViewBuilder
     private func artistCard(_ item: HomeFreeformCardItem, side: CGFloat, rank: Int) -> some View {
         if case .artist(let artist) = item.payload {
-            HomeArtistPortraitCard(artist: artist, side: side, detail: item.subtitle, rank: rank, cornerRadius: 12)
+            FreeformConfiguredArtistCard(artist: artist, side: side, detail: item.subtitle, rank: rank)
         } else {
             squareCoverCard(item, width: side)
         }
+    }
+}
+
+private struct FreeformConfiguredArtistCard: View {
+    let artist: Artist
+    let side: CGFloat
+    let detail: String
+    let rank: Int
+    @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var layoutRawValue = ""
+
+    var body: some View {
+        let cardStyle = HomeConfigurationDecodeCache.sectionLayout(layoutRawValue).artistStyle.resolvedCardStyle
+        HomeArtistPortraitCard(artist: artist, side: side, detail: detail, rank: rank, cardStyle: cardStyle, cornerRadius: 12)
     }
 }
 #endif

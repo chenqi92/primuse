@@ -93,8 +93,7 @@ final class HomeFaceStagingMemory {
 @MainActor
 @Observable
 final class HomeFaceStagingSession {
-    /// 已经补建的区块（换场停稳后按顺序，或滚到跟前时）。
-    private(set) var released: Set<HomeSectionKind> = []
+    private let slots: [HomeSectionKind: Slot]
     let face: String
     let canvasWidth: CGFloat
     let viewportHeight: CGFloat
@@ -144,15 +143,19 @@ final class HomeFaceStagingSession {
         deferredOrder = plan.deferred.map { sections[$0] }.filter {
             previous?.isBuilt($0) != true || $0.isCrossSpace
         }
+        slots = deferredOrder.reduce(into: [:]) { $0[$1] = Slot() }
         placeholderHeights = heights
     }
 }
 
 extension HomeFaceStagingSession {
-    /// 先占位的区块在补建之前是 false。读的时候才登记 `released`：当场建的区块不跟着补建重画。
+    /// 各占位独立通知。iPad 过渡后补上一个区块时，已经显示的区块不用跟着重建。
+    @Observable fileprivate final class Slot {
+        var isBuilt = false
+    }
+
     func isBuilt(_ section: HomeSectionKind) -> Bool {
-        guard deferredOrder.contains(section) else { return true }
-        return released.contains(section)
+        slots[section]?.isBuilt ?? true
     }
 
     func placeholderHeight(_ section: HomeSectionKind) -> CGFloat {
@@ -161,23 +164,21 @@ extension HomeFaceStagingSession {
 
     func record(_ section: HomeSectionKind, frame: CGRect, memory: HomeFaceStagingMemory = .shared) {
         guard isEnabled else { return }
-        if loadsOnApproach, deferredOrder.contains(section) { measured[section] = frame }
+        if loadsOnApproach, slots[section] != nil { measured[section] = frame }
         memory.record(face: face, canvasWidth: canvasWidth, section: section, frame: frame)
     }
 
     /// 仅在切走底栏标签时收回已经浏览过的远端区块。滚动期间保持挂载，
     /// 并保留当前页及其上方的所有内容，返回时滚动锚点和已量好的总高度不变。
     func leaveTab(scrollY: CGFloat) {
-        guard loadsOnApproach, !released.isEmpty, viewportHeight > 0, scrollY.isFinite else { return }
+        guard loadsOnApproach, !slots.isEmpty, viewportHeight > 0, scrollY.isFinite else { return }
         let bottom = max(0, scrollY) + viewportHeight * (1 + CGFloat(HomeFaceStagingPolicy.approachFraction))
-        var remaining = released
-        for section in released {
+        for (section, slot) in slots where slot.isBuilt {
             guard let frame = measured[section], frame.minY.isFinite, frame.minY > bottom,
                   frame.height.isFinite, frame.height > 0 else { continue }
             placeholderHeights[section] = frame.height
-            remaining.remove(section)
+            slot.isBuilt = false
         }
-        if remaining.count != released.count { released = remaining }
     }
 
     /// 这一面还是不是眼下选中的那一面。换到别的面之后，滚动位置跳到那一面记着的地方，正在退场的这一面的占位
@@ -193,8 +194,8 @@ extension HomeFaceStagingSession {
     }
 
     func release(_ section: HomeSectionKind) {
-        guard !released.contains(section) else { return }
-        released.insert(section)
+        guard let slot = slots[section], !slot.isBuilt else { return }
+        slot.isBuilt = true
     }
 
     /// 换场停稳后，等滚动停下再从上到下逐块补建，一块一帧左右，不把几块挤进同一帧。
@@ -206,8 +207,10 @@ extension HomeFaceStagingSession {
         guard !Task.isCancelled else { return }
         isPastTransition = true
         guard !loadsOnApproach || stagesPreviews else { return }
-        let builtEarly = released.count
-        for section in deferredOrder where !released.contains(section) {
+        #if DEBUG
+        let builtEarly = slots.values.filter(\.isBuilt).count
+        #endif
+        for section in deferredOrder where !isBuilt(section) {
             await UserScrollActivityMonitor.shared.waitUntilSettled()
             guard !Task.isCancelled else { return }
             release(section)

@@ -494,9 +494,18 @@ final class HomePullToOverviewState {
         holdTask?.cancel()
         holdTask = nil
         holdStartedAt = nil
+        pullDistance = 0
         isInteracting = false
         policy.update(pullDistance: 0, isInteracting: false, isEnabled: false,
                       now: ProcessInfo.processInfo.systemUptime)
+    }
+}
+
+extension HomePullToOverviewState {
+    // 进度由计时器驱动，只在越过阈值或退回时通知手势状态机。
+    nonisolated static func observedDistance(_ distance: Double, enabled: Bool) -> Double {
+        let threshold = HomeOverviewPullPolicy.activationDistance
+        return enabled && distance.isFinite && distance >= threshold ? threshold : 0
     }
 }
 
@@ -508,7 +517,9 @@ private struct HomePullToOverviewModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onScrollGeometryChange(for: Double.self) { geometry in
-                Double(max(0, -geometry.contentOffset.y - geometry.contentInsets.top))
+                HomePullToOverviewState.observedDistance(
+                    Double(-geometry.contentOffset.y - geometry.contentInsets.top), enabled: isEnabled
+                )
             } action: { _, distance in
                 state.update(distance: distance, enabled: isEnabled, onReturn: onReturn)
             }

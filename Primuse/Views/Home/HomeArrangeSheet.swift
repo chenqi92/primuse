@@ -331,7 +331,7 @@ struct HomeClassicArrangeSheet: View {
             let configurable = HomeSectionLayoutPolicy.isConfigurable(section)
             let layoutTitle = configurable ? NSLocalizedString(style.titleKey, comment: "") : ""
             // 艺术家画成人像卡片时写明,示意图也换成卡片的。
-            let usesArtistCards = section == .topArtists && layout.artistStyle == .portraitCard
+            let usesArtistCards = section == .topArtists && layout.artistStyle.isCard
             return HomeArrangeRow(
                 id: section.rawValue,
                 title: section.arrangeTitle(playlists: playlistsTitle),

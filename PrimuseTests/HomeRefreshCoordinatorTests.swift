@@ -17,6 +17,16 @@ final class HomeRefreshCoordinatorTests: XCTestCase {
         Task { try? await Task.sleep(for: .seconds(60)) }
     }
 
+    func testOverviewPullObservesOnlyThresholdCrossings() {
+        let distances: [Double] = [-8, 0, 31, 63.9, 64, 71, 92, 64, 63, 40, 0]
+        let counts = [false, true].map { enabled in
+            let samples = distances.map { HomePullToOverviewState.observedDistance($0, enabled: enabled) }
+            return zip(samples, samples.dropFirst()).filter { $0 != $1 }.count
+        }
+        XCTAssertEqual(counts, [0, 2])
+        XCTAssertEqual(HomePullToOverviewState.observedDistance(.infinity, enabled: true), 0)
+    }
+
     func testFaceSwitchKeepsRunningLibraryWork() {
         let coordinator = HomeRefreshCoordinator()
         let debounce = pendingTask()

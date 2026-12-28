@@ -40,7 +40,10 @@ final class HomeArtistCardTests: XCTestCase {
                 self.distance($0.color(104, 10), tone.band) < 0.06 && self.distance($0.color(60, 70), blue) < 0.06
             }
             XCTAssertLessThan(distance(card.color(104, 10), tone.band), 0.06, "The band takes its hue from the photo, \(scheme)")
-            for y in [43, 70, 116] {
+            // 同一高度 y=43：左侧仍在斜切色带内，右侧已扬起露出下方照片。
+            XCTAssertLessThan(distance(card.color(18, 43), tone.band), 0.06, "Left side of diagonal band, \(scheme)")
+            XCTAssertLessThan(distance(card.color(102, 43), blue), 0.06, "Right side below raised diagonal, \(scheme)")
+            for y in [48, 70, 116] {
                 XCTAssertLessThan(distance(card.color(60, y), blue), 0.06, "y=\(y), \(scheme)")
             }
         }
@@ -67,10 +70,10 @@ final class HomeArtistCardTests: XCTestCase {
             self.distance($0.color(104, 10), tone.band) < 0.06 && self.distance($0.color(60, 80), green) < 0.06
         }
         XCTAssertLessThan(distance(card.color(104, 10), tone.band), 0.06)
-        for y in [43, 80, 116] { XCTAssertLessThan(distance(card.color(60, y), green), 0.06, "y=\(y)") }
+        for y in [48, 80, 116] { XCTAssertLessThan(distance(card.color(60, y), green), 0.06, "y=\(y)") }
     }
 
-    func testTheBandPrintsTheMastheadWithAlbumCountRankAndTitle() async throws {
+    func testTheDiagonalBandPrintsTitleAlbumCountAndRankWatermark() async throws {
         let blue = LiquidBackdropColor(red: 0.12, green: 0.28, blue: 0.86)
         let portrait = picture(size: CGSize(width: 300, height: 300), color: blue)
         let artist = Artist(id: "home-masthead-\(UUID().uuidString)", name: "Jay Chou", albumCount: 19, songCount: 283)
@@ -84,10 +87,10 @@ final class HomeArtistCardTests: XCTestCase {
                 HomeArtistPortraitCard(artist: artist, side: 132, detail: "283", rank: 1),
                 size: CGSize(width: 132, height: 170), scheme: scheme
             )
-            func inkPixels(_ rendered: RenderedPixels, in rect: CGRect) -> Int {
+            func inkPixels(_ rendered: RenderedPixels, in rect: CGRect, threshold: Double = 0.12) -> Int {
                 var count = 0
                 for y in Int(rect.minY)..<Int(rect.maxY) {
-                    for x in Int(rect.minX)..<Int(rect.maxX) where distance(rendered.color(x, y), tone.band) > 0.12 {
+                    for x in Int(rect.minX)..<Int(rect.maxX) where distance(rendered.color(x, y), tone.band) > threshold {
                         count += 1
                     }
                 }
@@ -95,14 +98,109 @@ final class HomeArtistCardTests: XCTestCase {
             }
             let card = try await settle(view) {
                 self.distance($0.color(66, 80), blue) < 0.06
-                    && inkPixels($0, in: CGRect(x: 8, y: 4, width: 58, height: 15)) > 15
-                    && inkPixels($0, in: CGRect(x: 96, y: 4, width: 28, height: 15)) > 8
-                    && inkPixels($0, in: CGRect(x: 8, y: 22, width: 80, height: 19)) > 35
+                    && inkPixels($0, in: CGRect(x: 8, y: 5, width: 76, height: 16)) > 30
+                    && inkPixels($0, in: CGRect(x: 8, y: 20, width: 72, height: 14), threshold: 0.10) > 15
+                    && inkPixels($0, in: CGRect(x: 92, y: 2, width: 34, height: 28), threshold: 0.04) > 25
             }
-            XCTAssertGreaterThan(inkPixels(card, in: CGRect(x: 8, y: 4, width: 58, height: 15)), 15, "Top-left album count, \(scheme)")
-            XCTAssertGreaterThan(inkPixels(card, in: CGRect(x: 96, y: 4, width: 28, height: 15)), 8, "Top-right rank, \(scheme)")
-            XCTAssertGreaterThan(inkPixels(card, in: CGRect(x: 8, y: 22, width: 80, height: 19)), 35, "Bottom-left artist name, \(scheme)")
+            XCTAssertGreaterThan(inkPixels(card, in: CGRect(x: 8, y: 5, width: 76, height: 16)), 30, "Top-left artist name, \(scheme)")
+            XCTAssertGreaterThan(inkPixels(card, in: CGRect(x: 8, y: 20, width: 72, height: 14), threshold: 0.10), 15, "Second-line album count, \(scheme)")
+            XCTAssertGreaterThan(inkPixels(card, in: CGRect(x: 92, y: 2, width: 34, height: 28), threshold: 0.04), 25, "Top-right watermark rank, \(scheme)")
         }
+    }
+
+    func testAForegroundCutoutPopsOutOverTheDiagonalBand() async throws {
+        let teal = LiquidBackdropColor(red: 0.08, green: 0.45, blue: 0.62)
+        let coral = LiquidBackdropColor(red: 0.94, green: 0.28, blue: 0.22)
+        let portrait = picture(size: CGSize(width: 240, height: 240), color: teal)
+        let artist = Artist(id: "home-cutout-\(UUID().uuidString)", name: "Khalil", albumCount: 11, songCount: 165)
+
+        // 构造单通道 8 位人像蒙版（居中头部跨过斜切线），并用橙红前景图合成透明抠图。
+        var pixelBuffer: CVPixelBuffer?
+        XCTAssertEqual(
+            CVPixelBufferCreate(kCFAllocatorDefault, 120, 120, kCVPixelFormatType_OneComponent8, nil, &pixelBuffer),
+            kCVReturnSuccess
+        )
+        let mask = try XCTUnwrap(pixelBuffer)
+        CVPixelBufferLockBaseAddress(mask, [])
+        let bpr = CVPixelBufferGetBytesPerRow(mask)
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(mask)).assumingMemoryBound(to: UInt8.self)
+        for row in 0..<120 {
+            for col in 0..<120 {
+                let dx = Double(col - 68) / 24.0
+                let dy = Double(row - 52) / 44.0
+                base[row * bpr + col] = (dx * dx + dy * dy <= 1.0) ? 255 : 0
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(mask, [])
+
+        let coralCG = try XCTUnwrap(picture(size: CGSize(width: 240, height: 240), color: coral).cgImage)
+        let cutoutCG = try XCTUnwrap(
+            HomeArtistCutoutExtractor.compositeIfEligible(
+                working: coralCG,
+                maskBuffer: mask,
+                aspectRatio: 1.0,
+                hasAlbumSubtitle: true
+            )
+        )
+        HomeArtistCardSamples.shared.rememberCutoutImage(
+            cutoutCG,
+            for: artist.id,
+            picture: portrait,
+            hasAlbumSubtitle: true
+        )
+
+        let stored = await MetadataAssetStore.shared.storeArtistImage(try XCTUnwrap(portrait.pngData()), forArtistID: artist.id)
+        files.append(MetadataAssetStore.shared.artworkDirectoryURL.appendingPathComponent("artist")
+            .appendingPathComponent(try XCTUnwrap(stored)))
+
+        let view = try host(
+            HomeArtistPortraitCard(artist: artist, side: 132, detail: "165", rank: 1),
+            size: CGSize(width: 132, height: 170)
+        )
+        // (74, 41) 位于斜切线（y≈48）上方 7pt：没有破界层时应为顶栏色，启用破界层后被人物前景覆盖为 coral。
+        let card = try await settle(view) {
+            self.distance($0.color(74, 41), coral) < 0.08
+        }
+        XCTAssertLessThan(distance(card.color(74, 41), coral), 0.08, "Head pops out above the diagonal band")
+    }
+
+    func testBrandBandAndThisIsCardStylesRenderDistinctLayouts() async throws {
+        let teal = LiquidBackdropColor(red: 0.08, green: 0.56, blue: 0.48)
+        let portrait = picture(size: CGSize(width: 240, height: 240), color: teal)
+        let artist = Artist(id: "home-styles-\(UUID().uuidString)", name: "Taylor Swift", albumCount: 14, songCount: 256)
+        let stored = await MetadataAssetStore.shared.storeArtistImage(try XCTUnwrap(portrait.pngData()), forArtistID: artist.id)
+        files.append(MetadataAssetStore.shared.artworkDirectoryURL.appendingPathComponent("artist")
+            .appendingPathComponent(try XCTUnwrap(stored)))
+
+        let tone = HomeArtistCardTone.tone(for: .picture(teal), isDark: false)
+
+        // 1. 品牌顶栏（TR-6GOST4MA）：平切 1/3 顶栏（左右同高均为色带），下方 2/3 满铺照片。
+        let brandView = try host(
+            HomeArtistPortraitCard(artist: artist, side: 132, detail: "256", cardStyle: .brandBand),
+            size: CGSize(width: 132, height: 170)
+        )
+        let brandCard = try await settle(brandView) {
+            self.distance($0.color(20, 10), tone.band) < 0.06
+                && self.distance($0.color(112, 38), tone.band) < 0.06
+                && self.distance($0.color(66, 84), teal) < 0.06
+        }
+        XCTAssertLessThan(distance(brandCard.color(112, 38), tone.band), 0.06, "Flat horizontal band stays band-colored on right")
+        XCTAssertLessThan(distance(brandCard.color(66, 84), teal), 0.06, "Full-bleed photo below flat band")
+
+        // 2. THIS IS 撞色（TR-3EBSAH7V）：上白下彩双色背景 + 居中内嵌方图。
+        let paper = LiquidBackdropColor(red: 0.992, green: 0.992, blue: 0.992)
+        let thisIsView = try host(
+            HomeArtistPortraitCard(artist: artist, side: 132, detail: "256", cardStyle: .thisIs),
+            size: CGSize(width: 132, height: 170)
+        )
+        let thisIsCard = try await settle(thisIsView) {
+            self.distance($0.color(8, 36), paper) < 0.05
+                && self.distance($0.color(8, 92), tone.posterBlock) < 0.07
+                && self.distance($0.color(66, 66), teal) < 0.06
+        }
+        XCTAssertLessThan(distance(thisIsCard.color(8, 36), paper), 0.05, "Upper margin is crisp white paper")
+        XCTAssertLessThan(distance(thisIsCard.color(8, 92), tone.posterBlock), 0.07, "Lower margin is vivid poster color block")
+        XCTAssertLessThan(distance(thisIsCard.color(66, 66), teal), 0.06, "Centered inset square photo")
     }
 
     func testAnArtistWithoutAnyPictureGetsAnInitialInsteadOfAnEmptyCard() async throws {

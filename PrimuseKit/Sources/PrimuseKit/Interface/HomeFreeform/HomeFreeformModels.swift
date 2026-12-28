@@ -442,6 +442,25 @@ public enum HomeFreeformBlockSource: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// 自由首页单个区块标题栏右侧播放键的显隐策略。
+public enum HomeFreeformPlayButtonVisibility: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// 跟随当前自由首页方案的「显示区块右侧播放键」总开关。
+    case automatic
+    /// 单独强制显示。
+    case shown
+    /// 单独强制隐藏。
+    case hidden
+
+    public var id: String { rawValue }
+    public var titleKey: String {
+        switch self {
+        case .automatic: "home_freeform_play_button_follow_scheme"
+        case .shown: "home_freeform_play_button_show"
+        case .hidden: "home_freeform_play_button_hide"
+        }
+    }
+}
+
 /// 自由首页上的单个区块配置。
 public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: String
@@ -451,6 +470,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
     public var tintHex: String?
     public var isVisible: Bool
     public var showsHeader: Bool
+    public var headerPlayButton: HomeFreeformPlayButtonVisibility
     public var displayStyle: HomeFreeformDisplayStyle
     public var itemLimit: Int
     public var rowCount: Int
@@ -470,6 +490,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
         tintHex: String? = nil,
         isVisible: Bool = true,
         showsHeader: Bool = true,
+        headerPlayButton: HomeFreeformPlayButtonVisibility = .automatic,
         displayStyle: HomeFreeformDisplayStyle? = nil,
         itemLimit: Int = 12,
         rowCount: Int = 2,
@@ -487,6 +508,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
         self.tintHex = tintHex
         self.isVisible = isVisible
         self.showsHeader = showsHeader
+        self.headerPlayButton = headerPlayButton
         let resolvedStyle = HomeFreeformPolicy.resolvedStyle(displayStyle, for: source)
         self.displayStyle = resolvedStyle
         self.itemLimit = HomeFreeformPolicy.clampedItemLimit(itemLimit, style: resolvedStyle)
@@ -500,7 +522,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, subtitle, iconName, tintHex, isVisible, showsHeader
+        case id, title, subtitle, iconName, tintHex, isVisible, showsHeader, headerPlayButton
         case displayStyle, itemLimit, rowCount, columnCount, coverSize, sortOrder, tapBehavior, source, wideSpan
     }
 
@@ -517,6 +539,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
             tintHex: try? container.decodeIfPresent(String.self, forKey: .tintHex),
             isVisible: (try? container.decode(Bool.self, forKey: .isVisible)) ?? true,
             showsHeader: (try? container.decode(Bool.self, forKey: .showsHeader)) ?? true,
+            headerPlayButton: (try? container.decode(HomeFreeformPlayButtonVisibility.self, forKey: .headerPlayButton)) ?? .automatic,
             displayStyle: rawStyle,
             itemLimit: (try? container.decode(Int.self, forKey: .itemLimit)) ?? 12,
             rowCount: (try? container.decode(Int.self, forKey: .rowCount)) ?? 2,
@@ -538,6 +561,8 @@ public struct HomeFreeformScheme: Codable, Equatable, Hashable, Identifiable, Se
     public var showsSpaceFilterBar: Bool
     /// 默认隐藏原首页顶部欢迎轮播,可按需开启。
     public var showsClassicHero: Bool
+    /// 是否显示各区块标题栏右侧的播放键(默认开启;关闭时一次性隐藏全部区块右侧播放键,单区块仍可单独覆盖)。
+    public var showsHeaderPlayButtons: Bool
     /// 宽画布(iPad 横屏、iPhone Duo 横握、Mac 宽窗口)上区块怎么排。
     public var wideArrangement: HomeWideArrangement
     public var blocks: [HomeFreeformBlock]
@@ -547,6 +572,7 @@ public struct HomeFreeformScheme: Codable, Equatable, Hashable, Identifiable, Se
         name: String,
         showsSpaceFilterBar: Bool = false,
         showsClassicHero: Bool = false,
+        showsHeaderPlayButtons: Bool = true,
         wideArrangement: HomeWideArrangement = .automatic,
         blocks: [HomeFreeformBlock] = []
     ) {
@@ -554,12 +580,13 @@ public struct HomeFreeformScheme: Codable, Equatable, Hashable, Identifiable, Se
         self.name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
         self.showsSpaceFilterBar = showsSpaceFilterBar
         self.showsClassicHero = showsClassicHero
+        self.showsHeaderPlayButtons = showsHeaderPlayButtons
         self.wideArrangement = wideArrangement
         self.blocks = Array(blocks.prefix(HomeFreeformPolicy.maximumBlocksPerScheme))
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, showsSpaceFilterBar, showsClassicHero, wideArrangement, blocks
+        case id, name, showsSpaceFilterBar, showsClassicHero, showsHeaderPlayButtons, wideArrangement, blocks
     }
 
     public init(from decoder: Decoder) throws {
@@ -570,9 +597,34 @@ public struct HomeFreeformScheme: Codable, Equatable, Hashable, Identifiable, Se
             name: (try? container.decode(String.self, forKey: .name)) ?? "",
             showsSpaceFilterBar: (try? container.decode(Bool.self, forKey: .showsSpaceFilterBar)) ?? false,
             showsClassicHero: (try? container.decode(Bool.self, forKey: .showsClassicHero)) ?? false,
+            showsHeaderPlayButtons: (try? container.decode(Bool.self, forKey: .showsHeaderPlayButtons)) ?? true,
             wideArrangement: (try? container.decode(HomeWideArrangement.self, forKey: .wideArrangement)) ?? .automatic,
             blocks: StoredItemIdentity.distinct(blocks, by: \.id)
         )
+    }
+
+    public func showsPlayButton(for block: HomeFreeformBlock) -> Bool {
+        switch block.headerPlayButton {
+        case .automatic: showsHeaderPlayButtons
+        case .shown: true
+        case .hidden: false
+        }
+    }
+
+    /// 一次性开启或关闭整套方案全部区块的右侧播放键,并清空此前单区块覆盖,后续仍可对单个区块单独开关。
+    public mutating func setAllHeaderPlayButtons(_ enabled: Bool) {
+        showsHeaderPlayButtons = enabled
+        for index in blocks.indices where blocks[index].headerPlayButton != .automatic {
+            blocks[index].headerPlayButton = .automatic
+        }
+    }
+
+    /// 单独开关某一个区块的右侧播放键。
+    public mutating func setBlockHeaderPlayButton(_ visible: Bool, blockID: String) {
+        guard let index = blocks.firstIndex(where: { $0.id == blockID }) else { return }
+        blocks[index].headerPlayButton = (visible == showsHeaderPlayButtons)
+            ? .automatic
+            : (visible ? .shown : .hidden)
     }
 }
 

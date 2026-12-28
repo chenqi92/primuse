@@ -65,20 +65,43 @@ struct HomeInlineTitleLayout: Layout {
 struct HomeSingleColumnSectionsLayout: Layout {
     var spacing: CGFloat
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
-        let sizes = subviews
-            .map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
-            .filter { $0.height > 0 }
-        let height = sizes.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(sizes.count - 1, 0))
-        return CGSize(width: width ?? sizes.map(\.width).max() ?? 0, height: height)
+    struct Cache {
+        var width: CGFloat?
+        var sizes: [CGSize] = []
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.sizes.removeAll(keepingCapacity: true)
+    }
+
+    /// 同一轮排版中容器询问高度、再摆放区块时，共用同一宽度下的测量。
+    private func measure(width: CGFloat?, subviews: Subviews, cache: inout Cache) {
+        guard cache.width != width || cache.sizes.count != subviews.count else { return }
+        cache.width = width
+        cache.sizes.removeAll(keepingCapacity: true)
+        let proposal = ProposedViewSize(width: width, height: nil)
+        for subview in subviews { cache.sizes.append(subview.sizeThatFits(proposal)) }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        measure(width: width, subviews: subviews, cache: &cache)
+        var size = CGSize.zero
+        for item in cache.sizes where item.height > 0 {
+            if size.height > 0 { size.height += spacing }
+            size.height += item.height
+            size.width = max(size.width, item.width)
+        }
+        return CGSize(width: width ?? size.width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        measure(width: bounds.width, subviews: subviews, cache: &cache)
         var y = bounds.minY
         var placedAny = false
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        for (subview, size) in zip(subviews, cache.sizes) {
             guard size.height > 0 else {
                 // 没内容的区块放在左上角、按零尺寸摆,和宽画布排布一样。
                 subview.place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: .zero)

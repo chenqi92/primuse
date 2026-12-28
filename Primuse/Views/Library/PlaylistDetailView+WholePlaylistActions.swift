@@ -70,6 +70,7 @@ extension PlaylistDetailView {
     }
 
     func playAll(shuffled: Bool = false) {
+        guard NavigationTransitionPlaybackGate.allowsPlayback(for: .playlist, id: playlist.id) else { return }
         if exceedsMaterializationLimit {
             guard player.playPlaylistMembers(playlist.id, in: library, shuffled: shuffled) else { return }
             SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: shuffled)
@@ -84,6 +85,7 @@ extension PlaylistDetailView {
     }
 
     func playSong(_ song: Song) {
+        guard NavigationTransitionPlaybackGate.allowsPlayback(for: .playlist, id: playlist.id) else { return }
         if exceedsMaterializationLimit {
             let ids = library.playlistMemberIDs(playlist.id).skippingDisliked(skippedDislikes, keeping: song.id)
             guard let index = ids.firstIndex(of: song.id) else { return }

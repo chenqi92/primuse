@@ -171,6 +171,7 @@ struct HomeFreeformArtworkThumb: View {
     var cornerRadius: CGFloat = 10
     var prefersCollage: Bool = false
     var fillsProposedSize: Bool = false
+    @Environment(\.freeformBlockZoomScope) private var freeformBlockZoomScope
 
     private var resolvedTint: Color {
         Color(freeformHex: item.tintHex) ?? Color.accentColor
@@ -221,6 +222,12 @@ struct HomeFreeformArtworkThumb: View {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5)
         }
+        .modifier(HomeFreeformArtworkZoomSourceModifier(
+            payload: item.payload,
+            itemID: item.id,
+            blockScope: freeformBlockZoomScope,
+            cornerRadius: cornerRadius
+        ))
     }
 
     @ViewBuilder
@@ -935,64 +942,6 @@ struct HomeFreeformSectionStyleRenderer: View {
         }
         .contextMenu { itemContextMenu(item) }
                 .accessibilityIdentifier("home.freeform.item.\(item.id)")
-    }
-
-    // MARK: - Menus & Helpers
-
-    @ViewBuilder
-    func itemContextMenu(_ item: HomeFreeformCardItem) -> some View {
-        if let onResumeItem, HomeFreeformPlaybackCoordinator.hasSavedResumePoint(for: item) {
-            Button { onResumeItem(item) } label: {
-                Label(String(localized: "playlist_resume_continue"), systemImage: "play.circle.fill")
-            }
-        }
-        Button {
-            onPlayItem(item, false)
-        } label: {
-            Label(String(localized: "play"), systemImage: "play.fill")
-        }
-        if !isRadioOrPodcast(item) {
-            Button {
-                onPlayItem(item, true)
-            } label: {
-                Label(String(localized: "shuffle"), systemImage: "shuffle")
-            }
-        }
-        if !isSongPayload(item) {
-            Button {
-                onOpenDetailItem(item)
-            } label: {
-                Label(HomeFreeformText.string("home_freeform_open_detail"), systemImage: "arrow.up.right.square")
-            }
-        }
-    }
-
-    private func isItemPlaying(_ item: HomeFreeformCardItem) -> Bool {
-        guard let currentPlayingSongID else { return false }
-        if case .song(let song) = item.payload {
-            return song.id == currentPlayingSongID
-        }
-        return false
-    }
-
-    private func isSongPayload(_ item: HomeFreeformCardItem) -> Bool {
-        if case .song = item.payload { return true }
-        return false
-    }
-
-    private func isRadioOrPodcast(_ item: HomeFreeformCardItem) -> Bool {
-        switch item.payload {
-        case .radio, .podcastShow, .libraryPodcastShow: true
-        default: false
-        }
-    }
-
-    private func hasArtworkThumb(_ item: HomeFreeformCardItem) -> Bool {
-        if !item.coverSongs.isEmpty || item.remoteArtworkURL != nil { return true }
-        switch item.payload {
-        case .artist, .playlist, .smartPlaylist, .radio: return true
-        default: return false
-        }
     }
 }
 #endif

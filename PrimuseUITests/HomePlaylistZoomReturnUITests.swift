@@ -178,6 +178,28 @@ final class HomePlaylistZoomReturnUITests: XCTestCase {
                 context: "\(tag)-cross-cover"
             )
             returnToAnchor(id: "home.playlists.viewAll", screenSize: screenSize, in: configured, springboard: springboard)
+
+            // 轮次 C（列表模式专项）：从第 2 张歌单详情页头部右向左滑退出（左滑退场）-> 收尾期对第 2 行做带 18pt 左向微滑的点击
+            if style == "list" {
+                let listMaxY = findButton(id: "home.playlists.viewAll", in: configured)?.frame.maxY ?? headerMaxY
+                let listTiles = classicPlaylistNodes(belowY: listMaxY, screenSize: screenSize, in: configured)
+                if listTiles.count >= 2 {
+                    let secondPoint = listTiles[1].safeTapPoint(screenWidth: screenSize.width)
+                    tapPoint(secondPoint, via: springboard)
+                    XCTAssertTrue(waitForPlaylistDetail(in: configured, timeout: 12), "[\(tag)] 点击列表第 2 张歌单应进入详情页")
+                    Thread.sleep(forTimeInterval: 0.9)
+                    leftSwipeBackAndFlickTapDuringSpringTail(
+                        targetPoint: secondPoint,
+                        delayAfterRelease: 0.22,
+                        screenSize: screenSize,
+                        in: configured,
+                        springboard: springboard,
+                        baselineSignature: baseline,
+                        context: "\(tag)-left-swipe-second-row-flick"
+                    )
+                    returnToAnchor(id: "home.playlists.viewAll", screenSize: screenSize, in: configured, springboard: springboard)
+                }
+            }
         }
     }
 
@@ -514,6 +536,54 @@ final class HomePlaylistZoomReturnUITests: XCTestCase {
         }
     }
 
+    private func leftSwipeBackAndFlickTapDuringSpringTail(
+        targetPoint: CGPoint,
+        delayAfterRelease: TimeInterval,
+        screenSize: CGSize,
+        in app: XCUIApplication,
+        springboard: XCUIApplication,
+        baselineSignature: String,
+        context: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let start = springboard.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: screenSize.width * 0.82, dy: screenSize.height * 0.24))
+        let end = springboard.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: screenSize.width * 0.14, dy: screenSize.height * 0.27))
+        start.press(forDuration: 0.02, thenDragTo: end)
+
+        Thread.sleep(forTimeInterval: delayAfterRelease)
+        // 纯横向左滑可能没有触发系统缩放返回，此时第二行的坐标仍指向详情页的添加按钮。
+        let afterSwipe = snapshotState(in: app, screenHeight: screenSize.height)
+        if afterSwipe.isInDetail && !afterSwipe.buttonIDs.contains("home.playlists.viewAll") {
+            attachShot("\(context)-left-swipe-stayed-in-detail")
+            let edge = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.016, dy: 0.48))
+            let landing = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.52))
+            edge.press(forDuration: 0.02, thenDragTo: landing)
+            Thread.sleep(forTimeInterval: delayAfterRelease)
+        }
+        let flickStart = springboard.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: targetPoint.x, dy: targetPoint.y))
+        let flickEnd = springboard.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: max(20, targetPoint.x - 18), dy: targetPoint.y))
+        flickStart.press(forDuration: 0.02, thenDragTo: flickEnd)
+
+        Thread.sleep(forTimeInterval: 0.75)
+        attachShot("\(context)-after-left-swipe-flick")
+
+        let state = snapshotState(in: app, screenHeight: screenSize.height)
+        XCTAssertFalse(state.isPlaying, "[\(context)] 左滑退场收尾期微左滑点击第 2 个歌单绝不能误播歌曲", file: file, line: line)
+        if !baselineSignature.isEmpty, !state.nowPlaying.isEmpty {
+            XCTAssertEqual(state.nowPlaying, baselineSignature, "[\(context)] 迷你播放条曲目不得被篡改", file: file, line: line)
+        }
+        if !state.isInDetail {
+            tapPoint(targetPoint, via: springboard)
+            XCTAssertTrue(waitForPlaylistDetail(in: app, timeout: 10), "[\(context)] 落地后点击第 2 个歌单应正常进入详情", file: file, line: line)
+            XCTAssertFalse(snapshotState(in: app, screenHeight: screenSize.height).isPlaying, "[\(context)] 进入详情不得自动播歌", file: file, line: line)
+        }
+    }
+
     // MARK: - 单次快照树解析（避免真机逐元素 IPC 查询与动画静默 60s 阻塞）
 
     private func screenBounds(in app: XCUIApplication) -> CGSize {
@@ -650,10 +720,18 @@ final class HomePlaylistZoomReturnUITests: XCTestCase {
         } else {
             bottomBound
         }
-        let candidates = flattenButtons(in: app).filter { b in
-            guard b.identifier.hasPrefix("home.freeform.item.") else { return false }
-            let f = b.frame
-            return f.minY >= minY && f.maxY <= maxY && f.height >= 36 && f.width >= 64 && f.minX >= 0 && f.minX <= screenSize.width - 64
+        func visibleCards() -> [ButtonNode] {
+            flattenButtons(in: app).filter { b in
+                guard b.identifier.hasPrefix("home.freeform.item.") else { return false }
+                let f = b.frame
+                return f.minY >= minY && f.maxY <= maxY && f.height >= 36 && f.width >= 64 && f.minX >= 0 && f.minX <= screenSize.width - 64
+            }
+        }
+        let deadline = Date.now.addingTimeInterval(4)
+        var candidates = visibleCards()
+        while candidates.isEmpty, Date.now < deadline {
+            RunLoop.current.run(until: .now.addingTimeInterval(0.2))
+            candidates = visibleCards()
         }
         return sortVisually(candidates)
     }
@@ -692,6 +770,7 @@ final class HomePlaylistZoomReturnUITests: XCTestCase {
             "-primuse.playback.autoplayOnLaunch", "NO",
             "-primuse.diagnostics.frameRateHUD", "NO",
             "-primuse.minimal.showsHome.v1", "YES",
+            "-primuse.navigation.selectedTab.v1", "0",
             "-primuse.launch.consecutiveAborts", "0",
             "-primuse.launch.safeModeLatched", "NO",
             "-primuse.launch.backgroundLaunchRepairDone", "NO",
@@ -713,16 +792,22 @@ final class HomePlaylistZoomReturnUITests: XCTestCase {
         collapseFullScreenPlayerIfOpen(clean, springboard: springboard)
         ensureMiniPlayerPaused(in: clean, springboard: springboard, screenSize: screenSize)
         if let root = try? clean.snapshot() {
-            func findFirstTabButton(_ snap: XCUIElementSnapshot) -> XCUIElementSnapshot? {
-                if snap.elementType == .tabBar {
-                    return snap.children.first { $0.elementType == .button && !$0.frame.isEmpty }
+            func homeTab(_ snap: XCUIElementSnapshot) -> XCUIElementSnapshot? {
+                if snap.elementType == .button, ["首页", "Home"].contains(snap.label),
+                   snap.frame.midY > screenSize.height - 100, snap.frame.midY < screenSize.height {
+                    return snap
                 }
                 for child in snap.children {
-                    if let hit = findFirstTabButton(child) { return hit }
+                    if let hit = homeTab(child) { return hit }
                 }
                 return nil
             }
-            if let tab = findFirstTabButton(root), !tab.isSelected {
+            func showsHome(_ snap: XCUIElementSnapshot) -> Bool {
+                if ["home.page.overview", "home.spaceFilter", "home.freeform.canvas", "home.forYou.title"].contains(snap.identifier),
+                   snap.frame.intersects(root.frame) { return true }
+                return snap.children.contains { showsHome($0) }
+            }
+            if let tab = homeTab(root), !tab.isSelected, !showsHome(root) {
                 tapPoint(CGPoint(x: tab.frame.midX, y: tab.frame.midY), via: springboard)
             }
         }
@@ -746,7 +831,7 @@ final class HomePlaylistZoomReturnUITests: XCTestCase {
             }
             func findDismissButton(_ snap: XCUIElementSnapshot) -> CGPoint? {
                 if snap.elementType == .button,
-                   snap.label == "稍后" || snap.label == "关闭",
+                   snap.label == "稍后" || snap.label == "关闭" || snap.label == "仅 WiFi",
                    !snap.frame.isEmpty {
                     return CGPoint(x: snap.frame.midX, y: snap.frame.midY)
                 }
@@ -828,9 +913,13 @@ final class HomePlaylistZoomReturnUITests: XCTestCase {
         springboard: XCUIApplication
     ) -> ButtonNode? {
         let h = screenSize.height
+        var previousY: CGFloat?
         for _ in 0..<5 {
             guard let header = findButton(id: id, in: app) else { break }
             let y = header.frame.minY
+            // 到达滚动边界时标题仍可能在目标带之外，重复同一手势无法再移动它。
+            if let previousY, abs(y - previousY) < 1, y >= 0, header.frame.maxY < h - 135 { return header }
+            previousY = y
             if y > h * 0.58 {
                 dragVertical(springboard: springboard, screenSize: screenSize, from: 0.72, to: 0.48)
             } else if y < h * 0.20 {

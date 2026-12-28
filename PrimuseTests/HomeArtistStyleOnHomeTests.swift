@@ -87,9 +87,10 @@ final class HomeArtistStyleOnHomeTests: XCTestCase {
         guard let photo = try RenderedPixels(of: page.view).patch(of: Self.photoColor) else { return (.none, "no photo on the page") }
         let ratio = photo.frame.width / photo.frame.height
         let detail = "frame=\(photo.frame) share=\(photo.share)"
-        // 圆占外框的 π/4；人像卡片上照片宽是高的一倍半；方形封面填满圆角方框。
+        // 圆占外框的 π/4；折影人像卡片下方的照片被斜切顶栏（左 43%、右 30%）削去左上三角，外框宽高比约 1:0.70、占比约 0.89；方形封面填满圆角方框。
+        let expectedCardRatio = 1 / (1 - HomeArtistCardLayout.bandTrailingShare)
         if photo.share > 0.90, abs(ratio - 1) < 0.08 { return (.square, detail) }
-        if photo.share > 0.94, abs(ratio - 1.5) < 0.1 { return (.card, detail) }
+        if photo.share > 0.84, photo.share < 0.94, abs(ratio - expectedCardRatio) < 0.12 { return (.card, detail) }
         if photo.share < 0.86, abs(ratio - 1) < 0.08 { return (.round, detail) }
         return (.other, detail)
     }

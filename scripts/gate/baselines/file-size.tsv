@@ -11,10 +11,10 @@ Primuse/Services/AppleMusic/AppleMusicService.swift	1603
 Primuse/Services/Audio/AudioCacheManager.swift	3768
 Primuse/Services/Audio/AudioCacheSyncService.swift	2026
 Primuse/Services/Audio/AudioEngine.swift	2571
-Primuse/Services/Audio/AudioPlayerService+Casting.swift	2798
+Primuse/Services/Audio/AudioPlayerService+Casting.swift	2794
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1161
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1785
-Primuse/Services/Audio/AudioPlayerService.swift	9343
+Primuse/Services/Audio/AudioPlayerService.swift	9238
 Primuse/Services/Audio/CloudPlaybackSource.swift	3074
 Primuse/Services/Audio/KaraokeSession.swift	1288
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1433
@@ -67,15 +67,15 @@ Primuse/Views/Components/MediaDetailActionBar.swift	1628
 Primuse/Views/Components/MinimalShell.swift	1253
 Primuse/Views/Components/SongRowView.swift	2643
 Primuse/Views/Components/StoredCoverArtView.swift	2257
-Primuse/Views/ContentView.swift	3772
+Primuse/Views/ContentView.swift	3640
 Primuse/Views/Home/HomeFoldersSection.swift	2278
 Primuse/Views/Home/HomeForYouSection.swift	1021
 Primuse/Views/Home/HomeHeroRecommendations.swift	1087
 Primuse/Views/Home/HomeListeningSpaces.swift	1279
 Primuse/Views/Home/HomeStartListeningSection.swift	1559
-Primuse/Views/Home/HomeView.swift	5193
+Primuse/Views/Home/HomeView.swift	5191
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2174
-Primuse/Views/Library/AlbumDetailView.swift	1522
+Primuse/Views/Library/AlbumDetailView.swift	1499
 Primuse/Views/Library/AlbumGridView.swift	1091
 Primuse/Views/Library/ArtistDetailView.swift	1146
 Primuse/Views/Library/LibraryInsightCard.swift	1011
@@ -105,7 +105,7 @@ Primuse/Views/NowPlaying/ImmersiveWatercolorStoryScene.swift	1475
 Primuse/Views/NowPlaying/KaraokeStageView.swift	1618
 Primuse/Views/NowPlaying/LyricsTranslationTask.swift	1053
 Primuse/Views/NowPlaying/NowPlayingCarousel.swift	1672
-Primuse/Views/NowPlaying/NowPlayingView.swift	19908
+Primuse/Views/NowPlaying/NowPlayingView.swift	19804
 Primuse/Views/NowPlaying/PlayerTextFont.swift	1247
 Primuse/Views/NowPlaying/ScrapeFieldReviewView.swift	1133
 Primuse/Views/NowPlaying/SpokenWordPlayerComponents.swift	3668
@@ -116,7 +116,7 @@ Primuse/Views/Radio/RadioSubscriptionsView.swift	1136
 Primuse/Views/Search/SearchView.swift	5312
 Primuse/Views/Settings/AISettingsView.swift	2568
 Primuse/Views/Settings/DuplicateSongsView.swift	1778
-Primuse/Views/Settings/NowPlayingControlsEditorView.swift	2410
+Primuse/Views/Settings/NowPlayingControlsEditorView.swift	2409
 Primuse/Views/Settings/NowPlayingStylePreview.swift	1158
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1192
 Primuse/Views/Settings/PlaylistImportView.swift	3811
@@ -232,4 +232,4 @@ PrimuseTests/ServerListeningStatsConnectorTests.swift	1889
 PrimuseTests/SharedScraperRequestTests.swift	2902
 PrimuseTests/SubsonicFavoriteWritebackTests.swift	1349
 PrimuseTests/SubsonicRatingTests.swift	1389
-PrimuseWidgetExtension/NowPlayingWidget.swift	1741
+PrimuseWidgetExtension/NowPlayingWidget.swift	1740

@@ -1,31 +1,49 @@
 import PrimuseKit
 import SwiftUI
 
-/// 「艺术家样式」：圆形头像和人像卡片各一格，点哪格就用哪格。首页编辑（iPhone、iPad）和 Mac 的设置里是同一排。
-///
-/// 示意图按真卡片的比例和颜色画，人影是画的；首页编辑里下面就是真的那一块，选了当场换。
+/// 「艺术家样式」：圆形头像、折影卡片、品牌顶栏与 THIS IS 撞色四种样式直选。
+/// 首页编辑（iPhone、iPad）、自由排版方案设置和 Mac 的设置里共用同一组。
 struct HomeArtistStylePicker: View {
+    /// 自由排版区块已明确选了「人像卡片」时只列三种卡片样式；其余入口列完整四种。
+    var cardsOnly: Bool = false
+
     @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var layoutRawValue = ""
 
     var body: some View {
-        let selected = HomeConfigurationDecodeCache.sectionLayout(layoutRawValue).artistStyle
-        HStack(spacing: 10) {
-            ForEach(HomeArtistStyle.allCases) { style in
-                option(style, isSelected: style == selected)
+        let current = HomeConfigurationDecodeCache.sectionLayout(layoutRawValue).artistStyle
+        let selected = cardsOnly ? current.resolvedCardStyle : current
+        Group {
+            if cardsOnly {
+                HStack(spacing: 8) {
+                    ForEach([HomeArtistStyle.portraitCard, .brandBand, .thisIs]) { style in
+                        option(style, isSelected: style == selected, compact: true)
+                    }
+                }
+            } else {
+                VStack(spacing: 8) {
+                    HStack(spacing: 10) {
+                        option(.round, isSelected: selected == .round, compact: false)
+                        option(.portraitCard, isSelected: selected == .portraitCard, compact: false)
+                    }
+                    HStack(spacing: 10) {
+                        option(.brandBand, isSelected: selected == .brandBand, compact: false)
+                        option(.thisIs, isSelected: selected == .thisIs, compact: false)
+                    }
+                }
             }
         }
-        // iPad 和 Mac 上地方宽，两格不跟着拉长。
-        .frame(maxWidth: 420, alignment: .leading)
+        // iPad 和 Mac 上地方宽，格子不无限拉长。
+        .frame(maxWidth: 440, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("home_artist_style_title"))
     }
 
-    private func option(_ style: HomeArtistStyle, isSelected: Bool) -> some View {
+    private func option(_ style: HomeArtistStyle, isSelected: Bool, compact: Bool) -> some View {
         Button {
             choose(style)
         } label: {
             VStack(spacing: 8) {
-                HomeArtistStylePreview(style: style)
+                HomeArtistStylePreview(style: style, compact: compact)
                 Text(LocalizedStringKey(style.titleKey))
                     .font(.caption2.weight(isSelected ? .bold : .medium))
                     .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
@@ -33,7 +51,7 @@ struct HomeArtistStylePicker: View {
                     .minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .padding(.vertical, compact ? 8 : 10)
             .padding(.horizontal, 6)
             .background {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -61,14 +79,14 @@ struct HomeArtistStylePicker: View {
     }
 }
 
-/// 一种样式画出来什么样：三位假想的艺术家。
+/// 一种样式画出来什么样：三位（紧凑排时两位）假想的艺术家。
 struct HomeArtistStylePreview: View {
     let style: HomeArtistStyle
+    var compact: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
-    /// 真首页上圆形头像比人像卡片小一截，示意图里也是。
-    private static let circleSide: CGFloat = 28
-    private static let cardSide: CGFloat = 38
+    private var circleSide: CGFloat { compact ? 24 : 28 }
+    private var cardSide: CGFloat { compact ? 31 : 36 }
 
     /// 三张照片的主色。
     private static let photos = [
@@ -78,12 +96,13 @@ struct HomeArtistStylePreview: View {
     ]
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(Self.photos, id: \.self) { photo in
+        let shown = compact ? Array(Self.photos.prefix(2)) : Self.photos
+        HStack(spacing: compact ? 6 : 7) {
+            ForEach(shown, id: \.self) { photo in
                 sample(HomeArtistCardTone.tone(for: .picture(photo), isDark: colorScheme == .dark))
             }
         }
-        .frame(height: Self.cardSide + 8)
+        .frame(height: cardSide + 8)
         .accessibilityHidden(true)
     }
 
@@ -92,21 +111,38 @@ struct HomeArtistStylePreview: View {
             switch style {
             case .round:
                 HomeArtistFigure(ground: tone.ground.swiftUIColor, figure: tone.letter.swiftUIColor)
-                    .frame(width: Self.circleSide, height: Self.circleSide)
+                    .frame(width: circleSide, height: circleSide)
                     .clipShape(Circle())
             case .portraitCard:
                 HomeArtistCardDrawing(
-                    side: Self.cardSide, cornerRadius: 5,
+                    side: cardSide, cornerRadius: 5,
                     band: tone.band.swiftUIColor,
                     ink: tone.ink.swiftUIColor,
                     secondaryInk: tone.secondaryInk.swiftUIColor,
                     ground: tone.ground.swiftUIColor,
                     figure: tone.letter.swiftUIColor
                 )
+            case .brandBand:
+                HomeArtistBrandBandDrawing(
+                    side: cardSide, cornerRadius: 5,
+                    band: tone.band.swiftUIColor,
+                    ink: tone.ink.swiftUIColor,
+                    ground: tone.ground.swiftUIColor,
+                    figure: tone.letter.swiftUIColor
+                )
+            case .thisIs:
+                HomeArtistThisIsDrawing(
+                    side: cardSide, cornerRadius: 5,
+                    paper: Color(white: colorScheme == .dark ? 0.96 : 0.99),
+                    posterBlock: tone.posterBlock.swiftUIColor,
+                    ink: tone.posterInk.swiftUIColor,
+                    ground: tone.ground.swiftUIColor,
+                    figure: tone.letter.swiftUIColor
+                )
             }
             Capsule()
-                .fill(Color.primary.opacity(style == .portraitCard ? 0.16 : 0.24))
-                .frame(width: style == .portraitCard ? 18 : 22, height: 3)
+                .fill(Color.primary.opacity(style.isCard ? 0.16 : 0.24))
+                .frame(width: style.isCard ? 16 : 20, height: 3)
         }
     }
 }
@@ -134,7 +170,7 @@ struct HomeArtistCardsSchematic: View {
     }
 }
 
-/// 画出来的一张人像卡片，按 `HomeArtistCardLayout` 分上下两块，顶栏带左对齐报头示意线。
+/// 画出来的一张「折影破界」人像卡片：按 `HomeArtistCardLayout` 画斜切顶栏、左上报头线，人影头顶微微越过斜切线。
 private struct HomeArtistCardDrawing: View {
     let side: CGFloat
     let cornerRadius: CGFloat
@@ -146,32 +182,110 @@ private struct HomeArtistCardDrawing: View {
 
     var body: some View {
         let layout = HomeArtistCardLayout(side: Double(side))
-        VStack(spacing: 0) {
-            band.frame(height: CGFloat(layout.bandHeight))
-                .overlay {
-                    if side >= 28 {
-                        mastheadLines
-                    }
-                }
-            HomeArtistFigure(ground: ground, figure: figure)
+        let bandShape = HomeArtistDiagonalBandShape(
+            leadingHeight: CGFloat(layout.bandLeadingHeight),
+            trailingHeight: CGFloat(layout.bandTrailingHeight)
+        )
+        ZStack(alignment: .topLeading) {
+            ground
+            bandShape.fill(band)
+            if side >= 28 {
+                mastheadLines
+            }
+            HomeArtistSilhouette()
+                .fill(figure.opacity(0.82))
+                .frame(width: side, height: side - CGFloat(layout.photoTopY))
+                .frame(width: side, height: side, alignment: .bottom)
         }
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
     private var mastheadLines: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 3) {
-                Capsule().fill(secondaryInk.opacity(0.75)).frame(width: side * 0.34, height: 1.8)
-                Spacer(minLength: 2)
-                Capsule().fill(secondaryInk.opacity(0.65)).frame(width: side * 0.14, height: 1.8)
-            }
-            Spacer(minLength: 1)
-            Capsule().fill(ink.opacity(0.88)).frame(width: side * 0.56, height: 2.6)
+        VStack(alignment: .leading, spacing: 2) {
+            Capsule().fill(ink.opacity(0.88)).frame(width: side * 0.44, height: 2.4)
+            Capsule().fill(secondaryInk.opacity(0.70)).frame(width: side * 0.26, height: 1.7)
         }
-        .padding(.horizontal, 3.5)
-        .padding(.top, 2.5)
-        .padding(.bottom, 2.2)
+        .padding(.leading, 3.5)
+        .padding(.top, 3)
+    }
+}
+
+/// 画出来的一张「品牌顶栏」人像卡片：平切顶栏，左下名字条、右上品牌点标，下方人影。
+private struct HomeArtistBrandBandDrawing: View {
+    let side: CGFloat
+    let cornerRadius: CGFloat
+    let band: Color
+    let ink: Color
+    let ground: Color
+    let figure: Color
+
+    var body: some View {
+        let bandH = (side / 3).rounded()
+        VStack(spacing: 0) {
+            ZStack {
+                band
+                Capsule()
+                    .fill(ink.opacity(0.75))
+                    .frame(width: side * 0.24, height: 1.8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(.top, 2.5)
+                    .padding(.trailing, 3)
+                Capsule()
+                    .fill(ink.opacity(0.90))
+                    .frame(width: side * 0.48, height: 2.4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.leading, 3)
+                    .padding(.bottom, 2.5)
+            }
+            .frame(width: side, height: bandH)
+
+            HomeArtistFigure(ground: ground, figure: figure)
+                .frame(width: side, height: side - bandH)
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+}
+
+/// 画出来的一张「THIS IS 撞色」人像卡片：上白下彩分割，顶部标题条、居中内嵌方图、底部居中艺人条。
+private struct HomeArtistThisIsDrawing: View {
+    let side: CGFloat
+    let cornerRadius: CGFloat
+    let paper: Color
+    let posterBlock: Color
+    let ink: Color
+    let ground: Color
+    let figure: Color
+
+    var body: some View {
+        let splitY = (side * 0.52).rounded()
+        let inset = (side * 0.54).rounded()
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                paper.frame(width: side, height: splitY)
+                posterBlock.frame(width: side, height: side - splitY)
+            }
+            Capsule()
+                .fill(Color.black.opacity(0.82))
+                .frame(width: side * 0.50, height: 2.2)
+                .padding(.top, 3)
+            HomeArtistFigure(ground: ground, figure: figure)
+                .frame(width: inset, height: inset)
+                .clipShape(RoundedRectangle(cornerRadius: 1.5, style: .continuous))
+                .padding(.top, (side * 0.22).rounded())
+            Capsule()
+                .fill(ink.opacity(0.88))
+                .frame(width: side * 0.46, height: 2.3)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, 2.5)
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        }
     }
 }
 
@@ -190,14 +304,20 @@ private struct HomeArtistFigure: View {
 /// 头和肩膀的剪影。
 private struct HomeArtistSilhouette: Shape {
     func path(in rect: CGRect) -> Path {
-        let head = rect.height * 0.46
-        let shoulders = rect.height * 1.02
+        let head = rect.height * 0.42
+        let shoulders = rect.height * 0.96
         var path = Path()
         path.addEllipse(in: CGRect(
-            x: rect.midX - head * 0.42, y: rect.minY + rect.height * 0.14, width: head * 0.84, height: head
+            x: rect.midX - head * 0.40 + rect.width * 0.06,
+            y: rect.minY + rect.height * 0.14,
+            width: head * 0.84,
+            height: head
         ))
         path.addEllipse(in: CGRect(
-            x: rect.midX - shoulders / 2, y: rect.minY + rect.height * 0.68, width: shoulders, height: rect.height * 0.7
+            x: rect.midX - shoulders / 2 + rect.width * 0.05,
+            y: rect.minY + rect.height * 0.64,
+            width: shoulders,
+            height: rect.height * 0.68
         ))
         return path
     }

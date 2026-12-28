@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "Häufige Filter";
 "home_freeform_suggestions_empty" = "Deine Mediathek hat noch keine Sprach-, Genre- oder Jahrzehnt-Tags zum Gruppieren. Wähle eine Quelle aus den anderen Tabs.";
 "home_freeform_library_categories_title" = "Meine Mediathek";
+"home_freeform_show_header_play_buttons" = "Wiedergabetasten an Bereichen zeigen";
+"home_freeform_header_play_button" = "Wiedergabetaste im Titel";
+"home_freeform_play_button_follow_scheme" = "Wie Vorlage";
+"home_freeform_play_button_show" = "Einblenden";
+"home_freeform_play_button_hide" = "Ausblenden";

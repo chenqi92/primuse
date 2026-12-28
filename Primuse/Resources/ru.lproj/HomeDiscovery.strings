@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "Частые фильтры";
 "home_freeform_suggestions_empty" = "В фонотеке пока нет тегов языка, жанра или десятилетия для группировки. Выберите источник на других вкладках.";
 "home_freeform_library_categories_title" = "Моя фонотека";
+"home_freeform_show_header_play_buttons" = "Показывать кнопки воспроизведения у разделов";
+"home_freeform_header_play_button" = "Кнопка воспроизведения справа";
+"home_freeform_play_button_follow_scheme" = "По схеме";
+"home_freeform_play_button_show" = "Показать";
+"home_freeform_play_button_hide" = "Скрыть";

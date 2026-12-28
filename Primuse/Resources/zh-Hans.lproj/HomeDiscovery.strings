@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "常用筛选";
 "home_freeform_suggestions_empty" = "曲库里还没有能用来分类的语种、流派或年代标签，可以在其他页里挑选数据来源。";
 "home_freeform_library_categories_title" = "我的曲库分类";
+"home_freeform_show_header_play_buttons" = "显示区块右侧播放键";
+"home_freeform_header_play_button" = "右侧播放键";
+"home_freeform_play_button_follow_scheme" = "跟随方案";
+"home_freeform_play_button_show" = "显示";
+"home_freeform_play_button_hide" = "隐藏";

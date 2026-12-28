@@ -13,7 +13,7 @@ Primuse/Services/AppleMusic/NowPlayingLibraryActions.swift	SongLibraryNavigation
 Primuse/Services/Audio/AudioEngine.swift	AudioEngine	1
 Primuse/Services/Audio/AudioOutputDeviceManager.swift	AudioOutputDeviceManager	12
 Primuse/Services/Audio/AudioPlayerService+ListeningSpaces.swift	QueueBookmarkStore	7
-Primuse/Services/Audio/AudioPlayerService.swift	AudioPlayerService	32
+Primuse/Services/Audio/AudioPlayerService.swift	AudioPlayerService	31
 Primuse/Services/Audio/MusicVideoCompatibilityConverter.swift	MusicVideoPreparationStatus	5
 Primuse/Services/CarPlaySettingsStore.swift	CarPlayFolderLibrary	9
 Primuse/Services/Comments/CommentAPIServerSettings.swift	CommentAPIServerStore	12

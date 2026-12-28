@@ -34,6 +34,7 @@ struct HomeFreeformCanvasView: View {
     var onOpenPlaylist: (Playlist) -> Void = { _ in }
     var onOpenSmartPlaylist: (SmartPlaylist) -> Void = { _ in }
     #endif
+    var onOpenScopedRoute: ((MediaZoomScopedDestination) -> Void)? = nil
     var onOpenSpace: (ListeningSpace) -> Void = { _ in }
     var onOpenLibraryPodcastShow: (String) -> Void = { _ in }
     /// 编辑态里改一处:宿主在动手那一刻重读存档,在里面找到这一套方案再改。画面上的这一份不整套写回去,
@@ -200,6 +201,7 @@ struct HomeFreeformCanvasView: View {
     private func blockSection(_ block: HomeFreeformBlock, usesWideMetrics: Bool, canvas: HomeGridCanvas) -> some View {
         let section = HomeFreeformBlockSectionView(
             block: block,
+            showsHeaderPlayButton: scheme.showsPlayButton(for: block),
             snapshot: snapshot,
             books: books,
             editorMode: editorMode,
@@ -215,6 +217,7 @@ struct HomeFreeformCanvasView: View {
             onOpenArtist: onOpenArtist,
             onOpenPlaylist: onOpenPlaylist,
             onOpenSmartPlaylist: onOpenSmartPlaylist,
+            onOpenScopedRoute: onOpenScopedRoute,
             onOpenSpace: onOpenSpace,
             onOpenLibraryPodcastShow: onOpenLibraryPodcastShow
         )
@@ -342,6 +345,13 @@ struct HomeFreeformCanvasView: View {
                         Label(HomeFreeformText.string("home_freeform_duplicate_block"), systemImage: "plus.square.on.square")
                     }
 
+                    if block.showsHeader {
+                        let showsPlay = scheme.showsPlayButton(for: block)
+                        Button { mutateSchemeFromMenu { $0.setBlockHeaderPlayButton(!showsPlay, blockID: block.id) } } label: {
+                            Label(HomeFreeformText.string("home_freeform_header_play_button"), systemImage: showsPlay ? "checkmark" : "play.slash")
+                        }
+                    }
+
                     Divider()
 
                     Button(role: .destructive) {
@@ -363,6 +373,7 @@ struct HomeFreeformCanvasView: View {
                     blockStyleControlsRow(block, styles: supportedStyles, limitRange: limitRange, shownColumns: shownColumns, showsLabels: true)
                     blockStyleControlsRow(block, styles: supportedStyles, limitRange: limitRange, shownColumns: shownColumns, showsLabels: false)
                 }
+                if block.displayStyle == .artistCards { HomeArtistStylePicker(cardsOnly: true) }
             }
         }
         .padding(.horizontal, horizontalInset)
@@ -501,6 +512,7 @@ struct HomeFreeformEmptyBlocks: PreferenceKey {
 /// 单个自由区块的异步数据求值与渲染宿主。
 struct HomeFreeformBlockSectionView: View {
     let block: HomeFreeformBlock
+    var showsHeaderPlayButton: Bool = true
     let snapshot: HomeFreeformSnapshotContext
     let books: SpokenWordLibrarySnapshot?
     let editorMode: Bool
@@ -516,6 +528,7 @@ struct HomeFreeformBlockSectionView: View {
     let onOpenArtist: (Artist) -> Void
     let onOpenPlaylist: (Playlist) -> Void
     let onOpenSmartPlaylist: (SmartPlaylist) -> Void
+    var onOpenScopedRoute: ((MediaZoomScopedDestination) -> Void)? = nil
     let onOpenSpace: (ListeningSpace) -> Void
     let onOpenLibraryPodcastShow: (String) -> Void
 
@@ -600,6 +613,7 @@ struct HomeFreeformBlockSectionView: View {
                                 )
                             }
                         )
+                        .environment(\.freeformBlockZoomScope, editorMode ? nil : "home.freeform.\(block.id)")
                     }
                     // 先声明成容器再给标识：直接挂在 VStack 上会盖掉里面每张卡片自己的标识。
                     .accessibilityElement(children: .contain)
@@ -733,7 +747,7 @@ struct HomeFreeformBlockSectionView: View {
 
             Spacer(minLength: 8)
 
-            if !resolved.playableSongIDs.isEmpty {
+            if showsHeaderPlayButton, !resolved.playableSongIDs.isEmpty {
                 let blockContainerID = HomeFreeformPlaybackCoordinator.blockResumeID(block.id)
                 let _ = PlaylistResumeLedger.shared.revision
                 let resumeOffer = HomeFreeformPlaybackCoordinator.resumeOffer(
@@ -847,17 +861,34 @@ struct HomeFreeformBlockSectionView: View {
     }
 
     private func openDetail(for item: HomeFreeformCardItem, resolved: HomeFreeformResolvedBlock) {
+        let zoomScope = "home.freeform.\(block.id).\(item.id)"
         switch item.payload {
         case .slice(let destination, _):
             onOpenSlice(destination)
         case .album(let album):
-            onOpenAlbum(album)
+            if let onOpenScopedRoute {
+                onOpenScopedRoute(.album(album, scope: zoomScope))
+            } else {
+                onOpenAlbum(album)
+            }
         case .artist(let artist):
-            onOpenArtist(artist)
+            if let onOpenScopedRoute {
+                onOpenScopedRoute(.artist(artist, scope: zoomScope))
+            } else {
+                onOpenArtist(artist)
+            }
         case .playlist(let playlist, _):
-            onOpenPlaylist(playlist)
+            if let onOpenScopedRoute {
+                onOpenScopedRoute(.playlist(playlist, scope: zoomScope))
+            } else {
+                onOpenPlaylist(playlist)
+            }
         case .smartPlaylist(let smart, _):
-            onOpenSmartPlaylist(smart)
+            if let onOpenScopedRoute {
+                onOpenScopedRoute(.smartPlaylist(smart, scope: zoomScope))
+            } else {
+                onOpenSmartPlaylist(smart)
+            }
         case .audiobook:
             onOpenBuiltin(.audiobooks)
         case .podcastShow:
@@ -875,6 +906,92 @@ struct HomeFreeformBlockSectionView: View {
                     library: library, player: player, radioStore: radioStore
                 )
             }
+        }
+    }
+}
+
+struct HomeFreeformArtworkZoomSourceModifier: ViewModifier {
+    let payload: HomeFreeformCardItem.Payload
+    let itemID: String
+    let blockScope: String?
+    let cornerRadius: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let blockScope {
+            let scope = "\(blockScope).\(itemID)"
+            switch payload {
+            case .playlist(let playlist, _):
+                content.mediaZoomSource(.playlist, id: playlist.id, scope: scope, shape: .roundedRect(cornerRadius))
+            case .smartPlaylist(let smart, _):
+                content.mediaZoomSource(.smartPlaylist, id: smart.id, scope: scope, shape: .roundedRect(cornerRadius))
+            case .album(let album):
+                content.mediaZoomSource(.album, id: album.id, scope: scope, shape: .roundedRect(cornerRadius))
+            case .artist(let artist):
+                content.mediaZoomSource(.artist, id: artist.id, scope: scope, shape: .roundedRect(cornerRadius))
+            default:
+                content
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension HomeFreeformSectionStyleRenderer {
+    @ViewBuilder
+    func itemContextMenu(_ item: HomeFreeformCardItem) -> some View {
+        if let onResumeItem, HomeFreeformPlaybackCoordinator.hasSavedResumePoint(for: item) {
+            Button { onResumeItem(item) } label: {
+                Label(String(localized: "playlist_resume_continue"), systemImage: "play.circle.fill")
+            }
+        }
+        Button {
+            onPlayItem(item, false)
+        } label: {
+            Label(String(localized: "play"), systemImage: "play.fill")
+        }
+        if !isRadioOrPodcast(item) {
+            Button {
+                onPlayItem(item, true)
+            } label: {
+                Label(String(localized: "shuffle"), systemImage: "shuffle")
+            }
+        }
+        if !isSongPayload(item) {
+            Button {
+                onOpenDetailItem(item)
+            } label: {
+                Label(HomeFreeformText.string("home_freeform_open_detail"), systemImage: "arrow.up.right.square")
+            }
+        }
+    }
+
+    func isItemPlaying(_ item: HomeFreeformCardItem) -> Bool {
+        guard let currentPlayingSongID else { return false }
+        if case .song(let song) = item.payload {
+            return song.id == currentPlayingSongID
+        }
+        return false
+    }
+
+    func isSongPayload(_ item: HomeFreeformCardItem) -> Bool {
+        if case .song = item.payload { return true }
+        return false
+    }
+
+    func isRadioOrPodcast(_ item: HomeFreeformCardItem) -> Bool {
+        switch item.payload {
+        case .radio, .podcastShow, .libraryPodcastShow: true
+        default: false
+        }
+    }
+
+    func hasArtworkThumb(_ item: HomeFreeformCardItem) -> Bool {
+        if !item.coverSongs.isEmpty || item.remoteArtworkURL != nil { return true }
+        switch item.payload {
+        case .artist, .playlist, .smartPlaylist, .radio: return true
+        default: return false
         }
     }
 }

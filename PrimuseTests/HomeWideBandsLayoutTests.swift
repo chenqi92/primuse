@@ -19,6 +19,22 @@ final class HomeWideBandsLayoutTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testPhoneLayoutRemeasuresWhenASectionAppearsOrWidthChanges() async throws {
+        let probe = BandsProbe()
+        let sizing = BandsProbe()
+        let view = ScrollView {
+            SingleColumnProbe(sizing: sizing, probe: probe)
+        }
+        try await host(view)
+        XCTAssertEqual(probe.frames["radio"], CGRect(x: 0, y: 0, width: 320, height: 40))
+        sizing.containerHeight = 72
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(probe.frames["radio"], CGRect(x: 0, y: 84, width: 320, height: 40))
+        sizing.containerHeight = 110
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(probe.frames["radio"], CGRect(x: 0, y: 122, width: 510, height: 40))
+    }
+
     func testStagedHomeSectionsStackFullRowsAndPairHalfRuns() async throws {
         let probe = BandsProbe()
         try await host(StagedBandsHarness(probe: probe, blocks: [
@@ -293,6 +309,20 @@ private struct ListeningPreviewHarness: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("listening.preview")) } action: {
                 probe.frames[id] = $0
             }
+    }
+}
+
+private struct SingleColumnProbe: View {
+    let sizing: BandsProbe
+    let probe: BandsProbe
+
+    var body: some View {
+        HomeSingleColumnSectionsLayout(spacing: 12) {
+            Color.blue.frame(height: sizing.containerHeight)
+            BandsBlockView(block: BandsBlock(section: .radio, height: 40, isFull: nil), probe: probe)
+        }
+        .coordinateSpace(.named("home.wideBands.test"))
+        .frame(width: sizing.containerHeight > 100 ? 510 : 320)
     }
 }
 

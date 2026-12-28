@@ -67,6 +67,10 @@ struct HomeLayoutSchemeSettingsSheet: View {
             } else {
                 classicSection
             }
+            Section(String(localized: "home_artist_style_title")) {
+                HomeArtistStylePicker(cardsOnly: current.activeFreeformScheme != nil)
+                    .padding(.vertical, 4)
+            }
             allSchemesSection(current)
             newSchemeSection
         }
@@ -112,6 +116,11 @@ struct HomeLayoutSchemeSettingsSheet: View {
                 snapshot: scheme.showsClassicHero,
                 set: { value in mutate { $0.updateScheme(id: scheme.id) { $0.showsClassicHero = value } } }
             ))
+            Toggle(HomeFreeformText.string("home_freeform_show_header_play_buttons"), isOn: Binding(
+                snapshot: scheme.showsHeaderPlayButtons,
+                set: { value in mutate { $0.updateScheme(id: scheme.id) { $0.setAllHeaderPlayButtons(value) } } }
+            ))
+            .accessibilityIdentifier("home.scheme.showHeaderPlayButtons")
 
             wideArrangementPicker(selection: Binding(
                 snapshot: scheme.wideArrangement,

@@ -18,8 +18,8 @@ struct SmartPlaylistDetailView: View {
         self.onMacInlineBack = onMacInlineBack
     }
 
-    @Environment(MusicLibrary.self) private var library
-    @Environment(AudioPlayerService.self) private var player
+    @Environment(MusicLibrary.self) var library
+    @Environment(AudioPlayerService.self) var player
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(MetadataBackfillService.self) private var backfill
@@ -38,7 +38,7 @@ struct SmartPlaylistDetailView: View {
     @State private var showEditor = false
     @State private var pendingRemoval: PlaylistRemovalRequest?
     @State private var songLocation = SongListLocation()
-    @State private var matchedCache = SmartPlaylistMatchedCache()
+    @State var matchedCache = SmartPlaylistMatchedCache()
     /// 点「重试」加一,让 `.task` 按同一组输入重新取。
     @State private var matchAttempt = 0
     /// 目录上的匹配结果填进 `matchedCache` 之后加一,让页面重画。
@@ -88,7 +88,7 @@ struct SmartPlaylistDetailView: View {
 
     /// 按同一组输入记一份结果(随机排序不因重画重洗)。目录可读时由 `.task(id: matchToken)` 在目录上匹配好填进来;
     /// AI 歌单与目录读不了时在内存里匹配,模型不在内存里时给上一份、页面替自己占用(6c U6a)。
-    private var matched: [Song] {
+    var matched: [Song] {
         _ = catalogMatchRevision
         guard let smart, let token = matchToken else { return [] }
         switch token {
@@ -970,25 +970,4 @@ struct SmartPlaylistDetailView: View {
         .songPlayCounts($songPlays, for: matchTaskID, when: columns.contains(.plays)) { matched }
     }
     #endif
-
-    // MARK: - Playback
-
-    private func playAll(shuffled: Bool = false) {
-        let playable = matched.filteredPlayable().skippingDisliked(library.dislikedSongIDs)
-        let queue = shuffled ? player.shufflePlayOrder(playable) : playable
-        guard !queue.isEmpty else {
-            if matchedCache.showsFailure { LibraryReadFailureNotice.show() }
-            return
-        }
-        if shuffled { player.shuffleEnabled = true }
-        SiriMediaInteractionDonor.donate(.playlist(id: smartPlaylistID), shuffled: shuffled)
-        Task { await player.play(queue: queue, startingAt: 0, recentItem: .init(kind: .playlist, entityID: smartPlaylistID)) }
-    }
-
-    private func playSong(_ song: Song) {
-        let queue = matched.filteredPlayable().skippingDisliked(library.dislikedSongIDs, keeping: song.id)
-        guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
-        SiriMediaInteractionDonor.donate(.playlist(id: smartPlaylistID), shuffled: false)
-        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true, recentItem: .init(kind: .playlist, entityID: smartPlaylistID)) }
-    }
 }

@@ -333,6 +333,17 @@ enum TabSwitchFadeThrough {
         return !view.subviews.isEmpty
     }
 
+    private static var transitionDuration: TimeInterval {
+        TabSwitchTransitionPolicy.fadeOutDuration + TabSwitchTransitionPolicy.fadeInDuration
+    }
+
+    /// 侧栏也要给新页的首次布局留出时间，但不触碰其他窗口的标签栏或转场截图。
+    static func reserveContentSwitch(recommendations: TabRecommendationPause = .shared) {
+        TabThumbnailRelease.shared.begin()
+        UserScrollActivityMonitor.shared.recordInteraction(lasting: transitionDuration)
+        recommendations.begin()
+    }
+
     /// 用户点了另一个标签、真的换页之前调用。
     static func begin(from: Int, to: Int, now: ContinuousClock.Instant = .now,
                       recommendations: TabRecommendationPause = .shared, home: HomeRefreshCoordinator? = nil) {
@@ -345,16 +356,13 @@ enum TabSwitchFadeThrough {
         enteringView?.layer.removeAnimation(forKey: scaleKey)
         enteringView?.layer.removeAnimation(forKey: opacityKey)
         enteringView = nil
-        let duration = TabSwitchTransitionPolicy.fadeOutDuration + TabSwitchTransitionPolicy.fadeInDuration
         if from != to {
-            TabThumbnailRelease.shared.begin()
-            UserScrollActivityMonitor.shared.recordInteraction(lasting: duration)
+            reserveContentSwitch(recommendations: recommendations)
             // 旧页的 onDisappear 要等转场结束才执行，提前让这扇窗口里的整库遍历退出。
             if from == AppNavigationTab.home.rawValue, let home {
                 home.cancelAll()
                 home.tabSections?.leaveTab(scrollY: home.scrollY)
             }
-            recommendations.begin()
         }
         guard TabSwitchTransitionPolicy.animates(from: from, to: to) else {
             lastSwitch = nil
@@ -368,7 +376,7 @@ enum TabSwitchFadeThrough {
         let continuous = lastTabs === tabs && lastSwitch.map { $0.to == from && now < $0.until } == true
         let returning = continuous && lastSwitch?.from == to
         lastTabs = tabs
-        lastSwitch = (from, to, now + .seconds(duration + LibraryPublishTimingPolicy.scrollSettleDelay))
+        lastSwitch = (from, to, now + .seconds(transitionDuration + LibraryPublishTimingPolicy.scrollSettleDelay))
         guard !returning else { return }
         // 系统横滑已完成选中时，截到的是新页本身。它既不需要旧页遮罩，也不会再换一次控制器。
         if let destination = AppNavigationTab(rawValue: to), let selected = tabs.selectedTab,

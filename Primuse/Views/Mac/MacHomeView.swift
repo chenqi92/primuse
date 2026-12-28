@@ -509,7 +509,7 @@ struct MacHomeView: View {
         case .recentlyPlayed: skeletonHeaderHeight + 52 * 2 + PMSpace.m
         case .radio: skeletonHeaderHeight + 126
         case .books, .podcasts: skeletonHeaderHeight + 186
-        case .topArtists: skeletonHeaderHeight + (artistStyle == .portraitCard ? 186 : 132)
+        case .topArtists: skeletonHeaderHeight + (artistStyle.isCard ? 186 : 132)
         }
     }
 
@@ -652,7 +652,7 @@ struct MacHomeView: View {
                 }
             }
         case .books, .podcasts,
-             .topArtists where artistStyle == .portraitCard:
+             .topArtists where artistStyle.isCard:
             skeletonSectionBody {
                 skeletonRow(spacing: PMSpace.m16) {
                     VStack(alignment: .leading, spacing: PMSpace.s8) {

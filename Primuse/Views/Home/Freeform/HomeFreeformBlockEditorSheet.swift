@@ -42,6 +42,7 @@ struct HomeFreeformBlockEditorSheet: View {
     @State private var sortOrder: HomeFreeformSortOrder = .recentlyAdded
     @State private var tapBehavior: HomeFreeformTapBehavior = .automatic
     @State private var showsHeader: Bool = true
+    @State private var headerPlayButton: HomeFreeformPlayButtonVisibility = .automatic
 
     @State private var selectedSource: HomeFreeformBlockSource = .dynamicFeed(.recentlyAddedSongs)
     @State private var ruleCombinator: SmartPlaylistCombinator = .or
@@ -184,6 +185,10 @@ struct HomeFreeformBlockEditorSheet: View {
                     }
                 }
                 .padding(.vertical, 4)
+                if displayStyle == .artistCards {
+                    HomeArtistStylePicker(cardsOnly: true)
+                        .padding(.vertical, 2)
+                }
             }
         }
     }
@@ -644,6 +649,13 @@ struct HomeFreeformBlockEditorSheet: View {
                 }
 
                 Toggle(HomeFreeformText.string("home_freeform_show_header"), isOn: $showsHeader)
+                if showsHeader {
+                    Picker(HomeFreeformText.string("home_freeform_header_play_button"), selection: $headerPlayButton) {
+                        ForEach(HomeFreeformPlayButtonVisibility.allCases) { option in
+                            Text(HomeFreeformText.string(option.titleKey)).tag(option)
+                        }
+                    }
+                }
             }
         }
     }
@@ -874,6 +886,7 @@ struct HomeFreeformBlockEditorSheet: View {
         sortOrder = block.sortOrder
         tapBehavior = block.tapBehavior
         showsHeader = block.showsHeader
+        headerPlayButton = block.headerPlayButton
         selectedSource = block.source
 
         switch block.source {
@@ -959,6 +972,7 @@ struct HomeFreeformBlockEditorSheet: View {
             tintHex: draftTintHex,
             isVisible: initialBlock?.isVisible ?? true,
             showsHeader: showsHeader,
+            headerPlayButton: headerPlayButton,
             displayStyle: displayStyle,
             itemLimit: itemLimit,
             rowCount: rowCount,

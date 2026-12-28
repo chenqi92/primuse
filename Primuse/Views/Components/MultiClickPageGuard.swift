@@ -129,7 +129,7 @@ struct FollowUpTapGuard: Equatable, Sendable {
     /// 先扣着的这一下,松手时才知道是不是点按。
     private var held: Touch?
     /// 这一下是因为落在了已经从导航栈退场、仍在走收尾动画的旧页面上而扣住的;吞掉后不改 `previous`,紧接着点底下露出的页面照常。
-    private var holdsExitingPage = false
+    private(set) var holdsExitingPage = false
 
     var isHolding: Bool { held != nil }
 
@@ -180,9 +180,10 @@ struct FollowUpTapGuard: Equatable, Sendable {
         replacedAt = time
     }
 
-    /// 扣着的这一下还算不算点按。
+    /// 扣着的这一下还算不算点按。落到已退场旧页上的触摸绝不因横移超过 10pt 或按住超时而放回给旧页按钮。
     func isStillTap(at point: CGPoint, time: TimeInterval) -> Bool {
         guard let held else { return false }
+        if holdsExitingPage { return true }
         return time - held.time < Self.longestTap
             && hypot(point.x - held.point.x, point.y - held.point.y) <= Self.movementTolerance
     }
@@ -244,15 +245,30 @@ final class FollowUpTapRecognizer: UIGestureRecognizer, UIGestureRecognizerDeleg
         if isTracking { return true }
         // 旁白、切换控制替人点的位置由系统定,连着两次激活都是有意的。语音控制查不到开没开,但一秒里说不完两句口令。
         guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else {
+            Self.isHandlingExitingTouch = false
+            Self.lastTouchedStackPageController = nil
             tapGuard = FollowUpTapGuard()
             return false
         }
         Self.lastTouched = self
         let location = Self.navigationPages(under: touch.view)
+        Self.lastTouchedStackPageController = location.stackPageController ?? location.exitingController
         if location.isExiting {
+            Self.isHandlingExitingTouch = true
+            if let exitingController = location.exitingController {
+                let nav = (exitingController.parent as? UINavigationController)
+                    ?? exitingController.navigationController
+                    ?? location.exitingNavigation
+                let stillInStack = nav?.viewControllers.contains(where: { $0 === exitingController }) ?? false
+                let isInteractive = nav?.transitionCoordinator?.isInteractive ?? false
+                if !stillInStack, !isInteractive {
+                    exitingController.viewIfLoaded?.isUserInteractionEnabled = false
+                }
+            }
             tapGuard.holdExitingPageTap(at: touch.location(in: nil), time: touch.timestamp)
             return true
         }
+        Self.isHandlingExitingTouch = false
         let holds = tapGuard.touchDown(
             at: touch.location(in: nil), time: touch.timestamp,
             pages: location.pages, isOpening: location.isOpening,
@@ -275,6 +291,11 @@ final class FollowUpTapRecognizer: UIGestureRecognizer, UIGestureRecognizerDeleg
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
+        if tapGuard.holdsExitingPage {
+            guard !isTracking else { return }
+            isTracking = true
+            return
+        }
         guard !isTracking, tapGuard.isHolding, touches.count == 1, let touch = touches.first,
               (event.allTouches?.count ?? 1) <= 1, !event.buttonMask.contains(.secondary) else {
             letGo()
@@ -298,6 +319,7 @@ final class FollowUpTapRecognizer: UIGestureRecognizer, UIGestureRecognizerDeleg
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
+        defer { Self.scheduleClearExitingTouchFlag() }
         guard isTracking, state == .possible, let touch = touches.first,
               let gap = tapGuard.touchUp(at: touch.location(in: nil), time: touch.timestamp) else {
             letGo()
@@ -310,6 +332,7 @@ final class FollowUpTapRecognizer: UIGestureRecognizer, UIGestureRecognizerDeleg
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
+        Self.scheduleClearExitingTouchFlag()
         letGo()
     }
 
@@ -317,6 +340,7 @@ final class FollowUpTapRecognizer: UIGestureRecognizer, UIGestureRecognizerDeleg
     override func reset() {
         super.reset()
         NSObject.cancelPreviousPerformRequests(withTarget: self)
+        Self.scheduleClearExitingTouchFlag()
         guard isTracking else { return }
         isTracking = false
         tapGuard.release()
@@ -325,6 +349,7 @@ final class FollowUpTapRecognizer: UIGestureRecognizer, UIGestureRecognizerDeleg
     @objc private func letGo() {
         isTracking = false
         tapGuard.release()
+        Self.scheduleClearExitingTouchFlag()
         if state == .possible { state = .failed }
     }
 }
@@ -333,6 +358,22 @@ extension FollowUpTapRecognizer {
     private static var windowObserver: (any NSObjectProtocol)?
     /// 最后被点到的那个窗口的:换内容的动作不知道自己在哪个窗口,是这一下点出来的。
     private static weak var lastTouched: FollowUpTapRecognizer?
+    /// 当前正在派发的触摸是否落在已退场旧页上（供第二层播放门禁读取）。
+    private(set) static var isHandlingExitingTouch = false
+    /// 最近一次触摸命中的导航栈页控制器（供第二层播放门禁校验栈顶活性）。
+    private(set) static weak var lastTouchedStackPageController: UIViewController?
+
+    private static func scheduleClearExitingTouchFlag() {
+        guard isHandlingExitingTouch else { return }
+        DispatchQueue.main.async {
+            isHandlingExitingTouch = false
+        }
+    }
+
+    static func resetSharedTouchStateForTesting() {
+        isHandlingExitingTouch = false
+        lastTouchedStackPageController = nil
+    }
 
     /// 启动时叫一次,早于第一个窗口。窗口要先显示才点得到,显示时挂上就赶得上第一下;iPad 后开的窗口同样。
     static func install() {
@@ -374,38 +415,76 @@ extension FollowUpTapRecognizer {
     }
 
     /// 手指底下的视图在导航栈里的位置:从根到它所在那一页的各页、那个栈(或弹出页)是不是正在打开,
-    /// 以及这一页是不是已经从父容器退场却仍在走收尾动画(`isExiting`)。分栏、嵌套的栈从外往里接。
-    /// 只取标识,不持有页面。
-    static func navigationPages(under view: UIView?) -> (pages: [ObjectIdentifier], isOpening: Bool, isExiting: Bool) {
+    /// 以及这一页是不是已经从父容器退场却仍在走收尾动画(`isExiting`, 即使手势接管后已无 `transitionCoordinator`)。
+    /// 分栏、嵌套的栈从外往里接。只取标识与当前帧的弱引用检查。
+    static func navigationPages(
+        under view: UIView?
+    ) -> (
+        pages: [ObjectIdentifier],
+        isOpening: Bool,
+        isExiting: Bool,
+        exitingController: UIViewController?,
+        exitingNavigation: UINavigationController?,
+        stackPageController: UIViewController?
+    ) {
         var pages: [ObjectIdentifier] = []
         var isOpening = false
         var isExiting = false
+        var exitingController: UIViewController?
+        var exitingNavigation: UINavigationController?
+        var stackPageController: UIViewController?
+        var chain: [UIViewController] = []
         var responder: UIResponder? = view
         while let current = responder {
             if let controller = current as? UIViewController {
-                if controller.isMovingFromParent {
-                    isExiting = true
-                }
-                if let navigation = (controller.parent as? UINavigationController) ?? controller.navigationController {
-                    let stack = navigation.viewControllers
-                    if let depth = stack.firstIndex(where: { $0 === controller }) {
-                        if controller.parent === navigation {
-                            pages.insert(contentsOf: stack[...depth].map { ObjectIdentifier($0) }, at: 0)
-                            isOpening = isOpening || navigation.transitionCoordinator != nil
-                        }
-                    } else if navigation.transitionCoordinator?.viewController(forKey: .from) === controller {
-                        isExiting = true
-                    }
-                }
+                chain.append(controller)
                 // 弹出页的响应链会接回把它弹出来的那一页:到这里为止,弹出页不算更深的一页。
                 if controller.parent == nil, controller.presentingViewController != nil {
-                    isOpening = isOpening || controller.isBeingPresented
                     break
                 }
             }
             responder = current.next
         }
-        return (pages, isOpening, isExiting)
+
+        for (index, controller) in chain.enumerated() {
+            if controller.isMovingFromParent {
+                isExiting = true
+                exitingController = exitingController ?? controller
+            }
+            let enclosingNavigation: UINavigationController? = (controller.parent as? UINavigationController)
+                ?? controller.navigationController
+                ?? chain[(index + 1)...].first(where: { $0 is UINavigationController }) as? UINavigationController
+            if let navigation = enclosingNavigation {
+                let stack = navigation.viewControllers
+                if let depth = stack.firstIndex(where: { $0 === controller }) {
+                    if controller.parent === navigation {
+                        pages.insert(contentsOf: stack[...depth].map { ObjectIdentifier($0) }, at: 0)
+                        isOpening = isOpening || navigation.transitionCoordinator != nil
+                        if stackPageController == nil { stackPageController = controller }
+                    }
+                } else if navigation.transitionCoordinator?.viewController(forKey: .from) === controller {
+                    isExiting = true
+                    exitingController = exitingController ?? controller
+                    exitingNavigation = exitingNavigation ?? navigation
+                } else if !stack.isEmpty,
+                          controller !== navigation,
+                          controller.presentingViewController == nil,
+                          !chain.contains(where: { candidate in stack.contains { $0 === candidate } }),
+                          let controllerView = controller.viewIfLoaded,
+                          controllerView.isDescendant(of: navigation.view),
+                          !controllerView.isDescendant(of: navigation.navigationBar),
+                          !(navigation.toolbar.map { controllerView.isDescendant(of: $0) } ?? false) {
+                    isExiting = true
+                    exitingController = exitingController ?? controller
+                    exitingNavigation = exitingNavigation ?? navigation
+                }
+            }
+            if controller.parent == nil, controller.presentingViewController != nil {
+                isOpening = isOpening || controller.isBeingPresented
+                break
+            }
+        }
+        return (pages, isOpening, isExiting, exitingController, exitingNavigation, stackPageController)
     }
 }
 #endif

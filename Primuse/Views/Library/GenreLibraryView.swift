@@ -891,12 +891,14 @@ struct GenreDetailView: View {
     }
 
     private func playAll() {
+        guard NavigationTransitionPlaybackGate.allowsPlayback(for: .genre, id: genre.id) else { return }
         let ids = songIDs
         guard !ids.isEmpty else { return }
         Task { await player.play(queueIDs: ids) }
     }
 
     private func shuffleAll() {
+        guard NavigationTransitionPlaybackGate.allowsPlayback(for: .genre, id: genre.id) else { return }
         let ids = songIDs
         guard !ids.isEmpty else { return }
         player.shuffleEnabled = true
@@ -904,6 +906,7 @@ struct GenreDetailView: View {
     }
 
     private func playSong(_ song: Song) {
+        guard NavigationTransitionPlaybackGate.allowsPlayback(for: .genre, id: genre.id) else { return }
         let ids = songIDs
         guard let index = ids.firstIndex(of: song.id) else { return }
         SiriMediaInteractionDonor.donate(song: song)

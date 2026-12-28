@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "자주 쓰는 필터";
 "home_freeform_suggestions_empty" = "보관함에 아직 분류에 쓸 언어, 장르, 연대 태그가 없습니다. 다른 탭에서 소스를 고르세요.";
 "home_freeform_library_categories_title" = "내 보관함";
+"home_freeform_show_header_play_buttons" = "섹션 우측 재생 버튼 표시";
+"home_freeform_header_play_button" = "우측 재생 버튼";
+"home_freeform_play_button_follow_scheme" = "레이아웃 따름";
+"home_freeform_play_button_show" = "표시";
+"home_freeform_play_button_hide" = "숨기기";

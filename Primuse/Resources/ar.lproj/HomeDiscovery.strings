@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "مرشحات شائعة";
 "home_freeform_suggestions_empty" = "لا تحتوي مكتبتك بعد على وسوم لغة أو نوع أو عقد للتجميع. اختر مصدرًا من علامات التبويب الأخرى.";
 "home_freeform_library_categories_title" = "مكتبتي";
+"home_freeform_show_header_play_buttons" = "إظهار أزرار التشغيل بجانب الأقسام";
+"home_freeform_header_play_button" = "زر التشغيل في العنوان";
+"home_freeform_play_button_follow_scheme" = "اتباع التخطيط";
+"home_freeform_play_button_show" = "إظهار";
+"home_freeform_play_button_hide" = "إخفاء";

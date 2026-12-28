@@ -94,6 +94,22 @@ struct HomePrimaryDestinationsModifier: ViewModifier {
                 SmartPlaylistDetailView(smartPlaylistID: $0.id)
                     .mediaZoomDestination(.smartPlaylist, id: $0.id)
             }
+            .navigationDestination(for: MediaZoomScopedDestination.self) { route in
+                switch route {
+                case .album(let album, let scope):
+                    AlbumDetailView(album: album)
+                        .mediaZoomDestination(.album, id: album.id, scope: scope)
+                case .artist(let artist, let scope):
+                    ArtistDetailView(artist: artist)
+                        .mediaZoomDestination(.artist, id: artist.id, scope: scope)
+                case .playlist(let playlist, let scope):
+                    PlaylistDetailView(playlist: playlist)
+                        .mediaZoomDestination(.playlist, id: playlist.id, scope: scope)
+                case .smartPlaylist(let smart, let scope):
+                    SmartPlaylistDetailView(smartPlaylistID: smart.id)
+                        .mediaZoomDestination(.smartPlaylist, id: smart.id, scope: scope)
+                }
+            }
     }
 }
 
@@ -123,12 +139,16 @@ struct HomeLibraryDestinationsModifier: ViewModifier {
                         #endif
                 case .album(let album):
                     AlbumDetailView(album: album)
+                        .navigationPopHitTestShield(.album, id: album.id)
                 case .artist(let artist):
                     ArtistDetailView(artist: artist)
+                        .navigationPopHitTestShield(.artist, id: artist.id)
                 case .playlist(let playlist):
                     PlaylistDetailView(playlist: playlist)
+                        .navigationPopHitTestShield(.playlist, id: playlist.id)
                 case .smartPlaylist(let smart):
                     SmartPlaylistDetailView(smartPlaylistID: smart.id)
+                        .navigationPopHitTestShield(.smartPlaylist, id: smart.id)
                 case .builtin(let builtin):
                     switch builtin {
                     case .recentlyAddedAlbums:

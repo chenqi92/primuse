@@ -113,7 +113,7 @@ public enum HomeGridPolicy {
             case .pad: return fitting(150, spacing: 10, on: canvas, atLeast: 3)
             }
         case .topArtists:
-            guard artistStyle == .portraitCard else { return fitting(92, spacing: 14, on: canvas) }
+            guard artistStyle.isCard else { return fitting(92, spacing: 14, on: canvas) }
             return fitting(HomeArtistCardLayout.minimumGridSide(isWide: canvas != .narrow),
                            spacing: HomeArtistCardLayout.gridSpacing, on: canvas)
         case .playlists, .folders:

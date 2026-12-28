@@ -4,10 +4,11 @@ import SwiftUI
 extension HomeView {
     /// 「常听艺术家」画成人像卡片时的样子。标题、位数、横排几行、网格都和圆形头像那一种（`artistsSection`）一样，
     /// 点进去的也是同一张艺术家页。
-    func artistCardsSection(_ style: HomeSectionLayoutStyle) -> some View {
+    func artistCardsSection(_ style: HomeSectionLayoutStyle, cardStyle rawCardStyle: HomeArtistStyle = .portraitCard) -> some View {
         let artists = model.snapshot.topArtists
         let ranked = model.snapshot.topArtistsHasHistory
         let titleKey: LocalizedStringKey = ranked ? "home_top_artists_title" : "tab_artists"
+        let cardStyle = rawCardStyle.resolvedCardStyle
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -20,10 +21,10 @@ extension HomeView {
             if style == .grid {
                 HomeSectionGrid(
                     section: .topArtists, items: artists, chosenCount: chosenItemCount(.topArtists),
-                    baseCount: defaultItemCount(.topArtists), rowSpacing: 20, artistStyle: .portraitCard
+                    baseCount: defaultItemCount(.topArtists), rowSpacing: 20, artistStyle: cardStyle
                 ) { artist, shown in
                     let rank = ranked ? shown.firstIndex(where: { $0.id == artist.id }).map { shown.distance(from: shown.startIndex, to: $0) + 1 } : nil
-                    artistCardLink(artist, rank: rank)
+                    artistCardLink(artist, rank: rank, cardStyle: cardStyle)
                 }
                 .padding(.horizontal, 20)
                 // iPhone Duo 竖栏:最右一列卡片伸进竖栏,系统的玻璃胶囊浮在上面。
@@ -41,7 +42,7 @@ extension HomeView {
                         spacing: 14
                     ) {
                         ForEach(Array(shown.enumerated()), id: \.element.id) { index, artist in
-                            artistCardLink(artist, side: side, rank: ranked ? index + 1 : nil)
+                            artistCardLink(artist, side: side, rank: ranked ? index + 1 : nil, cardStyle: cardStyle)
                         }
                     }
                     .padding(.horizontal, 20)
@@ -51,13 +52,14 @@ extension HomeView {
         }
     }
 
-    private func artistCardLink(_ artist: Artist, side: CGFloat? = nil, rank: Int? = nil) -> some View {
+    private func artistCardLink(_ artist: Artist, side: CGFloat? = nil, rank: Int? = nil, cardStyle: HomeArtistStyle = .portraitCard) -> some View {
         NavigationLink(value: artist) {
             HomeArtistPortraitCard(
                 artist: artist,
                 side: side,
                 detail: LibraryCountText.songs(artist.songCount),
-                rank: rank
+                rank: rank,
+                cardStyle: cardStyle
             )
         }
         .buttonStyle(.pmPressable)

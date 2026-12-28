@@ -1,4 +1,6 @@
 import CoreGraphics
+import Observation
+import os
 import PrimuseKit
 import XCTest
 #if os(iOS)
@@ -49,6 +51,23 @@ final class HomeFaceStagingTests: XCTestCase {
         XCTAssertFalse(session.isBuilt(.folders))
     }
 
+    func testPadApproachOnlyInvalidatesTheSectionBeingBuilt() {
+        var pad = context()
+        pad.estimatedHeight = { _ in 280 }
+        let session = HomeFaceStagingSession(context: pad, sections: order, memory: memory())
+        let changes = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking {
+            XCTAssertFalse(session.isBuilt(.folders))
+        } onChange: {
+            changes.withLock { $0 += 1 }
+        }
+        session.approach(.forYou)
+        XCTAssertTrue(session.isBuilt(.forYou))
+        XCTAssertEqual(changes.withLock { $0 }, 0)
+        session.approach(.folders)
+        XCTAssertEqual(changes.withLock { $0 }, 1)
+    }
+
     func testRestoredScrollPositionBuildsWhatIsAboveIt() {
         let session = HomeFaceStagingSession(context: context(offset: 900), sections: order, memory: memory())
         XCTAssertEqual(session.deferredOrder, [.folders])
@@ -93,6 +112,20 @@ final class HomeFaceStagingTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testQuickSidebarReturnKeepsTheRestoredTabWithoutIntermediateWrites() {
+        let selection = AppTabSelection()
+        let stored = Binding(get: { SidebarItem.home.rawValueTab }, set: { _ in
+            XCTFail("An immediate round trip should not rewrite the saved tab")
+        })
+        for item in [SidebarItem.library, .libraryAlbums, .home] {
+            selection.select(item.rawValueTab, stored: stored, afterTransition: true)
+            XCTAssertEqual(selection.value(stored: stored.wrappedValue), item.rawValueTab)
+        }
+        XCTAssertNil(selection.pending)
+        selection.flush(to: stored)
+        XCTAssertEqual(selection.value(stored: stored.wrappedValue), SidebarItem.home.rawValueTab)
+    }
+
     func testPadBuildsDistantSectionsOnlyWhenScrollingNearThem() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

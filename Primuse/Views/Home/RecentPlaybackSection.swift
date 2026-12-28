@@ -95,6 +95,10 @@ struct RecentPlaybackTileLink: View {
     var showsPlayedAt = false
     @Environment(AudioPlayerService.self) private var player
 
+    private var zoomScope: String {
+        showsPlayedAt ? "recentlyPlayedAll" : "home.recent"
+    }
+
     var body: some View {
         switch tile.content {
         case .song(let song):
@@ -104,25 +108,25 @@ struct RecentPlaybackTileLink: View {
             #if os(macOS)
             MacHomeDetailLink(album: album) { label }
             #else
-            NavigationLink(value: album) { label }.buttonStyle(.plain)
+            NavigationLink(value: MediaZoomScopedDestination.album(album, scope: zoomScope)) { label }.buttonStyle(.plain)
             #endif
         case .playlist(let playlist):
             #if os(macOS)
             MacHomeDetailLink(playlist: playlist) { label }
             #else
-            NavigationLink(value: playlist) { label }.buttonStyle(.plain)
+            NavigationLink(value: MediaZoomScopedDestination.playlist(playlist, scope: zoomScope)) { label }.buttonStyle(.plain)
             #endif
         case .smartPlaylist(let playlist):
             #if os(macOS)
             MacHomeDetailLink(smartPlaylist: playlist) { label }
             #else
-            NavigationLink(value: playlist) { label }.buttonStyle(.plain)
+            NavigationLink(value: MediaZoomScopedDestination.smartPlaylist(playlist, scope: zoomScope)) { label }.buttonStyle(.plain)
             #endif
         case .artist(let artist):
             #if os(macOS)
             MacHomeDetailLink(artist: artist) { label }
             #else
-            NavigationLink(value: artist) { label }.buttonStyle(.plain)
+            NavigationLink(value: MediaZoomScopedDestination.artist(artist, scope: zoomScope)) { label }.buttonStyle(.plain)
             #endif
         }
     }
@@ -176,18 +180,18 @@ struct RecentPlaybackTileLink: View {
                               cornerRadius: 8, sourceID: song.sourceID)
         case .album(let album):
             AlbumArtworkView(album: album, size: 48, cornerRadius: 8)
-                .mediaZoomSource(.album, id: album.id, shape: .roundedRect(8))
+                .mediaZoomSource(.album, id: album.id, scope: zoomScope, shape: .roundedRect(8))
         case .playlist(let playlist):
             PlaylistArtworkView(playlist: playlist, size: 48, cornerRadius: 8)
-                .mediaZoomSource(.playlist, id: playlist.id, shape: .roundedRect(8))
+                .mediaZoomSource(.playlist, id: playlist.id, scope: zoomScope, shape: .roundedRect(8))
         case .smartPlaylist(let playlist):
             Image(systemName: "sparkles").font(.title2).foregroundStyle(Color.accentColor)
                 .frame(width: 48, height: 48)
                 .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                .mediaZoomSource(.smartPlaylist, id: playlist.id, shape: .roundedRect(8))
+                .mediaZoomSource(.smartPlaylist, id: playlist.id, scope: zoomScope, shape: .roundedRect(8))
         case .artist(let artist):
             ArtistArtworkView(artist: artist, size: 48, cornerRadius: 24)
-                .mediaZoomSource(.artist, id: artist.id, shape: .circle)
+                .mediaZoomSource(.artist, id: artist.id, scope: zoomScope, shape: .circle)
         }
     }
 }

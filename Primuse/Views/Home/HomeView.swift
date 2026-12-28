@@ -2124,10 +2124,7 @@ struct HomeView: View {
                         cardSurface: homeCardSurface,
                         onOpenSlice: { homeNavigationPath.append(HomeFreeformNavigationRoute.slice($0)) },
                         onOpenBuiltin: { homeNavigationPath.append(HomeFreeformNavigationRoute.builtin($0)) },
-                        onOpenAlbum: { homeNavigationPath.append($0) },
-                        onOpenArtist: { homeNavigationPath.append($0) },
-                        onOpenPlaylist: { homeNavigationPath.append($0) },
-                        onOpenSmartPlaylist: { homeNavigationPath.append($0) },
+                        onOpenScopedRoute: { homeNavigationPath.append($0) },
                         onOpenSpace: openSpace,
                         onOpenLibraryPodcastShow: { podcastNavigation.pushedLocalShowID = $0 }
                     )
@@ -2279,8 +2276,8 @@ struct HomeView: View {
             if showListeningRanking { HomeListeningRankingSection() }
         case .topArtists:
             if showTopArtists, !model.snapshot.topArtists.isEmpty {
-                let usesCards = homeLayout.artistStyle == .portraitCard
-                HomeDeferredSection { if usesCards { artistCardsSection(style) } else { artistsSection(style) } }
+                let usesCards = homeLayout.artistStyle.isCard
+                HomeDeferredSection { if usesCards { artistCardsSection(style, cardStyle: homeLayout.artistStyle) } else { artistsSection(style) } }
             }
         case .recentlyAdded:
             if showRecentlyAdded, !model.snapshot.recentlyAddedAlbums.isEmpty || PlaybackSurfaceCountsModel.visibleAlbumCount(in: library) != 0 {
@@ -3705,7 +3702,7 @@ struct HomeView: View {
             // 名次榜:分类胶囊、领奖台与第四名以后的卡片。
             return .init(.card(height: 480))
         case .topArtists:
-            let usesCards = homeLayout.artistStyle == .portraitCard
+            let usesCards = homeLayout.artistStyle.isCard
             if style == .grid { return coverGrid(circular: !usesCards) }
             if usesCards { return .init(albumRow) }
             return .init(.row(card: CGSize(width: 80, height: 102), artwork: 80, circular: true, rows: rows, spacing: 14, inset: 20))
@@ -4636,13 +4633,14 @@ struct HomeView: View {
                 .padding(.horizontal, 20)
             }
         }
+        .mediaZoomSourceScope("home.quickAccess")
     }
 
     @ViewBuilder
     private func homeQuickDockItem(_ item: HomeQuickItem, books: SpokenWordLibrarySnapshot) -> some View {
         switch item {
         case .liked(let playlist):
-            NavigationLink(value: playlist) {
+            NavigationLink(value: MediaZoomScopedDestination.playlist(playlist, scope: "home.quickAccess")) {
                 quickAccessDockLabel(title: String(localized: "sidebar_liked_songs")) {
                     QuickAccessArtworkView(item: .playlist(playlist), size: 52, cornerRadius: 9, usesZoomSource: true) {
                         likedSongsArtwork(size: 52)
@@ -4651,7 +4649,7 @@ struct HomeView: View {
             }
             .buttonStyle(.pmPressable)
         case .album(let album):
-            NavigationLink(value: album) {
+            NavigationLink(value: MediaZoomScopedDestination.album(album, scope: "home.quickAccess")) {
                 quickAccessDockLabel(title: album.displayTitle) {
                     QuickAccessArtworkView(item: .album(album), size: 52, cornerRadius: 9, usesZoomSource: true) {
                         AlbumArtworkView(album: album, size: 52, cornerRadius: 9)
@@ -4660,7 +4658,7 @@ struct HomeView: View {
             }
             .buttonStyle(.pmPressable)
         case .artist(let artist):
-            NavigationLink(value: artist) {
+            NavigationLink(value: MediaZoomScopedDestination.artist(artist, scope: "home.quickAccess")) {
                 quickAccessDockLabel(title: artist.name) {
                     QuickAccessArtworkView(item: .artist(artist), size: 52, cornerRadius: 9, usesZoomSource: true) {
                         ArtistArtworkView(artist: artist, size: 52, cornerRadius: 26)
@@ -4669,7 +4667,7 @@ struct HomeView: View {
             }
             .buttonStyle(.pmPressable)
         case .playlist(let tile):
-            NavigationLink(value: tile.playlist) {
+            NavigationLink(value: MediaZoomScopedDestination.playlist(tile.playlist, scope: "home.quickAccess")) {
                 quickAccessDockLabel(title: tile.playlist.name) {
                     QuickAccessArtworkView(item: .playlist(tile.playlist), size: 52, cornerRadius: 9, usesZoomSource: true) {
                         homePlaylistArtwork(tile, size: 52, cornerRadius: 9)

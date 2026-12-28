@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "Częste filtry";
 "home_freeform_suggestions_empty" = "Twoja biblioteka nie ma jeszcze tagów języka, gatunku ani dekady do grupowania. Wybierz źródło w innych kartach.";
 "home_freeform_library_categories_title" = "Moja biblioteka";
+"home_freeform_show_header_play_buttons" = "Pokaż przyciski odtwarzania w sekcjach";
+"home_freeform_header_play_button" = "Przycisk odtwarzania w nagłówku";
+"home_freeform_play_button_follow_scheme" = "Według układu";
+"home_freeform_play_button_show" = "Pokaż";
+"home_freeform_play_button_hide" = "Ukryj";

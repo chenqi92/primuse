@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "Sık Kullanılan Filtreler";
 "home_freeform_suggestions_empty" = "Arşivinizde henüz gruplamak için dil, tür veya on yıl etiketi yok. Diğer sekmelerden bir kaynak seçin.";
 "home_freeform_library_categories_title" = "Arşivim";
+"home_freeform_show_header_play_buttons" = "Bölüm Oynat Düğmelerini Göster";
+"home_freeform_header_play_button" = "Başlık Oynat Düğmesi";
+"home_freeform_play_button_follow_scheme" = "Düzeni İzle";
+"home_freeform_play_button_show" = "Göster";
+"home_freeform_play_button_hide" = "Gizle";

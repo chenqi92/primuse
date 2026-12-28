@@ -72,4 +72,27 @@ extension SmartPlaylistDetailView {
         case .between: return "∈"
         }
     }
+
+    // MARK: - Playback
+
+    func playAll(shuffled: Bool = false) {
+        guard NavigationTransitionPlaybackGate.allowsPlayback(for: .smartPlaylist, id: smartPlaylistID) else { return }
+        let playable = matched.filteredPlayable().skippingDisliked(library.dislikedSongIDs)
+        let queue = shuffled ? player.shufflePlayOrder(playable) : playable
+        guard !queue.isEmpty else {
+            if matchedCache.showsFailure { LibraryReadFailureNotice.show() }
+            return
+        }
+        if shuffled { player.shuffleEnabled = true }
+        SiriMediaInteractionDonor.donate(.playlist(id: smartPlaylistID), shuffled: shuffled)
+        Task { await player.play(queue: queue, startingAt: 0, recentItem: .init(kind: .playlist, entityID: smartPlaylistID)) }
+    }
+
+    func playSong(_ song: Song) {
+        guard NavigationTransitionPlaybackGate.allowsPlayback(for: .smartPlaylist, id: smartPlaylistID) else { return }
+        let queue = matched.filteredPlayable().skippingDisliked(library.dislikedSongIDs, keeping: song.id)
+        guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
+        SiriMediaInteractionDonor.donate(.playlist(id: smartPlaylistID), shuffled: false)
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true, recentItem: .init(kind: .playlist, entityID: smartPlaylistID)) }
+    }
 }

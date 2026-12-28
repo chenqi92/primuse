@@ -60,7 +60,9 @@ extension ContentView {
         libraryDeepLink = item == .library ? .root : nil
         // 从侧栏点「搜索」进来就直接弹出键盘。
         guard item != .search else { return openSearch() }
-        selectTab(item.rawValueTab)
+        // 侧栏立即选中。连续换页时，供窄窗口恢复用的标签只在停稳后落盘一次。
+        if selectedTab != item.rawValueTab { TabSwitchFadeThrough.reserveContentSwitch() }
+        selectTab(item.rawValueTab, afterTransition: true)
         sidebarSelection = item
     }
 

@@ -182,8 +182,10 @@ extension HomeView {
     private func playlistLink<Label: View>(
         _ tile: HomePlaylistTile, @ViewBuilder label: () -> Label
     ) -> NavigationLink<Label, Never> {
-        if let smart = tile.smart { return NavigationLink(value: smart, label: label) }
-        return NavigationLink(value: tile.playlist, label: label)
+        if let smart = tile.smart {
+            return NavigationLink(value: MediaZoomScopedDestination.smartPlaylist(smart, scope: "home.playlists"), label: label)
+        }
+        return NavigationLink(value: MediaZoomScopedDestination.playlist(tile.playlist, scope: "home.playlists"), label: label)
     }
 
     /// 横排与网格共用一张卡,宽度固定 —— 否则 LazyHStack 会按内容自适应,
@@ -191,7 +193,12 @@ extension HomeView {
     private func playlistCard(_ tile: HomePlaylistTile, width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             homePlaylistArtwork(tile, size: width, cornerRadius: HomeCoverCardMetrics.cornerRadius)
-                .mediaZoomSource(tile.zoomKind, id: tile.playlist.id, shape: .roundedRect(HomeCoverCardMetrics.cornerRadius))
+                .mediaZoomSource(
+                    tile.zoomKind,
+                    id: tile.playlist.id,
+                    scope: "home.playlists",
+                    shape: .roundedRect(HomeCoverCardMetrics.cornerRadius)
+                )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(tile.entry.displayName)
@@ -224,7 +231,7 @@ extension HomeView {
         let playlist = tile.playlist
         return HStack(spacing: 12) {
             homePlaylistArtwork(tile, size: 54, cornerRadius: 9)
-                .mediaZoomSource(tile.zoomKind, id: playlist.id, shape: .roundedRect(9))
+                .mediaZoomSource(tile.zoomKind, id: playlist.id, scope: "home.playlists", shape: .roundedRect(9))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(tile.entry.displayName)

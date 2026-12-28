@@ -2,6 +2,65 @@ import XCTest
 
 @MainActor
 final class LibraryLaunchPerformanceUITests: XCTestCase {
+    private func installedAppForMotionAudit() throws -> XCUIApplication {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PRIMUSE_MOTION_AUDIT"] == "1",
+                          "Requires an idle, installed app with an existing library and standard navigation")
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
+        app.activate()
+        try XCTSkipUnless(app.wait(for: .runningForeground, timeout: 10))
+        return app
+    }
+
+    private func motionOptions() -> XCTMeasureOptions {
+        let options = XCTMeasureOptions()
+        options.iterationCount = 3
+        return options
+    }
+
+    func testHomeTitleScrollRoundTrip() throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Requires XCTHitchMetric") }
+        let app = try installedAppForMotionAudit()
+        // 滚动后系统会折叠标签栏，首页仍在前台，标题也仍能操作。
+        let home = app.buttons.matching(NSPredicate(format: "label IN %@", ["首页", "Home"])).firstMatch
+        if home.exists && home.isHittable { home.tap() }
+        let heading = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier IN %@", ["home.forYou.title", "home.freeform.canvas", "home.page.overview"]
+        )).firstMatch
+        try XCTSkipUnless(heading.waitForExistence(timeout: 8) && heading.isHittable)
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.53))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.36))
+        measure(metrics: [XCTHitchMetric(application: app)], options: motionOptions()) {
+            lower.press(forDuration: 0.04, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.12)
+            upper.press(forDuration: 0.04, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.12)
+        }
+        if home.exists && home.isHittable { home.tap() }
+        XCTAssertTrue(heading.waitForExistence(timeout: 6) && heading.isHittable)
+    }
+
+    func testPadSidebarLibraryHomeRoundTrip() throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Requires XCTHitchMetric") }
+        let app = try installedAppForMotionAudit()
+        func sidebarRow(_ names: [String]) -> XCUIElement {
+            let predicate = NSPredicate(format: "label IN %@", names)
+            let cell = app.cells.containing(predicate).firstMatch
+            return cell.exists ? cell : app.buttons.matching(predicate).firstMatch
+        }
+        let home = sidebarRow(["首页", "Home"])
+        let library = sidebarRow(["资料库", "Library"])
+        try XCTSkipUnless(home.waitForExistence(timeout: 8) && home.isHittable && library.isHittable)
+        home.tap()
+        let hub = app.descendants(matching: .any)["library.hub"].firstMatch
+        measure(metrics: [XCTHitchMetric(application: app)], options: motionOptions()) {
+            library.tap()
+            let opened = hub.waitForExistence(timeout: 4)
+            home.tap()
+            XCTAssertTrue(opened)
+            XCTAssertTrue(hub.waitForNonExistence(timeout: 4))
+        }
+        XCTAssertTrue(home.isHittable)
+    }
+
     func testColdResumeAndShuffleOnInstalledMusicLibrary() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PRIMUSE_INSTALLED_LIBRARY_AUDIT"] == "1",
                           "Requires an installed music library and an unfinished music queue")

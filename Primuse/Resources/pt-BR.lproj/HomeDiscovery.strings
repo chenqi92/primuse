@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "Filtros comuns";
 "home_freeform_suggestions_empty" = "Sua biblioteca ainda não tem tags de idioma, gênero ou década para agrupar. Escolha uma fonte nas outras abas.";
 "home_freeform_library_categories_title" = "Minha biblioteca";
+"home_freeform_show_header_play_buttons" = "Mostrar botões Reproduzir nas seções";
+"home_freeform_header_play_button" = "Botão Reproduzir no título";
+"home_freeform_play_button_follow_scheme" = "Seguir layout";
+"home_freeform_play_button_show" = "Mostrar";
+"home_freeform_play_button_hide" = "Ocultar";

@@ -259,6 +259,8 @@ final class FollowUpTapRecognizerTests: XCTestCase {
     private var window: UIWindow?
 
     override func tearDown() async throws {
+        FollowUpTapRecognizer.resetSharedTouchStateForTesting()
+        NavigationTransitionPlaybackGate.resetForTesting()
         window?.isHidden = true
         window?.rootViewController = nil
         window = nil
@@ -640,6 +642,110 @@ final class FollowUpTapRecognizerTests: XCTestCase {
         } else {
             XCTFail("expected hitTest during zoom pop spring tail to reach underlying home view")
         }
+    }
+
+    /// 退场残影页上的触摸即使带 28pt 横向左滑或按住超过 0.45s，也绝不能 letGo 放给旧页的「播放全部」按钮，并应立即禁点旧页。
+    func testExitingPageSwallowsHorizontalLeftFlickOverButtonAndDisablesView() throws {
+        let scene = try navigationWindow()
+        scene.navigation.pushViewController(scene.detail, animated: false)
+        window?.layoutIfNeeded()
+
+        _ = scene.navigation.popViewController(animated: true)
+        let start = ProcessInfo.processInfo.systemUptime
+        let flickPoint = CGPoint(x: 130, y: 340)
+        let ghostFlick = ProbeTouch(on: scene.detail.view, at: flickPoint, time: start)
+        XCTAssertTrue(scene.recognizer.gestureRecognizer(scene.recognizer, shouldReceive: ghostFlick))
+        XCTAssertFalse(scene.detail.view.isUserInteractionEnabled)
+        scene.recognizer.touchesBegan([ghostFlick], with: UIEvent())
+
+        ghostFlick.point = CGPoint(x: flickPoint.x - 28, y: flickPoint.y)
+        ghostFlick.time = start + 0.12
+        scene.recognizer.touchesMoved([ghostFlick], with: UIEvent())
+        XCTAssertEqual(scene.recognizer.state, .possible)
+        XCTAssertTrue(FollowUpTapRecognizer.isHoldingTap(in: window))
+
+        ghostFlick.time = start + 0.55
+        scene.recognizer.touchesEnded([ghostFlick], with: UIEvent())
+        XCTAssertEqual(scene.recognizer.state, .recognized)
+    }
+
+    /// 模拟缩放手势接管后旧详情页已出栈但仍滞留于转场容器，且 dismantle 已触发：旧页保持禁点、hitTest 穿透至首页，无 coordinator 时也识别为退场。
+    func testGestureHandoffCancelledFirstCoordinatorStillLocksDetachedZoomPage() throws {
+        let scene = try navigationWindow()
+        window?.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window?.layoutIfNeeded()
+        scene.navigation.pushViewController(scene.detail, animated: false)
+        let shield = MediaZoomPopHitTestShield.ShieldViewController(
+            transitionID: MediaZoomTransitionID(kind: .playlist, id: "p2", scope: "home.playlists")
+        )
+        scene.detail.addChild(shield)
+        scene.detail.view.addSubview(shield.view)
+        shield.didMove(toParent: scene.detail)
+        window?.layoutIfNeeded()
+
+        // 模拟手势接管：详情页从导航栈弹出但视图残影仍覆盖在 navigation.view 顶层，且无活跃 transitionCoordinator。
+        scene.navigation.setViewControllers([scene.root], animated: false)
+        window?.layoutIfNeeded()
+        scene.detail.view.frame = scene.navigation.view.bounds
+        scene.detail.view.isUserInteractionEnabled = true
+        scene.navigation.view.addSubview(scene.detail.view)
+        XCTAssertTrue(FollowUpTapRecognizer.navigationPages(under: scene.detail.view).isExiting)
+
+        shield.handleDismantle()
+        XCTAssertFalse(scene.detail.view.isUserInteractionEnabled)
+        let hit = try XCTUnwrap(window?.hitTest(CGPoint(x: 110, y: 340), with: nil))
+        XCTAssertTrue(hit.isDescendant(of: scene.root.view))
+        XCTAssertFalse(hit.isDescendant(of: scene.detail.view))
+    }
+
+    /// 业务播放门禁：详情页落稳栈顶时放行，一旦开始退场或不在栈顶立即拒播，回到栈顶落稳后恢复放行。
+    func testNavigationTransitionPlaybackGateBlocksExitingOrDetachedPageAndAllowsSettledTop() async throws {
+        let scene = try navigationWindow()
+        let id = "playlist-gate-2"
+        scene.navigation.pushViewController(scene.detail, animated: false)
+        let shield = MediaZoomPopHitTestShield.ShieldViewController(
+            transitionID: MediaZoomTransitionID(kind: .playlist, id: id, scope: "home.playlists")
+        )
+        scene.detail.addChild(shield)
+        scene.detail.view.addSubview(shield.view)
+        shield.didMove(toParent: scene.detail)
+        window?.layoutIfNeeded()
+        shield.viewDidAppear(false)
+
+        XCTAssertTrue(NavigationTransitionPlaybackGate.allowsPlayback(for: .playlist, id: id))
+
+        _ = scene.navigation.popViewController(animated: true)
+        scene.detail.view.isUserInteractionEnabled = true
+        XCTAssertFalse(NavigationTransitionPlaybackGate.allowsPlayback(for: .playlist, id: id))
+
+        try await waitUntil { scene.navigation.transitionCoordinator == nil }
+        XCTAssertFalse(NavigationTransitionPlaybackGate.allowsPlayback(for: .playlist, id: id))
+
+        scene.navigation.setViewControllers([scene.root, scene.detail], animated: false)
+        window?.layoutIfNeeded()
+        scene.detail.view.isUserInteractionEnabled = true
+        shield.viewDidAppear(false)
+        XCTAssertTrue(NavigationTransitionPlaybackGate.allowsPlayback(for: .playlist, id: id))
+    }
+
+    /// 首页多区块同 ID 歌单拥有独立 scope，缩放锚点与作用域路由互不冲突。
+    func testScopedMediaZoomTransitionIDsIsolateDuplicateHomePlaylists() {
+        let ids: Set<MediaZoomTransitionID> = [
+            MediaZoomTransitionID(kind: .playlist, id: "p2"),
+            MediaZoomTransitionID(kind: .playlist, id: "p2", scope: "home.playlists"),
+            MediaZoomTransitionID(kind: .playlist, id: "p2", scope: "home.quickAccess"),
+            MediaZoomTransitionID(kind: .playlist, id: "p2", scope: "home.recent"),
+            MediaZoomTransitionID(kind: .playlist, id: "p2", scope: "home.freeform.b1.i2"),
+        ]
+        XCTAssertEqual(ids.count, 5)
+        let routeA = MediaZoomScopedRoute(item: "p2", scope: "home.playlists")
+        let routeB = MediaZoomScopedRoute(item: "p2", scope: "home.quickAccess")
+        XCTAssertNotEqual(routeA, routeB)
+        let playlist = Playlist(id: "p2", name: "Second")
+        XCTAssertNotEqual(
+            MediaZoomScopedDestination.playlist(playlist, scope: "home.playlists"),
+            MediaZoomScopedDestination.playlist(playlist, scope: "home.quickAccess")
+        )
     }
 
     // MARK: - Helpers

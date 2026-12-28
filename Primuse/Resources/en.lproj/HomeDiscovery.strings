@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "Common Filters";
 "home_freeform_suggestions_empty" = "Your library has no language, genre, or decade tags to group by yet. Pick a source from the other tabs.";
 "home_freeform_library_categories_title" = "My Library";
+"home_freeform_show_header_play_buttons" = "Show Section Play Buttons";
+"home_freeform_header_play_button" = "Header Play Button";
+"home_freeform_play_button_follow_scheme" = "Follow Layout";
+"home_freeform_play_button_show" = "Show";
+"home_freeform_play_button_hide" = "Hide";

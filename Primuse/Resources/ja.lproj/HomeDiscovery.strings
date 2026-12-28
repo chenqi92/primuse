@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "よく使うフィルタ";
 "home_freeform_suggestions_empty" = "ライブラリにはまだ分類に使える言語・ジャンル・年代のタグがありません。ほかのタブからソースを選んでください。";
 "home_freeform_library_categories_title" = "マイライブラリ";
+"home_freeform_show_header_play_buttons" = "セクション右側の再生ボタンを表示";
+"home_freeform_header_play_button" = "右側の再生ボタン";
+"home_freeform_play_button_follow_scheme" = "レイアウトに従う";
+"home_freeform_play_button_show" = "表示";
+"home_freeform_play_button_hide" = "非表示";

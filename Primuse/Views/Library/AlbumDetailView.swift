@@ -4,7 +4,7 @@ import PrimuseKit
 struct AlbumDetailView: View {
     @AppStorage(LibraryRowNumberPreferences.storageKey)
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
-    @Environment(AudioPlayerService.self) private var player
+    @Environment(AudioPlayerService.self) var player
     @Environment(MusicLibrary.self) var library
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) var sourcesStore
@@ -168,7 +168,7 @@ struct AlbumDetailView: View {
 
     /// 列表里显示、播放用的整张专辑:Apple Music 专辑补上资料库里没有的曲目,其余专辑就是 `songs`。
     /// 资料库那几首每次按 ID 重新取,改过的标签、删掉的歌马上反映出来。
-    private var albumSongs: [Song] {
+    var albumSongs: [Song] {
         guard let completion = appleMusicCompletion else { return songs }
         return completion.songs.compactMap { song in
             completion.catalogOnlySongIDs.contains(song.id) ? song : (library.visibleSong(id: song.id) ?? song)
@@ -176,7 +176,7 @@ struct AlbumDetailView: View {
     }
 
     /// 资料库里没有、按 Apple Music 目录补上的那几首。只能播,不参与选择和整理。
-    private func isCatalogOnly(_ song: Song) -> Bool {
+    func isCatalogOnly(_ song: Song) -> Bool {
         appleMusicCompletion?.catalogOnlySongIDs.contains(song.id) == true
     }
 
@@ -191,7 +191,7 @@ struct AlbumDetailView: View {
 
     /// 曲库里一首都没有、按 Apple Music 或服务器目录现拼的专辑。
     /// 收藏、评价、简介、改封面、刮削这些按曲库专辑记账的入口都不出现。
-    private var isCatalogAlbum: Bool {
+    var isCatalogAlbum: Bool {
         CatalogAlbumNavigation.isRemoteCatalogAlbum(album.id)
     }
 
@@ -1355,29 +1355,6 @@ struct AlbumDetailView: View {
         } else {
             ProgressView()
         }
-    }
-
-    private func playAll(shuffled: Bool = false) {
-        let playable = albumSongs.filteredPlayable().skippingDisliked(library.dislikedSongIDs)
-        let queue = shuffled ? player.shufflePlayOrder(playable) : playable
-        guard !queue.isEmpty else { return }
-        if shuffled { player.shuffleEnabled = true }
-        if !isCatalogAlbum {
-            SiriMediaInteractionDonor.donate(.album(id: album.id), shuffled: shuffled)
-        }
-        Task { await player.play(queue: queue, startingAt: 0, recentItem: .init(kind: .album, entityID: album.id)) }
-    }
-
-    private func shuffleAll() {
-        playAll(shuffled: true)
-    }
-
-    private func playSong(_ song: Song) {
-        let queue = albumSongs.filteredPlayable().skippingDisliked(library.dislikedSongIDs, keeping: song.id)
-        guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
-        // 目录补上的那几首不在曲库里,Siri 之后按 ID 也找不回来,不捐。
-        if !isCatalogOnly(song) { SiriMediaInteractionDonor.donate(song: song) }
-        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true, recentItem: .init(kind: .album, entityID: album.id)) }
     }
 
     private func formatDuration(_ duration: TimeInterval) -> String {

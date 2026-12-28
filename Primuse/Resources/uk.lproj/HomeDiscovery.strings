@@ -182,3 +182,8 @@
 "home_freeform_common_filters" = "Часті фільтри";
 "home_freeform_suggestions_empty" = "У медіатеці ще немає тегів мови, жанру чи десятиліття для групування. Виберіть джерело на інших вкладках.";
 "home_freeform_library_categories_title" = "Моя медіатека";
+"home_freeform_show_header_play_buttons" = "Показувати кнопки відтворення біля розділів";
+"home_freeform_header_play_button" = "Кнопка відтворення праворуч";
+"home_freeform_play_button_follow_scheme" = "За схемою";
+"home_freeform_play_button_show" = "Показати";
+"home_freeform_play_button_hide" = "Приховати";
