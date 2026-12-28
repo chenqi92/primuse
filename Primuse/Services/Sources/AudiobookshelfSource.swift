@@ -39,23 +39,34 @@ extension AudiobookshelfSource: ServerBookIntroConnector {
     }
 
     func bookMetadata(for path: String) async throws -> SpokenWordBookMetadata? {
-        guard let reference = AudiobookshelfAPIProtocol.trackReference(from: path),
-              case .file = reference.kind else { return nil }
-        if let cached = recentItems.item(for: reference.itemID), cached.listsLibraryFiles {
+        let itemID: String
+        let trackKind: AudiobookshelfAPIProtocol.TrackKind?
+        if let reference = AudiobookshelfAPIProtocol.trackReference(from: path),
+           case .file = reference.kind {
+            itemID = reference.itemID
+            trackKind = reference.kind
+        } else if let catalog = AudiobookshelfAPIProtocol.catalogEntryReference(from: path),
+                  catalog.kind == .book {
+            itemID = catalog.itemID
+            trackKind = nil
+        } else {
+            return nil
+        }
+        if let cached = recentItems.item(for: itemID), cached.listsLibraryFiles {
             let meta = Self.catalogBookMetadata(from: cached)
             if meta.intro != nil, !meta.authors.isEmpty {
                 return meta
             }
         }
         try await connect()
-        let resolved = try await transcriptItem(id: reference.itemID)
+        let resolved = try await transcriptItem(id: itemID)
         guard let item = resolved.item else { return nil }
         var metadata = Self.catalogBookMetadata(from: item)
         guard !item.isSingleFileItem,
               metadata.intro == nil || metadata.subtitle == nil || metadata.authors.isEmpty || metadata.narrators.isEmpty else {
             return metadata.isEmpty ? nil : metadata
         }
-        let audioDirectory = item.audioFile(for: reference.kind).map {
+        let audioDirectory = (trackKind.flatMap { item.audioFile(for: $0) } ?? item.audioFiles.first).map {
             AudiobookshelfLibraryFile(ino: $0.ino, fileName: $0.fileName ?? "", relPath: $0.relPath).directory
         } ?? ""
         var folders = [audioDirectory]
@@ -307,40 +318,34 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
         let pageSize = AudiobookshelfServiceClient.pageSize
         var page = 0
         var received = 0
-        // The server keeps scanning while the walk pages; see `CatalogWalkDriftTracker`.
         var walk = CatalogWalkDriftTracker()
-        var skippedItems = 0
         defer {
             if walk.driftObserved {
                 catalogDriftInLastWalk = true
                 plog("↻ audiobookshelf library \(library.id): catalogue moved during the walk")
             }
-            // 有书的详情没取回来:这一轮只加、只更新,不删(和目录漂移同一条路)。
-            if skippedItems > 0 {
-                catalogDriftInLastWalk = true
-                plog("⚠️ audiobookshelf library \(library.id): skipped \(skippedItems) item(s) whose details didn't load; nothing removed this round")
-            }
-            plog("📚 audiobookshelf library \(library.id): walked \(walk.admittedCount) item(s), server reported \(walk.reportedTotal.map(String.init) ?? "no total")")
+            plog("📚 audiobookshelf library \(library.id): walked \(walk.admittedCount) book/show item(s), server reported \(walk.reportedTotal.map(String.init) ?? "no total")")
         }
         while true {
             try Task.checkCancellation()
-            let result = try await client.libraryItemsPage(libraryID: library.id, page: page, limit: pageSize)
-            walk.observeTotal(result.total)
-            skippedItems += result.unexpandedItemCount
-            guard result.rawCount <= pageSize else {
+            let block = try await client.libraryItemBlock(libraryID: library.id, blockIndex: page, blockSize: pageSize)
+            walk.observeTotal(block.total)
+            guard block.rows.count <= pageSize else {
                 throw AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.invalidPageCount"))
             }
-            if result.rawCount == 0 {
+            if block.rows.isEmpty {
                 _ = walk.isFinished(offset: received, rawCount: 0, pageSize: pageSize)
                 break
             }
             let previousCount = walk.admittedCount
-            for item in result.items {
+            for item in block.rows {
                 try Task.checkCancellation()
                 guard walk.admit(item.id) else { continue }
-                for scanned in scannedSongs(for: item, in: library) { continuation.yield(scanned) }
+                for scanned in scannedSongs(for: item, in: library, signature: item.catalogSignature(in: library)) {
+                    continuation.yield(scanned)
+                }
             }
-            received += result.rawCount
+            received += block.rows.count
             if walk.admittedCount == previousCount {
                 walk.markStalled()
                 break
@@ -348,16 +353,16 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
             guard SubsonicCatalogPagingPolicy.isWithinSongLimit(received) else {
                 throw AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.pageOverflow"))
             }
-            if walk.isFinished(offset: received, rawCount: result.rawCount, pageSize: pageSize) { break }
+            if walk.isFinished(offset: received, rawCount: block.rows.count, pageSize: pageSize) { break }
             page += 1
         }
     }
 
-    /// 一个条目出的歌(书的每个文件、播客的每一集),整库走查与分页走查共用,带同样的目录层级。
+    /// 一个条目对应一条书籍/节目级代表行(不展开单集),整库走查、分页走查与增量刷新共用,带同样的目录层级。
     func scannedSongs(for item: AudiobookshelfCatalogItem, in library: AudiobookshelfLibrary, signature: String? = nil) -> [ConnectorScannedSong] {
         let location = libraryFolderLocation(for: item, library: library)
-        let songs = signature.map { item.catalogSongs(sourceID: sourceID, libraryID: library.id, signature: $0) }
-            ?? item.makeSongs(sourceID: sourceID)
+        let effectiveSignature = signature ?? item.catalogSignature(in: library)
+        let songs = item.catalogBookEntries(sourceID: sourceID, libraryID: library.id, signature: effectiveSignature)
         return songs.map { original in
             var song = original
             if song.serverLibraryID == nil { song.serverLibraryID = library.id }
@@ -746,7 +751,52 @@ extension AudiobookshelfSource: AudiobookshelfProgressConnector {
     func fetchRecentListeningProgress() async throws -> [ServerListeningProgress] {
         try await connect()
         let records = AudiobookshelfAPIProtocol.recentProgressRecords(from: try await client.mediaProgress())
-        return try await progressReader.read(records, client: client, excluding: excludedLibraryIDs)
+        // 书籍级代表行直接接收整本书的时间轴进度，无需在后台刷新时批量拉取几十本书的单集展开清单。
+        var bookEntries: [ServerListeningProgress] = []
+        var podcastRecords: [AudiobookshelfMediaProgress] = []
+        for record in records {
+            guard let stamp = record.lastUpdate else { continue }
+            if record.episodeID == nil {
+                bookEntries.append(
+                    ServerListeningProgress(
+                        songPath: AudiobookshelfAPIProtocol.catalogEntryPath(itemID: record.libraryItemID, kind: .book),
+                        position: record.currentTime,
+                        duration: record.duration,
+                        isFinished: record.isFinished,
+                        updatedAt: stamp
+                    )
+                )
+            } else {
+                podcastRecords.append(record)
+            }
+        }
+        if !podcastRecords.isEmpty,
+           let expandedPodcasts = try? await progressReader.read(podcastRecords, client: client, excluding: excludedLibraryIDs) {
+            bookEntries.append(contentsOf: expandedPodcasts)
+        }
+        return bookEntries
+    }
+}
+
+extension AudiobookshelfSource: ServerPagedBookConnector {
+    func fetchBookChapterPage(
+        reference: ServerPagedBookReference,
+        offset: Int,
+        limit: Int
+    ) async throws -> ServerBookChapterPage {
+        try await connect()
+        guard let item = try await catalogItem(id: reference.itemID),
+              !excludedLibraryIDs.contains(item.libraryID) else {
+            throw SourceError.fileNotFound(reference.itemID)
+        }
+        let progress = (try? await client.mediaProgress().filter { $0.libraryItemID == item.id }) ?? []
+        return item.chapterPage(
+            sourceID: sourceID,
+            libraryID: item.libraryID,
+            offset: offset,
+            limit: limit,
+            progressRecords: progress
+        )
     }
 }
 

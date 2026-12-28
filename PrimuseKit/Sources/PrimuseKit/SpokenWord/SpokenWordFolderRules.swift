@@ -509,11 +509,15 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
         let tag = serverLibraryID.flatMap { libraryKinds[sourceID]?[$0] }
         if let tag, tag.explicitBook { return .spokenWord }
         let kind = tag?.kind ?? taggedKind(sourceID: sourceID, filePath: filePath)
-        // 旧版给 ABS 书库和播客库都存了有声书标签。已入库的单集引用保留了服务端的类型。
-        if kind == .spokenWord, audiobookshelfSourceIDs.contains(sourceID),
-           filePath.contains("/episodes/"),
-           case .episode? = AudiobookshelfAPIProtocol.trackReference(from: filePath)?.kind {
-            return .podcast
+        // 旧版给 ABS 书库和播客库都存了有声书标签。已入库的单集引用或播客节目代表引用保留了服务端的类型。
+        if kind == .spokenWord, audiobookshelfSourceIDs.contains(sourceID) {
+            if filePath.contains("/episodes/"),
+               case .episode? = AudiobookshelfAPIProtocol.trackReference(from: filePath)?.kind {
+                return .podcast
+            }
+            if AudiobookshelfAPIProtocol.catalogEntryReference(from: filePath)?.kind == .podcast {
+                return .podcast
+            }
         }
         return kind
     }

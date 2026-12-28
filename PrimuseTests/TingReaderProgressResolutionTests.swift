@@ -98,15 +98,18 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
             fetch: { _ in server.records }, protectedSongID: { nil },
             didAdopt: { adopted.append($0.id) }
         )
+        let lateBookID = TingReaderAPIProtocol.catalogEntrySongID(sourceID: Self.sourceA, bookID: "book-\((Self.chapterCount - 1) / 500)")
+        let earlyReference = try XCTUnwrap(TingReaderAPIProtocol.trackReference(from: early.filePath))
+        let earlyBookID = TingReaderAPIProtocol.catalogEntrySongID(sourceID: Self.sourceA, bookID: earlyReference.bookID)
         await sync.refresh(manual: true)
-        XCTAssertEqual(requested, [[late.id]], "only the reported chapter is read, not the whole source")
+        XCTAssertEqual(requested, [[late.id, lateBookID]], "only the reported chapter and its book entry are read, not the whole source")
         XCTAssertEqual(adopted, [late.id])
         XCTAssertEqual(store.position(forSongID: late.id)?.position, 600)
         XCTAssertNil(store.position(forSongID: early.id))
 
         server.records = try [record(for: early, position: 900)]
         await sync.refresh(manual: true)
-        XCTAssertEqual(requested.last, [early.id])
+        XCTAssertEqual(requested.last, [early.id, earlyBookID])
         XCTAssertEqual(adopted, [late.id, early.id])
         XCTAssertEqual(store.position(forSongID: early.id)?.position, 900)
         XCTAssertEqual(store.position(forSongID: late.id)?.position, 600)
@@ -137,9 +140,10 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
             fetch: { _ in requests += 1; return records }, protectedSongID: { nil },
             didAdopt: { adopted.append($0.id) }
         )
+        let distinctBookCount = Set((0..<Self.chapterCount).map { $0 / 500 }).count
         await sync.refresh()
         XCTAssertEqual(requests, 1)
-        XCTAssertEqual(batches, [LibraryScale.maxMaterializedRows, 1], "a chapter reported twice is read once")
+        XCTAssertEqual(batches, [LibraryScale.maxMaterializedRows, 1 + distinctBookCount], "a chapter reported twice is read once")
         XCTAssertEqual(adopted, [], "nothing is adopted from a round the library could not fully answer")
         XCTAssertNil(store.position(forSongID: first.id))
 
@@ -147,7 +151,7 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
         batches = []
         await sync.refresh()
         XCTAssertEqual(requests, 2, "the unanswered round did not start the cooldown")
-        XCTAssertEqual(batches, [LibraryScale.maxMaterializedRows, 1])
+        XCTAssertEqual(batches, [LibraryScale.maxMaterializedRows, 1 + distinctBookCount])
         XCTAssertEqual(adopted, [first.id, last.id])
         XCTAssertEqual(store.position(forSongID: last.id)?.position, 600)
     }
@@ -223,18 +227,16 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
     }
 }
 
-/// Ting Reader 没有增量接口,每次刷新都把书走一遍。在服务器上改书名、挪目录、撤掉封面、补上原来不知道的时长,音频都没换:
-/// 下载好的章节不清,书名、封面和时长照样跟上;同一章换了别的音频(时长变了)才算新的。
+/// Ting Reader 扫描只读取书籍列表(`/api/books`)、不在扫描阶段拉取章节接口；章节在打开详情页或播放时按页拉取。
 @MainActor
 final class TingReaderRescanTests: IncomingRowsTwinTestCase {
-    /// 一本两章的书;第二章的时长服务器一开始还不知道。
     private actor Shelf {
         private var title = "纸塔"
         private var folder = "/books/纸塔"
-        private var seconds = [1_800, 0]
+        private var seconds = [1_800, 900]
         private var cover: String? = "/books/纸塔/cover.jpg"
+        private(set) var chapterRequests = 0
 
-        /// 改书名、挪目录,封面一并撤掉。
         func edit(title: String, folder: String, seconds: [Int]) {
             self.title = title
             self.folder = folder
@@ -253,14 +255,24 @@ final class TingReaderRescanTests: IncomingRowsTwinTestCase {
             case "/api/books":
                 var book: [String: Any] = [
                     "id": "b1", "library_id": "lib", "title": title, "author": "刘试欣", "narrator": "冯测松",
+                    "chapter_count": seconds.count, "total_duration": seconds.reduce(0, +),
                 ]
                 if let cover { book["cover_url"] = cover }
                 body = [book]
+            case "/api/books/b1":
+                var book: [String: Any] = [
+                    "id": "b1", "library_id": "lib", "title": title, "author": "刘试欣", "narrator": "冯测松",
+                ]
+                if let cover { book["cover_url"] = cover }
+                body = book
             case "/api/books/b1/chapters":
+                chapterRequests += 1
                 body = seconds.enumerated().map { index, length -> [String: Any] in
                     ["id": "c\(index)", "book_id": "b1", "title": "第\(index + 1)章", "chapter_index": index + 1,
                      "path": "\(folder)/\(index + 1).mp3", "duration": length]
                 }
+            case "/api/progress/recent":
+                body = [Any]()
             default:
                 body = [String: Any]()
             }
@@ -269,7 +281,7 @@ final class TingReaderRescanTests: IncomingRowsTwinTestCase {
         }
     }
 
-    func testEditingABookOnTheServerKeepsItsDownloadedChapters() async throws {
+    func testScanReadsOnlyBooksAndFetchesChaptersOnDemand() async throws {
         let shelf = Shelf()
         let source = MusicSource(id: "ting-edited", name: "Ting Reader", type: .tingReader, host: "ting.invalid")
         let (library, _) = try makeLaunchedTwin("ting-edited", songs: Self.fixture(prefix: "ting"))
@@ -289,70 +301,47 @@ final class TingReaderRescanTests: IncomingRowsTwinTestCase {
             diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) }
         )
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
-        /// 刷新一次,交回这一次通知了哪些章节换了文件、搬了位置。
-        func refresh() async throws -> [String] {
-            let landing = try await land(library) {
-                XCTAssertTrue(scan.scanSource(
-                    source, sourceManager: manager, library: library, sourceStore: sources, requestsContinuedProcessing: false
-                ))
-                await scan.waitForActiveScansToComplete()
-                let deadline = ContinuousClock.now + .seconds(30)
-                while scan.postScanMaintenance.pendingSourceIDs.contains(source.id), ContinuousClock.now < deadline {
-                    try await Task.sleep(for: .milliseconds(20))
-                }
-                await library.waitForPendingIndex()
-                _ = await library.persistIncrementalWithoutWaitingForTheModel()
+        func refresh() async throws {
+            XCTAssertTrue(scan.scanSource(
+                source, sourceManager: manager, library: library, sourceStore: sources, requestsContinuedProcessing: false
+            ))
+            await scan.waitForActiveScansToComplete()
+            let deadline = ContinuousClock.now + .seconds(30)
+            while scan.postScanMaintenance.pendingSourceIDs.contains(source.id), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
             }
+            await library.waitForPendingIndex()
+            _ = await library.persistIncrementalWithoutWaitingForTheModel()
             XCTAssertNil(scan.scanStates[source.id]?.failureMessage)
-            return landing.notes.filter { !$0.hasPrefix("pruned") }
         }
-        let ids = ["c0", "c1"].map { TingReaderCatalogBook.songID(sourceID: source.id, chapterID: $0) }
 
-        _ = try await refresh()
-        let before = ids.compactMap { library.storedSong(id: $0) }
-        XCTAssertEqual(before.map(\.duration), [1_800, 0])
+        try await refresh()
+        let chapterReqsDuringScan = await shelf.chapterRequests
+        XCTAssertEqual(chapterReqsDuringScan, 0, "scanning Ting Reader must not request per-book chapters")
+        XCTAssertEqual(library.songCountsBySourceID()[source.id], 1)
 
-        // 第一章「补全缺失信息」补上过流派和年份,服务器那边没有;它的封面也看过,存在手机上。
-        var filled = try XCTUnwrap(before.first)
-        let reference = try XCTUnwrap(filled.coverArtFileName)
-        let key = try XCTUnwrap(SourceArtworkPolicy.cacheID(sourceID: source.id, reference: reference, maximumPixels: 1536))
-        let keys = [ids[0], key]
-        addTeardownBlock { for key in keys { MetadataAssetStore.shared.invalidateCoverCacheSync(forSongID: key) } }
-        let picture = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { context in
-            UIColor.red.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
-        }.pngData())
-        let assets = MetadataAssetStore.shared
-        let stored = await assets.cacheSourceCover(
-            picture, songID: ids[0], sourceID: source.id, reference: reference, maximumPixels: 1536
-        )
-        XCTAssertTrue(stored)
-        filled.genre = "悬疑"
-        filled.year = 2008
-        library.replaceSong(filled)
+        let bookSongID = TingReaderAPIProtocol.catalogEntrySongID(sourceID: source.id, bookID: "b1")
+        var stored = try XCTUnwrap(library.storedSong(id: bookSongID))
+        XCTAssertEqual(stored.title, "纸塔")
+        XCTAssertEqual(stored.contentMetadata?.embeddedChapterCount, 2)
+        stored.genre = "悬疑"
+        stored.year = 2008
+        library.replaceSong(stored)
         await library.waitForPendingIndex()
         await library.waitForCatalogMirror()
-        var notes = try await refresh()
-        XCTAssertEqual(notes, [])
-        let untouched = try XCTUnwrap(library.storedSong(id: ids[0]))
-        XCTAssertEqual(untouched.genre, "悬疑", "what the listener asked for survives a refresh")
-        XCTAssertEqual(untouched.year, 2008)
-        XCTAssertEqual(assets.displayCoverData(songID: ids[0], reference: untouched.coverArtFileName), picture)
-
-        await shelf.edit(title: "纸塔 (全本)", folder: "/books/第一部/纸塔", seconds: [1_800, 900])
-        notes = try await refresh()
-        XCTAssertEqual(notes, [], "the same audio, only filed elsewhere on the server")
-        let after = ids.compactMap { library.storedSong(id: $0) }
-        XCTAssertEqual(after.map(\.albumTitle), ["纸塔 (全本)", "纸塔 (全本)"])
-        XCTAssertEqual(after.first?.genre, "悬疑")
-        XCTAssertEqual(after.map(\.coverArtFileName), [nil, nil])
-        XCTAssertNil(assets.displayCoverData(songID: ids[0], reference: nil), "a cover taken off the server is no longer shown")
-        XCTAssertEqual(after.map(\.duration), [1_800, 900])
-        XCTAssertEqual(after.map(\.revision), before.map(\.revision), "offline copies are recognised by it")
 
         await shelf.edit(title: "纸塔 (全本)", folder: "/books/第一部/纸塔", seconds: [1_800, 1_260])
-        notes = try await refresh()
-        XCTAssertEqual(notes, ["content \(ids[1])@\(before[1].filePath)"])
-        XCTAssertEqual(library.storedSong(id: ids[1])?.duration, 1_260)
+        try await refresh()
+        let updated = try XCTUnwrap(library.storedSong(id: bookSongID))
+        XCTAssertEqual(updated.title, "纸塔 (全本)")
+        XCTAssertEqual(updated.genre, "悬疑")
+        XCTAssertNil(updated.coverArtFileName)
+
+        let reference = ServerPagedBookReference(provider: .tingReader, sourceID: source.id, itemID: "b1")
+        let page = try await manager.fetchBookChapterPage(reference: reference, offset: 0, limit: 100)
+        XCTAssertEqual(page.songs.count, 2)
+        XCTAssertEqual(page.songs.map(\.duration), [1_800, 1_260])
+        let chapterReqsAfterDetail = await shelf.chapterRequests
+        XCTAssertEqual(chapterReqsAfterDetail, 1)
     }
 }

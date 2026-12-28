@@ -13,7 +13,7 @@ Primuse/Services/Audio/AudioCacheSyncService.swift	2026
 Primuse/Services/Audio/AudioEngine.swift	2571
 Primuse/Services/Audio/AudioPlayerService+Casting.swift	2798
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1161
-Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1791
+Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1785
 Primuse/Services/Audio/AudioPlayerService.swift	9343
 Primuse/Services/Audio/CloudPlaybackSource.swift	3074
 Primuse/Services/Audio/KaraokeSession.swift	1288
@@ -25,7 +25,7 @@ Primuse/Services/FullscreenPlayerEffectSettings.swift	2081
 Primuse/Services/Library/LocalImportService.swift	1194
 Primuse/Services/Library/MetadataBackfillService.swift	8473
 Primuse/Services/Library/MusicLibrary.swift	15604
-Primuse/Services/Library/ScanService.swift	6583
+Primuse/Services/Library/ScanService.swift	6570
 Primuse/Services/Library/SpokenWordStore.swift	1239
 Primuse/Services/Library/SpotlightIndexService.swift	1864
 Primuse/Services/Metadata/FileMetadataReader.swift	2870
@@ -85,7 +85,7 @@ Primuse/Views/Library/LyricsSourcesView.swift	1070
 Primuse/Views/Library/PlaylistDetailView.swift	2774
 Primuse/Views/Library/PlaylistListView.swift	1540
 Primuse/Views/Library/SongListView.swift	7049
-Primuse/Views/Library/SpokenWordLibraryView.swift	2978
+Primuse/Views/Library/SpokenWordLibraryView.swift	2973
 Primuse/Views/Library/TagEditorView.swift	2697
 Primuse/Views/Mac/MacContentView.swift	1427
 Primuse/Views/Mac/MacHomeView.swift	2003
@@ -189,7 +189,7 @@ PrimuseTV/Audio/TVPlaybackCoordinator.swift	3640
 PrimuseTV/Model/TVArtwork.swift	2029
 PrimuseTV/Model/TVServerFeedbackService.swift	1193
 PrimuseTV/Model/TVStore.swift	9840
-PrimuseTV/Services/Protocol/TVSourceScanner.swift	3092
+PrimuseTV/Services/Protocol/TVSourceScanner.swift	3060
 PrimuseTV/Services/TVMetadataScrapeService.swift	1033
 PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1161
 PrimuseTV/Views/TVAISettingsView.swift	1238

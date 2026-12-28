@@ -32,6 +32,8 @@ extension SpokenWordBookItem {
         hasUserEditedMetadata = song.userMetadataEditedAt != nil
         if let playlist = SongloftAudiobookIndex.bookID(song) {
             serverBookKey = "songloft:\(song.sourceID):\(playlist)"
+        } else if let serverBook = ServerPagedBookReference.fromAnyPath(sourceID: song.sourceID, filePath: song.filePath) {
+            serverBookKey = serverBook.serverBookKey
         }
     }
 

@@ -8,6 +8,7 @@ struct SpokenWordSingleFileDetailBody<Header: View, FallbackRow: View>: View {
     let book: SpokenWordBook
     let item: SpokenWordBookItem
     let song: Song
+    var serverChapters: [MediaChapter] = []
     @ViewBuilder var header: () -> Header
     @ViewBuilder var fallbackRow: () -> FallbackRow
 
@@ -33,6 +34,9 @@ struct SpokenWordSingleFileDetailBody<Header: View, FallbackRow: View>: View {
         }
         if let generated = library.generatedChapters(for: song.id), !generated.isEmpty {
             return generated
+        }
+        if !serverChapters.isEmpty {
+            return serverChapters
         }
         return loadedEmbeddedChapters
     }
@@ -281,6 +285,7 @@ struct SpokenWordBookChapterRowButton: View {
     let index: Int
     let item: SpokenWordBookItem
     var presentedChapter: SpokenWordChapterPresentation.Chapter? = nil
+    var displayNumber: Int? = nil
 
     @Environment(AudioPlayerService.self) private var player
 
@@ -302,7 +307,7 @@ struct SpokenWordBookChapterRowButton: View {
             } label: {
                 SpokenWordChapterItemRow(
                     item: item,
-                    number: index + 1,
+                    number: displayNumber ?? (index + 1),
                     isResumeItem: item.id == book.resumeItemID && book.canContinue,
                     isPlaying: player.isPlaying && player.currentSong?.id == item.id,
                     isRepeating: player.isRepeatingSpokenWordItem(id: item.id),

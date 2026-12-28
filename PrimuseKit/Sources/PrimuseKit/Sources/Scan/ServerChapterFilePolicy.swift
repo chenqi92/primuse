@@ -7,18 +7,29 @@ import Foundation
 /// 修改时间、版本有一样不同）这些都算文件换过，下载好的章节会跟着删掉。所以这里只认说得上文件本身的那一样：
 /// Audiobookshelf 每个文件都给大小；Ting Reader 不给大小，看时长。
 public enum ServerChapterFilePolicy {
-    private enum Server {
-        case audiobookshelf
-        case tingReader
+    private enum Server: Equatable {
+        case audiobookshelf(isBookEntry: Bool)
+        case tingReader(isBookEntry: Bool)
 
-        /// 这两种服务器的每一行，版本从第一版起就以服务器的名字开头。不看路径：网盘、共享文件夹里也可能正好有个
+        var isBookEntry: Bool {
+            switch self {
+            case .audiobookshelf(let isBookEntry), .tingReader(let isBookEntry):
+                return isBookEntry
+            }
+        }
+
+        /// 这两种服务器的每一行（单章以及按书入库的目录代表行），版本从第一版起就以服务器的名字开头。不看路径：网盘、共享文件夹里也可能正好有个
         /// `tingreader/books`，那里的文件换没换要照一般规矩认，读好的标签也不能被文件名盖回去。
         init?(revision: String?) {
             guard let revision else { return nil }
-            if revision.hasPrefix("audiobookshelf:") {
-                self = .audiobookshelf
+            if revision.hasPrefix("audiobookshelf-book:") {
+                self = .audiobookshelf(isBookEntry: true)
+            } else if revision.hasPrefix("audiobookshelf:") {
+                self = .audiobookshelf(isBookEntry: false)
+            } else if revision.hasPrefix("tingreader-book:") {
+                self = .tingReader(isBookEntry: true)
             } else if revision.hasPrefix("tingreader:") {
-                self = .tingReader
+                self = .tingReader(isBookEntry: false)
             } else {
                 return nil
             }
@@ -32,9 +43,10 @@ public enum ServerChapterFilePolicy {
         Server(revision: song.revision) != nil
     }
 
-    /// nil：不是这两种服务器的章节，照一般规矩判。
+    /// nil：不是这两种服务器的条目，照一般规矩判。书籍目录代表行不对应单个离线音频缓存文件，永远不算换文件。
     public static func isReplaced(existing: Song, incoming: Song) -> Bool? {
         guard let server = Server(revision: incoming.revision) else { return nil }
+        if server.isBookEntry { return false }
         switch server {
         case .audiobookshelf:
             // 重新存成新文件的，服务器换了文件号，本来就是另一行；这里只剩原地改写的和换了音频的单集。
@@ -48,6 +60,7 @@ public enum ServerChapterFilePolicy {
     /// 删除时没有留下整行，只记了大小和版本。
     static func isReplaced(recorded: LibrarySongTombstoneDetail, fileSize: Int64?, revision: String?) -> Bool? {
         guard let server = Server(revision: revision) else { return nil }
+        if server.isBookEntry { return false }
         switch server {
         case .audiobookshelf:
             return sizeChanged(from: recorded.fileSize, to: fileSize) ?? false
@@ -57,7 +70,7 @@ public enum ServerChapterFilePolicy {
         }
     }
 
-    /// 音频没换的一章照服务器现在的目录写，在 `ServerSongCatalogMergePolicy` 合并完之后调。
+    /// 音频没换的一章（或书籍目录代表行）照服务器现在的目录写，在 `ServerSongCatalogMergePolicy` 合并完之后调。
     ///
     /// 那边的规矩是服务器给了的跟着换，空着的留本机的：选中几章「补全缺失信息」补上的歌手、流派、年份，服务器没有，
     /// 就靠它留着。章节在这之外还要跟的：
@@ -65,8 +78,9 @@ public enum ServerChapterFilePolicy {
     /// - 章节名给什么用什么。那边遇到怕是读坏的字（带引号、省略号的中文名也算）要等读过文件再定，章节没有这一步。
     /// - 服务器撤掉了封面，行里不再指着它。
     /// - 作者、演播者在服务器上清空了，看得出这本书真的改过才跟着清。
+    /// - 书籍目录代表行不挂单集离线文件缓存，同步采用最新目录签名与总时长，使后续增量比对一次收敛。
     ///
-    /// 歌词、响度，还有离线副本认的大小、版本、日期都不在这里动，用户改过的字段也不动。
+    /// 歌词、响度，还有单章离线副本认的大小、版本、日期都不在这里动，用户改过的字段也不动。
     static func followServer(_ row: inout Song, existing: Song, incoming: Song) {
         guard let server = Server(revision: incoming.revision) else { return }
         if incoming.coverArtFileName == nil, isServersOwnCover(row.coverArtFileName) { row.coverArtFileName = nil }
@@ -74,9 +88,19 @@ public enum ServerChapterFilePolicy {
            !AudioFormat.describeSameBytes(row.fileFormat, incoming.fileFormat) {
             row.fileFormat = incoming.fileFormat
         }
-        // 服务器头一次报出时长：记下它报的整秒数，以后报的不一样才看得出音频换了。
-        if server == .tingReader, reportedLength(existing.revision) == nil,
-           let length = serverLength(of: incoming), row.duration != length {
+        if server.isBookEntry {
+            if incoming.duration > 0, row.duration != incoming.duration {
+                row.duration = incoming.duration
+            }
+            if let incomingRevision = incoming.revision {
+                row.revision = incomingRevision
+            }
+            if let incomingModified = incoming.lastModified {
+                row.lastModified = incomingModified
+            }
+        } else if server == .tingReader(isBookEntry: false), reportedLength(existing.revision) == nil,
+                  let length = serverLength(of: incoming), row.duration != length {
+            // 服务器头一次报出时长：记下它报的整秒数，以后报的不一样才看得出音频换了。
             row.duration = length
         }
         guard existing.userMetadataEditedAt == nil else {
@@ -97,7 +121,7 @@ public enum ServerChapterFilePolicy {
         }
     }
 
-    /// 服务器这次没给封面，行里原来的还留不留。这两种服务器的章节，原来指着服务器那张的是它撤掉了，不留；本机刮到、
+    /// 服务器这次没给封面，行里原来的还留不留。这两种服务器的章节与书籍代表行，原来指着服务器那张的是它撤掉了，不留；本机刮到、
     /// 选过的留着。别的来源一律留着。
     public static func coverToKeep(from existing: Song, listed incoming: Song) -> String? {
         applies(to: incoming) && isServersOwnCover(existing.coverArtFileName) ? nil : existing.coverArtFileName
@@ -115,9 +139,11 @@ public enum ServerChapterFilePolicy {
     private static func bookWasEdited(_ row: Song, since existing: Song) -> Bool {
         if row.albumTitle != existing.albumTitle { return true }
         guard let seen = existing.coverArtFileName, row.coverArtFileName != seen,
-              AudiobookshelfAPIProtocol.coverItemID(fromReference: seen) != nil,
-              case .file? = AudiobookshelfAPIProtocol.trackReference(from: row.filePath)?.kind else { return false }
-        return true
+              AudiobookshelfAPIProtocol.coverItemID(fromReference: seen) != nil else { return false }
+        if case .file? = AudiobookshelfAPIProtocol.trackReference(from: row.filePath)?.kind {
+            return true
+        }
+        return AudiobookshelfAPIProtocol.catalogEntryReference(from: row.filePath)?.kind == .book
     }
 
     /// 有一边不知道就没得比。

@@ -17,10 +17,13 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
     private var connected = false
     private var verifiedRouteGeneration: UInt64?
     private var observedLibraries: [ServerLibraryDescriptor]?
-    /// 扫描时顺带拿到的每章位置。扫描收尾马上要整源对一遍进度,这段时间内直接用,
-    /// 不再逐本重取;过期的按需重取。
+    /// 最近用过的单本书全量章节缓存（仅对服务端不支持分页参数而一次性返回裸数组的书启用，有界 12 本）。
     private var chapterSnapshots: [String: (fetchedAt: Date, chapters: [TingReaderChapter])] = [:]
-    private static let chapterSnapshotLifetime: TimeInterval = 120
+    private static let chapterSnapshotLifetime: TimeInterval = 300
+    private static let maxChapterSnapshotBooks = 12
+    /// 扫描或查询时见过的书籍摘要（有界 2,048 本），供详情页分页取章节时免去重复拉取 `/api/books/{id}`。
+    private var knownBooks: [String: TingReaderBook] = [:]
+    private static let maxKnownBooks = 2_048
     /// 开播时按书现取的片头 / 片尾设置;同一本书连着换章不必每章都问一次。
     private var skipSnapshots: [String: (fetchedAt: Date, skip: SpokenWordIntroOutro)] = [:]
     private static let skipSnapshotLifetime: TimeInterval = 600
@@ -150,6 +153,7 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
         connected = false
         verifiedRouteGeneration = nil
         chapterSnapshots.removeAll()
+        knownBooks.removeAll()
         skipSnapshots.removeAll()
         probedFileSizes.removeAll()
         await client.invalidateSession()
@@ -203,35 +207,19 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
             books.map { ($0.id, (fetchedAt: fetchedAt, skip: $0.skip)) },
             uniquingKeysWith: { first, _ in first }
         )
-        return AsyncThrowingStream { continuation in
-            let producer = Task {
-                do {
-                    try await self.walkBooks(books, libraries: librariesByID, continuation: continuation)
-                    continuation.finish()
-                } catch {
-                    Task.isCancelled
-                        ? continuation.finish()
-                        : continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { @Sendable _ in producer.cancel() }
+        knownBooks.removeAll(keepingCapacity: true)
+        for book in books.prefix(Self.maxKnownBooks) {
+            knownBooks[book.id] = book
         }
-    }
-
-    private func walkBooks(
-        _ books: [TingReaderBook],
-        libraries: [String: TingReaderLibrary],
-        continuation: AsyncThrowingStream<ConnectorScannedSong, Error>.Continuation
-    ) async throws {
-        var walked = 0
-        defer { plog("📚 tingreader: walked \(walked) of \(books.count) book(s)") }
-        try await TingReaderCatalogWalk.forEachBook(books, client: client) { catalogBook in
-            try Task.checkCancellation()
-            walked += 1
-            chapterSnapshots[catalogBook.book.id] = (Date(), catalogBook.chapters)
-            guard let library = libraries[catalogBook.book.libraryID] else { return }
-            let location = libraryFolderLocation(for: catalogBook.book, library: library)
-            for song in catalogBook.makeSongs(sourceID: sourceID) {
+        return AsyncThrowingStream { continuation in
+            for book in books {
+                if Task.isCancelled { break }
+                guard let library = librariesByID[book.libraryID] else { continue }
+                let location = self.libraryFolderLocation(for: book, library: library)
+                let song = book.catalogBookEntrySong(
+                    sourceID: self.sourceID,
+                    isPodcast: library.libraryType == TingReaderAPIProtocol.rssLibraryType
+                )
                 let suffix = (song.filePath as NSString).pathExtension
                 continuation.yield(
                     ConnectorScannedSong(
@@ -242,6 +230,8 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
                     )
                 )
             }
+            plog("📚 tingreader: scanned \(books.count) book entry(s) without chapter expansion")
+            continuation.finish()
         }
     }
 
@@ -646,6 +636,91 @@ extension TingReaderSource: ServerSpokenWordIntroOutroConnector {
         skipSnapshots[reference.bookID] = (Date(), book.skip)
         SpokenWordServerIntroOutroCache.update(book.skip, sourceID: sourceID, bookID: reference.bookID)
         return book.skip
+    }
+}
+
+extension TingReaderSource: ServerPagedBookConnector {
+    func fetchBookChapterPage(
+        reference: ServerPagedBookReference,
+        offset: Int,
+        limit: Int
+    ) async throws -> ServerBookChapterPage {
+        try await connect()
+        let bookID = reference.itemID
+        let book: TingReaderBook
+        if let known = knownBooks[bookID] {
+            book = known
+        } else if let fetched = try await client.book(id: bookID) {
+            if knownBooks.count >= Self.maxKnownBooks { knownBooks.removeAll(keepingCapacity: true) }
+            knownBooks[bookID] = fetched
+            book = fetched
+        } else {
+            throw SourceError.fileNotFound(bookID)
+        }
+        guard !excludedLibraryIDs.contains(book.libraryID) else {
+            throw SourceError.fileNotFound(bookID)
+        }
+        let now = Date()
+        chapterSnapshots = chapterSnapshots.filter { now.timeIntervalSince($0.value.fetchedAt) < Self.chapterSnapshotLifetime }
+        let cachedUnpaged = chapterSnapshots[bookID]?.chapters
+        let fetched = try await client.fetchChapterPage(
+            book: book,
+            sourceID: sourceID,
+            offset: offset,
+            limit: limit,
+            cachedUnpagedChapters: cachedUnpaged
+        )
+        if let all = fetched.unpagedAllChapters {
+            if chapterSnapshots.count >= Self.maxChapterSnapshotBooks,
+               let oldest = chapterSnapshots.min(by: {
+                   $0.value.fetchedAt.timeIntervalSinceReferenceDate < $1.value.fetchedAt.timeIntervalSinceReferenceDate
+               })?.key {
+                chapterSnapshots.removeValue(forKey: oldest)
+            }
+            chapterSnapshots[bookID] = (now, all)
+        }
+        if fetched.page.resumeSongID != nil {
+            return fetched.page
+        }
+        // 分页服务端不一次返回全书进度时，从轻量 recentProgress 补齐本书最新续播章。
+        if let recent = try? await client.recentProgress() {
+            let bookRecent = recent
+                .filter { $0.bookID == bookID && !$0.progress.isFinished }
+                .max {
+                    $0.progress.updatedAt.timeIntervalSinceReferenceDate
+                        < $1.progress.updatedAt.timeIntervalSinceReferenceDate
+                }
+            if let bookRecent {
+                let resumeID = TingReaderCatalogBook.songID(sourceID: sourceID, chapterID: bookRecent.chapterID)
+                var mergedProgress = fetched.page.progressRecords
+                for rec in recent where rec.bookID == bookID {
+                    let sid = TingReaderCatalogBook.songID(sourceID: sourceID, chapterID: rec.chapterID)
+                    if !mergedProgress.contains(where: { $0.songID == sid }) {
+                        mergedProgress.append(
+                            ServerBookChapterPage.ProgressRecord(
+                                songID: sid,
+                                position: rec.progress.position,
+                                duration: rec.progress.duration,
+                                isFinished: rec.progress.isFinished,
+                                updatedAt: rec.progress.updatedAt
+                            )
+                        )
+                    }
+                }
+                return ServerBookChapterPage(
+                    offset: fetched.page.offset,
+                    limit: fetched.page.limit,
+                    totalCount: fetched.page.totalCount,
+                    totalDuration: fetched.page.totalDuration,
+                    songs: fetched.page.songs,
+                    embeddedChapters: fetched.page.embeddedChapters,
+                    progressRecords: mergedProgress,
+                    resumeSongID: resumeID,
+                    resumeChapterIndex: fetched.page.resumeChapterIndex
+                )
+            }
+        }
+        return fetched.page
     }
 }
 

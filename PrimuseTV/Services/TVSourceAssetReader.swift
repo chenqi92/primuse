@@ -156,7 +156,27 @@ actor TVSourceAssetReader {
         return try await readAudiobookshelf(source) { route in
             let cache = self.audiobookshelfCache(for: route, credential: credential)
             let records = AudiobookshelfAPIProtocol.recentProgressRecords(from: try await cache.client.mediaProgress())
-            return try await cache.progressReader.read(records, client: cache.client, excluding: Set(source.excludedServerLibraryIDs))
+            var output: [ServerListeningProgress] = []
+            for record in records where record.episodeID == nil {
+                guard let stamp = record.lastUpdate else { continue }
+                output.append(
+                    ServerListeningProgress(
+                        songPath: AudiobookshelfAPIProtocol.catalogEntryPath(itemID: record.libraryItemID, kind: .book),
+                        position: record.currentTime,
+                        duration: record.duration,
+                        isFinished: record.isFinished,
+                        updatedAt: stamp
+                    )
+                )
+            }
+            if let expanded = try? await cache.progressReader.read(
+                records,
+                client: cache.client,
+                excluding: Set(source.excludedServerLibraryIDs)
+            ) {
+                output.append(contentsOf: expanded)
+            }
+            return output
         }
     }
 

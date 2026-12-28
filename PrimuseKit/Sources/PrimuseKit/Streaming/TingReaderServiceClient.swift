@@ -70,6 +70,8 @@ public struct TingReaderBook: Sendable, Equatable {
     public let createdAt: Date?
     /// 在服务端给这本书设的片头 / 片尾秒数(网页端「编辑书籍」里填),每章开头和结尾各跳过这么多。
     public let skip: SpokenWordIntroOutro
+    public let reportedChapterCount: Int?
+    public let reportedDuration: TimeInterval
 
     public var isSourceBook: Bool {
         TingReaderAPIProtocol.isSourceBook(bookID: id, libraryType: libraryType)
@@ -77,7 +79,8 @@ public struct TingReaderBook: Sendable, Equatable {
 
     public init(id: String, libraryID: String, title: String, author: String? = nil, narrator: String? = nil,
                 coverPath: String? = nil, genre: String? = nil, year: Int? = nil, createdAt: Date? = nil,
-                skip: SpokenWordIntroOutro = .off, libraryType: String? = nil) {
+                skip: SpokenWordIntroOutro = .off, libraryType: String? = nil,
+                reportedChapterCount: Int? = nil, reportedDuration: TimeInterval = 0) {
         self.id = id
         self.libraryID = libraryID
         self.libraryType = libraryType?.lowercased()
@@ -89,6 +92,8 @@ public struct TingReaderBook: Sendable, Equatable {
         self.year = year
         self.createdAt = createdAt
         self.skip = skip
+        self.reportedChapterCount = reportedChapterCount
+        self.reportedDuration = max(0, reportedDuration)
     }
 
     public init?(json: [String: Any]) {
@@ -111,6 +116,9 @@ public struct TingReaderBook: Sendable, Equatable {
             introSeconds: trInt(json["skip_intro"]) ?? 0,
             outroSeconds: trInt(json["skip_outro"]) ?? 0
         )
+        let chapterCount = trInt(json["chapter_count"]) ?? trInt(json["total_chapters"]) ?? trInt(json["chapters_count"])
+        self.reportedChapterCount = chapterCount.flatMap { $0 > 0 ? $0 : nil }
+        self.reportedDuration = max(0, trDouble(json["total_duration"]) ?? trDouble(json["duration"]) ?? 0)
     }
 }
 
@@ -797,7 +805,7 @@ public actor TingReaderServiceClient {
 
     // MARK: Requests
 
-    private func authorizedJSON(
+    func authorizedJSON(
         path: String,
         queryItems: [URLQueryItem] = [],
         method: String = "GET",
@@ -949,50 +957,5 @@ public actor TingReaderServiceClient {
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         return URLSession(configuration: configuration)
-    }
-}
-
-// MARK: - Catalogue walk
-
-public enum TingReaderCatalogWalk {
-    /// 同时取几本书的章节。服务端是逐本一次请求,书多时串行太慢,开太多又压着 NAS。
-    public static let chapterFetchConcurrency = 4
-
-    /// 逐本取章节,每本取到就交给 `body`(按完成先后,不保证书目顺序)。
-    /// 走查途中被删掉或账号无权查看的书(章节接口 404 / 403)跳过。
-    public static func forEachBook(
-        _ books: [TingReaderBook],
-        client: TingReaderServiceClient,
-        concurrency: Int = chapterFetchConcurrency,
-        isolation: isolated (any Actor)? = #isolation,
-        body: (TingReaderCatalogBook) async throws -> Void
-    ) async throws {
-        guard !books.isEmpty else { return }
-        let fetch: @Sendable (TingReaderBook) async throws -> TingReaderCatalogBook? = { book in
-            do {
-                // 一本书一次请求，几百本里断一次就得整轮重来：先隔一会儿再问，次数有限。
-                let chapters = try await ScanRequestRetryPolicy.asking {
-                    try await client.chapters(bookID: book.id, libraryType: book.libraryType)
-                }
-                return TingReaderCatalogBook(book: book, chapters: chapters)
-            } catch TingReaderServiceError.badServerResponse(let status)
-                where TingReaderServiceClient.isInaccessibleBookStatus(status) {
-                return nil
-            }
-        }
-        try await withThrowingTaskGroup(of: TingReaderCatalogBook?.self) { group in
-            var pending = books[...]
-            for book in pending.prefix(max(1, concurrency)) {
-                group.addTask { try await fetch(book) }
-            }
-            pending = pending.dropFirst(max(1, concurrency))
-            while let result = try await group.next() {
-                try Task.checkCancellation()
-                if let result { try await body(result) }
-                if let book = pending.popFirst() {
-                    group.addTask { try await fetch(book) }
-                }
-            }
-        }
     }
 }

@@ -74,6 +74,15 @@ struct ServerChapterFilePolicyTests {
             let listed = try #require(AudiobookshelfCatalogItem(json: json(expanded: false)))
             return item.catalogSongs(sourceID: "abs", libraryID: "lib", signature: listed.catalogSignature(in: library))
         }
+
+        func bookEntries() throws -> [Song] {
+            let listed = try #require(AudiobookshelfCatalogItem(json: json(expanded: false)))
+            return listed.catalogBookEntries(
+                sourceID: "abs",
+                libraryID: "lib",
+                signature: listed.catalogSignature(in: library)
+            )
+        }
     }
 
     @Test("Editing a book keeps every file, also for rows written by older versions", arguments: [true, false])
@@ -491,14 +500,22 @@ struct ServerChapterFilePolicyTests {
             }
             return delta.affectedItems
         }
-        let stored = try before.rows()
-        let first = try await affected(stored)
+        let legacyStored = try before.rows()
+        let first = try await affected(legacyStored)
         #expect(first == ["li_1"])
-        let taken = zip(stored, try after.rows()).map {
+
+        let beforeBooks = try before.bookEntries()
+        #expect(try await affected(beforeBooks) == ["li_1"])
+        let taken = zip(beforeBooks, try after.bookEntries()).map {
             TVScanPipelinePolicy.reconciledSkeleton(existing: $0, candidate: $1)
         }
         let second = try await affected(taken)
         #expect(second.isEmpty)
+
+        let mobileMerged = zip(beforeBooks, try after.bookEntries()).map {
+            ServerSongCatalogMergePolicy.merged(existing: $0, incoming: $1)
+        }
+        #expect(try await affected(mobileMerged).isEmpty)
     }
 
     @Test("A Ting Reader book renamed without any other change reaches the TV")

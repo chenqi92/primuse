@@ -13,19 +13,33 @@ struct LocalPodcastShowDetailView: View {
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(MusicLibrary.self) private var library
+    @Environment(SourceManager.self) private var sourceManager
     @Environment(\.dismiss) private var dismiss
     @State private var showsReorder = false
+    @State private var pagedModel = SpokenWordPagedBookDetailModel()
+    @State private var progressRevision = 0
 
     private var spokenWordStore: SpokenWordStore { SpokenWordStore.shared }
     private var settingsStore: LocalPodcastShowSettingsStore { LocalPodcastShowSettingsStore.shared }
     private var tint: Color { ListeningSpace.podcast.tint }
-    private var book: SpokenWordBook { entry.book }
+    private var pagedReference: ServerPagedBookReference? {
+        ServerPagedBookReference.catalogOnlyReference(for: entry.book)
+    }
+    private var activeSongs: [Song] {
+        pagedReference != nil && !pagedModel.loadedSongs.isEmpty ? pagedModel.loadedSongs : entry.songs
+    }
+    private var book: SpokenWordBook {
+        guard pagedReference != nil, !pagedModel.loadedSongs.isEmpty else { return entry.book }
+        return pagedModel.projectedBook(catalogBook: entry.book, progressRevision: progressRevision)
+    }
 
     var body: some View {
-        let settings = settingsStore.settings(for: book.id)
-        let ordered = LocalPodcastEpisodeListPolicy.ordered(book.items, settings: settings)
+        let settings = settingsStore.settings(for: entry.book.id)
+        let activeBook = book
+        let isUnloadedPaged = pagedReference != nil && pagedModel.loadedSongs.isEmpty
+        let ordered = isUnloadedPaged ? [] : LocalPodcastEpisodeListPolicy.ordered(activeBook.items, settings: settings)
         let visible = ordered.filter { settings.filter.includes($0) }
-        let songsByID = Dictionary(entry.songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let songsByID = Dictionary(activeSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         List {
             Section {
                 #if os(macOS)
@@ -38,9 +52,37 @@ struct LocalPodcastShowDetailView: View {
                 controls(settings: settings)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                if !pagedModel.pageRanges.isEmpty {
+                    SpokenWordChapterPageRangeBar(
+                        ranges: pagedModel.pageRanges,
+                        activeOffset: pagedModel.windowStartOffset,
+                        loadedEndExclusive: pagedModel.windowStartOffset + pagedModel.loadedSongs.count,
+                        tint: tint
+                    ) { range in
+                        pagedModel.selectRange(range, sourceManager: sourceManager)
+                    }
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 4, trailing: 16))
+                }
             }
             Section {
-                if visible.isEmpty {
+                if isUnloadedPaged && pagedModel.isLoadingInitial {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 30)
+                        .listRowSeparator(.hidden)
+                } else if isUnloadedPaged, let err = pagedModel.loadErrorMessage {
+                    VStack(spacing: 10) {
+                        Text(verbatim: err)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Button("retry") { pagedModel.retry(sourceManager: sourceManager) }
+                            .buttonStyle(.bordered)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 24)
+                    .listRowSeparator(.hidden)
+                } else if visible.isEmpty {
                     Text("podcast_no_matching_episodes")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -48,10 +90,29 @@ struct LocalPodcastShowDetailView: View {
                         .padding(.vertical, 30)
                         .listRowSeparator(.hidden)
                 }
-                ForEach(visible, id: \.id) { item in
+                ForEach(Array(visible.enumerated()), id: \.element.id) { idx, item in
                     row(item, song: songsByID[item.id], ordered: ordered, settings: settings)
+                        .onAppear {
+                            if pagedReference != nil {
+                                pagedModel.loadNextPageIfNeeded(appearingIndex: idx, sourceManager: sourceManager)
+                            }
+                        }
+                }
+                if pagedModel.isLoadingMore {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 12)
+                        .listRowSeparator(.hidden)
                 }
             }
+        }
+        .task(id: pagedReference) {
+            if let pagedReference {
+                pagedModel.prepareIfNeeded(for: pagedReference, sourceManager: sourceManager)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseSpokenWordDidChange)) { _ in
+            progressRevision &+= 1
         }
         .listStyle(.plain)
         #if os(iOS)
@@ -148,7 +209,8 @@ struct LocalPodcastShowDetailView: View {
 
     /// 「12 集 · 3 集未播放 · 昨天更新」。
     private var metaLine: String {
-        var parts = [String(format: String(localized: "podcast_episode_count %lld"), book.items.count)]
+        let episodeCount = pagedModel.totalCount > 0 ? pagedModel.totalCount : book.items.count
+        var parts = [String(format: String(localized: "podcast_episode_count %lld"), episodeCount)]
         let unplayed = book.items.count - book.finishedCount
         if unplayed > 0, unplayed < book.items.count {
             parts.append(String(format: String(localized: "podcast_local_unplayed_count %lld"), unplayed))
@@ -443,8 +505,17 @@ struct LocalPodcastShowDetailView: View {
             player.togglePlayPause()
             return
         }
-        let queue = LocalPodcastPlayback.queue(for: book, songs: entry.songs, from: itemID, settings: settings)
+        let queue = LocalPodcastPlayback.queue(for: book, songs: activeSongs, from: itemID, settings: settings)
         guard !queue.isEmpty else { return }
+        if let pagedReference {
+            player.installPagedSpokenWordSession(
+                reference: pagedReference,
+                windowStartOffset: pagedModel.windowStartOffset,
+                nextOffset: pagedModel.nextOffset,
+                totalCount: pagedModel.totalCount,
+                totalDuration: pagedModel.totalDuration
+            )
+        }
         Task { await player.play(queue: queue, startingAt: 0) }
     }
 }

@@ -148,6 +148,10 @@ enum SpokenWordCatalogShelf {
         for candidate in candidates {
             if let answered = await book(id: bookID, candidate, in: library, store: store),
                let resolved = answered {
+                if let pagedRef = ServerPagedBookReference.catalogOnlyReference(for: resolved.book),
+                   let paged = await resolvePagedServerBookSongs(reference: pagedRef, store: store) {
+                    return paged
+                }
                 return resolved
             }
         }
@@ -156,11 +160,50 @@ enum SpokenWordCatalogShelf {
             guard !loaded.isEmpty else { continue }
             let books = await grouped(loaded, store: store)
             if let matched = books.first(where: { $0.id == bookID }) {
+                if let pagedRef = ServerPagedBookReference.catalogOnlyReference(for: matched),
+                   let paged = await resolvePagedServerBookSongs(reference: pagedRef, store: store) {
+                    return paged
+                }
                 let byID = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 return (matched, matched.items.compactMap { byID[$0.id] })
             }
         }
+        if let directRef = ServerPagedBookReference.fromBookID(bookID, isPodcast: collection == .localPodcasts),
+           let paged = await resolvePagedServerBookSongs(reference: directRef, store: store) {
+            return paged
+        }
         return nil
+    }
+
+    @MainActor
+    static func resolvePagedServerBookSongs(
+        reference: ServerPagedBookReference,
+        requestedItemID: String? = nil,
+        store: SpokenWordStore = .shared
+    ) async -> (book: SpokenWordBook, songs: [Song])? {
+        do {
+            let resolved = try await AppServices.shared.sourceManager.resolveInitialBookPlaybackPage(
+                for: reference,
+                requestedItemID: requestedItemID
+            )
+            let page = resolved.page
+            guard !page.songs.isEmpty else { return nil }
+            AppServices.shared.playerService.installPagedSpokenWordSession(
+                reference: reference,
+                windowStartOffset: page.offset,
+                nextOffset: page.nextOffset,
+                totalCount: page.totalCount,
+                totalDuration: page.totalDuration
+            )
+            let grouped = await grouped(page.songs, store: store)
+            guard let book = grouped.first else { return nil }
+            return (book, page.songs)
+        } catch {
+            if !(error is CancellationError) {
+                plog("⚠️ Paged server book playback resolution failed: \(error.localizedDescription)")
+            }
+            return nil
+        }
     }
 
     /// 书架的本数与章数,同 `spokenWordBookCount` / `spokenWordChapterCount`(带内嵌章节的文件按章节数算)。

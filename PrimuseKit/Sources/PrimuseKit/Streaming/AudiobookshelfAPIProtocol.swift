@@ -168,6 +168,46 @@ public enum AudiobookshelfAPIProtocol {
         return songID(sourceID: sourceID, itemID: reference.itemID, kind: reference.kind)
     }
 
+    // MARK: - Catalog entry references (book/podcast level)
+
+    public enum CatalogEntryKind: String, Equatable, Sendable, Hashable {
+        case book
+        case podcast
+    }
+
+    public struct CatalogEntryReference: Equatable, Sendable, Hashable {
+        public let itemID: String
+        public let kind: CatalogEntryKind
+
+        public init(itemID: String, kind: CatalogEntryKind) {
+            self.itemID = itemID
+            self.kind = kind
+        }
+    }
+
+    public static func catalogEntryPath(itemID: String, kind: CatalogEntryKind) -> String {
+        let ext = kind == .podcast ? "mp3" : "m4b"
+        return "\(trackPrefix)\(encodedPathComponent(itemID))/catalog/\(kind.rawValue).\(ext)"
+    }
+
+    public static func catalogEntryReference(from path: String) -> CatalogEntryReference? {
+        guard path.hasPrefix(trackPrefix) else { return nil }
+        let parts = path.dropFirst(trackPrefix.count).split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[1] == "catalog" else { return nil }
+        let itemID = String(parts[0]).removingPercentEncoding ?? String(parts[0])
+        let leaf = String(parts[2])
+        let fileExtension = (leaf as NSString).pathExtension.lowercased()
+        guard !PrimuseConstants.sidecarFileExtensions.contains(fileExtension) else { return nil }
+        let rawKind = (leaf as NSString).deletingPathExtension
+        guard !itemID.isEmpty, let kind = CatalogEntryKind(rawValue: rawKind) else { return nil }
+        return CatalogEntryReference(itemID: itemID, kind: kind)
+    }
+
+    public static func catalogEntrySongID(sourceID: String, itemID: String, kind: CatalogEntryKind) -> String {
+        let key = "\(sourceID):audiobookshelf:catalog:\(kind.rawValue):\(itemID)"
+        return SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
     public static let recentProgressItemLimit = 50
 
     public static func recentProgressRecords(

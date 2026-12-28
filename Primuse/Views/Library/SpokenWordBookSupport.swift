@@ -129,6 +129,17 @@ enum SpokenWordBookSupport {
         at position: TimeInterval? = nil,
         player: AudioPlayerService
     ) {
+        if let pagedRef = ServerPagedBookReference.catalogOnlyReference(for: book) {
+            Task { @MainActor in
+                guard let resolved = await SpokenWordCatalogShelf.resolvePagedServerBookSongs(
+                    reference: pagedRef,
+                    requestedItemID: itemID
+                ), !resolved.songs.isEmpty else { return }
+                let startID = (itemID != pagedRef.catalogEntrySongID ? itemID : nil) ?? resolved.book.resumeItemID
+                play(resolved.book, songs: resolved.songs, from: startID, at: position, player: player)
+            }
+            return
+        }
         if songs.isEmpty, let library = player.library {
             Task { @MainActor in
                 guard let resolved = await SpokenWordCatalogShelf.resolveBookSongs(id: book.id, in: library),

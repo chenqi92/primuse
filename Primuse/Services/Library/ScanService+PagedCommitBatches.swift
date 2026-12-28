@@ -333,6 +333,9 @@ extension ScanService {
                 authority: source.type.catalogDeletionAuthority,
                 removalMode: serverCatalogRemovalModeHandler?(sourceID) ?? .confirmFirst
             )
+            if !absence.superseded.isEmpty {
+                deletionPlan.confirmedDeletionSongIDs.formUnion(absence.superseded)
+            }
         }
         if driftObserved {
             plog("↻ \(source.name): catalogue moved during the walk; committing \(commit.stageSnapshot.stagedItemCount) of \(commit.expectedCount) row(s) without removals")
@@ -482,7 +485,7 @@ extension ScanService {
     /// 任何一边读不出来都抛错,不当成「没有缺席的」。
     private func absentFromStage(
         _ commit: PagedBatchedCommit, retained: Set<String>, admits: @escaping @Sendable (Song) -> Bool
-    ) async throws -> (missing: Set<String>, existingCount: Int) {
+    ) async throws -> (missing: Set<String>, superseded: Set<String>, existingCount: Int) {
         let library = commit.library
         guard let lookup = scanCatalogLookup(library), lookup.pendingWrites.answersLikeMemory else {
             throw PagedBatchedCommitFailure.cannotApply
@@ -490,12 +493,14 @@ extension ScanService {
         let catalog = lookup.catalog
         let stagingStore = commit.stagingStore
         let sourceID = commit.source.id
+        let isAudiobookshelf = commit.source.type == .audiobookshelf
         let generation = commit.generation
         let progressThrottle = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
-        return try await Self.detachedForwardingCancellation { [weak self] () throws -> (Set<String>, Int) in
+        return try await Self.detachedForwardingCancellation { [weak self] () throws -> (Set<String>, Set<String>, Int) in
             var missing = Set<String>()
+            var superseded = Set<String>()
             var libraryCount = 0
-            var chunk: [String] = []
+            var chunk: [(id: String, replacementBookSongID: String?)] = []
             chunk.reserveCapacity(5_000)
             func flush() throws {
                 guard !chunk.isEmpty else { return }
@@ -511,13 +516,34 @@ extension ScanService {
                         self?.notePagedWorkProgress(sourceID: sourceID, generation: generation)
                     }
                 }
-                let present = try stagingStore.stagedSongIDs(sourceID: sourceID, among: chunk)
-                for id in chunk where !present.contains(id) { missing.insert(id) }
+                let ids = chunk.map(\.id)
+                let replacementIDs = Array(Set(chunk.compactMap(\.replacementBookSongID)))
+                let present = try stagingStore.stagedSongIDs(sourceID: sourceID, among: ids + replacementIDs)
+                for row in chunk where !present.contains(row.id) {
+                    if let replacementID = row.replacementBookSongID, present.contains(replacementID) {
+                        // 同一本书已由新的书籍级代表行接管，旧版展开单集行立即折叠清理，不计入缺席或批量消失。
+                        superseded.insert(row.id)
+                    } else {
+                        missing.insert(row.id)
+                    }
+                }
                 chunk.removeAll(keepingCapacity: true)
             }
             _ = try catalog.readingOneVersion { version in
                 try version.forEachScanStartEntry(sourceID: sourceID, excluding: [], admits: admits) { entry in
-                    chunk.append(entry.id)
+                    var replacementID: String?
+                    if isAudiobookshelf, let trackRef = AudiobookshelfAPIProtocol.trackReference(from: entry.filePath) {
+                        let kind: AudiobookshelfAPIProtocol.CatalogEntryKind = switch trackRef.kind {
+                        case .file: .book
+                        case .episode: .podcast
+                        }
+                        replacementID = AudiobookshelfAPIProtocol.catalogEntrySongID(
+                            sourceID: sourceID,
+                            itemID: trackRef.itemID,
+                            kind: kind
+                        )
+                    }
+                    chunk.append((id: entry.id, replacementBookSongID: replacementID))
                     libraryCount += 1
                     if chunk.count >= 5_000 { try flush() }
                     return true
@@ -527,7 +553,8 @@ extension ScanService {
             let retainedList = Array(retained)
             let presentRetained = try stagingStore.stagedSongIDs(sourceID: sourceID, among: retainedList)
             for id in retainedList where !presentRetained.contains(id) { missing.insert(id) }
-            return (missing, libraryCount + retained.count)
+            let effectiveExistingCount = max(0, libraryCount - superseded.count) + retained.count
+            return (missing, superseded, effectiveExistingCount)
         }
     }
 
@@ -550,6 +577,37 @@ extension ScanService {
                 expectedScopeDirectories: commit.directories, sourceStore: commit.sourceStore
             )
         }
+    }
+
+    /// 单次分页提交路径下，将已被新版书籍级代表行接管的 Audiobookshelf 旧版展开单集行直接归入确认移除，不计入批量消失。
+    func adjustExistingIDsForAudiobookshelfFolding(
+        source: MusicSource,
+        knownSongIDs: Set<String>,
+        authoritativeSongIDs: Set<String>,
+        library: MusicLibrary
+    ) -> (effectiveExistingIDs: Set<String>, supersededIDs: Set<String>) {
+        guard source.type == .audiobookshelf, !knownSongIDs.isEmpty else {
+            return (knownSongIDs, [])
+        }
+        var superseded = Set<String>()
+        for id in knownSongIDs where !authoritativeSongIDs.contains(id) {
+            guard let song = library.song(id: id),
+                  let trackRef = AudiobookshelfAPIProtocol.trackReference(from: song.filePath) else { continue }
+            let kind: AudiobookshelfAPIProtocol.CatalogEntryKind = switch trackRef.kind {
+            case .file: .book
+            case .episode: .podcast
+            }
+            let bookSongID = AudiobookshelfAPIProtocol.catalogEntrySongID(
+                sourceID: source.id,
+                itemID: trackRef.itemID,
+                kind: kind
+            )
+            if authoritativeSongIDs.contains(bookSongID) {
+                superseded.insert(id)
+            }
+        }
+        guard !superseded.isEmpty else { return (knownSongIDs, []) }
+        return (knownSongIDs.subtracting(superseded), superseded)
     }
 
     /// 分页目录收尾的候选同步状态(单次提交与分批提交共用;原来写在 `scanPagedServerCatalog` 里)。

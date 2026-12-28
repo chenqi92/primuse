@@ -144,7 +144,9 @@ enum SpokenWordBookIntroLoader {
             }
         }
 
-        if collected.intro == nil, isoFormats.contains(first.fileFormat), !first.isStreamDescriptor, !Task.isCancelled {
+        if collected.intro == nil, isoFormats.contains(first.fileFormat), !first.isStreamDescriptor,
+           ServerPagedBookReference.fromCatalogEntry(sourceID: first.sourceID, filePath: first.filePath) == nil,
+           !Task.isCancelled {
             do {
                 if let embedded = try await embeddedDescription(of: first, localURL: localURL, sourceManager: sourceManager) {
                     collected = collected.merging(SpokenWordBookMetadata(intro: embedded))

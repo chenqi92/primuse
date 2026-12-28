@@ -4884,11 +4884,9 @@ extension ScanService {
                 try checkScanCommitFence(sourceID: source.id, generation: generation,
                                          expectedScopeFingerprint: scopeFingerprint,
                                          expectedScopeDirectories: directories, sourceStore: sourceStore)
-                // The terminal walk no longer needs its opening snapshot.
-                // Release it before preparing the delta and publishing new rows.
                 pagedSeed.clear()
                 if library.appliesIncomingSongsWithoutTheModel,
-                   Self.pagedCommitRunsInBatches(stagedSongCount: stageSnapshot.stagedSongCount) {
+                   (source.type == .audiobookshelf || Self.pagedCommitRunsInBatches(stagedSongCount: stageSnapshot.stagedSongCount)) {
                     try await commitPagedStageInBatches(
                         PagedBatchedCommit(
                             source: source, generation: generation, directories: directories, library: library,
@@ -4921,30 +4919,18 @@ extension ScanService {
 
                 let previousState = syncStates[source.id]
                 let committedAt = Date()
-                // This snapshot passed terminal verification: every page was
-                // read, the revision held still before and after, the first
-                // page still matches and the offset past the end is empty. It
-                // is therefore one trustworthy witness of what the account can
-                // see — still not authority, because the marker describes the
-                // server-wide scanner rather than this account's view.
-                //
-                // Rows the user removed on this device are no longer in
-                // the live catalogue, but their retained records are recoverable
-                // and obey the same rule: one snapshot that fails to list them
-                // is not permission to forget them.
-                let knownSongIDs = stagedCommit.existingIDs
-                    .union(library.locallyRemovedSongIDs(forSourceID: source.id))
-                // 证词按这一次完整走查记，不按服务端修订记。Navidrome 的 `lastScan`
-                // 只在服务端重新扫描资料库时才动，删完文件、服务端扫过一次后就停住，
-                // 按它去重会让缺席永远停在一票、再扫多少次都删不掉（#155）；媒体服务器
-                // 的修订由内容派生，目录稳定后也不再变。同一个暂存会话（断点续扫、
-                // 提交重放）仍是同一份证词。
+                let rawKnownIDs = stagedCommit.existingIDs.union(library.locallyRemovedSongIDs(forSourceID: source.id))
+                let folded = adjustExistingIDsForAudiobookshelfFolding(
+                    source: source, knownSongIDs: rawKnownIDs,
+                    authoritativeSongIDs: stagedCommit.delta.authoritativeSongIDs, library: library
+                )
+                let knownSongIDs = folded.effectiveExistingIDs
                 let deletionEvidenceRevision = ServerCatalogDeletionConfirmationPolicy
                     .walkObservationRevision(
                         catalogRevision: initialRevision,
                         stageSessionID: stageSnapshot.stageSessionID
                     )
-                let deletionPlan = ServerCatalogDeletionConfirmationPolicy.plan(
+                var deletionPlan = ServerCatalogDeletionConfirmationPolicy.plan(
                     existingSongIDs: knownSongIDs,
                     authoritativeSongIDs: stagedCommit.delta.authoritativeSongIDs,
                     previousMissingCounts: previousState?.missingCatalogSongIDs ?? [:],
@@ -4953,6 +4939,7 @@ extension ScanService {
                     authority: source.type.catalogDeletionAuthority,
                     removalMode: serverCatalogRemovalModeHandler?(source.id) ?? .confirmFirst
                 )
+                deletionPlan.confirmedDeletionSongIDs.formUnion(folded.supersededIDs)
                 let prunableSongIDs = ServerCatalogDeletionConfirmationPolicy
                     .retainedAuthoritativeSongIDs(
                         existingSongIDs: knownSongIDs,

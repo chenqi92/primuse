@@ -870,7 +870,8 @@ extension SongContentMetadata {
 
     public static func needsInspection(_ song: Song) -> Bool {
         guard [.m4a, .alac].contains(song.fileFormat),
-              !song.isStreamDescriptor, !song.isStandaloneMusicVideo else { return false }
+              !song.isStreamDescriptor, !song.isStandaloneMusicVideo,
+              ServerPagedBookReference.fromCatalogEntry(sourceID: song.sourceID, filePath: song.filePath) == nil else { return false }
         guard let content = song.contentMetadata, content.isFileInspectionComplete else { return true }
         return content.embeddedChapterCount == nil && mayCarryChapters(song)
     }

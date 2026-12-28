@@ -501,9 +501,9 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
         }
     }
 
-    private var authorName: String? { authors.isEmpty ? nil : authors.joined(separator: ", ") }
-    private var narratorName: String? { narrators.isEmpty ? nil : narrators.joined(separator: ", ") }
-    private var genreValue: String? { GenreTagValues.joined(genres) }
+    var authorName: String? { authors.isEmpty ? nil : authors.joined(separator: ", ") }
+    var narratorName: String? { narrators.isEmpty ? nil : narrators.joined(separator: ", ") }
+    var genreValue: String? { GenreTagValues.joined(genres) }
 
     private func bookSongs(sourceID: String) -> [Song] {
         let files = audioFiles, numbers = AudiobookshelfTrackOrder.numbers(for: audioFiles)

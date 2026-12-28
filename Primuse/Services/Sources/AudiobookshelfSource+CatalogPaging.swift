@@ -7,8 +7,6 @@ struct AudiobookshelfCatalogLayout: Sendable {
     let libraries: [AudiobookshelfLibrary]
     var itemCounts: [Int]
     let revision: String
-    /// 连着很多页一本都读不出来就停下(见 `AudiobookshelfUnreadRun`)。
-    var unreadRun = AudiobookshelfUnreadRun()
     private var blocks: [AudiobookshelfCatalogBlockKey: [AudiobookshelfCatalogItem]] = [:]
     private var blockOrder: [AudiobookshelfCatalogBlockKey] = []
 
@@ -39,7 +37,7 @@ struct AudiobookshelfCatalogBlockKey: Hashable, Sendable {
     let index: Int
 }
 
-/// 偏移按书和节目数计算，页宽按文件数、集数和服务端的批量读取能力限制。
+/// 偏移与入库均按「书 / 播客节目」计算：扫描阶段不展开单集，本地只维护每本书一条代表行。
 extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
     func verificationItemIDs(from path: String, pageSize: Int) async throws -> [String] {
         try await connect()
@@ -59,16 +57,10 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         AudiobookshelfCatalogPaging.maximumItemsPerPage
     }
 
-    /// 各库 `/stats` 的音频数之和;任何一个库拿不到就是 nil(开放计数)。不往外抛:走查拿它只是为了显示进度。
+    /// 预计扫描总条数即各库的书籍与播客节目总数，不再请求数万级的单集音频总数。
     func expectedSongCatalogCount() async throws -> Int? {
         guard let layout = try? await currentCatalogLayout() else { return nil }
-        if let cached = catalogTrackTotal, cached.revision == layout.revision { return cached.total }
-        let counts = try await libraryValues(layout.libraries) { [client] library in
-            await client.libraryAudioTrackCount(libraryID: library.id)
-        }
-        let total = AudiobookshelfCatalogPaging.expectedSongCount(audioTrackCounts: counts)
-        catalogTrackTotal = (layout.revision, total)
-        return total
+        return AudiobookshelfCatalogPaging.totalItems(layout.itemCounts)
     }
 
     func songCatalogPage(from path: String, offset: Int) async throws -> PagedSongCatalogPage {
@@ -85,9 +77,7 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
             progressReader = AudiobookshelfProgressReader()
             unreadBooks.replace(with: [])
         }
-        let widest = min(pageSize, await client.catalogExpansionPageLimit)
-        // 库的条目数与布局对不上(服务端正在入库或删书):更新布局再定一次位,这一页记成「这一轮不删」。
-        // 不抛「目录变了」:服务端连续入库时每页都会对不上,连续几次换修订没存下一页,走查就会把暂存作废从头来。
+        let widest = min(pageSize, catalogPaging.listBlockSize)
         var libraryMoved = false
         var placed: (position: AudiobookshelfCatalogPaging.Position, rows: [AudiobookshelfCatalogItem])?
         for attempt in 0..<2 {
@@ -109,51 +99,33 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         let library = layout.libraries[libraryIndex]
         let remaining = max(0, layout.itemCounts[libraryIndex] - placed.position.localOffset)
         guard !placed.rows.isEmpty, remaining > 0 else {
-            // 布局说这里还有条目,服务端却列不出来(刚删掉):回到循环顶重定布局,保留已暂存的页。
             throw PagedSongCatalogError.snapshotChangedDuringPagination
         }
-        let take = AudiobookshelfCatalogPaging.expansionCount(
-            rows: placed.rows[...],
+        let take = AudiobookshelfCatalogPaging.bookPageItemCount(
+            availableCount: min(placed.rows.count, remaining),
             isFirstPage: offset == 0,
-            songTarget: catalogPaging.pageSongTarget,
             maximumItems: min(remaining, widest)
         )
-        // 偏移和暂存校验都按服务端的原始行数算。只对本页要展开的条目去重，避免把下一页的书提前读进来。
         let window = placed.rows.prefix(take)
         var seen = Set<String>()
         let chosen = window.filter { seen.insert($0.id).inserted }
         if chosen.count != window.count { libraryMoved = true }
-        let expansion = try await client.expandedCatalogItems(for: chosen)
-        try catalogLayout?.unreadRun.note(expansion)
-        noteUnread(expansion, among: chosen, in: library)
         var songs: [ConnectorScannedSong] = []
+        songs.reserveCapacity(chosen.count)
         for row in chosen {
-            guard let item = row.needsExpandedFetch ? expansion.items[row.id] : row else { continue }
-            if let count = row.reportedSongCount, item.reportedSongCount != count {
-                libraryMoved = true
-            }
-            songs.append(contentsOf: scannedSongs(for: item, in: library, signature: row.catalogSignature(in: library)))
+            songs.append(contentsOf: scannedSongs(for: row, in: library, signature: row.catalogSignature(in: library)))
         }
         let nextOffset = AudiobookshelfCatalogPaging.nextOffset(
             after: offset, itemCount: window.count, totalItems: AudiobookshelfCatalogPaging.totalItems(layout.itemCounts)
         )
         let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
-        plog("📚 abs page lib=\(library.id.prefix(8)) start=\(placed.position.localOffset) items=\(chosen.count) songs=\(songs.count) unread=\(expansion.missingCount) moved=\(libraryMoved) next=\(nextOffset.map(String.init) ?? "end") ms=\(elapsed)")
+        plog("📚 abs book page lib=\(library.id.prefix(8)) start=\(placed.position.localOffset) items=\(chosen.count) entries=\(songs.count) moved=\(libraryMoved) next=\(nextOffset.map(String.init) ?? "end") ms=\(elapsed)")
         return PagedSongCatalogPage(
             songs: songs,
             itemIDs: window.map(\.id),
             nextOffset: nextOffset,
-            withholdsRemovals: libraryMoved || expansion.missingCount > 0
+            withholdsRemovals: libraryMoved
         )
-    }
-
-    /// 服务端给不出来的书:记下来,扫描完告诉用户是哪几本。日志只写条目 id 的开头和错误种类。
-    private func noteUnread(_ expansion: AudiobookshelfExpansion, among rows: [AudiobookshelfCatalogItem], in library: AudiobookshelfLibrary) {
-        let books = expansion.unreadBooks(among: rows, in: library)
-        guard !books.isEmpty else { return }
-        unreadBooks.add(books)
-        let items = books.prefix(8).map { String($0.id.prefix(8)) }.joined(separator: ",")
-        plog("⚠️ abs skipped \(books.count) unreadable item(s) reason=\(expansion.unreadReason) items=\(items)")
     }
 
     // MARK: - Layout
@@ -188,7 +160,6 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         let libraries = try await scannedLibraries().sorted { $0.id < $1.id }
         let markers = try await libraryValues(libraries) { [client] library in
             let probe = try await client.libraryProbe(libraryID: library.id)
-            // 不报总数的老版本没法按偏移续扫:退回整库走查。
             guard let total = probe.total, total >= 0 else { throw PagedSongCatalogError.unavailable }
             return AudiobookshelfCatalogPaging.LibraryMarker(
                 id: library.id, itemCount: total, newestItemID: probe.newestItemID, newestAddedAt: probe.newestAddedAt
@@ -208,8 +179,6 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         return layout
     }
 
-    /// 从 `position` 起这个库里的精简行,至多 `maximumItems` 条(至多跨进下一块)。块响应报的总数与布局不同时
-    /// 改掉布局里的数、丢掉这个库的旧块,`countChanged` 为真;行照样按服务端此刻的样子给出。
     private func catalogRows(
         from position: AudiobookshelfCatalogPaging.Position,
         maximumItems: Int,

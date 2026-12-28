@@ -39,7 +39,10 @@ extension SpokenWordStore {
         excludingPath: String? = nil, protectedAtStart: String? = nil, protectedSongID: () -> String? = { nil },
         didAdopt: (String) -> Void = { _ in }, isCurrent: () -> Bool
     ) async -> Int? {
-        let isABS = records.first.flatMap { AudiobookshelfAPIProtocol.trackReference(from: $0.songPath) } != nil
+        let isABS = records.first.map {
+            AudiobookshelfAPIProtocol.trackReference(from: $0.songPath) != nil
+                || AudiobookshelfAPIProtocol.catalogEntryReference(from: $0.songPath) != nil
+        } ?? false
         return await adoptServerProgressInBatches(records, audiobookshelf: isABS, isCurrent: isCurrent, resolve: { record in
             guard record.songPath != excludingPath, let id = songIDsByPath[record.songPath],
                   id != protectedAtStart, id != protectedSongID() else { return nil }
@@ -208,32 +211,77 @@ extension ServerSpokenWordProgressSyncCoordinator {
             fingerprint: fingerprint,
             revision: revision
         ) != nil else { return }
-        let ids = records.map { TingReaderCatalogBook.songID(sourceID: source.id, chapterID: $0.chapterID) }
-        guard let sourceSongs = await resolveSongs(sourceID: source.id, ids: ids) else {
+        let chapterIDs = records.map { TingReaderCatalogBook.songID(sourceID: source.id, chapterID: $0.chapterID) }
+        let bookEntryIDs = Array(Set(records.map {
+            TingReaderAPIProtocol.catalogEntrySongID(sourceID: source.id, bookID: $0.bookID)
+        }))
+        guard let sourceSongs = await resolveSongs(sourceID: source.id, ids: chapterIDs + bookEntryIDs) else {
             lastAttempt[source.id] = nil
             plog("Ting Reader progress refresh skipped: the library cannot read the reported chapters now")
             return
         }
-        // 读曲库时让出了主线程:源可能刚被关掉同步、换了账号或删掉,再确认一次才写进度。
         guard let current = validatedCurrentSource(
             id: source.id,
             manual: manual,
             fingerprint: fingerprint,
             revision: revision
         ) else { return }
-        let byChapter = Dictionary(
-            sourceSongs.compactMap { song -> (String, Song)? in
-                guard song.sourceID == source.id,
-                      !current.excludedServerLibraryIDs.contains(song.serverLibraryID ?? ""),
-                      let ref = TingReaderAPIProtocol.trackReference(from: song.filePath) else { return nil }
-                return (ref.chapterID, song)
-            }, uniquingKeysWith: { first, _ in first }
-        )
-        await apply(records, source: current, manual: manual, fingerprint: fingerprint, revision: revision,
-                    protectedAtStart: protectedAtStart, songForRecord: { byChapter[$0.chapterID] }) { record, song in
-            guard TingReaderAPIProtocol.trackReference(from: song.filePath)?.bookID == record.bookID else { return nil }
+        var byChapter: [String: Song] = [:]
+        var bookEntriesByBookID: [String: Song] = [:]
+        for song in sourceSongs where song.sourceID == source.id && !current.excludedServerLibraryIDs.contains(song.serverLibraryID ?? "") {
+            if let ref = TingReaderAPIProtocol.trackReference(from: song.filePath) {
+                if byChapter[ref.chapterID] == nil { byChapter[ref.chapterID] = song }
+            } else if let catalogRef = TingReaderAPIProtocol.catalogEntryReference(from: song.filePath) {
+                if bookEntriesByBookID[catalogRef.bookID] == nil { bookEntriesByBookID[catalogRef.bookID] = song }
+            }
+        }
+        // 单章进度直接记入 SpokenWordStore(按确定性章节 songID)，供打开书籍详情页或续播该章时直接命中。
+        var directChapterEntries: [SpokenWordStore.ServerProgress] = []
+        var newestByBook: [String: TingReaderListeningProgress] = [:]
+        for record in records where bookEntriesByBookID[record.bookID] != nil {
+            let chapterSongID = TingReaderCatalogBook.songID(sourceID: source.id, chapterID: record.chapterID)
+            guard chapterSongID != protectedAtStart, chapterSongID != protectedSongID() else { continue }
+            let p = record.progress
+            directChapterEntries.append((chapterSongID, p.position, p.duration, p.isFinished, p.updatedAt))
+            if let prev = newestByBook[record.bookID] {
+                if p.updatedAt.timeIntervalSinceReferenceDate > prev.progress.updatedAt.timeIntervalSinceReferenceDate {
+                    newestByBook[record.bookID] = record
+                }
+            } else {
+                newestByBook[record.bookID] = record
+            }
+        }
+        if !directChapterEntries.isEmpty {
+            _ = store.adoptServerProgress(directChapterEntries[...], audiobookshelf: false)
+        }
+        for (bookID, latest) in newestByBook where !latest.progress.isFinished {
+            let chapterSongID = TingReaderCatalogBook.songID(sourceID: source.id, chapterID: latest.chapterID)
+            let ref = ServerPagedBookReference(provider: .tingReader, sourceID: source.id, itemID: bookID)
+            ServerPagedBookResumeStore.record(
+                bookKey: ref.serverBookKey,
+                chapterSongID: chapterSongID,
+                updatedAt: latest.progress.updatedAt
+            )
+        }
+        // 若本地是书籍级代表行，把每本书最新未完结章节的更新时间同步到代表行，驱动书架「继续收听」排序与进度显示。
+        var bookLevelRecords: [TingReaderListeningProgress] = Array(newestByBook.values)
+        for record in records where byChapter[record.chapterID] != nil {
+            bookLevelRecords.append(record)
+        }
+        await apply(bookLevelRecords, source: current, manual: manual, fingerprint: fingerprint, revision: revision,
+                    protectedAtStart: protectedAtStart,
+                    songForRecord: { byChapter[$0.chapterID] ?? bookEntriesByBookID[$0.bookID] }) { record, song in
+            if let trackRef = TingReaderAPIProtocol.trackReference(from: song.filePath) {
+                guard trackRef.bookID == record.bookID else { return nil }
+                let progress = record.progress
+                return (song.id, progress.position, progress.duration, progress.isFinished, progress.updatedAt)
+            }
+            guard TingReaderAPIProtocol.catalogEntryReference(from: song.filePath)?.bookID == record.bookID else { return nil }
             let progress = record.progress
-            return (song.id, progress.position, progress.duration, progress.isFinished, progress.updatedAt)
+            // 单章听完不等于整本书听完：代表行在单章完结时保留非零在听位置，避免把整本书误标为已听完。
+            let bookDuration = song.duration > 0 ? song.duration : max(progress.duration * 2, 1)
+            let bookPosition = progress.isFinished ? min(max(1, progress.duration), bookDuration * 0.5) : max(1, progress.position)
+            return (song.id, bookPosition, bookDuration, false, progress.updatedAt)
         }
     }
 
@@ -258,6 +306,14 @@ extension ServerSpokenWordProgressSyncCoordinator {
             let slice = records[start...].prefix(limit)
             let matched = await Task.detached(priority: .utility) {
                 slice.compactMap { record -> (String, ServerListeningProgress)? in
+                    if let catalogRef = AudiobookshelfAPIProtocol.catalogEntryReference(from: record.songPath) {
+                        let id = AudiobookshelfAPIProtocol.catalogEntrySongID(
+                            sourceID: source.id,
+                            itemID: catalogRef.itemID,
+                            kind: catalogRef.kind
+                        )
+                        return (id, record)
+                    }
                     guard let id = AudiobookshelfAPIProtocol.songID(sourceID: source.id, trackPath: record.songPath) else { return nil }
                     return (id, record)
                 }

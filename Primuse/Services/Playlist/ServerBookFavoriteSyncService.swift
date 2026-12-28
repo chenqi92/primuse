@@ -214,7 +214,7 @@ final class ServerBookFavoriteSyncService {
         sourceID: String, library: MusicLibrary
     ) async -> (books: [String: String], token: MusicLibrary.ServerSyncReadToken?)? {
         if let shelf = await library.spokenWordShelfBooksOutsideTheModel(sourceID: sourceID, serverBookID: {
-            TingReaderAPIProtocol.trackReference(from: $0)?.bookID
+            TingReaderAPIProtocol.bookID(fromPath: $0)
         }) {
             return (books: shelf.books, token: shelf.token)
         }
@@ -251,9 +251,9 @@ final class ServerBookFavoriteSyncService {
         guard let assignments = library.spokenWordBookAssignments(sourceID: sourceID) else { return nil }
         var result: [String: String] = [:]
         for (filePath, bookID) in assignments {
-            guard let reference = TingReaderAPIProtocol.trackReference(from: filePath),
-                  result[reference.bookID] == nil else { continue }
-            result[reference.bookID] = bookID
+            guard let serverBookID = TingReaderAPIProtocol.bookID(fromPath: filePath),
+                  result[serverBookID] == nil else { continue }
+            result[serverBookID] = bookID
         }
         return result
     }

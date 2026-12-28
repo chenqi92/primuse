@@ -102,8 +102,7 @@ struct SpokenWordLibrarySnapshot: Sendable {
         self.isPrepared = isPrepared; self.active = active
     }
 
-    /// 正在放(含暂停)的那本书算「在听」,哪怕它还没记下进度、或是听完了在重听(#349):只看存下的进度时,刚点开的那章要听满一阵
-    /// 才记,切走的那章却当场记一笔,「在听」就停在上一本书、上一章。原来的那本回到书架原来的位置,归档的照旧不进来。
+    /// 正在放(含暂停)的那本书算「在听」,哪怕还没记下进度或听完了在重听(#349)。
     func listening(to playingBookID: String?) -> SpokenWordLibrarySnapshot {
         guard let playingBookID, playingBookID != nowListening?.id, let playing = entriesByID[playingBookID],
               !archived.contains(where: { $0.id == playingBookID }) else { return self }
@@ -155,8 +154,7 @@ final class SpokenWordBooksModel {
         if isForReadyLibrary != forReadyLibrary { isForReadyLibrary = forReadyLibrary }
     }
 
-    /// `inputs` 和上次分好的那份一样就不再重分:模型由外面持有时(首页),视图卸下再装回来
-    /// 照旧用分好的书,不必整库再分一遍、也不发一份新快照让整页重画(#283)。
+    /// `inputs` 和上次分好的那份一样就不再重分(#283)。
     func refresh(
         songs: [Song],
         positions: [String: SpokenWordStore.StoredPosition],
@@ -282,12 +280,7 @@ enum SpokenWordCollection: Hashable, Sendable {
 
 struct SpokenWordLibraryContent<Content: View>: View {
     var collection: SpokenWordCollection = .books
-    /// 书架、播客页在惰性栈里,分好组之前先占一块转圈;首页「全部」那一面整页都包在这里,
-    /// 不能等书分完组才出音乐内容,传 false 直接按未就绪的快照画,外面也不再套一层 `ZStack`。
     var showsPlaceholderUntilPrepared = true
-    /// 外面持有的分组结果。首页顶部切到电台、有声书再切回来时,「全部」那一面整块卸下又装回,
-    /// 自己持有的模型会跟着丢掉:书相关的区块先空着、分完组再弹出来(#283)。首页传自己的一份,
-    /// 「全部」和「有声书」两面共用;不传就各自持有一份。
     var model: SpokenWordBooksModel? = nil
     @ViewBuilder var content: (SpokenWordLibrarySnapshot) -> Content
 
@@ -1474,8 +1467,7 @@ struct SpokenWordBookLink<Label: View>: View {
     }
 }
 
-/// One book's chapters (its files, in reading order) with where the listener
-/// is in each.
+/// One book's chapters in reading order with listener progress.
 struct SpokenWordBookDetailView: View {
     let bookID: String
     /// 本机下载的播客节目也用这一页:一集是一章。
@@ -1488,8 +1480,7 @@ struct SpokenWordBookDetailView: View {
     #if os(macOS)
     @Environment(\.dismiss) private var dismiss
     #endif
-    /// 页面开着时这本书的 id 可能变:一本没标签的书按目录成书,补读读出第一集的专辑后
-    /// 整本改按专辑成书。记下最近一次看到的 id 和章节,按章节把它找回来。
+    /// 页面开着时这本书的 id 可能因补读专辑标签而变化，按章节找回。
     @State private var followedBookID: String?
     /// 手机头部的「自动下载」键:整本都不能下时点了讲原因;「删除所有缓存」先确认。
     @State private var autoDownloadUnavailable: AudiobookOfflinePolicy.Availability?
@@ -1560,7 +1551,13 @@ struct SpokenWordBookDetailView: View {
                     : []
                 let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 Group {
-                    if book.items.count == 1, let singleItem = book.items.first, let singleSong = songs.first {
+                    if let pagedRef = ServerPagedBookReference.catalogOnlyReference(for: book) {
+                        SpokenWordPagedBookDetailSection(
+                            reference: pagedRef, catalogBook: book, catalogSongs: songs, activeMetadata: activeMetadata
+                        ) { projectedBook, loadedSongs, projectedHeader in
+                            header(projectedBook, songs: loadedSongs.isEmpty ? songs : loadedSongs, headerInfo: projectedHeader, metadata: activeMetadata)
+                        }
+                    } else if book.items.count == 1, let singleItem = book.items.first, let singleSong = songs.first {
                         SpokenWordSingleFileDetailBody(book: book, item: singleItem, song: singleSong) {
                             header(book, songs: songs, headerInfo: headerInfo, metadata: activeMetadata)
                         } fallbackRow: {
@@ -1795,7 +1792,7 @@ struct SpokenWordBookDetailView: View {
     }
 
     private func macContinueButton(_ book: SpokenWordBook, songs: [Song]) -> some View {
-        let isPlayingBook = isPlaying(songs)
+        let isPlayingBook = isPlaying(book, songs: songs)
         return Button { continueOrPause(book, songs: songs) } label: {
             Label(continueTitle(book, isPlayingBook: isPlayingBook), systemImage: isPlayingBook ? "pause.fill" : "play.fill")
                 .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
@@ -1870,19 +1867,19 @@ struct SpokenWordBookDetailView: View {
     #endif
 
     /// 正在放的是不是这本书里的一章。
-    private func isCurrentBook(_ songs: [Song]) -> Bool {
-        guard let currentID = player.currentSong?.id else { return false }
-        return songs.contains { $0.id == currentID }
+    private func isCurrentBook(_ book: SpokenWordBook, songs: [Song]) -> Bool {
+        guard let currentSong = player.currentSong else { return false }
+        if songs.contains(where: { $0.id == currentSong.id }) { return true }
+        return player.spokenWordBookID(for: currentSong) == book.id
     }
 
-    private func isPlaying(_ songs: [Song]) -> Bool {
-        player.isPlaying && isCurrentBook(songs)
+    private func isPlaying(_ book: SpokenWordBook, songs: [Song]) -> Bool {
+        player.isPlaying && isCurrentBook(book, songs: songs)
     }
 
-    /// 「继续」键:正在放这本书时是「暂停」,再点一次原地接着放;
-    /// 别的时候「继续」/「开始」从上次停下的地方起播(#320)。
+    /// 「继续」键:正在放这本书时是「暂停」,再点一次原地接着放;别的时候从上次停下的地方起播(#320)。
     private func continueOrPause(_ book: SpokenWordBook, songs: [Song]) {
-        if isCurrentBook(songs) {
+        if isCurrentBook(book, songs: songs) {
             player.togglePlayPause()
         } else {
             SpokenWordBookSupport.play(book, songs: songs, from: nil, player: player)
@@ -2040,9 +2037,7 @@ struct SpokenWordBookDetailView: View {
         }
     }
 
-    /// 「继续」、语速、「自动下载」一排。语速和「自动下载」按自己的宽度画,剩下的宽度才给「继续」:
-    /// 原先三颗键一起分这一排,「继续」撑满时语速最多只分到一半,1.25×、0.75× 这种三位数的倍数
-    /// 在 iPhone Pro Max 上也被压成省略号(#413)。整排放不放得下由外面的 `ViewThatFits` 挑。
+    /// 「继续」、语速、「自动下载」一排。
     private func phoneActionRow(
         _ book: SpokenWordBook,
         songs: [Song],
@@ -2065,7 +2060,7 @@ struct SpokenWordBookDetailView: View {
     }
 
     private func phoneContinueButton(_ book: SpokenWordBook, songs: [Song]) -> some View {
-        let isPlayingBook = isPlaying(songs)
+        let isPlayingBook = isPlaying(book, songs: songs)
         return Button {
             continueOrPause(book, songs: songs)
         } label: {

@@ -3,22 +3,11 @@ import MediaPlayer
 import Observation
 import PrimuseKit
 
-/// Spoken-word playback: per-item resume positions, chapter marks, and the
-/// skip intervals an audiobook or a 评书 series is listened to with.
-///
-/// None of it touches music playback. `currentItemIsSpokenWord` gates every
-/// behaviour here, and it is false for everything the classifier does not have
-/// positive evidence for.
+/// Spoken-word playback: per-item resume positions, chapter marks, and skip intervals.
 extension AudioPlayerService {
     // MARK: - Track changes
 
-    /// Called when the current item changes: resets chapter state and arms the
-    /// resume for the incoming item.
-    ///
-    /// The outgoing item's position is **not** written here — by this point the
-    /// clock may already have been reset for the new item. Every path that
-    /// leaves an item (play, pause, stop, backgrounding) stores it while the
-    /// old position is still true.
+    /// Resets chapter state and arms resume for the incoming item.
     func handleSpokenWordItemChange(to song: Song?) {
         chapterLoadTask?.cancel()
         chapterLoadTask = nil
@@ -81,12 +70,11 @@ extension AudioPlayerService {
         preparePodcastItem(song)
         currentSpokenWordIntroOutro = spokenWordIntroOutro(for: song)
         noteSpokenWordItemSelected(song)
-        // Arm the resume even when nothing is stored: the seek is skipped, but
-        // the flag also tells the position writer to ignore the opening zeroes.
-        if pendingSpokenWordSeekOverride != nil
-            || spokenWordResumeTarget(for: song) != nil {
+        // Arm resume even when nothing is stored so opening zeroes are ignored.
+        if pendingSpokenWordSeekOverride != nil || spokenWordResumeTarget(for: song) != nil {
             pendingSpokenWordResumeSongID = song.id
         }
+        notePagedSpokenWordTrackChange(to: song)
         refreshServerSpokenWordState(for: song)
     }
 
@@ -1108,11 +1096,17 @@ extension AudioPlayerService {
         return info
     }
 
-    /// The book the playing item belongs to, grouped only from its own items
-    /// so a publish does not regroup the whole shelf.
+    /// The book the playing item belongs to, grouped only from its own items.
     private func groupCurrentBook(_ song: Song) -> SpokenWordCurrentBookCache.Grouped {
         let bookID = spokenWordBookID(for: song)
         let members = catalogBookMembers(of: song, bookID: bookID) ?? []
+        let hasOnlyCatalogPlaceholder = members.count == 1
+            && ServerPagedBookReference.fromCatalogEntry(sourceID: members[0].sourceID, filePath: members[0].filePath) != nil
+        if (members.isEmpty || hasOnlyCatalogPlaceholder || !members.contains(where: { $0.id == song.id })),
+           let paged = pagedQueueSpokenWordBook(for: song, bookID: bookID),
+           paged.book != nil {
+            return paged
+        }
         guard !members.isEmpty else { return .init(book: nil) }
         let store = SpokenWordStore.shared
         let books = SpokenWordBookGrouping.books(

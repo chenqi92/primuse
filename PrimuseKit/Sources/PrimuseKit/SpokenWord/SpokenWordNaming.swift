@@ -420,8 +420,7 @@ public enum SpokenWordNaming {
 
     /// 文件自己的名字。有声书服务器的章节 id、没记下名字的网盘文件 id 读不出是哪一章。
     private static func readableStem(_ path: String?) -> String? {
-        guard let path, AudiobookshelfAPIProtocol.trackReference(from: path) == nil,
-              TingReaderAPIProtocol.trackReference(from: path) == nil,
+        guard let path, !ServerPagedBookReference.isSyntheticServerPath(path),
               let name = path.split(separator: "/").last, !name.contains("\u{2215}"),
               let dot = name.lastIndex(of: "."), dot != name.startIndex else { return nil }
         let fileExtension = String(name[name.index(after: dot)...]).lowercased()

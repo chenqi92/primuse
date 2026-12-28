@@ -2549,38 +2549,6 @@ extension TVSourceScanner {
     }
 
     /// Ting Reader:书目一次取全,再逐本取章节;一章是一首歌。章节列表里带着当前账号每章的位置,
-    /// 顺手带回本机。
-    private func scanTingReader(
-        source: MusicSource,
-        credential: SourceCredential?,
-        onSong: (Song) async throws -> Void
-    ) async throws {
-        let client = TingReaderServiceClient(source: source, credential: credential)
-        let excluded = Set(source.excludedServerLibraryIDs)
-        let libraryIDs = Set(try await client.libraries().map(\.id).filter { !excluded.contains($0) })
-        let books = try await client.books().filter { libraryIDs.contains($0.libraryID) }
-        SpokenWordServerIntroOutroCache.replace(
-            sourceID: source.id,
-            with: Dictionary(books.map { ($0.id, $0.skip) }, uniquingKeysWith: { first, _ in first })
-        )
-        var emittedCount = 0
-        var progress: [SpokenWordStore.ServerProgress] = []
-        try await TingReaderCatalogWalk.forEachBook(books, client: client) { catalogBook in
-            try Task.checkCancellation()
-            let bookSongs = await Task.detached(priority: .utility) { catalogBook.makeSongs(sourceID: source.id) }.value
-            for (chapter, song) in zip(catalogBook.chapters, bookSongs) {
-                emittedCount += 1
-                if let p = TingReaderProgressPolicy.progress(for: chapter) {
-                    progress.append((song.id, p.position, p.duration, p.isFinished, p.updatedAt))
-                }
-                try await onSong(song)
-                indexed = emittedCount
-                currentFile = song.title
-            }
-        }
-        await Self.adoptListeningProgress(progress, service: "Ting Reader")
-    }
-
     @MainActor
     static func adoptListeningProgress(
         _ entries: [SpokenWordStore.ServerProgress], service: String, store: SpokenWordStore = .shared

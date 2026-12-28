@@ -302,6 +302,9 @@ extension LibraryCatalog {
                 addedAt: SpokenWordBookItem.addedDate(dateAdded: dateAdded, fileModified: lastModified)
             )
             item.hasUserEditedMetadata = (row[17] as Int) & LibraryCatalogSongFlags.userEdited != 0
+            if let serverBook = ServerPagedBookReference.fromAnyPath(sourceID: sourceID, filePath: filePath) {
+                item.serverBookKey = serverBook.serverBookKey
+            }
             let entry = SpokenWordBookGrouping.PreplacedItem(
                 item: item, bookID: placedBookID, displayTitle: displayTitle, bookTitle: bookTitle
             )

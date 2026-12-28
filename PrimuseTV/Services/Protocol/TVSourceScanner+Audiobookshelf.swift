@@ -8,15 +8,12 @@ extension TVSourceScanner {
             let excluded = Set(source.excludedServerLibraryIDs)
             let libraries = try await client.libraries().filter { $0.mediaType != .other && !excluded.contains($0.id) }
             let snapshot = try await client.catalogChangeStatus(libraries: libraries)
-            // 清单没变时,上次读不出来的书也该再试:隔一天只问那几本,有一本能读了才值得刷新一次。
-            let unread = AudiobookshelfUnreadBooks(sourceID: source.id)
-            let due = unread.dueForRetry().map(\.id)
-            let readable = due.isEmpty ? [] : await client.readableItemIDs(among: due)
-            if !due.isEmpty, readable.isEmpty { unread.noteRetry() }
             return ServerCatalogScanStatus(
-                isScanning: false, itemCount: Int64(snapshot.itemCount),
-                lastCompletedScanAt: nil, contentRevision: snapshot.contentRevision,
-                changedItemCount: readable.isEmpty ? nil : readable.count
+                isScanning: false,
+                itemCount: Int64(snapshot.itemCount),
+                lastCompletedScanAt: nil,
+                contentRevision: snapshot.contentRevision,
+                changedItemCount: nil
             )
         }
     }
@@ -44,6 +41,7 @@ extension TVSourceScanner {
         let libraries = try await client.libraries().filter { $0.mediaType != .other && !excluded.contains($0.id) }
         let hints = audiobookEventHints[source.id] ?? []
         let unread = AudiobookshelfUnreadBooks(sourceID: source.id)
+        unread.replace(with: [])
         let existingCount = try await Task.detached(priority: .utility) { try existing.songCount() }.value
         if !reread, existingCount > 0 {
             let deltaRows = try await Task.detached(priority: .utility) {
@@ -55,7 +53,6 @@ extension TVSourceScanner {
                     libraries: libraries,
                     localCount: deltaRows.count,
                     forced: hints,
-                    avoiding: unread.books,
                     legacyTitle: { deltaRows[$0].albumTitle }
                 ) {
                     (deltaRows[$0].filePath, deltaRows[$0].revision)
@@ -64,48 +61,24 @@ extension TVSourceScanner {
                 delta = nil
             }
             if let delta {
-                unread.replace(with: delta.unreadBooks)
-                if !delta.unreadBooks.isEmpty { plog("⚠️ TV abs refresh skipped \(delta.unreadBooks.count) unreadable item(s)") }
                 for start in stride(from: 0, to: deltaRows.count, by: 500) {
                     try Task.checkCancellation()
                     let slice = Array(deltaRows[start..<min(deltaRows.count, start + 500)])
-                    let (keptIDs, upgradedByID) = try await Task.detached(priority: .utility) { () -> ([String], [String: String]) in
-                        let rows = slice.compactMap { row -> (LibraryCatalogAudiobookshelfScanRow, String)? in
+                    let keptIDs = try await Task.detached(priority: .utility) { () -> [String] in
+                        slice.compactMap { row -> String? in
                             guard let itemID = AudiobookshelfAPIProtocol.itemID(fromTrackPath: row.filePath),
+                                  AudiobookshelfAPIProtocol.catalogEntryReference(from: row.filePath) != nil,
                                   !delta.affectedItems.contains(itemID) else { return nil }
-                            return (row, itemID)
+                            return row.id
                         }
-                        let signatures = try delta.upgradedSignatures(for: Set(rows.map(\.1)))
-                        var ids: [String] = []
-                        var upgraded: [String: String] = [:]
-                        ids.reserveCapacity(rows.count)
-                        for (row, itemID) in rows {
-                            ids.append(row.id)
-                            if let signature = signatures[itemID] {
-                                upgraded[row.id] = signature
-                            }
-                        }
-                        return (ids, upgraded)
                     }.value
-                    if retainsResultSongs || !upgradedByID.isEmpty {
-                        let idsToFetch = retainsResultSongs ? keptIDs : Array(upgradedByID.keys)
+                    if retainsResultSongs {
                         let fetched = try await Task.detached(priority: .utility) {
-                            try existing.songs(ids: idsToFetch)
+                            try existing.songs(ids: keptIDs)
                         }.value
                         let fetchedByID = Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                         for id in keptIDs {
-                            if var song = fetchedByID[id] {
-                                if let signature = upgradedByID[id] {
-                                    song.revision?.append(":" + signature)
-                                    if !retainsResultSongs {
-                                        try await onSong(song)
-                                        continue
-                                    }
-                                }
-                                keepSong(song)
-                            } else {
-                                keepID(id)
-                            }
+                            if let song = fetchedByID[id] { keepSong(song) } else { keepID(id) }
                         }
                     } else {
                         for id in keptIDs { keepID(id) }
@@ -113,8 +86,14 @@ extension TVSourceScanner {
                 }
                 let progress = delta.replacements.isEmpty ? [:] : await client.progressByItem()
                 for change in delta.replacements {
-                    try await publish(change.item, in: change.library, signature: change.signature,
-                                      sourceID: source.id, progress: progress[change.item.id] ?? [], onSong: onSong)
+                    try await publishBookEntry(
+                        change.item,
+                        in: change.library,
+                        signature: change.signature,
+                        sourceID: source.id,
+                        progress: progress[change.item.id] ?? [],
+                        onSong: onSong
+                    )
                 }
                 indexed = delta.trackCount
                 audiobookEventHints.removeValue(forKey: source.id)
@@ -122,10 +101,7 @@ extension TVSourceScanner {
             }
         }
 
-        // Bound expansion by the number of tracks, not the number of books.
         let progress = await client.progressByItem()
-        unread.replace(with: [])
-        var unreadRun = AudiobookshelfUnreadRun()
         for library in libraries {
             var walk = CatalogWalkDriftTracker()
             var received = 0, page = 0
@@ -138,29 +114,16 @@ extension TVSourceScanner {
                 }
                 walk.observeTotal(block.total)
                 let previousCount = walk.admittedCount
-                var start = 0
-                while start < block.rows.count {
+                for row in block.rows where walk.admit(row.id) {
                     try Task.checkCancellation()
-                    let n = AudiobookshelfCatalogPaging.expansionCount(
-                        rows: block.rows[start...], isFirstPage: false,
-                        songTarget: AudiobookshelfCatalogPaging.Configuration.standard.pageSongTarget,
-                        maximumItems: await client.catalogExpansionPageLimit
+                    try await publishBookEntry(
+                        row,
+                        in: library,
+                        signature: row.catalogSignature(in: library),
+                        sourceID: source.id,
+                        progress: progress[row.id] ?? [],
+                        onSong: onSong
                     )
-                    let rows = Array(block.rows[start..<(start + n)])
-                    let details = try await askingAgain { try await client.expandedCatalogItems(for: rows) }
-                    try unreadRun.note(details)
-                    if details.missingCount != 0 {
-                        catalogDriftObserved = true
-                        unread.add(details.unreadBooks(among: rows, in: library))
-                        plog("⚠️ TV abs skipped \(details.missingCount) unreadable item(s) reason=\(details.unreadReason)")
-                    }
-                    for row in rows where walk.admit(row.id) {
-                        guard let item = row.needsExpandedFetch ? details.items[row.id] : row else { continue }
-                        if let count = row.reportedSongCount, count != item.reportedSongCount { catalogDriftObserved = true }
-                        try await publish(item, in: library, signature: row.catalogSignature(in: library),
-                                          sourceID: source.id, progress: progress[item.id] ?? [], onSong: onSong)
-                    }
-                    start += n
                 }
                 received += block.rows.count
                 if !block.rows.isEmpty, previousCount == walk.admittedCount { walk.markStalled(); break }
@@ -174,23 +137,31 @@ extension TVSourceScanner {
         if !catalogDriftObserved { audiobookEventHints.removeValue(forKey: source.id) }
     }
 
-    private func publish(
-        _ item: AudiobookshelfCatalogItem, in library: AudiobookshelfLibrary, signature: String,
-        sourceID: String, progress: [AudiobookshelfMediaProgress], onSong: (Song) async throws -> Void
+    private func publishBookEntry(
+        _ item: AudiobookshelfCatalogItem,
+        in library: AudiobookshelfLibrary,
+        signature: String,
+        sourceID: String,
+        progress: [AudiobookshelfMediaProgress],
+        onSong: (Song) async throws -> Void
     ) async throws {
-        let tracks = await Task.detached(priority: .utility) {
-            item.catalogSongs(sourceID: sourceID, libraryID: library.id, signature: signature)
-        }.value
-        for track in tracks { try await onSong(track) }
-        let episodeIndex = item.episodeIndex(forProgressCount: progress.count)
-        for record in progress {
-            try Task.checkCancellation()
+        let entries = item.catalogBookEntries(sourceID: sourceID, libraryID: library.id, signature: signature)
+        for entry in entries {
+            try await onSong(entry)
+        }
+        guard item.mediaType == .book else { return }
+        let bookSongID = TVScanPipelinePolicy.canonicalSongID(
+            AudiobookshelfAPIProtocol.catalogEntrySongID(sourceID: sourceID, itemID: item.id, kind: .book)
+        )
+        var adoptedEntries: [SpokenWordStore.ServerProgress] = []
+        for record in progress where record.episodeID == nil {
             guard let stamp = record.lastUpdate else { continue }
-            let entries: [SpokenWordStore.ServerProgress] = item.trackProgress(from: record, episodeIndex: episodeIndex).map { track in
-                let id = AudiobookshelfAPIProtocol.songID(sourceID: sourceID, itemID: item.id, kind: track.kind)
-                return (TVScanPipelinePolicy.canonicalSongID(id), track.position, track.duration, track.isFinished, stamp)
-            }
-            await Self.adoptListeningProgress(entries, service: "Audiobookshelf")
+            let totalDuration = item.duration > 0 ? item.duration : record.duration
+            let position = record.isFinished ? totalDuration : record.currentTime
+            adoptedEntries.append((bookSongID, position, totalDuration, record.isFinished, stamp))
+        }
+        if !adoptedEntries.isEmpty {
+            await Self.adoptListeningProgress(adoptedEntries, service: "Audiobookshelf")
         }
     }
 }

@@ -1303,7 +1303,7 @@ final class TVStore {
     @ObservationIgnored var sleepTimerPausedSongID: String?
     /// 正在播的这一条所在的书:播放页每拍都要问。分书按(书、分类修订、曲库修订)缓存,
     /// 只是存了进度就只重读进度,不重新分书(见 `SpokenWordCurrentBookCache`)。
-    @ObservationIgnored private(set) var spokenWordBookCache = SpokenWordCurrentBookCache()
+    @ObservationIgnored var spokenWordBookCache = SpokenWordCurrentBookCache()
     /// 正在放的书名、章节名,见 `spokenWordNames`。
     @ObservationIgnored var spokenWordNamesCache = TVSpokenWordNamesCache()
     var publishedSpokenWordNames: TVPublishedSpokenWordNames?
@@ -1994,9 +1994,7 @@ extension TVStore {
     func song(_ id: String) -> TVSong? {
         (library.visibleSong(id: id) ?? transientServerSongs[id]).map(songMapper.map)
     }
-    /// 只问在不在可见曲库里:不必像 `song(_:)` 那样整首转成 TVSong(要解析艺人名),
-    /// 整张专辑、整个资料库建队列时每首都要问一次。
-    func isVisibleSong(_ id: String) -> Bool { library.visibleSong(id: id) != nil }
+    func isVisibleSong(_ id: String) -> Bool { library.visibleSong(id: id) != nil || transientServerSongs[id] != nil }
 
     /// 这首是不是有声内容(有声书、评书、讲座)。音乐页面据此把它排除在外。
     func isSpokenWord(songID: String) -> Bool {
@@ -6022,9 +6020,11 @@ extension TVStore {
         serverSpokenWordStateSongID = nil
         pendingServerSpokenWordResume = nil
         sleepTimerPausedSongID = nil
-        let isSpokenWord = library.spokenWordSongIDs.contains(song.id)
+        let transientSpoken = transientServerSongs[song.id].map { SpokenWordStore.shared.isSpokenWord($0) } ?? false
+        let isSpokenWord = transientSpoken || library.spokenWordSongIDs.contains(song.id)
             || (library.catalogHost?.mirror.readableCatalog.flatMap { try? $0.bookPlacementAtPoint(songID: song.id) } != nil)
         currentItemIsSpokenWord = isSpokenWord
+        noteTVPagedSpokenWordAdvance(songID: song.id)
         spokenWordPositionArmed = false
         pendingSpokenWordResume = nil
         spokenWordStoppedAt = nil
@@ -6354,7 +6354,7 @@ extension TVStore {
         if let podcastSong = currentPodcastSong, podcastSong.id == songID {
             return SpokenWordBookGrouping.bookID(for: SpokenWordBookItem(song: podcastSong))
         }
-        guard let song = library.song(id: songID) else { return nil }
+        guard let song = library.song(id: songID) ?? transientServerSongs[songID] else { return nil }
         return SpokenWordBookGrouping.bookID(for: SpokenWordBookItem(song: song))
     }
 

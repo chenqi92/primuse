@@ -326,6 +326,12 @@ struct TVSpokenWordView: View {
         playTask?.cancel()
         playTask = Task {
             guard let book = await store.loadSpokenWordBook(card, kind: .books), !Task.isCancelled else { return }
+            if let pagedRef = ServerPagedBookReference.catalogOnlyReference(for: book) {
+                if await store.resolveAndPlayPagedSpokenWordFromShelf(reference: pagedRef, resume: true), !Task.isCancelled {
+                    openPlayer()
+                }
+                return
+            }
             if store.playSpokenWordBook(songIDs: book.items.map(\.id), startingAt: book.resumeItemID, resume: true) {
                 openPlayer()
             }
@@ -548,8 +554,13 @@ struct TVSpokenWordBookDetailView: View {
 
     @FocusState private var focusedItemID: String?
     @State private var showsIntroOutro = false
+    @State private var pagedModel = TVPagedSpokenWordDetailModel()
+    @State private var storeChanges = 0
 
     private var bookID: String { book.id }
+    private var pagedReference: ServerPagedBookReference? {
+        ServerPagedBookReference.catalogOnlyReference(for: book)
+    }
 
     private var podcastSettings: LocalPodcastShowSettings {
         LocalPodcastShowSettingsStore.shared.settings(for: bookID)
@@ -557,13 +568,15 @@ struct TVSpokenWordBookDetailView: View {
 
     var body: some View {
         let isPodcast = isLocalPodcast
+        let activeBook = pagedReference != nil ? pagedModel.projectedBook(fallback: book, storeRevision: storeChanges) : book
+        let isUnloadedPaged = pagedReference != nil && pagedModel.loadedSongs.isEmpty
         let settings = podcastSettings
-        let ordered = isPodcast ? LocalPodcastEpisodeListPolicy.ordered(book.items, settings: settings) : book.items
-        let listed = isPodcast ? ordered.filter { settings.filter.includes($0) } : book.items
-        // 播客节目照它自己的名字;书名、章节名和播放页、手机上写的是同一个。
-        let names = isPodcast ? nil : SpokenWordNaming.book(book)
-        let namer = isPodcast ? nil : store.spokenWordChapterNamer(for: book)
+        let ordered = isUnloadedPaged ? [] : (isPodcast ? LocalPodcastEpisodeListPolicy.ordered(activeBook.items, settings: settings) : activeBook.items)
+        let listed = isPodcast ? ordered.filter { settings.filter.includes($0) } : ordered
+        let names = isPodcast ? nil : SpokenWordNaming.book(activeBook)
+        let namer = isPodcast ? nil : store.spokenWordChapterNamer(for: activeBook)
         let palette = store.artworkColors(forSongID: book.items.first?.id ?? "")
+        let displayTotalCount = pagedModel.totalCount > 0 ? pagedModel.totalCount : activeBook.chapterCount
         ZStack {
             TVAmbientBackdrop(
                 tint: palette?.primary ?? TVColor.spokenWordSpace,
@@ -579,7 +592,7 @@ struct TVSpokenWordBookDetailView: View {
                         .foregroundStyle(TVColor.text)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
-                    let subtitle = TVSpokenWordBooks.subtitle(book, isPodcast: isPodcast, author: names?.credit)
+                    let subtitle = TVSpokenWordBooks.subtitle(activeBook, isPodcast: isPodcast, author: names?.credit)
                     if !subtitle.isEmpty {
                         Text(subtitle).tvFont(.body).foregroundStyle(TVColor.textMuted)
                     }
@@ -597,13 +610,13 @@ struct TVSpokenWordBookDetailView: View {
                         systemImage: "play.fill",
                         style: .solid
                     ) {
-                        play(book, from: isPodcast ? nil : book.resumeItemID, resume: !isPodcast)
+                        play(activeBook, from: isPodcast ? nil : (pagedModel.resumeSongID ?? activeBook.resumeItemID), resume: !isPodcast)
                     }
-                    .tvFocusedSpeculativeWarmStart { _ in (isPodcast ? listed.first?.id : book.resumeItemID) ?? book.items.first?.id }
+                    .tvFocusedSpeculativeWarmStart { _ in (isPodcast ? listed.first?.id : activeBook.resumeItemID) ?? activeBook.items.first?.id }
                     if isPodcast {
                         podcastListControls(settings)
                     } else {
-                        bookControls(book)
+                        bookControls(activeBook)
                     }
                     Spacer(minLength: 0)
                 }
@@ -613,31 +626,77 @@ struct TVSpokenWordBookDetailView: View {
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(alignment: .leading, spacing: 10) {
                             TVEyebrow(text: isPodcast
-                                ? String(format: String(localized: "podcast_episode_count %lld"), listed.count)
+                                ? String(format: String(localized: "podcast_episode_count %lld"), displayTotalCount)
                                 : String(localized: "tv_spoken_word_chapters"))
                                 .padding(.bottom, 6)
-                            if isPodcast, listed.isEmpty {
+                            if !pagedModel.pageRanges.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 12) {
+                                        ForEach(pagedModel.pageRanges) { range in
+                                            let selected = range.offset >= pagedModel.windowStartOffset
+                                                && range.offset < max(pagedModel.windowStartOffset + 1, pagedModel.windowStartOffset + pagedModel.loadedSongs.count)
+                                            TVPillButton(
+                                                title: range.label, systemImage: "list.number",
+                                                isSelected: selected
+                                            ) {
+                                                pagedModel.selectRange(range, store: store)
+                                            }
+                                        }
+                                    }
+                                    .padding(.vertical, 6)
+                                }
+                                .focusSection()
+                            }
+                            if isUnloadedPaged && pagedModel.isLoadingInitial {
+                                ProgressView()
+                                    .frame(maxWidth: .infinity, minHeight: 240)
+                            } else if isUnloadedPaged, let err = pagedModel.errorMessage {
+                                VStack(spacing: 16) {
+                                    Text(verbatim: err).tvFont(.body).foregroundStyle(TVColor.textMuted)
+                                    TVPillButton(title: String(localized: "retry"), systemImage: "arrow.clockwise") {
+                                        pagedModel.retry(store: store)
+                                    }
+                                }
+                                .padding(.vertical, 40)
+                            } else if isPodcast, listed.isEmpty {
                                 Text(String(localized: "podcast_no_matching_episodes"))
                                     .tvFont(.body)
                                     .foregroundStyle(TVColor.textMuted)
                                     .padding(.vertical, 30)
                             }
-                            // 一本书可能拆成上千个文件:分页渲染,焦点走到末尾附近再续。
                             TVPagedList(
                                 listed, id: \.id, alignment: .leading, spacing: 10
                             ) { index, item, focusChanged in
+                                let displayNumber = (pagedReference != nil ? pagedModel.windowStartOffset : 0) + index
                                 chapterRow(
-                                    item, index: index,
+                                    item, index: displayNumber,
                                     title: namer?.name(
-                                        of: item, number: index + 1, saved: store.library.generatedChapters(for: item.id)
+                                        of: item, number: displayNumber + 1, saved: store.library.generatedChapters(for: item.id)
                                     ).title ?? item.title,
-                                    isResume: item.id == book.resumeItemID,
+                                    isResume: item.id == (pagedModel.resumeSongID ?? activeBook.resumeItemID),
                                     podcastEpisodes: isPodcast ? ordered : nil,
                                     order: settings.order,
-                                    onFocusChanged: focusChanged,
+                                    onFocusChanged: { focused in
+                                        focusChanged(focused)
+                                        if focused, pagedReference != nil {
+                                            pagedModel.loadNextPageIfNeeded(focusedIndex: index, store: store)
+                                        }
+                                    },
                                     onRepeatChapter: isPodcast ? nil : {
+                                        if let pagedReference, !pagedModel.loadedSongs.isEmpty {
+                                            _ = store.playPagedSpokenWordWindow(
+                                                reference: pagedReference,
+                                                songs: pagedModel.loadedSongs,
+                                                windowStartOffset: pagedModel.windowStartOffset,
+                                                nextOffset: pagedModel.nextOffset,
+                                                totalCount: pagedModel.totalCount,
+                                                totalDuration: pagedModel.totalDuration,
+                                                startingAt: item.id,
+                                                resume: false
+                                            )
+                                        }
                                         if store.playSpokenWordBookRepeating(
-                                            songIDs: book.items.map(\.id),
+                                            songIDs: activeBook.items.map(\.id),
                                             startingAt: item.id,
                                             bookID: book.id
                                         ) {
@@ -645,8 +704,13 @@ struct TVSpokenWordBookDetailView: View {
                                         }
                                     }
                                 ) {
-                                    play(book, from: item.id)
+                                    play(activeBook, from: item.id)
                                 }
+                            }
+                            if pagedModel.isLoadingMore {
+                                ProgressView()
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 16)
                             }
                         }
                         .padding(.horizontal, 16)
@@ -659,6 +723,14 @@ struct TVSpokenWordBookDetailView: View {
             }
             .padding(.horizontal, 100)
             .padding(.vertical, 72)
+        }
+        .task(id: pagedReference) {
+            if let pagedReference {
+                pagedModel.prepareIfNeeded(for: pagedReference, store: store)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseSpokenWordDidChange)) { _ in
+            storeChanges &+= 1
         }
         .onExitCommand { dismiss() }
         .accessibilityIdentifier("tv.spokenWord.detail")
@@ -861,21 +933,59 @@ struct TVSpokenWordBookDetailView: View {
         }
     }
 
-    private func play(_ book: SpokenWordBook, from itemID: String?, resume: Bool = false) {
+    private func play(_ activeBook: SpokenWordBook, from itemID: String?, resume: Bool = false) {
+        if let pagedReference {
+            if pagedModel.loadedSongs.isEmpty {
+                Task { @MainActor in
+                    if await store.resolveAndPlayPagedSpokenWordFromShelf(reference: pagedReference, resume: resume) {
+                        openPlayer()
+                    }
+                }
+                return
+            }
+            let songs: [Song]
+            let startID: String?
+            if isLocalPodcast {
+                let ordered = LocalPodcastEpisodeListPolicy.ordered(activeBook.items, settings: podcastSettings)
+                guard let first = itemID ?? LocalPodcastEpisodeListPolicy.startItemID(
+                    in: ordered, resumeItemID: activeBook.resumeItemID, canContinue: activeBook.canContinue
+                ) else { return }
+                let ids = LocalPodcastEpisodeListPolicy
+                    .continuation(from: first, in: ordered, order: podcastSettings.order)
+                    .map(\.id)
+                let byID = Dictionary(pagedModel.loadedSongs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                songs = ids.compactMap { byID[$0] }
+                startID = first
+            } else {
+                songs = pagedModel.loadedSongs
+                startID = itemID
+            }
+            guard store.playPagedSpokenWordWindow(
+                reference: pagedReference,
+                songs: songs,
+                windowStartOffset: pagedModel.windowStartOffset,
+                nextOffset: pagedModel.nextOffset,
+                totalCount: pagedModel.totalCount,
+                totalDuration: pagedModel.totalDuration,
+                startingAt: startID,
+                resume: resume
+            ) else { return }
+            openPlayer()
+            return
+        }
         let songIDs: [String]
         let startID: String?
         if isLocalPodcast {
-            // 本地节目按它自己的排法:从这一集起,播完接着放还没听完的。
-            let ordered = LocalPodcastEpisodeListPolicy.ordered(book.items, settings: podcastSettings)
+            let ordered = LocalPodcastEpisodeListPolicy.ordered(activeBook.items, settings: podcastSettings)
             guard let first = itemID ?? LocalPodcastEpisodeListPolicy.startItemID(
-                in: ordered, resumeItemID: book.resumeItemID, canContinue: book.canContinue
+                in: ordered, resumeItemID: activeBook.resumeItemID, canContinue: activeBook.canContinue
             ) else { return }
             songIDs = LocalPodcastEpisodeListPolicy
                 .continuation(from: first, in: ordered, order: podcastSettings.order)
                 .map(\.id)
             startID = first
         } else {
-            songIDs = book.items.map(\.id)
+            songIDs = activeBook.items.map(\.id)
             startID = itemID
         }
         guard store.playSpokenWordBook(songIDs: songIDs, startingAt: startID, resume: resume) else { return }

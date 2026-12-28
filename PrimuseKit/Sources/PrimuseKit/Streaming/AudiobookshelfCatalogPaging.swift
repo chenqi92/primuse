@@ -92,6 +92,17 @@ public enum AudiobookshelfCatalogPaging {
         return max(1, taken)
     }
 
+    /// 整库书籍级走查一页取几本书/节目:首页固定一条以便末尾重读首条校验快照，后续页直接按块长取满，不展开单集。
+    public static func bookPageItemCount(
+        availableCount: Int,
+        isFirstPage: Bool,
+        maximumItems: Int = maximumItemsPerPage
+    ) -> Int {
+        let available = min(max(0, availableCount), max(0, maximumItems))
+        guard available > 0 else { return 0 }
+        return isFirstPage ? 1 : available
+    }
+
     /// 取了 `itemCount` 条之后的下一页偏移;走到最后一个库的末尾为 nil。
     public static func nextOffset(after offset: Int, itemCount: Int, totalItems: Int) -> Int? {
         let (next, overflow) = offset.addingReportingOverflow(max(0, itemCount))
@@ -115,13 +126,14 @@ public enum AudiobookshelfCatalogPaging {
 
     /// 目录修订号只看条目这一层:播客自动下载新集、按保留规则删旧集都不改它,走查不会因此一直
     /// 「漂移」、永远删不掉东西;增删书或节目会改条目数或最新的那一条,那一轮只增改不删。
+    /// `abs-catalog-v2` 表示按书籍/节目代表行入库(作废旧版按单集展开暂存的半途断点)。
     public static func revision(_ libraries: [LibraryMarker]) -> String {
         let parts = libraries.sorted { $0.id < $1.id }.map { library -> String in
             let stamp = library.newestAddedAt.flatMap { Int64(exactly: ($0.timeIntervalSince1970 * 1_000).rounded()) }
                 .map(String.init) ?? "-"
             return "\(library.id)=\(library.itemCount)@\(library.newestItemID ?? "-"):\(stamp)"
         }
-        return (["abs-catalog-v1"] + parts).joined(separator: "|")
+        return (["abs-catalog-v2"] + parts).joined(separator: "|")
     }
 
     /// 走查预计出多少首:各库 `/stats` 的 `numAudioTracks` 之和。播客库是单集行数,书库是全部音频文件

@@ -343,6 +343,9 @@ extension TVStore {
     func spokenWordPlaybackBook(
         id: String, kind: TVSpokenWordShelfKind, containing itemID: String? = nil
     ) -> SpokenWordCurrentBookCache.Grouped {
+        if let transient = transientPagedSpokenWordBook(id: id, containing: itemID) {
+            return transient
+        }
         guard let raw = try? caughtUpCatalog?.spokenWordBookDetails(id: id, kind: kind.contentKind),
               itemID == nil || raw.items.contains(where: { $0.id == itemID }) else {
             return .init(book: nil)

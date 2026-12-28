@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Ting Reader 的地址与引用约定。
@@ -176,6 +177,47 @@ public enum TingReaderAPIProtocol {
     /// 书单镜像按它把章节对回本机的歌。
     public static func serverItemID(chapterID: String) -> String {
         encodedPathComponent(chapterID)
+    }
+
+    // MARK: - Catalog entry references (book/podcast level)
+
+    public struct CatalogEntryReference: Equatable, Sendable, Hashable {
+        public let bookID: String
+        public let isPodcast: Bool
+
+        public init(bookID: String, isPodcast: Bool) {
+            self.bookID = bookID
+            self.isPodcast = isPodcast
+        }
+    }
+
+    public static func catalogEntryPath(bookID: String, isPodcast: Bool = false) -> String {
+        let leaf = isPodcast ? "podcast.mp3" : "book.mp3"
+        return "\(trackPrefix)\(encodedPathComponent(bookID))/catalog/\(leaf)"
+    }
+
+    public static func catalogEntryReference(from path: String) -> CatalogEntryReference? {
+        guard path.hasPrefix(trackPrefix) else { return nil }
+        let parts = path.dropFirst(trackPrefix.count).split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[1] == "catalog" else { return nil }
+        let bookID = String(parts[0]).removingPercentEncoding ?? String(parts[0])
+        let leaf = String(parts[2])
+        let ext = (leaf as NSString).pathExtension.lowercased()
+        guard !PrimuseConstants.sidecarFileExtensions.contains(ext) else { return nil }
+        let stem = (leaf as NSString).deletingPathExtension
+        guard !bookID.isEmpty, stem == "book" || stem == "podcast" else { return nil }
+        return CatalogEntryReference(bookID: bookID, isPodcast: stem == "podcast")
+    }
+
+    public static func catalogEntrySongID(sourceID: String, bookID: String) -> String {
+        let key = "\(sourceID):tingreader:catalog:\(bookID)"
+        return SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 从书籍代表路径或章节路径提取服务端 `bookID`。
+    public static func bookID(fromPath path: String) -> String? {
+        if let catalog = catalogEntryReference(from: path) { return catalog.bookID }
+        return trackReference(from: path)?.bookID
     }
 
     /// 服务器上一章的路径(本地路径、WebDAV 路径或 RSS 里的音频地址)对应的音频后缀。
