@@ -9284,9 +9284,9 @@
 "developer_tips_keyword" = "Чаевые";
 "developer_tips_note" = "Primuse бесплатен. Если приложение вам нравится, можно оставить чаевые. Без них всё работает точно так же.";
 "developer_tips_terms" = "Разовый платёж, без автоматического продления.";
-"developer_tips_terms_testflight" = "В TestFlight нажатие на сумму нужно только для проверки оплаты — деньги не списываются. Чтобы отправить настоящие чаевые, используйте версию из App Store.";
+"developer_tips_terms_testflight" = "В TestFlight платежи только тестовые. Деньги не списываются, а чаевые не открывают и не улучшают значки. Чтобы отправить настоящие чаевые, используйте версию из App Store.";
 "developer_tips_thanks" = "Спасибо за поддержку!";
-"developer_tips_thanks_testflight" = "Тестовый платёж завершён. Деньги не списаны.";
+"developer_tips_thanks_testflight" = "Тестовый платёж завершён. Деньги не списаны. Эти чаевые не учитываются в прогрессе значков.";
 "developer_tips_pending" = "Чаевые ожидают одобрения";
 "developer_tips_unverified" = "Не удалось проверить платёж. Сначала проверьте историю покупок в App Store.";
 "developer_tips_failed" = "Платёж не завершён. Повторите попытку позже.";
@@ -9496,7 +9496,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "Значки поддержки";
-"developer_tips_badges_footer" = "Реальные чаевые в App Store открывают и суммируют памятные значки на всех ваших устройствах через iCloud. Тестовые платежи TestFlight не учитываются.";
+"developer_tips_count" = "Чаевые";
+"developer_tips_amount" = "Сумма";
+"developer_tips_count_format" = "Платежей: %@";
+"developer_tips_total" = "Итого";
+"developer_tips_back" = "Оборотная сторона";
+"developer_tips_front" = "Лицевая сторона";
+"developer_tips_badges_footer" = "Каждый значок улучшается по числу платежей своего уровня и синхронизируется через iCloud.";
 "developer_tips_badge_unlocked_format" = "Открыт значок «%@»";
 "developer_tip_badge_first_note" = "Первая нота";
 "developer_tip_badge_resonance" = "Резонанс";

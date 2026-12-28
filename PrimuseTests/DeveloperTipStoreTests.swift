@@ -1,6 +1,7 @@
 import PrimuseKit
 import StoreKit
 import StoreKitTest
+import SwiftUI
 import XCTest
 @testable import Primuse
 
@@ -62,8 +63,8 @@ final class DeveloperTipStoreTests: XCTestCase {
         }
         XCTAssertEqual(session.allTransactions().count, 5)
         // StoreKit 测试 / TestFlight 沙盒虚拟付款不发放纪念徽章。
-        XCTAssertTrue(store.badgeLedger.unlockedBadges.isEmpty)
-        XCTAssertEqual(store.badgeLedger.totalUnits, 0)
+        XCTAssertTrue(store.badgeLedger.summary.earned.isEmpty)
+        XCTAssertEqual(store.badgeLedger.summary.total.count, 0)
         // StoreKit 测试环境在 finish 返回后仍可能短暂保留旧的未完成交易快照。
         for _ in 0..<50 {
             var hasUnfinishedTip = false
@@ -84,7 +85,7 @@ final class DeveloperTipStoreTests: XCTestCase {
         let store = DeveloperTipStore()
         await store.refresh()
         let small = try XCTUnwrap(store.products.first)
-        let large = try XCTUnwrap(store.products.last)
+        let large = try XCTUnwrap(store.products.first { $0.id == DeveloperTip.large.rawValue })
         await store.purchase(small) { _ in
             await store.purchase(large) { _ in XCTFail("Duplicate purchase"); return .userCancelled }
             return .userCancelled
@@ -241,28 +242,108 @@ final class DeveloperTipStoreTests: XCTestCase {
 
         let mediumOnMac = try XCTUnwrap(macStore.products.first { $0.id == DeveloperTip.medium.rawValue })
         await macStore.purchase(mediumOnMac) { try await $0.purchase() }
-        XCTAssertEqual(macStore.badgeLedger.unlockedBadges, [.firstNote, .resonance])
+        XCTAssertEqual(macStore.badgeLedger.summary.earned, [.resonance])
         XCTAssertEqual(macStore.newlyUnlockedBadge, .resonance)
         macStore.resetFeedback()
 
-        // iOS 拉取 Mac 端同步的徽章记录后再打赏 large + medium，跨端累计解锁全部 4 枚徽章。
         iosCloud.catchUp()
-        XCTAssertEqual(iosStore.badgeLedger.unlockedBadges, [.firstNote, .resonance])
+        XCTAssertEqual(iosStore.badgeLedger.summary[.resonance].count, 1)
+        XCTAssertEqual(iosStore.badgeLedger.summary[.resonance].amounts, ["CNY": 18])
 
         let largeOnIOS = try XCTUnwrap(iosStore.products.first { $0.id == DeveloperTip.large.rawValue })
         await iosStore.purchase(largeOnIOS) { try await $0.purchase() }
-        XCTAssertEqual(iosStore.badgeLedger.unlockedBadges, [.firstNote, .resonance, .goldenVinyl])
+        XCTAssertEqual(iosStore.badgeLedger.summary.earned, [.resonance, .goldenVinyl])
+        XCTAssertEqual(iosStore.newlyUnlockedBadge, .goldenVinyl)
         iosStore.resetFeedback()
 
         let mediumOnIOS = try XCTUnwrap(iosStore.products.first { $0.id == DeveloperTip.medium.rawValue })
-        await iosStore.purchase(mediumOnIOS) { try await $0.purchase() }
-        XCTAssertEqual(iosStore.badgeLedger.unlockedBadges, Set(DeveloperTipBadge.allCases))
-        XCTAssertEqual(iosStore.newlyUnlockedBadge, .masterStudio)
-
-        // Mac 端同步回拉后同样累计解锁全部 4 枚徽章。
+        for _ in 0..<2 {
+            await iosStore.purchase(mediumOnIOS) { try await $0.purchase() }
+            XCTAssertNil(iosStore.newlyUnlockedBadge)
+            iosStore.resetFeedback()
+        }
         macCloud.catchUp()
-        XCTAssertEqual(macStore.badgeLedger.unlockedBadges, Set(DeveloperTipBadge.allCases))
-        XCTAssertEqual(macStore.badgeLedger.totalUnits, 11)
+        let summary = macStore.badgeLedger.summary
+        XCTAssertEqual(summary, iosStore.badgeLedger.summary)
+        XCTAssertEqual(summary[.resonance].stage, 2)
+        XCTAssertEqual(summary[.resonance].amounts, ["CNY": 54])
+        XCTAssertEqual(summary[.goldenVinyl].stage, 1)
+        XCTAssertEqual(summary[.goldenVinyl].amounts, ["CNY": 30])
+        XCTAssertEqual(summary.total.count, 4)
+        XCTAssertEqual(summary.total.amounts, ["CNY": 84])
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "SKIncludeConsumableInAppPurchaseHistory") as? Bool, true)
+        let fresh = DeveloperTipStore(countsAsProduction: { _ in true })
+        await fresh.reconcileHistoricalTransactions()
+        XCTAssertEqual(fresh.badgeLedger.summary, summary)
+        await fresh.reconcileHistoricalTransactions()
+        XCTAssertEqual(fresh.badgeLedger.summary, summary)
+    }
+
+    func testRefundOfFinishedTipReversesOnlyItsOwnStageAndAmount() async throws {
+        let session = try await session()
+        defer { session.clearTransactions(); session.resetToDefaultState() }
+        let store = DeveloperTipStore(countsAsProduction: { _ in true })
+        for tier in [DeveloperTip.medium, .medium, .medium, .small] {
+            let transaction = try await session.buyProduct(identifier: tier.rawValue)
+            await transaction.finish()
+        }
+        await store.reconcileHistoricalTransactions()
+        XCTAssertEqual(store.badgeLedger.summary[.resonance].stage, 2)
+        XCTAssertEqual(store.badgeLedger.summary.total.amounts, ["CNY": 60])
+        let medium = try XCTUnwrap(session.allTransactions().first { $0.productIdentifier == DeveloperTip.medium.rawValue })
+        try session.refundTransaction(identifier: medium.identifier)
+        for _ in 0..<40 {
+            await store.reconcileHistoricalTransactions()
+            if store.badgeLedger.summary.total.count == 3 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let summary = store.badgeLedger.summary
+        XCTAssertEqual(summary[.resonance].stage, 1)
+        XCTAssertEqual(summary[.resonance].amounts, ["CNY": 36])
+        XCTAssertEqual(summary[.firstNote].count, 1)
+        XCTAssertEqual(summary.total.count, 3)
+        XCTAssertEqual(summary.total.amounts, ["CNY": 42])
+    }
+
+    func testMedalArtworkAndStatisticsRender() throws {
+        for badge in DeveloperTipBadge.allCases {
+            for stage in 1...4 {
+                for side in ["front", "reverse"] {
+                    let key = "Tip-\(badge.rawValue)-\(side)-\(stage)"
+                    XCTAssertNotNil(UIImage(named: key), key)
+                }
+            }
+        }
+        var ledger = DeveloperTipBadgeLedger()
+        let purchases: [(DeveloperTip, Int, Decimal)] = [(.small, 1, 6), (.medium, 3, 18), (.large, 5, 30), (.extraLarge, 10, 68)]
+        for (tier, count, price) in purchases {
+            for _ in 0..<count {
+                let index = ledger.records.count + 1
+                ledger.recordVerifiedTransaction(
+                    id: UInt64(index), productID: tier.rawValue, purchasedAt: Int64(index),
+                    isProductionEnvironment: true, isRevoked: false,
+                    amount: DeveloperTipAmount(price: price, currency: "CNY")
+                )
+            }
+        }
+        var frontHeight: CGFloat = 0
+        for reverse in [false, true] {
+            let image = ImageRenderer(content: DeveloperTipBadgeShowcase(summary: ledger.summary, flipped: reverse)
+                .frame(width: 332).padding(12).background(Color(uiColor: .systemBackground))
+                .environment(\.locale, Locale(identifier: "zh-Hans")))
+            image.scale = 2
+            let preview = try XCTUnwrap(image.uiImage)
+            if reverse {
+                XCTAssertGreaterThan(preview.size.height, frontHeight)
+            } else {
+                frontHeight = preview.size.height
+                XCTAssertGreaterThan(frontHeight, 300)
+            }
+            let attachment = XCTAttachment(image: preview)
+            attachment.name = reverse ? "Tip reverse" : "Tip front"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 }
 

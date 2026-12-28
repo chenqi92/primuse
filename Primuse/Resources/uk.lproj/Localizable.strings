@@ -9284,9 +9284,9 @@
 "developer_tips_keyword" = "Чайові";
 "developer_tips_note" = "Primuse безкоштовний. Якщо застосунок вам подобається, можна залишити чайові. Без них усе працює так само.";
 "developer_tips_terms" = "Разовий платіж, без автоматичного поновлення.";
-"developer_tips_terms_testflight" = "У TestFlight натискання на суму лише перевіряє процес оплати — гроші не списуються. Щоб залишити справжні чайові, скористайтеся версією з App Store.";
+"developer_tips_terms_testflight" = "У TestFlight платежі лише тестові. Кошти не списуються, а чайові не відкривають і не покращують значки. Щоб залишити справжні чайові, скористайтеся версією з App Store.";
 "developer_tips_thanks" = "Дякую за підтримку!";
-"developer_tips_thanks_testflight" = "Тестовий платіж завершено. Кошти не списано.";
+"developer_tips_thanks_testflight" = "Тестовий платіж завершено. Кошти не списано. Ці чайові не вплинули на прогрес значків.";
 "developer_tips_pending" = "Чайові очікують на схвалення";
 "developer_tips_unverified" = "Не вдалося підтвердити платіж. Спершу перевірте історію покупок в App Store.";
 "developer_tips_failed" = "Платіж не завершено. Спробуйте пізніше.";
@@ -9496,7 +9496,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "Значки підтримки";
-"developer_tips_badges_footer" = "Реальні чайові в App Store відкривають і підсумовують пам’ятні значки на всіх ваших пристроях через iCloud. Тестові платежі TestFlight не враховуються.";
+"developer_tips_count" = "Чайові";
+"developer_tips_amount" = "Сума";
+"developer_tips_count_format" = "Платежів: %@";
+"developer_tips_total" = "Усього";
+"developer_tips_back" = "Показати зворот";
+"developer_tips_front" = "Показати лицьовий бік";
+"developer_tips_badges_footer" = "Кожен значок розвивається за кількістю платежів свого рівня й синхронізується через iCloud.";
 "developer_tips_badge_unlocked_format" = "Відкрито значок «%@»";
 "developer_tip_badge_first_note" = "Перша нота";
 "developer_tip_badge_resonance" = "Резонанс";

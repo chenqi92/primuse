@@ -61,14 +61,24 @@ struct DeveloperTipView: View {
 
     private func outcome(_ message: LocalizedStringKey, icon: String) -> some View {
         VStack(spacing: 20) {
-            if let unlocked = store.newlyUnlockedBadge {
-                DeveloperTipBadgeMedallion(badge: unlocked, isUnlocked: true, size: 76)
-                Text(String(
-                    format: String(localized: "developer_tips_badge_unlocked_format"),
-                    String(localized: String.LocalizationValue(unlocked.localizationKey))
-                ))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.tint)
+            let summary = store.badgeLedger.summary
+            if case .thanked(let tier) = store.payment, !store.lastThankedWasNonProduction,
+               summary[tier.badge].count > 0 {
+                DeveloperTipBadgeMedallion(
+                    badge: tier.badge,
+                    stage: summary[tier.badge].stage,
+                    size: 144
+                )
+                if let unlocked = store.newlyUnlockedBadge {
+                    Text(String(
+                        format: String(localized: "developer_tips_badge_unlocked_format"),
+                        String(localized: String.LocalizationValue(unlocked.localizationKey))
+                    ))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.tint)
+                } else {
+                    Text(LocalizedStringKey(tier.badge.localizationKey)).font(.headline)
+                }
             } else {
                 Image(systemName: icon).font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
             }
@@ -83,20 +93,23 @@ struct DeveloperTipView: View {
 extension DeveloperTipView {
     #if os(tvOS)
     private var options: some View {
-        ScrollView {
+        let summary = store.badgeLedger.summary
+        return ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 Text("developer_tips").font(.title2.bold())
                 Text("developer_tips_note").foregroundStyle(.secondary)
-                VStack(spacing: 16) { offers }
+                VStack(spacing: 16) { offers(summary) }
                 footnote.font(.footnote).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 14) {
-                    badgeSectionHeader
-                    DeveloperTipBadgeShowcase(ledger: store.badgeLedger)
-                    Text("developer_tips_badges_footer")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                if summary.total.count > 0 {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("developer_tips_badges_section")
+                        DeveloperTipBadgeShowcase(summary: summary)
+                        Text("developer_tips_badges_footer")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 12)
                 }
-                .padding(.top, 12)
             }
             .frame(maxWidth: 910)
             .padding(.vertical, 60)
@@ -105,9 +118,10 @@ extension DeveloperTipView {
     }
     #else
     private var options: some View {
-        Form {
+        let summary = store.badgeLedger.summary
+        return Form {
             Section {
-                offers
+                offers(summary)
             } header: {
                 Text("developer_tips_note")
                     .font(.body)
@@ -119,30 +133,19 @@ extension DeveloperTipView {
                 footnote
             }
 
-            Section {
-                DeveloperTipBadgeShowcase(ledger: store.badgeLedger)
-            } header: {
-                badgeSectionHeader
-            } footer: {
-                Text("developer_tips_badges_footer")
+            if summary.total.count > 0 {
+                Section {
+                    DeveloperTipBadgeShowcase(summary: summary)
+                } header: {
+                    Text("developer_tips_badges_section")
+                } footer: {
+                    Text("developer_tips_badges_footer")
+                }
             }
         }
         .formStyle(.grouped)
     }
     #endif
-
-    private var badgeSectionHeader: some View {
-        HStack {
-            Text("developer_tips_badges_section")
-            Spacer()
-            let unlockedCount = store.badgeLedger.unlockedBadges.count
-            if unlockedCount > 0 {
-                Text(verbatim: "\(unlockedCount) / \(DeveloperTipBadge.allCases.count)")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
 
     private var quotaOverview: BuiltInAIQuotaOverview? {
         intelligence?.builtInQuota.overview
@@ -165,10 +168,12 @@ extension DeveloperTipView {
         )
     }
 
-    @ViewBuilder private var offers: some View {
+    @ViewBuilder private func offers(_ summary: DeveloperTipSummary) -> some View {
         if store.isAvailable {
             ForEach(store.products, id: \.id) { product in
-                if let tier = DeveloperTip(rawValue: product.id) { offer(product, tier: tier) }
+                if let tier = DeveloperTip(rawValue: product.id) {
+                    offer(product, tier: tier, stage: summary[tier.badge].stage)
+                }
             }
             .disabled(store.payment != .idle && store.payment != .failed)
         } else if store.loading {
@@ -179,11 +184,16 @@ extension DeveloperTipView {
         }
     }
 
-    private func offer(_ product: Product, tier: DeveloperTip) -> some View {
+    private func offer(_ product: Product, tier: DeveloperTip, stage: Int) -> some View {
         Button {
             Task { await store.purchase(product) { try await purchase($0) } }
         } label: {
             HStack {
+                DeveloperTipBadgeMedallion(
+                    badge: tier.badge,
+                    stage: stage,
+                    size: 40
+                )
                 Text(verbatim: product.displayName).foregroundStyle(Color.primary)
                 Spacer(minLength: 12)
                 if store.payment == .purchasing(tier) {

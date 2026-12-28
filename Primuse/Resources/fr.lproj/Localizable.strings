@@ -9378,9 +9378,9 @@
 "developer_tips_keyword" = "Pourboire";
 "developer_tips_note" = "Primuse est gratuit. Si vous l’aimez, vous pouvez laisser un pourboire. Sans pourboire, tout fonctionne de la même façon.";
 "developer_tips_terms" = "Paiement unique, sans renouvellement automatique.";
-"developer_tips_terms_testflight" = "Avec TestFlight, toucher un montant permet uniquement de tester le paiement : rien n’est débité. Pour laisser un vrai pourboire, utilisez la version de l’App Store.";
+"developer_tips_terms_testflight" = "Dans TestFlight, les paiements sont simulés. Aucun montant ne sera débité et aucun badge ne sera débloqué ni amélioré. Pour laisser un vrai pourboire, utilisez la version de l’App Store.";
 "developer_tips_thanks" = "Merci pour votre soutien !";
-"developer_tips_thanks_testflight" = "Paiement de test terminé. Aucun montant n’a été débité.";
+"developer_tips_thanks_testflight" = "Paiement de test terminé. Aucun montant n’a été débité et ce pourboire ne compte pas pour la progression des badges.";
 "developer_tips_pending" = "Pourboire en attente d’approbation";
 "developer_tips_unverified" = "Impossible de vérifier le paiement. Consultez d’abord votre historique d’achats sur l’App Store.";
 "developer_tips_failed" = "Le paiement n’a pas abouti. Réessayez plus tard.";
@@ -9590,7 +9590,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "Badges de soutien";
-"developer_tips_badges_footer" = "Les vrais pourboires sur l’App Store débloquent et cumulent des badges commémoratifs sur vos appareils via iCloud. Les paiements de test TestFlight ne comptent pas.";
+"developer_tips_count" = "Pourboires";
+"developer_tips_amount" = "Montant";
+"developer_tips_count_format" = "Pourboires : %@";
+"developer_tips_total" = "Total";
+"developer_tips_back" = "Voir le verso";
+"developer_tips_front" = "Voir le recto";
+"developer_tips_badges_footer" = "Chaque badge évolue selon le nombre de pourboires de son niveau. Synchronisation via iCloud.";
 "developer_tips_badge_unlocked_format" = "Badge « %@ » débloqué";
 "developer_tip_badge_first_note" = "Première note";
 "developer_tip_badge_resonance" = "Résonance";

@@ -1,27 +1,21 @@
 import Foundation
 
-/// StoreKit consumable product identifiers for voluntary developer tips.
-/// Product IDs not yet configured/approved in App Store Connect are silently
-/// omitted by `Product.products(for:)` and appear automatically once added.
 public enum DeveloperTipTier: String, Codable, CaseIterable, Sendable {
     case small = "com.welape.yuanyin.tip.small"
     case medium = "com.welape.yuanyin.tip.medium"
     case large = "com.welape.yuanyin.tip.large"
     case extraLarge = "com.welape.yuanyin.tip.xlarge"
 
-    /// Currency-agnostic canonical support weight used for cross-storefront,
-    /// cross-device badge accumulation.
-    public var badgeUnits: Int {
+    public var badge: DeveloperTipBadge {
         switch self {
-        case .small: 1
-        case .medium: 3
-        case .large: 5
-        case .extraLarge: 10
+        case .small: .firstNote
+        case .medium: .resonance
+        case .large: .goldenVinyl
+        case .extraLarge: .masterStudio
         }
     }
 }
 
-/// Four commemorative supporter badges unlocked cumulatively by real App Store tips.
 public enum DeveloperTipBadge: String, Codable, CaseIterable, Identifiable, Sendable {
     case firstNote
     case resonance
@@ -29,15 +23,6 @@ public enum DeveloperTipBadge: String, Codable, CaseIterable, Identifiable, Send
     case masterStudio
 
     public var id: String { rawValue }
-
-    public var requiredUnits: Int {
-        switch self {
-        case .firstNote: 1
-        case .resonance: 3
-        case .goldenVinyl: 5
-        case .masterStudio: 10
-        }
-    }
 
     public var localizationKey: String {
         switch self {
@@ -49,106 +34,133 @@ public enum DeveloperTipBadge: String, Codable, CaseIterable, Identifiable, Send
     }
 }
 
-/// Verified real App Store production tip recorded for cumulative badge progress.
-public struct DeveloperTipContributionRecord: Codable, Equatable, Hashable, Sendable {
-    public let transactionID: UInt64
-    public let productID: String
-    /// Unix epoch seconds (`Int64(purchaseDate.timeIntervalSince1970)`).
-    public let purchasedAt: Int64
+public struct DeveloperTipAmount: Codable, Equatable, Sendable {
+    public let price: Decimal
+    public let currency: String
 
-    public init(transactionID: UInt64, productID: String, purchasedAt: Int64) {
-        self.transactionID = transactionID
-        self.productID = productID
-        self.purchasedAt = purchasedAt
+    public init?(price: Decimal?, currency: String?) {
+        guard let price, price >= 0, !price.isNaN,
+              let currency, currency.utf8.count == 3,
+              currency.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }) else { return nil }
+        self.price = price
+        self.currency = currency.uppercased()
     }
 }
 
-/// Conflict-free set-union ledger keyed by Apple StoreKit `transaction.id` (`UInt64`).
-/// Synced across devices via `CloudKVSSync.registerMerging` so tips on macOS, iOS,
-/// iPadOS, and tvOS accumulate reliably without double-counting or currency mismatch.
+public struct DeveloperTipStats: Equatable, Sendable {
+    public private(set) var count = 0
+    public private(set) var amounts: [String: Decimal] = [:]
+    public private(set) var missingPrices = 0
+
+    public var stage: Int {
+        switch count {
+        case 0: 0
+        case 1...2: 1
+        case 3...4: 2
+        case 5...9: 3
+        default: 4
+        }
+    }
+
+    fileprivate mutating func add(_ amount: DeveloperTipAmount?) {
+        count += 1
+        if let amount {
+            amounts[amount.currency, default: 0] += amount.price
+        } else {
+            missingPrices += 1
+        }
+    }
+}
+
+public struct DeveloperTipSummary: Equatable, Sendable {
+    public private(set) var total = DeveloperTipStats()
+    public private(set) var latestBadge: DeveloperTipBadge?
+    private var byBadge: [DeveloperTipBadge: DeveloperTipStats] = [:]
+
+    public subscript(badge: DeveloperTipBadge) -> DeveloperTipStats {
+        byBadge[badge] ?? DeveloperTipStats()
+    }
+
+    public var earned: [DeveloperTipBadge] {
+        DeveloperTipBadge.allCases.filter { byBadge[$0] != nil }
+    }
+
+    fileprivate init(records: Dictionary<UInt64, DeveloperTipContributionRecord>.Values) {
+        var latest: (Int64, UInt64)?
+        for record in records {
+            guard let badge = DeveloperTipTier(rawValue: record.productID)?.badge else { continue }
+            byBadge[badge, default: DeveloperTipStats()].add(record.amount)
+            total.add(record.amount)
+            let key = (record.purchasedAt, record.transactionID)
+            if latest.map({ $0 < key }) ?? true {
+                latest = key
+                latestBadge = badge
+            }
+        }
+    }
+}
+
+public struct DeveloperTipContributionRecord: Codable, Equatable, Sendable {
+    public let transactionID: UInt64
+    public let productID: String
+    public let purchasedAt: Int64
+    public let amount: DeveloperTipAmount?
+
+    // 同一笔交易可能先从旧设备同步，稍后才由 StoreKit 补齐原价。合并顺序不应影响结果。
+    fileprivate func preferred(over other: Self) -> Self {
+        if (amount != nil) != (other.amount != nil) { return amount != nil ? self : other }
+        let lhs = (purchasedAt, productID, amount?.currency ?? "", amount?.price ?? 0)
+        let rhs = (other.purchasedAt, other.productID, other.amount?.currency ?? "", other.amount?.price ?? 0)
+        return lhs < rhs ? self : other
+    }
+}
+
 public struct DeveloperTipBadgeLedger: Codable, Equatable, Sendable {
     public static let localStorageKey = "primuse.developerTips.badgeLedger.local.v1"
     public static let cloudStorageKey = "primuse.developerTips.badgeLedger.cloud.v1"
-    public static let maximumRetainedRecords = 512
+    public static let maximumCloudRecords = 512
 
-    public private(set) var records: [UInt64: DeveloperTipContributionRecord]
-    public private(set) var revokedTransactionIDs: Set<UInt64>
-    /// Preserves cumulative units of any records trimmed beyond `maximumRetainedRecords`.
-    public private(set) var archivedUnits: Int
+    public private(set) var records: [UInt64: DeveloperTipContributionRecord] = [:]
+    public private(set) var revokedTransactionIDs: Set<UInt64> = []
+    // 旧版只保留了部分历史的加权分数，无法反推档位、次数或实付金额。保留用于兼容旧设备。
+    private var archivedUnits = 0
 
-    public init(
-        records: [UInt64: DeveloperTipContributionRecord] = [:],
-        revokedTransactionIDs: Set<UInt64> = [],
-        archivedUnits: Int = 0
-    ) {
-        self.records = records
-        self.revokedTransactionIDs = revokedTransactionIDs
-        self.archivedUnits = max(0, archivedUnits)
-    }
+    public init() {}
+
+    public var summary: DeveloperTipSummary { DeveloperTipSummary(records: records.values) }
 
     private enum CodingKeys: String, CodingKey {
-        case records
-        case revokedTransactionIDs
-        case archivedUnits
+        case records, revokedTransactionIDs, archivedUnits
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decodedRecords = (try? container.decodeIfPresent([DeveloperTipContributionRecord].self, forKey: .records)) ?? []
-        var map: [UInt64: DeveloperTipContributionRecord] = [:]
-        for rec in decodedRecords where DeveloperTipTier(rawValue: rec.productID) != nil {
-            map[rec.transactionID] = rec
+        let rows = try container.decodeIfPresent([DeveloperTipContributionRecord].self, forKey: .records) ?? []
+        revokedTransactionIDs = try container.decodeIfPresent(Set<UInt64>.self, forKey: .revokedTransactionIDs) ?? []
+        archivedUnits = try container.decodeIfPresent(Int.self, forKey: .archivedUnits) ?? 0
+        for row in rows where !revokedTransactionIDs.contains(row.transactionID) {
+            guard DeveloperTipTier(rawValue: row.productID) != nil else { continue }
+            insert(row)
         }
-        let revoked = Set((try? container.decodeIfPresent([UInt64].self, forKey: .revokedTransactionIDs)) ?? [])
-        for id in revoked {
-            map.removeValue(forKey: id)
-        }
-        self.records = map
-        self.revokedTransactionIDs = revoked
-        self.archivedUnits = max(0, (try? container.decodeIfPresent(Int.self, forKey: .archivedUnits)) ?? 0)
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        let sortedRecords = records.values.sorted {
-            if $0.purchasedAt != $1.purchasedAt { return $0.purchasedAt < $1.purchasedAt }
-            return $0.transactionID < $1.transactionID
-        }
-        try container.encode(sortedRecords, forKey: .records)
+        try container.encode(orderedRecords, forKey: .records)
         try container.encode(revokedTransactionIDs.sorted(), forKey: .revokedTransactionIDs)
         try container.encode(archivedUnits, forKey: .archivedUnits)
     }
 
-    /// Only verified App Store production purchases (never TestFlight or Xcode sandbox) qualify.
-    public static func qualifiesForBadge(
-        isProductionEnvironment: Bool,
-        isRevoked: Bool,
-        tier: DeveloperTipTier?
-    ) -> Bool {
-        isProductionEnvironment && !isRevoked && tier != nil
+    private var orderedRecords: [DeveloperTipContributionRecord] {
+        records.values.sorted { ($0.purchasedAt, $0.transactionID) < ($1.purchasedAt, $1.transactionID) }
     }
 
-    public var totalUnits: Int {
-        archivedUnits + records.values.reduce(0) { partial, record in
-            partial + (DeveloperTipTier(rawValue: record.productID)?.badgeUnits ?? 0)
-        }
-    }
-
-    public var unlockedBadges: Set<DeveloperTipBadge> {
-        let total = totalUnits
-        return Set(DeveloperTipBadge.allCases.filter { total >= $0.requiredUnits })
-    }
-
-    public func isUnlocked(_ badge: DeveloperTipBadge) -> Bool {
-        totalUnits >= badge.requiredUnits
-    }
-
-    public var highestUnlockedBadge: DeveloperTipBadge? {
-        DeveloperTipBadge.allCases.last { isUnlocked($0) }
-    }
-
-    public var nextTargetBadge: DeveloperTipBadge? {
-        DeveloperTipBadge.allCases.first { !isUnlocked($0) }
+    @discardableResult
+    private mutating func insert(_ record: DeveloperTipContributionRecord) -> Bool {
+        let id = record.transactionID
+        if let existing = records[id], record.preferred(over: existing) == existing { return false }
+        records[id] = record
+        return true
     }
 
     @discardableResult
@@ -157,72 +169,39 @@ public struct DeveloperTipBadgeLedger: Codable, Equatable, Sendable {
         productID: String,
         purchasedAt: Int64,
         isProductionEnvironment: Bool,
-        isRevoked: Bool
-    ) -> (changed: Bool, newlyUnlocked: [DeveloperTipBadge]) {
-        let previousUnlocked = unlockedBadges
+        isRevoked: Bool,
+        amount: DeveloperTipAmount? = nil
+    ) -> Bool {
+        guard isProductionEnvironment, DeveloperTipTier(rawValue: productID) != nil else { return false }
         if isRevoked {
-            let removedRecord = records.removeValue(forKey: id) != nil
-            let insertedRevocation = revokedTransactionIDs.insert(id).inserted
-            return (removedRecord || insertedRevocation, [])
+            records.removeValue(forKey: id)
+            return revokedTransactionIDs.insert(id).inserted
         }
-        let tier = DeveloperTipTier(rawValue: productID)
-        guard Self.qualifiesForBadge(
-            isProductionEnvironment: isProductionEnvironment,
-            isRevoked: false,
-            tier: tier
-        ), !revokedTransactionIDs.contains(id), records[id] == nil else {
-            return (false, [])
-        }
-        records[id] = DeveloperTipContributionRecord(
-            transactionID: id,
-            productID: productID,
-            purchasedAt: purchasedAt
-        )
-        trimIfNeeded()
-        let newlyUnlocked = DeveloperTipBadge.allCases.filter {
-            !previousUnlocked.contains($0) && isUnlocked($0)
-        }
-        return (true, newlyUnlocked)
+        guard !revokedTransactionIDs.contains(id) else { return false }
+        return insert(DeveloperTipContributionRecord(
+            transactionID: id, productID: productID, purchasedAt: purchasedAt, amount: amount
+        ))
     }
 
-    public static func merge(
-        _ local: Self,
-        _ remote: Self
-    ) -> (merged: Self, localChanged: Bool, needsCloudPush: Bool) {
-        let mergedRevoked = local.revokedTransactionIDs.union(remote.revokedTransactionIDs)
-        var mergedRecords = local.records
-        for (id, record) in remote.records where !mergedRevoked.contains(id) {
-            if mergedRecords[id] == nil {
-                mergedRecords[id] = record
-            }
-        }
-        for id in mergedRevoked {
-            mergedRecords.removeValue(forKey: id)
-        }
-        var merged = DeveloperTipBadgeLedger(
-            records: mergedRecords,
-            revokedTransactionIDs: mergedRevoked,
-            archivedUnits: max(local.archivedUnits, remote.archivedUnits)
-        )
-        merged.trimIfNeeded()
-        return (
-            merged: merged,
-            localChanged: merged != local,
-            needsCloudPush: merged != remote
-        )
+    // 仅限制 KVS 快照。保留本地交易 ID，使重放完整历史和撤销较早的交易都能精确对账。
+    public var cloudSnapshot: Self {
+        guard records.count > Self.maximumCloudRecords else { return self }
+        var snapshot = self
+        snapshot.records = Dictionary(uniqueKeysWithValues: orderedRecords.suffix(Self.maximumCloudRecords).map {
+            ($0.transactionID, $0)
+        })
+        return snapshot
     }
 
-    private mutating func trimIfNeeded() {
-        guard records.count > Self.maximumRetainedRecords else { return }
-        let ordered = records.values.sorted {
-            if $0.purchasedAt != $1.purchasedAt { return $0.purchasedAt < $1.purchasedAt }
-            return $0.transactionID < $1.transactionID
+    public func merging(_ other: Self) -> Self {
+        var result = self
+        result.archivedUnits = max(archivedUnits, other.archivedUnits)
+        result.revokedTransactionIDs.formUnion(other.revokedTransactionIDs)
+        for id in result.revokedTransactionIDs { result.records.removeValue(forKey: id) }
+        for row in other.records.values where !result.revokedTransactionIDs.contains(row.transactionID) {
+            result.insert(row)
         }
-        let excess = ordered.count - Self.maximumRetainedRecords
-        for item in ordered.prefix(excess) {
-            archivedUnits += DeveloperTipTier(rawValue: item.productID)?.badgeUnits ?? 0
-            records.removeValue(forKey: item.transactionID)
-        }
+        return result
     }
 
     public func encoded() -> Data? {

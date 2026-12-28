@@ -9284,9 +9284,9 @@
 "developer_tips_keyword" = "إكرامية";
 "developer_tips_note" = "Primuse مجاني. إذا أعجبك، يمكنك ترك إكرامية. ومن دونها تبقى كل الميزات كما هي.";
 "developer_tips_terms" = "دفعة واحدة، دون تجديد تلقائي.";
-"developer_tips_terms_testflight" = "في TestFlight، يؤدي النقر على المبلغ إلى تجربة خطوات الدفع فقط ولن يُخصم أي مبلغ. لتقديم إكرامية حقيقية، استخدم نسخة App Store.";
+"developer_tips_terms_testflight" = "المدفوعات في TestFlight للاختبار فقط. لن يُخصم أي مبلغ ولن تحصل على شارات جديدة أو ترقيات لشاراتك. لتقديم إكرامية حقيقية، استخدم نسخة App Store.";
 "developer_tips_thanks" = "شكرًا على دعمك!";
-"developer_tips_thanks_testflight" = "اكتملت عملية الدفع التجريبية، ولم يُخصم أي مبلغ.";
+"developer_tips_thanks_testflight" = "اكتمل الدفع التجريبي. لم يُخصم أي مبلغ ولم تُحتسب هذه الإكرامية ضمن تقدّم الشارات.";
 "developer_tips_pending" = "الإكرامية بانتظار الموافقة";
 "developer_tips_unverified" = "تعذّر التحقق من الدفع. راجع أولًا سجل مشترياتك في App Store.";
 "developer_tips_failed" = "لم تكتمل عملية الدفع. حاول لاحقًا.";
@@ -9496,7 +9496,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "شارات الداعمين";
-"developer_tips_badges_footer" = "تفتح الإكراميات الحقيقية من App Store شارات تذكارية وتتراكم عبر أجهزتك بواسطة iCloud. لا تُحتسب مدفوعات الاختبار في TestFlight.";
+"developer_tips_count" = "عدد الإكراميات";
+"developer_tips_amount" = "المبلغ";
+"developer_tips_count_format" = "العدد: %@";
+"developer_tips_total" = "الإجمالي";
+"developer_tips_back" = "عرض الوجه الخلفي";
+"developer_tips_front" = "عرض الوجه الأمامي";
+"developer_tips_badges_footer" = "تتطور كل شارة حسب عدد الإكراميات في فئتها وتتم مزامنتها عبر iCloud.";
 "developer_tips_badge_unlocked_format" = "تم فتح شارة «%@»";
 "developer_tip_badge_first_note" = "النغمة الأولى";
 "developer_tip_badge_resonance" = "الرنين";

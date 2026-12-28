@@ -9378,9 +9378,9 @@
 "developer_tips_keyword" = "후원";
 "developer_tips_note" = "Primuse는 무료입니다. 마음에 드셨다면 후원하실 수 있습니다. 후원하지 않아도 기능은 똑같습니다.";
 "developer_tips_terms" = "한 번만 결제되며 자동으로 갱신되지 않습니다.";
-"developer_tips_terms_testflight" = "TestFlight에서는 금액을 탭해도 결제 과정만 테스트되며 실제로 요금이 청구되지 않습니다. 실제로 후원하려면 App Store 버전을 이용해 주세요.";
+"developer_tips_terms_testflight" = "TestFlight에서는 결제 과정만 테스트할 수 있습니다. 실제로 요금이 청구되지 않으며 배지를 획득하거나 업그레이드할 수 없습니다. 실제로 후원하려면 App Store 버전을 이용해 주세요.";
 "developer_tips_thanks" = "응원해 주셔서 감사합니다!";
-"developer_tips_thanks_testflight" = "테스트 결제가 완료되었습니다. 요금이 청구되지 않았습니다.";
+"developer_tips_thanks_testflight" = "테스트 결제가 완료되었습니다. 요금이 청구되지 않았으며 이번 후원은 배지 진행도에 반영되지 않습니다.";
 "developer_tips_pending" = "후원 승인 대기 중";
 "developer_tips_unverified" = "결제를 확인할 수 없습니다. 먼저 App Store 구입 내역을 확인해 주세요.";
 "developer_tips_failed" = "결제가 완료되지 않았습니다. 나중에 다시 시도해 주세요.";
@@ -9590,7 +9590,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "후원 배지";
-"developer_tips_badges_footer" = "App Store의 실제 후원으로 기념 배지가 해금되며 iCloud를 통해 기기 간 누적됩니다. TestFlight 테스트 결제는 포함되지 않습니다.";
+"developer_tips_count" = "후원 횟수";
+"developer_tips_amount" = "누적 금액";
+"developer_tips_count_format" = "%@회";
+"developer_tips_total" = "합계";
+"developer_tips_back" = "뒷면 보기";
+"developer_tips_front" = "앞면 보기";
+"developer_tips_badges_footer" = "각 배지는 해당 단계의 후원 횟수에 따라 성장하며 iCloud로 동기화됩니다.";
 "developer_tips_badge_unlocked_format" = "‘%@’ 배지 획득";
 "developer_tip_badge_first_note" = "첫 음표";
 "developer_tip_badge_resonance" = "공명";

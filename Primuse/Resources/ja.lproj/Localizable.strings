@@ -9379,9 +9379,9 @@
 "developer_tips_keyword" = "チップ";
 "developer_tips_note" = "Primuseは無料です。気に入ったらチップで応援できます。チップがなくても機能は同じです。";
 "developer_tips_terms" = "1回限りのお支払いで、自動更新はありません。";
-"developer_tips_terms_testflight" = "TestFlightでは金額をタップしても決済動作のテストのみが行われ、請求は発生しません。実際にチップを送るにはApp Store版をご利用ください。";
+"developer_tips_terms_testflight" = "TestFlightでは決済のテストのみ行えます。料金は請求されず、バッジの獲得やランクアップもできません。実際にチップを送るにはApp Store版をご利用ください。";
 "developer_tips_thanks" = "応援ありがとうございます！";
-"developer_tips_thanks_testflight" = "テスト決済が完了しました。請求は発生していません。";
+"developer_tips_thanks_testflight" = "テスト決済が完了しました。料金は請求されず、今回のチップはバッジの進捗に反映されません。";
 "developer_tips_pending" = "チップの承認を待っています";
 "developer_tips_unverified" = "お支払いを確認できません。まずはApp Storeの購入履歴をご確認ください。";
 "developer_tips_failed" = "お支払いが完了しませんでした。後ほどお試しください。";
@@ -9591,7 +9591,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "サポーターバッジ";
-"developer_tips_badges_footer" = "App Store での実際のチップにより記念バッジが解放され、iCloud 経由で各デバイスに合算されます。TestFlight のテスト決済は対象外です。";
+"developer_tips_count" = "支援回数";
+"developer_tips_amount" = "合計金額";
+"developer_tips_count_format" = "%@ 回";
+"developer_tips_total" = "合計";
+"developer_tips_back" = "裏面を見る";
+"developer_tips_front" = "表面に戻る";
+"developer_tips_badges_footer" = "各バッジは同じ種類のチップを贈るたびに成長し、iCloud で同期されます。";
 "developer_tips_badge_unlocked_format" = "「%@」バッジを獲得しました";
 "developer_tip_badge_first_note" = "ファーストノート";
 "developer_tip_badge_resonance" = "レゾナンス";

@@ -9284,9 +9284,9 @@
 "developer_tips_keyword" = "ทิป";
 "developer_tips_note" = "Primuse ใช้ฟรี ถ้าชอบก็ให้ทิปสนับสนุนได้ ไม่ให้ทิปก็ใช้ได้ครบเหมือนกัน";
 "developer_tips_terms" = "จ่ายครั้งเดียว ไม่ต่ออายุอัตโนมัติ";
-"developer_tips_terms_testflight" = "ใน TestFlight การแตะจำนวนเงินเป็นเพียงการทดสอบขั้นตอนการชำระเงินและจะไม่ถูกเรียกเก็บเงินจริง หากต้องการให้ทิปจริง โปรดใช้เวอร์ชันจาก App Store";
+"developer_tips_terms_testflight" = "การชำระเงินใน TestFlight มีไว้เพื่อทดสอบเท่านั้น จะไม่มีการเรียกเก็บเงินจริง และทิปจะไม่ปลดล็อกหรืออัปเกรดตรา หากต้องการให้ทิปจริง โปรดใช้เวอร์ชันจาก App Store";
 "developer_tips_thanks" = "ขอบคุณที่สนับสนุน!";
-"developer_tips_thanks_testflight" = "ทดสอบการชำระเงินเสร็จสมบูรณ์ ไม่มีการเรียกเก็บเงิน";
+"developer_tips_thanks_testflight" = "ชำระเงินทดสอบเรียบร้อยแล้ว ไม่มีการเรียกเก็บเงิน และทิปครั้งนี้ไม่นับรวมในความคืบหน้าของตรา";
 "developer_tips_pending" = "ทิปของคุณกำลังรอการอนุมัติ";
 "developer_tips_unverified" = "ไม่สามารถยืนยันการชำระเงินได้ โปรดตรวจสอบประวัติการซื้อใน App Store ก่อน";
 "developer_tips_failed" = "ชำระเงินไม่สำเร็จ โปรดลองอีกครั้งภายหลัง";
@@ -9496,7 +9496,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "ตราผู้สนับสนุน";
-"developer_tips_badges_footer" = "การให้ทิปจริงผ่าน App Store จะปลดล็อกและสะสมตราที่ระลึกข้ามอุปกรณ์ผ่าน iCloud การชำระเงินทดสอบบน TestFlight จะไม่ถูกนับ";
+"developer_tips_count" = "จำนวนครั้ง";
+"developer_tips_amount" = "ยอดรวม";
+"developer_tips_count_format" = "%@ ครั้ง";
+"developer_tips_total" = "รวม";
+"developer_tips_back" = "ดูด้านหลัง";
+"developer_tips_front" = "ดูด้านหน้า";
+"developer_tips_badges_footer" = "ป้ายแต่ละแบบจะพัฒนาตามจำนวนครั้งที่ให้ทิปในระดับนั้นและซิงค์ผ่าน iCloud";
 "developer_tips_badge_unlocked_format" = "ปลดล็อกตรา “%@” แล้ว";
 "developer_tip_badge_first_note" = "โน้ตแรก";
 "developer_tip_badge_resonance" = "ก้องกังวาน";

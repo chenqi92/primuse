@@ -249,6 +249,7 @@ targets:
     info:
       path: Primuse/Info.plist
       properties:
+        SKIncludeConsumableInAppPurchaseHistory: true
         CKSharingSupported: true
         # 最多三个:超了系统直接拒绝安装(maximum of 3 allowed)。显示名 Primuse 本身不用再列。
         INAlternativeAppNames:
@@ -860,6 +861,7 @@ targets:
     info:
       path: Primuse/Info-macOS.plist
       properties:
+        SKIncludeConsumableInAppPurchaseHistory: true
         CKSharingSupported: true
         # 最多三个:超了系统直接拒绝安装(maximum of 3 allowed)。显示名 Primuse 本身不用再列。
         INAlternativeAppNames:
@@ -1323,6 +1325,7 @@ targets:
         buildPhase: resources
       - path: Primuse/Resources
         includes:
+          - "TipBadges.xcassets"
           - "**/Localizable.strings"
           - "**/HomeDiscovery.strings"
           - "**/WiFiTransfer.strings"
@@ -1372,6 +1375,7 @@ targets:
     info:
       path: PrimuseTV/Info.plist
       properties:
+        SKIncludeConsumableInAppPurchaseHistory: true
         # 最多三个:超了系统直接拒绝安装(maximum of 3 allowed)。显示名 Primuse 本身不用再列。
         INAlternativeAppNames:
           - INAlternativeAppName: "猿音"

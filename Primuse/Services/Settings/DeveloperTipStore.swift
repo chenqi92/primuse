@@ -255,16 +255,17 @@ extension DeveloperTipStore {
         let remote = DeveloperTipBadgeLedger.decode(
             badgeDefaults?.data(forKey: DeveloperTipBadgeLedger.cloudStorageKey)
         ) ?? DeveloperTipBadgeLedger()
-        let outcome = DeveloperTipBadgeLedger.merge(badgeLedger, remote)
-        if outcome.localChanged {
-            badgeLedger = outcome.merged
+        let merged = badgeLedger.merging(remote)
+        if merged != badgeLedger {
+            badgeLedger = merged
             persistLocalBadgeLedger()
         }
+        let snapshot = merged.cloudSnapshot
         guard syncsBadgesWithCloud,
               let cloudSync,
               let badgeDefaults,
-              outcome.needsCloudPush,
-              let data = outcome.merged.encoded() else { return }
+              snapshot != remote,
+              let data = snapshot.encoded() else { return }
         badgeDefaults.set(data, forKey: DeveloperTipBadgeLedger.cloudStorageKey)
         cloudSync.markChanged(key: DeveloperTipBadgeLedger.cloudStorageKey)
     }
@@ -274,32 +275,26 @@ extension DeveloperTipStore {
         badgeDefaults.set(data, forKey: DeveloperTipBadgeLedger.localStorageKey)
     }
 
-    private func applyBadgeTransaction(_ transaction: StoreKit.Transaction, isCurrentPayment: Bool) {
-        let outcome = badgeLedger.recordVerifiedTransaction(
-            id: transaction.id,
-            productID: transaction.productID,
-            purchasedAt: Int64(transaction.purchaseDate.timeIntervalSince1970),
-            isProductionEnvironment: countsAsProduction(transaction),
-            isRevoked: transaction.revocationDate != nil
-        )
-        if isCurrentPayment {
-            newlyUnlockedBadge = outcome.newlyUnlocked.last
-        }
-        guard outcome.changed else { return }
+    private func persistBadgeChanges() {
         persistLocalBadgeLedger()
-        if syncsBadgesWithCloud {
-            mergeCloudBadges()
-        }
+        if syncsBadgesWithCloud { mergeCloudBadges() }
     }
 
-    private func reconcileHistoricalTransactions() async {
+    // 枚举期间可能有付款或 iCloud 回调，结束时和最新账本合并，只落盘一次。
+    func reconcileHistoricalTransactions() async {
+        var history = DeveloperTipBadgeLedger()
         for await result in StoreKit.Transaction.all {
             guard !Task.isCancelled else { return }
             guard case .verified(let transaction) = result,
+                  transaction.productType == .consumable,
                   DeveloperTip(rawValue: transaction.productID) != nil,
-                  transaction.productType == .consumable else { continue }
-            applyBadgeTransaction(transaction, isCurrentPayment: false)
+                  countsAsProduction(transaction) else { continue }
+            history.recordProductionTip(transaction)
         }
+        let merged = badgeLedger.merging(history)
+        guard merged != badgeLedger else { return }
+        badgeLedger = merged
+        persistBadgeChanges()
     }
 
     private func receive(_ result: VerificationResult<StoreKit.Transaction>, expected: DeveloperTip? = nil) async {
@@ -311,7 +306,13 @@ extension DeveloperTipStore {
             return
         }
         let isCurrentPayment = expected == tier || payment == .pending(tier)
-        applyBadgeTransaction(transaction, isCurrentPayment: isCurrentPayment)
+        if countsAsProduction(transaction) {
+            if badgeLedger.recordProductionTip(transaction) { persistBadgeChanges() }
+            if isCurrentPayment, badgeLedger.records[transaction.id] != nil,
+               badgeLedger.summary[tier.badge].count == 1 {
+                newlyUnlockedBadge = tier.badge
+            }
+        }
         if isCurrentPayment {
             if transaction.revocationDate == nil {
                 lastThankedWasNonProduction = transaction.environment != .production
@@ -332,5 +333,19 @@ extension DeveloperTipStore {
             await remaining.finish()
             break
         }
+    }
+}
+
+private extension DeveloperTipBadgeLedger {
+    @discardableResult
+    mutating func recordProductionTip(_ transaction: StoreKit.Transaction) -> Bool {
+        recordVerifiedTransaction(
+            id: transaction.id,
+            productID: transaction.productID,
+            purchasedAt: Int64(transaction.purchaseDate.timeIntervalSince1970),
+            isProductionEnvironment: true,
+            isRevoked: transaction.revocationDate != nil,
+            amount: DeveloperTipAmount(price: transaction.price, currency: transaction.currency?.identifier)
+        )
     }
 }

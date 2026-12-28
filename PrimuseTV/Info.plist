@@ -175,6 +175,8 @@
 	<string>$(U115_CLIENT_ID)</string>
 	<key>PrimuseU115ClientSecret</key>
 	<string>$(U115_CLIENT_SECRET)</string>
+	<key>SKIncludeConsumableInAppPurchaseHistory</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

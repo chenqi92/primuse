@@ -9284,9 +9284,9 @@
 "developer_tips_keyword" = "Gorjeta";
 "developer_tips_note" = "O Primuse é gratuito. Se você gosta dele, pode deixar uma gorjeta. Sem gorjeta, tudo funciona igual.";
 "developer_tips_terms" = "Pagamento único, sem renovação automática.";
-"developer_tips_terms_testflight" = "No TestFlight, tocar em um valor serve apenas para testar o pagamento e nada é cobrado. Para enviar uma gorjeta real, use a versão da App Store.";
+"developer_tips_terms_testflight" = "Os pagamentos no TestFlight são apenas para testes. Não haverá cobrança, e as gorjetas não desbloqueiam nem aprimoram emblemas. Para enviar uma gorjeta real, use a versão da App Store.";
 "developer_tips_thanks" = "Agradeço pelo apoio!";
-"developer_tips_thanks_testflight" = "Pagamento de teste concluído. Nada foi cobrado.";
+"developer_tips_thanks_testflight" = "Pagamento de teste concluído. Nada foi cobrado e esta gorjeta não conta para o progresso dos emblemas.";
 "developer_tips_pending" = "Sua gorjeta aguarda aprovação";
 "developer_tips_unverified" = "Não foi possível verificar o pagamento. Confira primeiro o histórico de compras da App Store.";
 "developer_tips_failed" = "Pagamento não concluído. Tente novamente mais tarde.";
@@ -9496,7 +9496,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "Emblemas de apoio";
-"developer_tips_badges_footer" = "Gorjetas reais da App Store desbloqueiam e acumulam emblemas comemorativos entre seus dispositivos via iCloud. Pagamentos de teste no TestFlight não contam.";
+"developer_tips_count" = "Gorjetas";
+"developer_tips_amount" = "Valor";
+"developer_tips_count_format" = "Gorjetas: %@";
+"developer_tips_total" = "Total";
+"developer_tips_back" = "Ver verso";
+"developer_tips_front" = "Ver frente";
+"developer_tips_badges_footer" = "Cada emblema evolui com as gorjetas da sua categoria e é sincronizado pelo iCloud.";
 "developer_tips_badge_unlocked_format" = "Emblema “%@” desbloqueado";
 "developer_tip_badge_first_note" = "Primeira nota";
 "developer_tip_badge_resonance" = "Ressonância";

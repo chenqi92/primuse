@@ -9284,9 +9284,9 @@
 "developer_tips_keyword" = "टिप";
 "developer_tips_note" = "Primuse मुफ़्त है। अगर आपको पसंद आए, तो टिप दे सकते हैं। टिप न देने पर भी सब कुछ वैसा ही रहेगा।";
 "developer_tips_terms" = "एक बार का भुगतान, अपने आप रिन्यू नहीं होता।";
-"developer_tips_terms_testflight" = "TestFlight में किसी राशि पर टैप करने से केवल भुगतान प्रक्रिया का परीक्षण होता है और पैसे नहीं कटते। वास्तविक टिप देने के लिए App Store संस्करण का उपयोग करें।";
+"developer_tips_terms_testflight" = "TestFlight में भुगतान सिर्फ़ जाँच के लिए है। पैसे नहीं कटेंगे और टिप देने से कोई बैज अनलॉक या अपग्रेड नहीं होगा। असली टिप देने के लिए App Store वाला संस्करण इस्तेमाल करें।";
 "developer_tips_thanks" = "आपके सहयोग के लिए धन्यवाद!";
-"developer_tips_thanks_testflight" = "परीक्षण भुगतान पूरा हुआ। कोई शुल्क नहीं लिया गया।";
+"developer_tips_thanks_testflight" = "परीक्षण भुगतान पूरा हुआ। पैसे नहीं कटे और यह टिप बैज की प्रगति में नहीं गिनी गई।";
 "developer_tips_pending" = "टिप की मंज़ूरी का इंतज़ार है";
 "developer_tips_unverified" = "भुगतान सत्यापित नहीं हो सका। पहले App Store में अपनी ख़रीदारी देखें।";
 "developer_tips_failed" = "भुगतान पूरा नहीं हुआ। बाद में फिर कोशिश करें।";
@@ -9496,7 +9496,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "समर्थक बैज";
-"developer_tips_badges_footer" = "App Store के वास्तविक टिप से स्मारक बैज अनलॉक होते हैं और iCloud के माध्यम से सभी डिवाइस पर जुड़ते हैं। TestFlight के परीक्षण भुगतान नहीं गिने जाते।";
+"developer_tips_count" = "टिप की संख्या";
+"developer_tips_amount" = "कुल राशि";
+"developer_tips_count_format" = "टिप: %@";
+"developer_tips_total" = "कुल";
+"developer_tips_back" = "पीछे देखें";
+"developer_tips_front" = "सामने देखें";
+"developer_tips_badges_footer" = "हर बैज अपने स्तर की टिप की संख्या के अनुसार आगे बढ़ता है और iCloud से सिंक होता है।";
 "developer_tips_badge_unlocked_format" = "“%@” बैज अनलॉक हुआ";
 "developer_tip_badge_first_note" = "प्रथम स्वर";
 "developer_tip_badge_resonance" = "अनुनाद";

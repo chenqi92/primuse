@@ -9355,9 +9355,9 @@
 "developer_tips_keyword" = "贊助";
 "developer_tips_note" = "Primuse 免費使用。覺得好用可以贊助支持一下，不贊助功能也一樣。";
 "developer_tips_terms" = "單次付款，不會自動續訂。";
-"developer_tips_terms_testflight" = "TestFlight 測試期間點擊金額僅用於測試付款流程，不會實際扣款；如需真實贊助，請使用 App Store 正式版。";
+"developer_tips_terms_testflight" = "TestFlight 期間僅供體驗付款流程，不會實際扣款，也不會解鎖徽章或讓徽章進階。若要實際贊助，請使用 App Store 正式版。";
 "developer_tips_thanks" = "謝謝支持！";
-"developer_tips_thanks_testflight" = "測試付款已完成，本次未實際扣款。";
+"developer_tips_thanks_testflight" = "測試付款已完成，未實際扣款，本次不計入徽章進度。";
 "developer_tips_pending" = "贊助正在等待核准";
 "developer_tips_unverified" = "暫時無法驗證付款，請先查看 App Store 購買記錄。";
 "developer_tips_failed" = "付款未完成，請稍後再試。";
@@ -9567,7 +9567,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "支持者徽章";
-"developer_tips_badges_footer" = "App Store 正式版真實打賞可點亮並累計解鎖紀念徽章，經 iCloud 跨裝置同步；TestFlight 測試付款不計入。";
+"developer_tips_count" = "打賞次數";
+"developer_tips_amount" = "累計金額";
+"developer_tips_count_format" = "%@ 次";
+"developer_tips_total" = "總計";
+"developer_tips_back" = "查看背面";
+"developer_tips_front" = "翻回正面";
+"developer_tips_badges_footer" = "各級徽章依打賞次數分別進階，可透過 iCloud 同步。";
 "developer_tips_badge_unlocked_format" = "已解鎖「%@」徽章";
 "developer_tip_badge_first_note" = "拾音";
 "developer_tip_badge_resonance" = "共鳴";

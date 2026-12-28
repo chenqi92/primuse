@@ -9284,9 +9284,9 @@
 "developer_tips_keyword" = "Bahşiş";
 "developer_tips_note" = "Primuse ücretsizdir. Beğendiysen bahşiş bırakabilirsin. Bahşiş vermesen de her şey aynı çalışır.";
 "developer_tips_terms" = "Tek seferlik ödeme, otomatik yenilenmez.";
-"developer_tips_terms_testflight" = "TestFlight’ta bir tutara dokunmak yalnızca ödeme akışını test eder ve ücret alınmaz. Gerçekten bahşiş bırakmak için App Store sürümünü kullanın.";
+"developer_tips_terms_testflight" = "TestFlight’taki ödemeler yalnızca deneme amaçlıdır. Ücret alınmaz ve bahşişler rozetlerin kilidini açmaz veya seviyesini yükseltmez. Gerçek bahşiş vermek için App Store sürümünü kullanın.";
 "developer_tips_thanks" = "Desteğin için teşekkürler!";
-"developer_tips_thanks_testflight" = "Test ödemesi tamamlandı. Herhangi bir ücret alınmadı.";
+"developer_tips_thanks_testflight" = "Test ödemesi tamamlandı. Ücret alınmadı ve bu bahşiş rozet ilerlemesine sayılmadı.";
 "developer_tips_pending" = "Bahşişin onay bekliyor";
 "developer_tips_unverified" = "Ödeme doğrulanamadı. Önce App Store satın alma geçmişini kontrol et.";
 "developer_tips_failed" = "Ödeme tamamlanmadı. Daha sonra tekrar dene.";
@@ -9496,7 +9496,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "Destekçi Rozetleri";
-"developer_tips_badges_footer" = "Gerçek App Store bahşişleri hatıra rozetlerini açar ve iCloud üzerinden cihazlarınızda birikir. TestFlight test ödemeleri sayılmaz.";
+"developer_tips_count" = "Bahşiş sayısı";
+"developer_tips_amount" = "Tutar";
+"developer_tips_count_format" = "Bahşiş: %@";
+"developer_tips_total" = "Toplam";
+"developer_tips_back" = "Arka yüzü göster";
+"developer_tips_front" = "Ön yüzü göster";
+"developer_tips_badges_footer" = "Her rozet kendi kademesindeki bahşiş sayısına göre gelişir ve iCloud ile eşzamanlanır.";
 "developer_tips_badge_unlocked_format" = "“%@” rozeti açıldı";
 "developer_tip_badge_first_note" = "İlk Nota";
 "developer_tip_badge_resonance" = "Rezonans";

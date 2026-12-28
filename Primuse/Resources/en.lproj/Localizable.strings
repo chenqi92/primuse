@@ -9147,9 +9147,9 @@
 "developer_tips_keyword" = "Tip";
 "developer_tips_note" = "Primuse is free. If you like it, you can leave a tip. Everything works the same without one.";
 "developer_tips_terms" = "One-time payment. It doesn’t renew.";
-"developer_tips_terms_testflight" = "In TestFlight, tapping an amount only tests the payment flow and won’t charge you. To leave a real tip, use the App Store version.";
+"developer_tips_terms_testflight" = "TestFlight payments are for testing only. You won’t be charged, and tips won’t unlock or upgrade badges. To leave a real tip, use the App Store version.";
 "developer_tips_thanks" = "Thanks for your support!";
-"developer_tips_thanks_testflight" = "Test payment completed. You weren’t charged.";
+"developer_tips_thanks_testflight" = "Test payment complete. You weren’t charged, and this tip didn’t count toward badge progress.";
 "developer_tips_pending" = "Your tip is awaiting approval";
 "developer_tips_unverified" = "We couldn’t verify the payment. Please check your App Store purchase history first.";
 "developer_tips_failed" = "Payment didn’t go through. Please try again later.";
@@ -9359,7 +9359,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "Supporter Badges";
-"developer_tips_badges_footer" = "Real App Store tips unlock and accumulate towards commemorative badges across your devices via iCloud. TestFlight test payments aren’t counted.";
+"developer_tips_count" = "Tips";
+"developer_tips_amount" = "Amount";
+"developer_tips_count_format" = "Tips: %@";
+"developer_tips_total" = "Total";
+"developer_tips_back" = "View back";
+"developer_tips_front" = "View front";
+"developer_tips_badges_footer" = "Each badge advances with tips at its own tier. Badges sync via iCloud.";
 "developer_tips_badge_unlocked_format" = "Unlocked “%@” Badge";
 "developer_tip_badge_first_note" = "First Note";
 "developer_tip_badge_resonance" = "Resonance";

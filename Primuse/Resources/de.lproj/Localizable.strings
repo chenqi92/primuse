@@ -9378,9 +9378,9 @@
 "developer_tips_keyword" = "Trinkgeld";
 "developer_tips_note" = "Primuse ist kostenlos. Wenn dir die App gefällt, kannst du ein Trinkgeld geben. Ohne Trinkgeld funktioniert alles genauso.";
 "developer_tips_terms" = "Einmalige Zahlung, keine automatische Verlängerung.";
-"developer_tips_terms_testflight" = "In TestFlight dient das Antippen eines Betrags nur zum Testen des Zahlungsablaufs – es wird nichts berechnet. Für ein echtes Trinkgeld nutze bitte die Version aus dem App Store.";
+"developer_tips_terms_testflight" = "Zahlungen in TestFlight dienen nur zum Testen. Es wird nichts berechnet. Abzeichen werden weder freigeschaltet noch aufgewertet. Für ein echtes Trinkgeld nutze die Version aus dem App Store.";
 "developer_tips_thanks" = "Danke für deine Unterstützung!";
-"developer_tips_thanks_testflight" = "Testzahlung abgeschlossen. Es wurde nichts berechnet.";
+"developer_tips_thanks_testflight" = "Testzahlung abgeschlossen. Es wurde nichts berechnet. Dein Abzeichenfortschritt bleibt unverändert.";
 "developer_tips_pending" = "Dein Trinkgeld wartet auf Genehmigung";
 "developer_tips_unverified" = "Zahlung nicht bestätigt. Prüfe zuerst deine Kaufhistorie im App Store.";
 "developer_tips_failed" = "Zahlung nicht abgeschlossen. Versuche es später erneut.";
@@ -9590,7 +9590,13 @@
 "player_airplay_airpods_max" = "AirPods Max";
 
 "developer_tips_badges_section" = "Unterstützer-Abzeichen";
-"developer_tips_badges_footer" = "Echte App-Store-Trinkgelder schalten Abzeichen frei und werden über iCloud geräteübergreifend summiert. TestFlight-Testzahlungen zählen nicht.";
+"developer_tips_count" = "Anzahl";
+"developer_tips_amount" = "Betrag";
+"developer_tips_count_format" = "Anzahl: %@";
+"developer_tips_total" = "Gesamt";
+"developer_tips_back" = "Rückseite";
+"developer_tips_front" = "Vorderseite";
+"developer_tips_badges_footer" = "Jedes Abzeichen entwickelt sich mit den Trinkgeldern seiner Stufe und wird über iCloud synchronisiert.";
 "developer_tips_badge_unlocked_format" = "Abzeichen „%@“ freigeschaltet";
 "developer_tip_badge_first_note" = "Erster Ton";
 "developer_tip_badge_resonance" = "Resonanz";
