@@ -82,7 +82,7 @@ Primuse/Views/Library/LibraryInsightCard.swift	1011
 Primuse/Views/Library/LibraryView.swift	2351
 Primuse/Views/Library/LyricsEditorView.swift	3769
 Primuse/Views/Library/LyricsSourcesView.swift	1070
-Primuse/Views/Library/PlaylistDetailView.swift	2912
+Primuse/Views/Library/PlaylistDetailView.swift	2776
 Primuse/Views/Library/PlaylistListView.swift	1549
 Primuse/Views/Library/SongListView.swift	7049
 Primuse/Views/Library/SpokenWordLibraryView.swift	2978
@@ -104,7 +104,7 @@ Primuse/Views/NowPlaying/ImmersiveStageView.swift	3083
 Primuse/Views/NowPlaying/ImmersiveWatercolorStoryScene.swift	1475
 Primuse/Views/NowPlaying/KaraokeStageView.swift	1618
 Primuse/Views/NowPlaying/LyricsTranslationTask.swift	1053
-Primuse/Views/NowPlaying/NowPlayingCarousel.swift	1758
+Primuse/Views/NowPlaying/NowPlayingCarousel.swift	1672
 Primuse/Views/NowPlaying/NowPlayingView.swift	20266
 Primuse/Views/NowPlaying/PlayerTextFont.swift	1247
 Primuse/Views/NowPlaying/ScrapeFieldReviewView.swift	1133

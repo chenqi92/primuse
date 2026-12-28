@@ -334,6 +334,18 @@ extension NowPlayingMoreMenuItems {
                 }
             }
         }
+        #if os(iOS)
+        if !snapshot.isSpokenWord && snapshot.hasSong {
+            Section {
+                Button {
+                    NotificationCenter.default.post(name: .primuseOpenNowPlayingCarouselSettings, object: nil)
+                } label: {
+                    Label(String(localized: "player_carousel_title"), systemImage: "rectangle.3.group")
+                }
+                .accessibilityIdentifier("nowPlaying.menu.carouselSettings")
+            }
+        }
+        #endif
     }
 
     @ViewBuilder
