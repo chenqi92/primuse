@@ -9413,3 +9413,6 @@
 "share_copy_link" = "लिंक कॉपी करें";
 "share_link_copied" = "कॉपी किया गया";
 "genre_hide_single_song_genres" = "एकल-गीत शैलियाँ छिपाएँ";
+"podcast_listening_history" = "सुनने का इतिहास";
+"podcast_listening_history_empty" = "आपने जो पॉडकास्ट एपिसोड सुने हैं वे यहाँ दिखाई देंगे।";
+"podcast_mark_selected_unplayed %lld" = "चयनित %lld को न चलाए गए के रूप में चिह्नित करें";

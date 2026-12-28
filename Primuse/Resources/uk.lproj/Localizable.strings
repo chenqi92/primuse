@@ -9413,3 +9413,6 @@
 "share_copy_link" = "Копіювати посилання";
 "share_link_copied" = "Скопійовано";
 "genre_hide_single_song_genres" = "Приховувати жанри з однією піснею";
+"podcast_listening_history" = "Історія прослуховування";
+"podcast_listening_history_empty" = "Прослухані випуски подкастів з’являться тут.";
+"podcast_mark_selected_unplayed %lld" = "Позначити вибрані (%lld) як невідтворені";

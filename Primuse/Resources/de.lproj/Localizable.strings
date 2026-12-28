@@ -9507,3 +9507,6 @@
 "share_copy_link" = "Link kopieren";
 "share_link_copied" = "Kopiert";
 "genre_hide_single_song_genres" = "Einzeltrack-Genres ausblenden";
+"podcast_listening_history" = "Hörverlauf";
+"podcast_listening_history_empty" = "Zuletzt gehörte Podcast-Folgen erscheinen hier.";
+"podcast_mark_selected_unplayed %lld" = "%lld ausgewählte als ungespielt markieren";

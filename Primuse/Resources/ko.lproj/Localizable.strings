@@ -9507,3 +9507,6 @@
 "share_copy_link" = "링크 복사";
 "share_link_copied" = "복사됨";
 "genre_hide_single_song_genres" = "곡이 하나뿐인 장르 숨기기";
+"podcast_listening_history" = "청취 기록";
+"podcast_listening_history_empty" = "최근 청취한 팟캐스트 에피소드가 여기에 표시됩니다.";
+"podcast_mark_selected_unplayed %lld" = "선택한 %lld개를 재생 안 함으로 표시";

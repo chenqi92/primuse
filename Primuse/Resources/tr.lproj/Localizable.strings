@@ -9413,3 +9413,6 @@
 "share_copy_link" = "Bağlantıyı Kopyala";
 "share_link_copied" = "Kopyalandı";
 "genre_hide_single_song_genres" = "Tek Şarkılık Türleri Gizle";
+"podcast_listening_history" = "Dinleme Geçmişi";
+"podcast_listening_history_empty" = "Dinlediğiniz podcast bölümleri burada görünür.";
+"podcast_mark_selected_unplayed %lld" = "Seçilen %lld bölümü oynatılmadı olarak işaretle";

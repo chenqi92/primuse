@@ -9600,3 +9600,6 @@
 "share_copy_link" = "复制链接";
 "share_link_copied" = "已复制";
 "genre_hide_single_song_genres" = "隐藏仅含单曲的流派";
+"podcast_listening_history" = "收听历史";
+"podcast_listening_history_empty" = "最近收听过的播客单集会显示在这里。";
+"podcast_mark_selected_unplayed %lld" = "将已选的 %lld 集标为未播放";

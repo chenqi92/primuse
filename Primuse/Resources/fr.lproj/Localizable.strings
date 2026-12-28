@@ -9507,3 +9507,6 @@
 "share_copy_link" = "Copier le lien";
 "share_link_copied" = "Copié";
 "genre_hide_single_song_genres" = "Masquer les genres à un seul titre";
+"podcast_listening_history" = "Historique d'écoute";
+"podcast_listening_history_empty" = "Les épisodes de podcast écoutés apparaîtront ici.";
+"podcast_mark_selected_unplayed %lld" = "Marquer %lld sélectionnés comme non lus";

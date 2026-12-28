@@ -9508,3 +9508,6 @@
 "share_copy_link" = "リンクをコピー";
 "share_link_copied" = "コピーしました";
 "genre_hide_single_song_genres" = "1曲のみのジャンルを非表示";
+"podcast_listening_history" = "再生履歴";
+"podcast_listening_history_empty" = "最近聴いたポッドキャストのエピソードがここに表示されます。";
+"podcast_mark_selected_unplayed %lld" = "選択した%lld件を未再生にする";

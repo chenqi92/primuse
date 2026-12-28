@@ -9413,3 +9413,6 @@
 "share_copy_link" = "نسخ الرابط";
 "share_link_copied" = "تم النسخ";
 "genre_hide_single_song_genres" = "إخفاء الأنماط ذات الأغنية الواحدة";
+"podcast_listening_history" = "سجل الاستماع";
+"podcast_listening_history_empty" = "ستظهر هنا حلقات البودكاست التي استمعت إليها.";
+"podcast_mark_selected_unplayed %lld" = "تحديد %lld المختارة كغير مشغّلة";

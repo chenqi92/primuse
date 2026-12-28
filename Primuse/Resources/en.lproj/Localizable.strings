@@ -9276,3 +9276,6 @@
 "share_copy_link" = "Copy Link";
 "share_link_copied" = "Copied";
 "genre_hide_single_song_genres" = "Hide Single-Song Genres";
+"podcast_listening_history" = "Listening History";
+"podcast_listening_history_empty" = "Podcast episodes you listen to will appear here.";
+"podcast_mark_selected_unplayed %lld" = "Mark %lld Selected as Unplayed";

@@ -9413,3 +9413,6 @@
 "share_copy_link" = "Kopiuj link";
 "share_link_copied" = "Skopiowano";
 "genre_hide_single_song_genres" = "Ukryj gatunki z jednym utworem";
+"podcast_listening_history" = "Historia słuchania";
+"podcast_listening_history_empty" = "Odsłuchane odcinki podcastów pojawią się tutaj.";
+"podcast_mark_selected_unplayed %lld" = "Oznacz %lld zaznaczonych jako nieodtworzone";

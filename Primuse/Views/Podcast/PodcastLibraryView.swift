@@ -116,6 +116,7 @@ final class PodcastNavigationModel {
     var pushedSmartPlaylistID: String?
     var pushedAllEpisodes = false
     var pushedLikedEpisodes = false
+    var pushedListeningHistory = false
     /// 本机下载的播客文件按节目分组后的那一档(`SpokenWordBook.id`)。
     var pushedLocalShowID: String?
     /// 从热门榜点进去、还没订的节目。
@@ -151,6 +152,9 @@ private struct PodcastNavigationDestinations: ViewModifier {
             }
             .navigationDestination(isPresented: $navigation.pushedLikedEpisodes) {
                 PodcastLikedEpisodesView(navigation: navigation).podcastPushedPageChrome()
+            }
+            .navigationDestination(isPresented: $navigation.pushedListeningHistory) {
+                PodcastListeningHistoryView(navigation: navigation).podcastPushedPageChrome()
             }
             .navigationDestination(item: $navigation.pushedLocalShowID) { showID in
                 SpokenWordBookDetailView(bookID: showID, collection: .localPodcasts).podcastPushedPageChrome()
@@ -250,70 +254,6 @@ struct PodcastLibraryToolbar: ToolbarContent {
     }
 }
 #endif
-
-struct PodcastShareMenu: View {
-    let navigation: PodcastNavigationModel
-    #if os(macOS)
-    /// 见 `ListeningShareMenu.macHeaderLabel`。
-    var macHeaderLabel = false
-    #endif
-    var body: some View {
-        #if os(macOS)
-        ListeningShareMenu(scope: .podcasts, selection: navigation.libraryShareSelection, macHeaderLabel: macHeaderLabel)
-        #else
-        ListeningShareMenu(scope: .podcasts, selection: navigation.libraryShareSelection)
-        #endif
-    }
-}
-
-extension PodcastNavigationModel {
-    /// 「分享与导入」里分享出去的节目：多选时是选中的几档，平时是全部订阅。
-    var libraryShareSelection: ListeningShareSelection {
-        .init(
-            title: ListeningShareText.string("podcasts"),
-            podcasts: organizer.isSelecting ? organizer.selectedShows : PodcastStore.shared.shows
-        )
-    }
-}
-
-/// 「…」:刷新、选择、导出、调整区块、设置。工具栏与极简页头共用。
-struct PodcastMoreMenu: View {
-    let navigation: PodcastNavigationModel
-    let library: MusicLibrary
-    var systemImage = "ellipsis.circle"
-
-    private var store: PodcastStore { PodcastStore.shared }
-
-    var body: some View {
-        Menu { items } label: { Label("more", systemImage: systemImage) }
-            .accessibilityIdentifier("podcast.more")
-    }
-
-    @ViewBuilder
-    var items: some View {
-        Button { Task { await store.refreshAll() } } label: {
-            Label("podcast_refresh_all", systemImage: "arrow.clockwise")
-        }
-        .disabled(store.shows.isEmpty || store.isRefreshingAll)
-        if !store.shows.isEmpty {
-            // 选几档一起归进文件夹、贴标签或退订。
-            Button { navigation.organizer.beginSelecting() } label: {
-                Label("batch_select", systemImage: "checkmark.circle")
-            }
-            .accessibilityIdentifier("podcast.select")
-            ShareLink(item: PodcastOPMLDocument(), preview: SharePreview(String(localized: "podcast_export_opml"))) {
-                Label("podcast_export_opml", systemImage: "square.and.arrow.up")
-            }
-        }
-        Divider()
-        PodcastSectionsEditorButton(navigation: navigation, library: library)
-        Button {
-            navigation.showsSettings = true
-        } label: {
-            Label("podcast_settings", systemImage: "gearshape")
-        }
-    }
-}
 
 /// 主页正文。首页「播客」那一面直接放这个,外面的滚动容器由放它的地方给。
 struct PodcastLibraryContent: View {

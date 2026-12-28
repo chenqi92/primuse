@@ -9484,3 +9484,6 @@
 "share_copy_link" = "複製連結";
 "share_link_copied" = "已複製";
 "genre_hide_single_song_genres" = "隱藏僅含單曲的流派";
+"podcast_listening_history" = "收聽記錄";
+"podcast_listening_history_empty" = "最近收聽過的 Podcast 單集會顯示在這裡。";
+"podcast_mark_selected_unplayed %lld" = "將已選的 %lld 集標為未播放";

@@ -9413,3 +9413,6 @@
 "share_copy_link" = "คัดลอกลิงก์";
 "share_link_copied" = "คัดลอกแล้ว";
 "genre_hide_single_song_genres" = "ซ่อนแนวเพลงที่มีเพลงเดียว";
+"podcast_listening_history" = "ประวัติการฟัง";
+"podcast_listening_history_empty" = "ตอนพอดแคสต์ที่คุณฟังจะแสดงที่นี่";
+"podcast_mark_selected_unplayed %lld" = "ทำเครื่องหมาย %lld รายการที่เลือกว่ายังไม่ได้เล่น";
