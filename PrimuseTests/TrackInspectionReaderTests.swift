@@ -71,6 +71,39 @@ final class TrackInspectionReaderTests: XCTestCase {
         } catch TrackInspection.Failure.incomplete {}
     }
 
+    func testClosingQueuedInspectionDoesNotWaitForThermallyPausedTrack() async throws {
+        let (song, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let (paused, signal) = AsyncStream<Void>.makeStream()
+        let hot = SongScriptWorkBudget(dutyCycle: 1, thermalState: {
+            signal.finish()
+            return .serious
+        })
+        let first = Task {
+            defer { signal.finish() }
+            return try await TrackInspectionReader.inspect(url: url, song: song, budget: hot)
+        }
+        defer { first.cancel() }
+        for await _ in paused {}
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(3))
+            first.cancel()
+        }
+        defer { watchdog.cancel() }
+        let budget = SongScriptWorkBudget(dutyCycle: 1)
+        let queued = Task { try await TrackInspectionReader.inspect(url: url, song: song, budget: budget) }
+        try await Task.sleep(for: .milliseconds(80))
+        queued.cancel()
+        do {
+            _ = try await queued.value
+            XCTFail("Cancelled work must not publish an analysis")
+        } catch is CancellationError {}
+        XCTAssertTrue(budget.isCancelled)
+        XCTAssertFalse(hot.isCancelled)
+        first.cancel()
+        _ = await first.result
+    }
+
     func testClosingInterruptsThermalWait() async throws {
         let (song, url) = try fixture()
         defer { try? FileManager.default.removeItem(at: url) }

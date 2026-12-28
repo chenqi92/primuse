@@ -313,7 +313,7 @@ actor BundledLyricAlignerService {
     ) async -> NeuralLyricAlignerFrontend.TrackPredictions? {
         guard !samples.isEmpty,
               abs(sampleRate - NeuralLyricAlignerFrontend.sampleRate) < 1.0,
-              WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted,
+              !WordLyricsAlignmentRuntimeGate.shared.shouldPauseHeavyInference,
               !Task.isCancelled else {
             return nil
         }
@@ -348,6 +348,9 @@ actor BundledLyricAlignerService {
             var accumulator = NeuralLyricAlignerFrontend.OverlapAccumulator(totalFrames: totalFrames)
 
             for (index, slice) in windows.enumerated() {
+                guard !WordLyricsAlignmentRuntimeGate.shared.shouldPauseHeavyInference else {
+                    return nil
+                }
                 try WordLyricsAlignmentRuntimeGate.shared.checkCanSubmitCoreMLPrediction()
                 if index.isMultiple(of: 4) {
                     try Task.checkCancellation()
@@ -723,7 +726,8 @@ enum StreamingLyricsPrefixThrottlePolicy {
         copyBytes: Int64,
         maxBytes: Int64,
         nowUptime: TimeInterval,
-        previous: SnapshotRecord?
+        previous: SnapshotRecord?,
+        isThermalConstrained: Bool = false
     ) -> Bool {
         if isWholeFile {
             if let previous, previous.isWholeFile, previous.copiedBytes >= copyBytes {
@@ -733,6 +737,7 @@ enum StreamingLyricsPrefixThrottlePolicy {
         }
         guard let previous else { return true }
         if previous.isWholeFile { return false }
+        if isThermalConstrained { return false }
         if previous.passCount >= maximumIntermediatePasses { return false }
         guard (nowUptime - previous.uptime) >= minimumRealignIntervalSeconds else {
             return false
@@ -824,7 +829,8 @@ enum StreamingLyricsAudioSnapshot {
             copyBytes: copyBytes,
             maxBytes: maximumSnapshotBytes,
             nowUptime: nowUptime,
-            previous: previousRecord
+            previous: previousRecord,
+            isThermalConstrained: WordLyricsAlignmentRuntimeGate.shared.shouldPauseHeavyInference
         ) else {
             return nil
         }

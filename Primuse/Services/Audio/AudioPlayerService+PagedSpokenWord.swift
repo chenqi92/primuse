@@ -52,12 +52,20 @@ final class PagedSpokenWordPlaybackTracker {
         }
     }
 
-    func scheduleFetch(_ work: @escaping @MainActor () async -> Void) {
-        guard activeSession?.isFetchingNextPage == false else { return }
+    @discardableResult
+    func scheduleFetch(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
+        guard activeSession?.isFetchingNextPage == false else { return nil }
         activeSession?.isFetchingNextPage = true
-        fetchTask = Task { @MainActor in
+        let task = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
             await work()
+            // 同一本书跳到另一页也会重建会话，旧任务不能解除新请求的互斥。
+            guard !Task.isCancelled else { return }
+            self?.activeSession?.isFetchingNextPage = false
+            self?.fetchTask = nil
         }
+        fetchTask = task
+        return task
     }
 
     func recordFetchedPage(forBookKey bookKey: String, nextOffset: Int?, totalCount: Int) {
@@ -149,25 +157,25 @@ extension AudioPlayerService {
               let sourceManager else {
             return
         }
-        let bookQueueIndices = queueEntries.indices.filter { index in
-            let candidate = queueEntries[index].song
-            return ServerPagedBookReference.fromAnyPath(
+        var remaining = 0
+        var reachedCurrent = false
+        for entry in queueEntries.reversed() {
+            let candidate = entry.song
+            if candidate.id == currentSong.id {
+                reachedCurrent = true
+                break
+            }
+            if ServerPagedBookReference.fromAnyPath(
                 sourceID: candidate.sourceID,
                 filePath: candidate.filePath
-            )?.serverBookKey == reference.serverBookKey
+            )?.serverBookKey == reference.serverBookKey {
+                remaining += 1
+                if remaining > Self.pagedPrefetchRemainingThreshold { return }
+            }
         }
-        guard let currentPosInBook = bookQueueIndices.firstIndex(where: { queueEntries[$0].song.id == currentSong.id }) else {
-            return
-        }
-        let remaining = bookQueueIndices.count - 1 - currentPosInBook
-        guard remaining <= Self.pagedPrefetchRemainingThreshold else { return }
+        guard reachedCurrent else { return }
 
         tracker.scheduleFetch { [weak self] in
-            defer {
-                if PagedSpokenWordPlaybackTracker.shared.activeSession?.reference.serverBookKey == reference.serverBookKey {
-                    PagedSpokenWordPlaybackTracker.shared.activeSession?.isFetchingNextPage = false
-                }
-            }
             guard let self else { return }
             do {
                 let page = try await sourceManager.fetchBookChapterPage(

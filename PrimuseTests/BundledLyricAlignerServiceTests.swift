@@ -423,6 +423,17 @@ final class BundledLyricAlignerServiceTests: XCTestCase {
         let restored = await BundledLyricAlignerService.shared.predictTrack(samples: silence, sampleRate: 16_000)
         XCTAssertNotNil(restored, "Core ML prediction must resume once foreground gate reopens")
 
+        // 1b. Serious/critical thermal state must bypass Core ML and fall back transparently to DSP.
+        WordLyricsAlignmentRuntimeGate.shared.setTestingThermalOverride(true)
+        let thermallySkipped = await BundledLyricAlignerService.shared.predictTrack(samples: silence, sampleRate: 16_000)
+        XCTAssertNil(thermallySkipped, "Core ML prediction must yield under serious/critical thermal pressure")
+        let thermalFallback = await BundledLyricAlignerService.shared.analyzeVocalProfile(samples: silence, sampleRate: 16_000)
+        XCTAssertFalse(thermalFallback.usedNeuralModel, "Thermal fallback must use lightweight DSP instead of Core ML")
+
+        WordLyricsAlignmentRuntimeGate.shared.setTestingThermalOverride(false)
+        let thermalRecovered = await BundledLyricAlignerService.shared.analyzeVocalProfile(samples: silence, sampleRate: 16_000)
+        XCTAssertTrue(thermalRecovered.usedNeuralModel, "Neural inference must resume after thermal pressure clears")
+
         // 2. Progressive prefix snapshot throttle must reject rapid/tiny growth and allow large growth or whole-file completion.
         let maxBytes: Int64 = 32 * 1024 * 1024
         XCTAssertTrue(
@@ -504,6 +515,39 @@ final class BundledLyricAlignerServiceTests: XCTestCase {
                 previous: firstPass
             ),
             "Whole-file completion must upgrade immediately without waiting for prefix cooldown"
+        )
+        XCTAssertTrue(
+            StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
+                isWholeFile: false,
+                copyBytes: 512 * 1024,
+                maxBytes: maxBytes,
+                nowUptime: 100.0,
+                previous: nil,
+                isThermalConstrained: true
+            ),
+            "Initial prefix snapshot remains allowed under thermal pressure"
+        )
+        XCTAssertFalse(
+            StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
+                isWholeFile: false,
+                copyBytes: 6 * 1024 * 1024,
+                maxBytes: maxBytes,
+                nowUptime: 120.0,
+                previous: firstPass,
+                isThermalConstrained: true
+            ),
+            "Intermediate prefix re-alignment passes must be skipped under thermal pressure"
+        )
+        XCTAssertTrue(
+            StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
+                isWholeFile: true,
+                copyBytes: 12 * 1024 * 1024,
+                maxBytes: maxBytes,
+                nowUptime: 120.0,
+                previous: firstPass,
+                isThermalConstrained: true
+            ),
+            "Whole-file completion still runs once download finishes even under thermal pressure"
         )
     }
 }

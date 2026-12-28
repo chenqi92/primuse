@@ -287,7 +287,13 @@ final class DeveloperTipStoreTests: XCTestCase {
             let transaction = try await session.buyProduct(identifier: tier.rawValue)
             await transaction.finish()
         }
-        await store.reconcileHistoricalTransactions()
+        // StoreKitTest 完成购买后，Transaction.all 可能仍只返回较早的几笔。
+        for _ in 0..<40 {
+            await store.reconcileHistoricalTransactions()
+            if store.badgeLedger.summary.total.count == 4 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(store.badgeLedger.summary.total.count, 4)
         XCTAssertEqual(store.badgeLedger.summary[.resonance].stage, 2)
         XCTAssertEqual(store.badgeLedger.summary.total.amounts, ["CNY": 60])
         let medium = try XCTUnwrap(session.allTransactions().first { $0.productIdentifier == DeveloperTip.medium.rawValue })

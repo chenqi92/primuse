@@ -339,9 +339,12 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
             playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("prefetch-session.json")),
             activateAudioSession: { _ in }
         )
-        defer { player.stop() }
+        defer {
+            player.stop()
+            PagedSpokenWordPlaybackTracker.shared.clearIfUnrelated(to: nil)
+        }
 
-        player.replaceQueue(with: page1.songs)
+        player.queueEntries = page1.songs.map { QueueEntry(song: $0) }
         player.installPagedSpokenWordSession(
             reference: reference,
             windowStartOffset: page1.offset,
@@ -349,6 +352,8 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
             totalCount: page1.totalCount,
             totalDuration: page1.totalDuration
         )
+        player.notePagedSpokenWordTrackChange(to: page1.songs[95])
+        XCTAssertEqual(PagedSpokenWordPlaybackTracker.shared.activeSession?.isFetchingNextPage, false)
         player.notePagedSpokenWordTrackChange(to: page1.songs[98])
 
         let deadline = ContinuousClock.now + .seconds(10)
@@ -356,8 +361,35 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(player.queueEntries.count, 150)
+        XCTAssertEqual(Set(player.queueEntries.map(\.song.id)).count, 150)
         XCTAssertEqual(PagedSpokenWordPlaybackTracker.shared.activeSession?.totalCount, 150)
         XCTAssertNil(PagedSpokenWordPlaybackTracker.shared.activeSession?.nextOffset)
+    }
+
+    func testReopeningSameBookWhileFetchingDoesNotUnlockNewPage() async throws {
+        let reference = try XCTUnwrap(ServerPagedBookReference.fromCatalogEntry(
+            sourceID: "abs", filePath: AudiobookshelfAPIProtocol.catalogEntryPath(itemID: "BOOK", kind: .book)
+        ))
+        let tracker = PagedSpokenWordPlaybackTracker.shared
+        defer { tracker.clearIfUnrelated(to: nil) }
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let (pending, finish) = AsyncStream<Void>.makeStream()
+        defer { finish.finish() }
+        tracker.install(reference: reference, windowStartOffset: 0, nextOffset: 100, totalCount: 300, totalDuration: 600)
+        let first = try XCTUnwrap(tracker.scheduleFetch {
+            start.finish()
+            for await _ in pending {}
+        })
+        for await _ in started {}
+        tracker.install(reference: reference, windowStartOffset: 100, nextOffset: 200, totalCount: 300, totalDuration: 600)
+        let (current, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let second = try XCTUnwrap(tracker.scheduleFetch { for await _ in current {} })
+        await first.value
+        XCTAssertNil(tracker.scheduleFetch { XCTFail("A duplicate prefetch was started") })
+        release.finish()
+        await second.value
+        XCTAssertEqual(tracker.activeSession?.isFetchingNextPage, false)
     }
 }
 

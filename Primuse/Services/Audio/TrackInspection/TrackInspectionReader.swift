@@ -17,34 +17,40 @@ enum TrackInspectionReader {
               !song.isStandaloneMusicVideo else { throw TrackInspection.Failure.unsupported }
         let source = song.withoutAppliedPlaybackRange
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let work = DispatchWorkItem(qos: .background, flags: .enforceQoS) {
-                    continuation.resume(with: Result {
+            // A previous inspection may be thermally suspended on the serial lane.
+            // Cancelling this waiter must not require its work item to start first.
+            let (responses, completion) = AsyncStream<Result<TrackInspection, Error>>.makeStream()
+            let work = DispatchWorkItem(qos: .background, flags: .enforceQoS) {
+                completion.yield(Result {
+                    try budget.check()
+                    let range = try FileRange(source)
+                    budget.beginWork()
+                    try budget.pace()
+                    let reader = Reader(range: range, mode: mode, budget: budget, progress: progress)
+                    if let file = try? AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32,
+                                                   interleaved: false) {
+                        try reader.read(file)
+                    } else {
                         try budget.check()
-                        let range = try FileRange(source)
-                        budget.beginWork()
-                        try budget.pace()
-                        let reader = Reader(range: range, mode: mode, budget: budget, progress: progress)
-                        if let file = try? AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32,
-                                                       interleaved: false) {
-                            try reader.read(file)
-                        } else {
-                            try budget.check()
-                            try reader.readFFmpeg(url)
-                        }
-                        try budget.check()
-                        guard let result = try reader.analyzer?.finish() else { throw TrackInspection.Failure.incomplete }
-                        try budget.check()
-                        if mode == .fullPrecision,
-                           let duration = range.duration,
-                           result.duration + max(0.05, duration * 0.01) < duration {
-                            throw TrackInspection.Failure.incomplete
-                        }
-                        return result
-                    })
-                }
-                lane.async(execute: work)
+                        try reader.readFFmpeg(url)
+                    }
+                    try budget.check()
+                    guard let result = try reader.analyzer?.finish() else { throw TrackInspection.Failure.incomplete }
+                    try budget.check()
+                    if mode == .fullPrecision,
+                       let duration = range.duration,
+                       result.duration + max(0.05, duration * 0.01) < duration {
+                        throw TrackInspection.Failure.incomplete
+                    }
+                    return result
+                })
+                completion.finish()
             }
+            lane.async(execute: work)
+            var iterator = responses.makeAsyncIterator()
+            guard let result = await iterator.next() else { throw CancellationError() }
+            try Task.checkCancellation()
+            return try result.get()
         } onCancel: {
             budget.cancel()
         }
