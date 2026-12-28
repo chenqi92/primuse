@@ -50,7 +50,7 @@ struct MacHomeArtistsRow: View {
         .frame(width: 100)
     }
 
-    /// 大小、圆角和旁边在听的书、播客那几排的封面卡一样。
+    /// 大小、圆角和旁边在听的书、播客那几排的封面卡一样；艺人名印在顶栏报头里，卡片下方只留曲目数。
     private func card(_ artist: Artist) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HomeArtistCardFace(
@@ -59,16 +59,10 @@ struct MacHomeArtistsRow: View {
                 cornerRadius: MacHomeShelfCardMetrics.cornerRadius
             )
             .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(artist.name)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(PMColor.text)
-                    .lineLimit(1)
-                Text(LibraryCountText.songs(artist.songCount))
-                    .font(.system(size: 11))
-                    .foregroundStyle(PMColor.textFaint)
-                    .lineLimit(1)
-            }
+            Text(LibraryCountText.songs(artist.songCount))
+                .font(.system(size: 11))
+                .foregroundStyle(PMColor.textFaint)
+                .lineLimit(1)
         }
         .frame(width: MacHomeShelfCardMetrics.side, alignment: .leading)
         .contentShape(Rectangle())

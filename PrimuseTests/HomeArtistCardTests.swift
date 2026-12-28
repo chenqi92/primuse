@@ -37,9 +37,9 @@ final class HomeArtistCardTests: XCTestCase {
                 size: CGSize(width: 120, height: 168), scheme: scheme
             )
             let card = try await settle(view) {
-                self.distance($0.color(60, 20), tone.band) < 0.06 && self.distance($0.color(60, 70), blue) < 0.06
+                self.distance($0.color(104, 10), tone.band) < 0.06 && self.distance($0.color(60, 70), blue) < 0.06
             }
-            XCTAssertLessThan(distance(card.color(60, 20), tone.band), 0.06, "The band takes its hue from the photo, \(scheme)")
+            XCTAssertLessThan(distance(card.color(104, 10), tone.band), 0.06, "The band takes its hue from the photo, \(scheme)")
             for y in [43, 70, 116] {
                 XCTAssertLessThan(distance(card.color(60, y), blue), 0.06, "y=\(y), \(scheme)")
             }
@@ -64,59 +64,45 @@ final class HomeArtistCardTests: XCTestCase {
         let tone = HomeArtistCardTone.tone(for: .picture(green), isDark: false)
         let view = try host(HomeArtistPortraitCard(artist: artist, side: 120, detail: "1"), size: CGSize(width: 120, height: 168))
         let card = try await settle(view) {
-            self.distance($0.color(60, 20), tone.band) < 0.06 && self.distance($0.color(60, 80), green) < 0.06
+            self.distance($0.color(104, 10), tone.band) < 0.06 && self.distance($0.color(60, 80), green) < 0.06
         }
-        XCTAssertLessThan(distance(card.color(60, 20), tone.band), 0.06)
-        XCTAssertLessThan(distance(card.color(100, 20), tone.band), 0.06, "Single borrowed album cover must not stack on top of itself")
+        XCTAssertLessThan(distance(card.color(104, 10), tone.band), 0.06)
         for y in [43, 80, 116] { XCTAssertLessThan(distance(card.color(60, y), green), 0.06, "y=\(y)") }
     }
 
-    func testTheBandStacksDistinctAlbumCoversFromTheLibrary() async throws {
-        let library = makeLibrary()
-        self.library = library
-        let name = "Discography Stack \(UUID().uuidString)"
-        let songA = Song(id: UUID().uuidString, title: "Track A", albumID: "alb-a", albumTitle: "Red Record",
-                         artistName: name, fileFormat: .mp3, filePath: "/red/01.mp3", sourceID: name)
-        let songB = Song(id: UUID().uuidString, title: "Track B", albumID: "alb-b", albumTitle: "Amber Record",
-                         artistName: name, fileFormat: .mp3, filePath: "/amber/01.mp3", sourceID: name)
-        library.addSongs([songA, songB])
-        await library.waitForPendingIndex()
-        let artist = try XCTUnwrap(library.visibleArtists.first { $0.name == name })
-
+    func testTheBandPrintsTheMastheadWithAlbumCountRankAndTitle() async throws {
         let blue = LiquidBackdropColor(red: 0.12, green: 0.28, blue: 0.86)
-        let red = LiquidBackdropColor(red: 0.88, green: 0.12, blue: 0.18)
-        let amber = LiquidBackdropColor(red: 0.92, green: 0.62, blue: 0.08)
-
         let portrait = picture(size: CGSize(width: 300, height: 300), color: blue)
+        let artist = Artist(id: "home-masthead-\(UUID().uuidString)", name: "Jay Chou", albumCount: 19, songCount: 283)
         let storedPortrait = await MetadataAssetStore.shared.storeArtistImage(try XCTUnwrap(portrait.pngData()), forArtistID: artist.id)
         files.append(MetadataAssetStore.shared.artworkDirectoryURL.appendingPathComponent("artist")
             .appendingPathComponent(try XCTUnwrap(storedPortrait)))
 
-        for (song, color) in [(songA, red), (songB, amber)] {
-            let data = try XCTUnwrap(picture(size: CGSize(width: 240, height: 240), color: color).pngData())
-            await MetadataAssetStore.shared.cacheCover(data, forSongID: song.id)
-            files.append(MetadataAssetStore.shared.artworkDirectoryURL
-                .appendingPathComponent(MetadataAssetStore.shared.expectedCoverFileName(for: song.id)))
-        }
-
-        let tone = HomeArtistCardTone.tone(for: .picture(blue), isDark: false)
-        let view = try host(HomeArtistPortraitCard(artist: artist, side: 120, detail: "2"), size: CGSize(width: 120, height: 168))
-        func stackPixels(_ rendered: RenderedPixels, matching target: LiquidBackdropColor) -> Int {
-            var count = 0
-            for y in 10..<30 {
-                for x in 68..<114 where distance(rendered.color(x, y), target) < 0.10 { count += 1 }
+        for scheme in [ColorScheme.light, .dark] {
+            let tone = HomeArtistCardTone.tone(for: .picture(blue), isDark: scheme == .dark)
+            let view = try host(
+                HomeArtistPortraitCard(artist: artist, side: 132, detail: "283", rank: 1),
+                size: CGSize(width: 132, height: 170), scheme: scheme
+            )
+            func inkPixels(_ rendered: RenderedPixels, in rect: CGRect) -> Int {
+                var count = 0
+                for y in Int(rect.minY)..<Int(rect.maxY) {
+                    for x in Int(rect.minX)..<Int(rect.maxX) where distance(rendered.color(x, y), tone.band) > 0.12 {
+                        count += 1
+                    }
+                }
+                return count
             }
-            return count
+            let card = try await settle(view) {
+                self.distance($0.color(66, 80), blue) < 0.06
+                    && inkPixels($0, in: CGRect(x: 8, y: 4, width: 58, height: 15)) > 15
+                    && inkPixels($0, in: CGRect(x: 96, y: 4, width: 28, height: 15)) > 8
+                    && inkPixels($0, in: CGRect(x: 8, y: 22, width: 80, height: 19)) > 35
+            }
+            XCTAssertGreaterThan(inkPixels(card, in: CGRect(x: 8, y: 4, width: 58, height: 15)), 15, "Top-left album count, \(scheme)")
+            XCTAssertGreaterThan(inkPixels(card, in: CGRect(x: 96, y: 4, width: 28, height: 15)), 8, "Top-right rank, \(scheme)")
+            XCTAssertGreaterThan(inkPixels(card, in: CGRect(x: 8, y: 22, width: 80, height: 19)), 35, "Bottom-left artist name, \(scheme)")
         }
-        let card = try await settle(view) {
-            self.distance($0.color(30, 20), tone.band) < 0.06
-                && self.distance($0.color(60, 80), blue) < 0.06
-                && stackPixels($0, matching: red) > 30
-                && stackPixels($0, matching: amber) > 30
-        }
-        XCTAssertLessThan(distance(card.color(30, 20), tone.band), 0.06, "The leading half of the band stays clean")
-        XCTAssertGreaterThan(stackPixels(card, matching: red), 30, "First album cover appears in the top-right stack")
-        XCTAssertGreaterThan(stackPixels(card, matching: amber), 30, "Second album cover peeks out in the top-right stack")
     }
 
     func testAnArtistWithoutAnyPictureGetsAnInitialInsteadOfAnEmptyCard() async throws {
@@ -128,7 +114,7 @@ final class HomeArtistCardTests: XCTestCase {
                 size: CGSize(width: 120, height: 168), scheme: scheme
             )
             let card = try await settle(view) { self.showsInitial($0, tone) }
-            XCTAssertLessThan(distance(card.color(60, 20), tone.band), 0.03, "\(scheme)")
+            XCTAssertLessThan(distance(card.color(104, 10), tone.band), 0.03, "\(scheme)")
             XCTAssertLessThan(distance(card.color(8, 110), tone.ground), 0.03, "\(scheme)")
             XCTAssertGreaterThan(letterPixels(card, tone), 60, "The initial has to be there, \(scheme)")
         }
@@ -163,15 +149,15 @@ final class HomeArtistCardTests: XCTestCase {
         let view = try host(HomeArtistPortraitCard(artist: artist, side: 120, detail: "0"), size: CGSize(width: 120, height: 168))
         let tinted = HomeArtistCardTone.tone(for: .picture(blue), isDark: false)
         let shown = try await settle(view) {
-            self.distance($0.color(60, 20), tinted.band) < 0.06 && self.distance($0.color(60, 80), blue) < 0.06
+            self.distance($0.color(104, 10), tinted.band) < 0.06 && self.distance($0.color(60, 80), blue) < 0.06
         }
         XCTAssertLessThan(distance(shown.color(60, 80), blue), 0.06)
-        XCTAssertLessThan(distance(shown.color(60, 20), tinted.band), 0.06)
+        XCTAssertLessThan(distance(shown.color(104, 10), tinted.band), 0.06)
 
         XCTAssertTrue(library.setAutomaticArtwork(for: owner))
         let tone = HomeArtistCardTone.tone(for: .name(artist.name), isDark: false)
         let left = try await settle(view) { self.showsInitial($0, tone) }
-        XCTAssertLessThan(distance(left.color(60, 20), tone.band), 0.03, "The band must not keep the colour of a photo that is gone")
+        XCTAssertLessThan(distance(left.color(104, 10), tone.band), 0.03, "The band must not keep the colour of a photo that is gone")
         XCTAssertGreaterThan(letterPixels(left, tone), 60)
         XCTAssertEqual(HomeArtistCardSamples.shared.sample(for: artist.id)?.hasPicture, false)
     }
@@ -193,11 +179,11 @@ final class HomeArtistCardTests: XCTestCase {
             let view = try host(HomeArtistPortraitCard(artist: artist, side: 120, detail: "1"), size: CGSize(width: 120, height: 168))
             let band = HomeArtistCardTone.tone(for: source, isDark: false).band
             func measured() -> HomeArtistCardSample? { HomeArtistCardSamples.shared.sample(for: artist.id) }
-            _ = try await settle(view) { measured()?.hasPicture == true && self.distance($0.color(60, 20), band) < 0.06 }
+            _ = try await settle(view) { measured()?.hasPicture == true && self.distance($0.color(104, 10), band) < 0.06 }
             // 比等照片的那一会儿还久，这时候也不能改主意。
             try await Task.sleep(for: .milliseconds(1_000))
             let card = try RenderedPixels(of: view)
-            XCTAssertLessThan(distance(card.color(60, 20), band), 0.06, name)
+            XCTAssertLessThan(distance(card.color(104, 10), band), 0.06, name)
             XCTAssertEqual(measured()?.aspectRatio, 1, "\(name): the cover counts as a square picture, so no initial is drawn")
             if source == .colorless { XCTAssertEqual(measured()?.source, .colorless) }
         }
@@ -213,7 +199,7 @@ final class HomeArtistCardTests: XCTestCase {
                 let fitted = size(HomeArtistPortraitCard(artist: Artist(id: name, name: name), side: side, detail: "3"), width: 1_000)
                 XCTAssertEqual(fitted.width, side, accuracy: 0.5, name)
                 // 横排每行的高度是定死的，卡片不能比它高。
-                XCTAssertLessThanOrEqual(fitted.height, HomeView.coverCardHeight(width: side), name)
+                XCTAssertLessThanOrEqual(fitted.height, HomeArtistPortraitCard.carouselRowHeight(width: side), name)
             }
         }
         // 网格里跟着列宽走，画面始终是方的。
@@ -221,7 +207,7 @@ final class HomeArtistCardTests: XCTestCase {
             let fitted = size(HomeArtistPortraitCard(artist: Artist(id: name, name: name), detail: "3"), width: 106)
             XCTAssertEqual(fitted.width, 106, accuracy: 0.5, name)
             XCTAssertGreaterThan(fitted.height, 106, name)
-            XCTAssertLessThanOrEqual(fitted.height, HomeView.coverCardHeight(width: 106), name)
+            XCTAssertLessThanOrEqual(fitted.height, HomeArtistPortraitCard.carouselRowHeight(width: 106), name)
         }
     }
 
@@ -407,7 +393,7 @@ final class HomeArtistCardTests: XCTestCase {
     }
 
     private func showsInitial(_ card: RenderedPixels, _ tone: HomeArtistCardTone) -> Bool {
-        distance(card.color(60, 20), tone.band) < 0.03 && letterPixels(card, tone) > 60
+        distance(card.color(104, 10), tone.band) < 0.03 && letterPixels(card, tone) > 60
     }
 
     /// 一张图：中间是 `color`，上面 `whiteAbove` 以上、`whiteBelow` 以下是白的。

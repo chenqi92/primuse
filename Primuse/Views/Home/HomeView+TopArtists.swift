@@ -6,7 +6,8 @@ extension HomeView {
     /// 点进去的也是同一张艺术家页。
     func artistCardsSection(_ style: HomeSectionLayoutStyle) -> some View {
         let artists = model.snapshot.topArtists
-        let titleKey: LocalizedStringKey = model.snapshot.topArtistsHasHistory ? "home_top_artists_title" : "tab_artists"
+        let ranked = model.snapshot.topArtistsHasHistory
+        let titleKey: LocalizedStringKey = ranked ? "home_top_artists_title" : "tab_artists"
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -20,26 +21,27 @@ extension HomeView {
                 HomeSectionGrid(
                     section: .topArtists, items: artists, chosenCount: chosenItemCount(.topArtists),
                     baseCount: defaultItemCount(.topArtists), rowSpacing: 20, artistStyle: .portraitCard
-                ) { artist, _ in
-                    artistCardLink(artist)
+                ) { artist, shown in
+                    let rank = ranked ? shown.firstIndex(where: { $0.id == artist.id }).map { shown.distance(from: shown.startIndex, to: $0) + 1 } : nil
+                    artistCardLink(artist, rank: rank)
                 }
                 .padding(.horizontal, 20)
                 // iPhone Duo 竖栏:最右一列卡片伸进竖栏,系统的玻璃胶囊浮在上面。
                 .pmCoversExtendUnderVerticalBar()
             } else {
                 let side = coverCardWidth(for: .topArtists)
-                let shown = artists.prefix(sectionItemCount(.topArtists))
+                let shown = Array(artists.prefix(sectionItemCount(.topArtists)))
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHGrid(
                         rows: carouselRows(
                             .topArtists,
-                            height: Self.coverCardHeight(width: side),
+                            height: HomeArtistPortraitCard.carouselRowHeight(width: side),
                             itemCount: shown.count
                         ),
                         spacing: 14
                     ) {
-                        ForEach(shown) { artist in
-                            artistCardLink(artist, side: side)
+                        ForEach(Array(shown.enumerated()), id: \.element.id) { index, artist in
+                            artistCardLink(artist, side: side, rank: ranked ? index + 1 : nil)
                         }
                     }
                     .padding(.horizontal, 20)
@@ -49,9 +51,14 @@ extension HomeView {
         }
     }
 
-    private func artistCardLink(_ artist: Artist, side: CGFloat? = nil) -> some View {
+    private func artistCardLink(_ artist: Artist, side: CGFloat? = nil, rank: Int? = nil) -> some View {
         NavigationLink(value: artist) {
-            HomeArtistPortraitCard(artist: artist, side: side, detail: LibraryCountText.songs(artist.songCount))
+            HomeArtistPortraitCard(
+                artist: artist,
+                side: side,
+                detail: LibraryCountText.songs(artist.songCount),
+                rank: rank
+            )
         }
         .buttonStyle(.pmPressable)
     }

@@ -222,65 +222,33 @@ struct HomeArtistCardLayoutTests {
         #expect(HomeArtistCardLayout.pictureSide(cardSide: 120, displayScale: 0) == 120)
     }
 
-    @Test("The discography stack stays inside the trailing half of the band, and hides on micro glyphs", arguments: [
+    @Test("The masthead fits inside the upper band and anchors the top-left corner", arguments: [
         88.0, 100, 114, 120, 132, 148, 160, 172,
     ])
-    func discographyStackGeometry(side: Double) {
+    func mastheadGeometryAndTopRow(side: Double) {
         let layout = HomeArtistCardLayout(side: side)
-        let stack = layout.discographyStack
-        #expect(stack.coverSide > 0)
-        #expect(stack.coverSide < layout.bandHeight - 4)
-        let threeWidth = stack.totalWidth(count: 3)
-        let minX = side - stack.trailingInset - threeWidth
-        #expect(minX > side * 0.5, "The left half and center of the band remain clear at \(side)")
-        #expect(stack.totalWidth(count: 0) == 0)
-        #expect(stack.totalWidth(count: 9) == threeWidth)
-        #expect(HomeArtistCardLayout(side: 15).discographyStack.coverSide == 0)
-        #expect(HomeArtistCardLayout(side: 38).discographyStack.coverSide > 0)
-    }
-}
+        let masthead = layout.masthead
+        #expect(masthead.showsMetaRow)
+        #expect(masthead.topPadding + masthead.metaFontSize + masthead.titleFontSize + masthead.bottomPadding <= layout.bandHeight)
+        #expect(HomeArtistCardLayout(side: 60).masthead.showsMetaRow == false)
+        #expect(HomeArtistCardLayout(side: 0).masthead.titleFontSize == 0)
 
-@Suite("Home artists: distinct album covers for the discography stack")
-struct HomeArtistDiscographyPolicyTests {
-    @Test("Tracks from the same album or sharing one cover file collapse to a single cover")
-    func deduplicatesAlbumsAndSharedCoverReferences() {
-        let songs = [
-            Song(id: "s1", title: "Track 1", albumID: "alb-1", albumTitle: "Fantasy", artistName: "Jay",
-                 trackNumber: 2, fileFormat: .flac, filePath: "/Jay/Fantasy/01.flac", sourceID: "nas"),
-            Song(id: "s2", title: "Track 2", albumID: "alb-1", albumTitle: "Fantasy", artistName: "Jay",
-                 trackNumber: 1, fileFormat: .flac, filePath: "/Jay/Fantasy/02.flac", sourceID: "nas"),
-            Song(id: "s3", title: "Shared Cover A", albumID: "alb-2", albumTitle: "Album Two", artistName: "Jay",
-                 fileFormat: .flac, filePath: "/Jay/Two/01.flac", sourceID: "nas", coverArtFileName: "/Jay/cover.jpg"),
-            Song(id: "s4", title: "Shared Cover B", albumID: "alb-3", albumTitle: "Album Three", artistName: "Jay",
-                 fileFormat: .flac, filePath: "/Jay/Three/01.flac", sourceID: "nas", coverArtFileName: "/Jay/cover.jpg"),
-        ]
-        let candidates = HomeArtistDiscographyPolicy.candidates(artistID: "artist-jay", songs: songs)
-        #expect(candidates.count == 2)
-        let fantasy = candidates.first { $0.albumID == "alb-1" }
-        #expect(fantasy?.song.id == "s2", "Picks track 1 as the album representative")
-    }
+        let both = HomeArtistCardLayout.mastheadTopRow(albumText: "19 Albums", rank: 1)
+        #expect(both.leading == "19 Albums")
+        #expect(both.trailing == "01")
 
-    @Test("A borrowed single album cover is not repeated in the top band, while other albums still appear")
-    func excludesBorrowedFallbackAlbum() {
-        let albumA1 = Song(id: "a1", title: "A1", albumID: "alb-a", albumTitle: "First", artistName: "Singer",
-                           fileFormat: .mp3, filePath: "/First/01.mp3", sourceID: "src")
-        let albumA2 = Song(id: "a2", title: "A2", albumID: "alb-a", albumTitle: "First", artistName: "Singer",
-                           fileFormat: .mp3, filePath: "/First/02.mp3", sourceID: "src")
-        #expect(HomeArtistDiscographyPolicy.candidates(
-            artistID: "singer", songs: [albumA1, albumA2], borrowedSong: albumA1
-        ).isEmpty)
+        let albumOnly = HomeArtistCardLayout.mastheadTopRow(albumText: "3 Albums", rank: nil)
+        #expect(albumOnly.leading == "3 Albums")
+        #expect(albumOnly.trailing == nil)
 
-        let albumB = Song(id: "b1", title: "B1", albumID: "alb-b", albumTitle: "Second", artistName: "Singer",
-                          fileFormat: .mp3, filePath: "/Second/01.mp3", sourceID: "src")
-        let albumC = Song(id: "c1", title: "C1", albumID: "alb-c", albumTitle: "Third", artistName: "Singer",
-                          fileFormat: .mp3, filePath: "/Third/01.mp3", sourceID: "src")
-        let remaining = HomeArtistDiscographyPolicy.candidates(
-            artistID: "singer", songs: [albumA1, albumA2, albumB, albumC], borrowedSong: albumA1
-        )
-        #expect(Set(remaining.compactMap(\.albumID)) == ["alb-b", "alb-c"])
-        #expect(remaining == HomeArtistDiscographyPolicy.candidates(
-            artistID: "singer", songs: [albumC, albumB, albumA2, albumA1], borrowedSong: albumA1
-        ), "Order is deterministic regardless of input track order")
+        let rankOnly = HomeArtistCardLayout.mastheadTopRow(albumText: nil, rank: 2)
+        #expect(rankOnly.leading == "02", "When there are no albums, the rank moves to top-left so it never sits empty")
+        #expect(rankOnly.trailing == nil)
+
+        let neither = HomeArtistCardLayout.mastheadTopRow(albumText: "  ", rank: 0)
+        #expect(neither.leading == nil)
+        #expect(neither.trailing == nil)
+        #expect(HomeArtistCardLayout.rankText(105) == "105")
     }
 }
 
@@ -364,15 +332,22 @@ struct HomeArtistCardToneTests {
         #expect(hues.count >= 10, "Neighbouring cards should not all look the same")
     }
 
-    @Test("The initial can be read on its ground in light and dark")
-    func initialsAreReadable() {
-        let sources: [HomeArtistCardTone.Source] = (0..<60).map { .name("Singer \($0)") } + [.pending]
+    @Test("The initial can be read on its ground in light and dark, and the masthead ink can be read on the band")
+    func initialsAndMastheadInksAreReadable() {
+        let sources: [HomeArtistCardTone.Source] = Self.vivid.values.map(HomeArtistCardTone.Source.picture)
+            + (0..<60).map { .name("Singer \($0)") }
+            + [.pending, .colorless]
         for isDark in [false, true] {
             for source in sources {
                 let tone = HomeArtistCardTone.tone(for: source, isDark: isDark)
                 let letter = ProgressArtworkGradientPolicy.relativeLuminance(tone.letter)
                 let ground = ProgressArtworkGradientPolicy.relativeLuminance(tone.ground)
                 #expect((max(letter, ground) + 0.05) / (min(letter, ground) + 0.05) > 4.5, "\(source) dark=\(isDark)")
+                let band = ProgressArtworkGradientPolicy.relativeLuminance(tone.band)
+                let ink = ProgressArtworkGradientPolicy.relativeLuminance(tone.ink)
+                let secondary = ProgressArtworkGradientPolicy.relativeLuminance(tone.secondaryInk)
+                #expect((max(band, ink) + 0.05) / (min(band, ink) + 0.05) > 4.5, "Masthead ink \(source) dark=\(isDark)")
+                #expect((max(band, secondary) + 0.05) / (min(band, secondary) + 0.05) > 3.0, "Masthead meta \(source) dark=\(isDark)")
                 #expect(tone.band != tone.ground, "The band has to stand out from the ground")
             }
         }

@@ -27,6 +27,15 @@ extension HomeFreeformSectionStyleRenderer {
         }
     }
 
+    /// 横着排的方形卡片分几行。艺人名已收进顶栏报头，卡片下面只留一行副标题；手机横屏只排一行，卡片比行数少时不留空行。
+    var artistCardCarouselRows: [GridItem] {
+        let configured = isCompactHeight ? 1 : block.rowCount
+        return Array(
+            repeating: GridItem(.fixed(HomeArtistPortraitCard.carouselRowHeight(width: carouselCardWidth)), spacing: 14, alignment: .top),
+            count: max(1, min(configured, max(1, resolved.items.count)))
+        )
+    }
+
     /// 横着排的方形卡片分几行。卡片下面有两行字;手机横屏只排一行,卡片比行数少时不留空行。
     var carouselRows: [GridItem] {
         let configured = isCompactHeight ? 1 : block.rowCount
@@ -42,12 +51,12 @@ extension HomeFreeformSectionStyleRenderer {
     var artistCardsView: some View {
         let side = carouselCardWidth
         return ScrollView(.horizontal, showsIndicators: false) {
-            LazyHGrid(rows: carouselRows, spacing: 14) {
-                ForEach(resolved.items) { @Sendable item in LazyItemCell {
+            LazyHGrid(rows: artistCardCarouselRows, spacing: 14) {
+                ForEach(Array(resolved.items.enumerated()), id: \.element.id) { index, item in LazyItemCell {
                     PMScrollingButton {
                         onActivateItem(item)
                     } label: {
-                        artistCard(item, side: side)
+                        artistCard(item, side: side, rank: index + 1)
                     }
                     .contextMenu { itemContextMenu(item) }
                     .accessibilityIdentifier("home.freeform.item.\(item.id)")
@@ -58,9 +67,9 @@ extension HomeFreeformSectionStyleRenderer {
     }
 
     @ViewBuilder
-    private func artistCard(_ item: HomeFreeformCardItem, side: CGFloat) -> some View {
+    private func artistCard(_ item: HomeFreeformCardItem, side: CGFloat, rank: Int) -> some View {
         if case .artist(let artist) = item.payload {
-            HomeArtistPortraitCard(artist: artist, side: side, detail: item.subtitle, cornerRadius: 12)
+            HomeArtistPortraitCard(artist: artist, side: side, detail: item.subtitle, rank: rank, cornerRadius: 12)
         } else {
             squareCoverCard(item, width: side)
         }

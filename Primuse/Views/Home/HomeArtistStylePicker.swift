@@ -97,12 +97,16 @@ struct HomeArtistStylePreview: View {
             case .portraitCard:
                 HomeArtistCardDrawing(
                     side: Self.cardSide, cornerRadius: 5,
-                    band: tone.band.swiftUIColor, ground: tone.ground.swiftUIColor, figure: tone.letter.swiftUIColor
+                    band: tone.band.swiftUIColor,
+                    ink: tone.ink.swiftUIColor,
+                    secondaryInk: tone.secondaryInk.swiftUIColor,
+                    ground: tone.ground.swiftUIColor,
+                    figure: tone.letter.swiftUIColor
                 )
             }
             Capsule()
-                .fill(Color.primary.opacity(0.24))
-                .frame(width: 22, height: 3)
+                .fill(Color.primary.opacity(style == .portraitCard ? 0.16 : 0.24))
+                .frame(width: style == .portraitCard ? 18 : 22, height: 3)
         }
     }
 }
@@ -116,33 +120,37 @@ struct HomeArtistCardsSchematic: View {
         HStack(spacing: 3.5) {
             ForEach(0..<3, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: 2) {
-                    HomeArtistCardDrawing(side: 15, cornerRadius: 3.5, band: strong, ground: soft, figure: strong)
+                    HomeArtistCardDrawing(
+                        side: 15, cornerRadius: 3.5,
+                        band: strong, ink: soft, secondaryInk: soft.opacity(0.8),
+                        ground: soft, figure: strong
+                    )
                     RoundedRectangle(cornerRadius: 1, style: .continuous)
                         .fill(soft)
-                        .frame(width: 15, height: 2.5)
+                        .frame(width: 11, height: 2.5)
                 }
             }
         }
     }
 }
 
-/// 画出来的一张人像卡片，按 `HomeArtistCardLayout` 分上下两块。
+/// 画出来的一张人像卡片，按 `HomeArtistCardLayout` 分上下两块，顶栏带左对齐报头示意线。
 private struct HomeArtistCardDrawing: View {
     let side: CGFloat
     let cornerRadius: CGFloat
     let band: Color
+    let ink: Color
+    let secondaryInk: Color
     let ground: Color
     let figure: Color
 
     var body: some View {
         let layout = HomeArtistCardLayout(side: Double(side))
-        let stack = layout.discographyStack
         VStack(spacing: 0) {
             band.frame(height: CGFloat(layout.bandHeight))
-                .overlay(alignment: .trailing) {
-                    if stack.coverSide > 0 {
-                        miniDiscography(stack)
-                            .padding(.trailing, CGFloat(stack.trailingInset))
+                .overlay {
+                    if side >= 28 {
+                        mastheadLines
                     }
                 }
             HomeArtistFigure(ground: ground, figure: figure)
@@ -151,26 +159,19 @@ private struct HomeArtistCardDrawing: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
-    private func miniDiscography(_ stack: HomeArtistCardLayout.DiscographyStack) -> some View {
-        let tileSide = CGFloat(stack.coverSide)
-        let radius = CGFloat(stack.cornerRadius)
-        let rim = CGFloat(stack.rimWidth)
-        let fills = [figure.opacity(0.68), ground]
-        return ZStack(alignment: .leading) {
-            ForEach(0..<fills.count, id: \.self) { index in
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(fills[index])
-                    .frame(width: tileSide, height: tileSide)
-                    .background {
-                        RoundedRectangle(cornerRadius: radius + rim, style: .continuous)
-                            .fill(band)
-                            .padding(-rim)
-                    }
-                    .offset(x: CGFloat(Double(index) * stack.step))
-                    .zIndex(Double(fills.count - index))
+    private var mastheadLines: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 3) {
+                Capsule().fill(secondaryInk.opacity(0.75)).frame(width: side * 0.34, height: 1.8)
+                Spacer(minLength: 2)
+                Capsule().fill(secondaryInk.opacity(0.65)).frame(width: side * 0.14, height: 1.8)
             }
+            Spacer(minLength: 1)
+            Capsule().fill(ink.opacity(0.88)).frame(width: side * 0.56, height: 2.6)
         }
-        .frame(width: CGFloat(stack.totalWidth(count: fills.count)), height: tileSide, alignment: .leading)
+        .padding(.horizontal, 3.5)
+        .padding(.top, 2.5)
+        .padding(.bottom, 2.2)
     }
 }
 
