@@ -294,28 +294,10 @@ struct RadioStationsView: View {
 
     @ViewBuilder
     private var content: some View {
-        if store.stations.isEmpty {
-            emptyScrollState {
-                ContentUnavailableView {
-                    Label("radio_empty_title", systemImage: "radio")
-                } description: {
-                    Text("radio_empty_description")
-                }
-            }
-        } else if visibleStations.isEmpty {
-            emptyScrollState {
-                ContentUnavailableView {
-                    Label("radio_filter_empty_title", systemImage: "line.3.horizontal.decrease.circle")
-                } description: {
-                    Text("radio_filter_empty_description")
-                } actions: {
-                    Button("radio_filter_clear") { clearFilters() }
-                }
-            }
-        } else if isManaging {
+        if isManaging, !visibleStations.isEmpty {
             manageList
         } else {
-            stationGrid
+            browseScrollView
         }
     }
 
@@ -328,26 +310,14 @@ struct RadioStationsView: View {
     @ViewBuilder
     private var scrollableHeader: some View {
         if hasScrollableHeader {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
                 subscriptionBar
                 organizeBar
             }
+            .padding(.top, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private func emptyScrollState<Empty: View>(@ViewBuilder empty: () -> Empty) -> some View {
-        let emptyView = empty()
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                scrollableHeader
-                emptyView
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 48)
-            }
-        }
-        .pmExtendsUnderVerticalBar()
     }
 
     // MARK: - 清单订阅状态
@@ -364,7 +334,6 @@ struct RadioStationsView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
         }
     }
 
@@ -905,64 +874,91 @@ struct RadioStationsView: View {
         }
     }
 
-    private var stationGrid: some View {
+    private var browseScrollView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                scrollableHeader
+
+                if store.stations.isEmpty {
+                    ContentUnavailableView {
+                        Label("radio_empty_title", systemImage: "radio")
+                    } description: {
+                        Text("radio_empty_description")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+                } else if visibleStations.isEmpty {
+                    ContentUnavailableView {
+                        Label("radio_filter_empty_title", systemImage: "line.3.horizontal.decrease.circle")
+                    } description: {
+                        Text("radio_filter_empty_description")
+                    } actions: {
+                        Button("radio_filter_clear") { clearFilters() }
+                            .buttonStyle(.borderedProminent)
+                            .tint(RadioSpacePalette.accent)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+                } else {
+                    stationGridContent
+                }
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        // iPhone Duo 竖栏：电台卡片带「⋯」，和上面的筛选条一样停在竖栏左侧；最近播放的横滑一排铺到屏幕右缘。
+        .pmExtendsUnderVerticalBar()
+    }
+
+    private var stationGridContent: some View {
         // 卡片上的 `#N` 是电台在**全局**优先级里的位次，不随筛选变化 ——
         // 上一台/下一台、CarPlay、电视端用的都是这份全局顺序。
         let priorities = store.priorityByID
         let total = store.stations.count
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                scrollableHeader
+        return VStack(alignment: .leading, spacing: 20) {
+            // 「正在播」只在有台在播时出现；「最近收听」在搜索/筛选时让位给结果清单。
+            RadioNowPlayingCard { station in detailStation = station }
 
-                VStack(alignment: .leading, spacing: 20) {
-                    // 「正在播」只在有台在播时出现；「最近收听」在搜索/筛选时让位给结果清单。
-                    RadioNowPlayingCard { station in detailStation = station }
+            if !filter.isNarrowed {
+                RadioRecentStationsSection(
+                    horizontalInset: 16,
+                    onPlay: { toggle($0) },
+                    onDetails: { detailStation = $0 }
+                )
+                // 横排贴着屏幕边滑，内容自己留 16pt 边距。
+                .padding(.horizontal, -16)
+            }
 
-                    if !filter.isNarrowed {
-                        RadioRecentStationsSection(
-                            horizontalInset: 16,
-                            onPlay: { toggle($0) },
-                            onDetails: { detailStation = $0 }
-                        )
-                        // 横排贴着屏幕边滑，内容自己留 16pt 边距。
-                        .padding(.horizontal, -16)
-                    }
-
-                    LazyVGrid(
-                        columns: columns,
-                        alignment: .leading,
-                        spacing: layoutMode == .cover ? 14 : 16,
-                        pinnedViews: [.sectionHeaders]
-                    ) {
-                        if showsFolderSections {
-                            // 分段只在没筛选时出现，这时可见的就是全部电台，直接用存储里分好的。
-                            ForEach(store.folderGroups) { group in
-                                Section {
-                                    ForEach(group.stations) { station in
-                                        stationItem(
-                                            station,
-                                            priority: priorities[station.id] ?? 1,
-                                            total: total
-                                        )
-                                    }
-                                } header: {
-                                    folderSectionHeader(group)
-                                }
+            LazyVGrid(
+                columns: columns,
+                alignment: .leading,
+                spacing: layoutMode == .cover ? 14 : 16,
+                pinnedViews: [.sectionHeaders]
+            ) {
+                if showsFolderSections {
+                    // 分段只在没筛选时出现，这时可见的就是全部电台，直接用存储里分好的。
+                    ForEach(store.folderGroups) { group in
+                        Section {
+                            ForEach(group.stations) { station in
+                                stationItem(
+                                    station,
+                                    priority: priorities[station.id] ?? 1,
+                                    total: total
+                                )
                             }
-                        } else {
-                            ForEach(visibleStations) { station in
-                                stationItem(station, priority: priorities[station.id] ?? 1, total: total)
-                            }
+                        } header: {
+                            folderSectionHeader(group)
                         }
                     }
+                } else {
+                    ForEach(visibleStations) { station in
+                        stationItem(station, priority: priorities[station.id] ?? 1, total: total)
+                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, hasScrollableHeader ? 12 : 16)
-                .padding(.bottom, 16)
             }
         }
-        // iPhone Duo 竖栏：电台卡片带「⋯」，和上面的筛选条一样停在竖栏左侧；最近播放的横滑一排铺到屏幕右缘。
-        .pmExtendsUnderVerticalBar()
+        .padding(.horizontal, 16)
+        .padding(.top, hasScrollableHeader ? 8 : 14)
+        .padding(.bottom, 16)
     }
 
     private func stationItem(
@@ -1071,25 +1067,12 @@ struct RadioStationsView: View {
     }
 
     private func folderSectionHeader(_ group: RadioStationFolderGroup) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: group.isUngrouped ? "tray" : "folder.fill")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(group.name ?? String(localized: "radio_folder_ungrouped"))
-                .font(.subheadline.weight(.semibold))
-            Text(verbatim: "\(group.stations.count)")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background)
-        .contextMenu {
-            if let name = group.name {
-                folderChipActions(name)
+        RadioFolderSectionHeader(group: group)
+            .contextMenu {
+                if let name = group.name {
+                    folderChipActions(name)
+                }
             }
-        }
     }
 
     // MARK: - 管理态
@@ -1112,7 +1095,7 @@ struct RadioStationsView: View {
                 } header: {
                     scrollableHeader
                         .textCase(nil)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
                 } footer: {
                     Text("radio_manage_footer")
                 }
@@ -1124,6 +1107,7 @@ struct RadioStationsView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         #if os(iOS)
         .listStyle(.insetGrouped)
         .environment(\.editMode, .constant(.active))

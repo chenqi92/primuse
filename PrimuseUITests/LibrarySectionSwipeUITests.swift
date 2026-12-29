@@ -57,11 +57,25 @@ final class RadioHomeUITests: XCTestCase {
             XCTAssertTrue(talk.isHittable)
             print("Radio filters \(layout) managing=\(managing) height=\(talk.frame.maxY - east.frame.minY)")
             XCTAssertLessThan(talk.frame.maxY - east.frame.minY, app.frame.height / 5)
+            for chip in [east, talk] {
+                XCTAssertGreaterThanOrEqual(chip.frame.height, 44)
+            }
+            XCTAssertLessThanOrEqual(east.frame.maxY, talk.frame.minY + 1)
+            let before = XCTAttachment(screenshot: app.screenshot())
+            before.name = "radio-\(layout)-\(managing ? "manage" : "browse")"
+            before.lifetime = .keepAlways
+            add(before)
             let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
             let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
             lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.2)
             XCTAssertFalse(east.exists && east.isHittable)
             XCTAssertFalse(talk.exists && talk.isHittable)
+            if layout == "cover" {
+                let scrolled = XCTAttachment(screenshot: app.screenshot())
+                scrolled.name = "radio-cover-scrolled"
+                scrolled.lifetime = .keepAlways
+                add(scrolled)
+            }
             upper.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .fast, thenHoldForDuration: 0)
             XCTAssertTrue(east.waitForExistence(timeout: 5))
             XCTAssertTrue(east.isHittable)

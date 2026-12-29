@@ -152,32 +152,40 @@ struct RadioStationsOrganizeBar<FolderMenu: View, TagMenu: View>: View {
 
     var body: some View {
         if !folders.isEmpty || !tags.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
                 if !folders.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: 8) {
-                            RadioFilterChip(
+                            RadioOrganizeChip(
                                 title: String(localized: "radio_folder_all"),
                                 systemImage: "square.grid.2x2",
+                                selectedSystemImage: "square.grid.2x2.fill",
                                 count: totalStationCount,
-                                isSelected: isScopeSelected(.all)
+                                isSelected: isScopeSelected(.all),
+                                tint: RadioSpacePalette.accent
                             ) { folderScope = .all }
 
                             if ungroupedStationCount > 0 {
-                                RadioFilterChip(
+                                RadioOrganizeChip(
                                     title: String(localized: "radio_folder_ungrouped"),
                                     systemImage: "tray",
+                                    selectedSystemImage: "tray.fill",
                                     count: ungroupedStationCount,
-                                    isSelected: isScopeSelected(.ungrouped)
+                                    isSelected: isScopeSelected(.ungrouped),
+                                    tint: RadioSpacePalette.accent
                                 ) { folderScope = .ungrouped }
                             }
 
+                            RadioFilterRowDivider()
+
                             ForEach(folders) { folder in
-                                RadioFilterChip(
+                                RadioOrganizeChip(
                                     title: folder.name,
                                     systemImage: "folder",
+                                    selectedSystemImage: "folder.fill",
                                     count: folder.stationCount,
-                                    isSelected: isScopeSelected(.folder(folder.name))
+                                    isSelected: isScopeSelected(.folder(folder.name)),
+                                    tint: RadioSpacePalette.accent
                                 ) {
                                     folderScope = isScopeSelected(.folder(folder.name))
                                         ? .all
@@ -194,14 +202,16 @@ struct RadioStationsOrganizeBar<FolderMenu: View, TagMenu: View>: View {
 
                 if !tags.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 8) {
+                        LazyHStack(spacing: 6) {
                             ForEach(tags) { tag in
-                                RadioFilterChip(
+                                RadioOrganizeChip(
                                     title: tag.name,
                                     systemImage: "tag",
+                                    selectedSystemImage: "checkmark",
                                     count: tag.stationCount,
                                     isSelected: activeTags.contains(tag.name),
-                                    tint: RadioTagPalette.color(for: tag.name)
+                                    tint: RadioTagPalette.color(for: tag.name),
+                                    prominence: .tag
                                 ) {
                                     if activeTags.contains(tag.name) {
                                         activeTags.remove(tag.name)
@@ -218,8 +228,6 @@ struct RadioStationsOrganizeBar<FolderMenu: View, TagMenu: View>: View {
                     .pmPinnedRowStopsAtVerticalBar()
                 }
             }
-            .padding(.top, 8)
-            .padding(.bottom, 4)
         }
     }
 
@@ -232,6 +240,129 @@ struct RadioStationsOrganizeBar<FolderMenu: View, TagMenu: View>: View {
         default:
             return false
         }
+    }
+}
+
+private struct RadioFilterRowDivider: View {
+    var body: some View {
+        Capsule(style: .continuous)
+            .fill(Color.primary.opacity(0.14))
+            .frame(width: 1, height: 16)
+            .padding(.horizontal, 1)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct RadioOrganizeChipButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .pmAnimation(.control, value: configuration.isPressed)
+    }
+}
+
+private struct RadioOrganizeChip: View {
+    enum Prominence {
+        case scope
+        case tag
+    }
+
+    let title: String
+    let systemImage: String
+    let selectedSystemImage: String
+    let count: Int
+    let isSelected: Bool
+    let tint: Color
+    var prominence: Prominence = .scope
+    let action: () -> Void
+
+    private var fillColor: Color {
+        if isSelected { return tint.opacity(0.19) }
+        return prominence == .tag ? tint.opacity(0.08) : Color.primary.opacity(0.055)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: prominence == .scope ? 5 : 4.5) {
+                Image(systemName: isSelected ? selectedSystemImage : systemImage)
+                    .font(prominence == .scope ? .caption.weight(.semibold) : .caption2.weight(.bold))
+                    .foregroundStyle(isSelected || prominence == .tag ? tint : Color.secondary)
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(
+                        prominence == .scope
+                            ? .footnote.weight(isSelected ? .semibold : .medium)
+                            : .caption.weight(isSelected ? .semibold : .medium)
+                    )
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                countBadge(count)
+            }
+            .padding(.leading, prominence == .scope ? 11 : 10)
+            .padding(.trailing, prominence == .scope ? 7 : 10)
+            .padding(.vertical, prominence == .scope ? 6.5 : 5.5)
+            .frame(minHeight: prominence == .scope ? 34 : 30)
+            .background(fillColor, in: Capsule(style: .continuous))
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(isSelected ? tint : .clear, lineWidth: 1.2)
+            }
+            #if os(iOS)
+            .contentShape(.contextMenuPreview, Capsule(style: .continuous))
+            #endif
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RadioOrganizeChipButtonStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .pmAnimation(.hover, value: isSelected)
+    }
+
+    @ViewBuilder
+    private func countBadge(_ count: Int) -> some View {
+        if prominence == .scope {
+            Text(verbatim: "\(count)")
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 1.5)
+                .background(
+                    isSelected ? tint.opacity(0.15) : Color.primary.opacity(0.06),
+                    in: Capsule(style: .continuous)
+                )
+        } else {
+            Text(verbatim: "\(count)")
+                .font(.caption2.weight(.medium).monospacedDigit())
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+        }
+    }
+}
+
+struct RadioFolderSectionHeader: View {
+    let group: RadioStationFolderGroup
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: group.isUngrouped ? "tray" : "folder.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(group.isUngrouped ? Color.secondary : RadioSpacePalette.accent)
+                .accessibilityHidden(true)
+            Text(group.name ?? String(localized: "radio_folder_ungrouped"))
+                .font(.subheadline.weight(.semibold))
+            Text(verbatim: "\(group.stations.count)")
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(Color.primary.opacity(0.06), in: Capsule(style: .continuous))
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background)
     }
 }
 
