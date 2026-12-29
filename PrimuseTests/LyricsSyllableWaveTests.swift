@@ -319,9 +319,21 @@ final class LyricsSyllableWaveTests: XCTestCase {
         }
         #if DEBUG
         var rebuiltIndices: [Int] = []
-        let initialBuilt = probe.count
-        XCTAssertGreaterThanOrEqual(initialBuilt, 10)
+        XCTAssertGreaterThanOrEqual(probe.count, 10)
+        defer { probe.onBuild = nil; player.isPlaying = false }
         probe.onBuild = { idx, _ in rebuiltIndices.append(idx) }
+        for playing in [true, false] {
+            rebuiltIndices.removeAll()
+            player.isPlaying = playing
+            for _ in 0..<6 {
+                try await Task.sleep(for: .milliseconds(40))
+                host.view.layoutIfNeeded()
+            }
+            XCTAssertEqual(Set(rebuiltIndices), [25], "切换播放状态只需更新当前逐字行，playing=\(playing)，重建了 \(rebuiltIndices)")
+        }
+
+        rebuiltIndices.removeAll()
+        let initialBuilt = probe.count
         // 推进到下一句（第 25 句 -> 第 26 句）：不应把视口内十几到二十几行全部重算一遍。
         player.currentTime = 157
         for _ in 0..<6 {

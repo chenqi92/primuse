@@ -35,21 +35,21 @@ public enum TabBarStartupPolicy {
     /// 计算系统底部附件此刻的状态。
     /// - Parameters:
     ///   - hasLivePlayback: 当前已有真实在播/待续曲目（本机播放器或 Apple Music）。
-    ///   - restorePhase: 启动播放会话恢复所处阶段。
+    ///   - restorePhase: 仅判定启动占位时读取，避免播放或暂停写回会话时刷新整个标签页。
     ///   - hasPersistedSession: 启动时磁盘上是否存在上次保存的播放会话。
     ///   - isSafeModeActive: 启动安全模式是否生效（安全模式会跳过恢复）。
     ///   - isSuppressedByOverlay: 批量选择或 CarPlay 编辑器是否正在占用底部区域。
     public static func systemBottomAccessoryState(
         hasLivePlayback: Bool,
-        restorePhase: PlaybackSessionRestoreLifecycle.Phase,
-        hasPersistedSession: Bool,
+        restorePhase: @autoclosure () -> PlaybackSessionRestoreLifecycle.Phase,
+        hasPersistedSession: @autoclosure () -> Bool,
         isSafeModeActive: Bool,
         isSuppressedByOverlay: Bool
     ) -> SystemBottomAccessoryState {
         if isSuppressedByOverlay { return .hidden }
         if hasLivePlayback { return .live }
-        guard !isSafeModeActive, hasPersistedSession else { return .hidden }
-        switch restorePhase {
+        guard !isSafeModeActive, hasPersistedSession() else { return .hidden }
+        switch restorePhase() {
         case .pending, .restoring:
             return .restoringPlaceholder
         case .superseded, .completed:

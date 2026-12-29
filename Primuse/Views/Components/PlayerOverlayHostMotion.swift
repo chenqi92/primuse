@@ -278,6 +278,8 @@ final class PlayerOverlayMorphStageView: UIView {
         }
         applyArtworkFlight(geometry)
         carryStrip(geometry, restingAt: capsule, around: cardClipView, isCoverInFlight: flightArtwork != nil, isIdle: isIdle)
+        // 卡片只改变祖先图层的变换，播放键本身不一定重新布局。
+        if isIdle { FrameRateHUDWindow.clampIntoScene() }
     }
 }
 

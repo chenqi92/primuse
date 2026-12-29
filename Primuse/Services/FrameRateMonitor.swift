@@ -36,6 +36,7 @@ final class FrameRateMonitor {
     @ObservationIgnored private var cpuTimer: DispatchSourceTimer?
     @ObservationIgnored private var idleWorkItem: DispatchWorkItem?
     @ObservationIgnored private var probeLeaseWorkItem: DispatchWorkItem?
+    @ObservationIgnored private let waitClock = FrameRunLoopWaitClock()
     @ObservationIgnored private var trackingObserver: CFRunLoopObserver?
     @ObservationIgnored private var isTrackingScroll = false
     @ObservationIgnored private var isProbeLeased = false
@@ -160,6 +161,7 @@ extension FrameRateMonitor {
         isProbeLeased = activeAtStart
         lastNonScrollProbeLeaseAt = -Double.infinity
         installScrollTrackingObserverIfNeeded()
+        if !usesDisplayLinkGaps { waitClock.start() }
         startedAt = CACurrentMediaTime()
         lastCPUSample = Self.readProcessCPU()
         latestCPUPercent = 0
@@ -191,6 +193,7 @@ extension FrameRateMonitor {
         cancelIdleCheck()
         cancelProbeLease()
         removeScrollTrackingObserver()
+        waitClock.stop()
         stopCPUTimer()
         link.invalidate()
         self.link = nil
@@ -464,6 +467,7 @@ extension FrameRateMonitor {
     }
 
     private func updateBegan(_ info: UIUpdateInfo) {
+        waitClock.beginUpdate()
         pendingUpdate = (info.estimatedPresentationTime, info.completionDeadlineTime)
     }
 
@@ -517,15 +521,14 @@ extension FrameRateMonitor {
         }
         drainProbeEvents()
         if tabSwitch != nil { tabCommitted(at: committed) }
-        if !forcedActive, let lastShown = cadence.lastShown, pending.presentation - lastShown > 0.20 {
-            cadence.reset()
-        }
         let previous = cadence.lastShown
-        let missed = cadence.record(
+        let missed = cadence.recordUpdate(
             presentation: pending.presentation,
             deadline: pending.deadline,
             committed: committed,
-            interval: baseInterval
+            interval: baseInterval,
+            runLoopWait: waitClock.waitBeforeUpdate,
+            continuouslyDriven: forcedActive || isProbeLeased
         )
         // 和 Metal 探针按同一上屏时刻对齐。同一次刷新前补交的更新不能再算一帧。
         if let shown = cadence.lastShown, shown != previous {
@@ -721,6 +724,46 @@ private final class FrameRateLinkTarget: NSObject {
     }
 }
 
+/// 只测主循环真正休眠的时间。同步 I/O、锁等待和事件处理不在休眠区间内。
+@MainActor
+private final class FrameRunLoopWaitClock {
+    private var observer: CFRunLoopObserver?
+    private var waitingSince: CFTimeInterval?
+    private var accumulated: CFTimeInterval = 0
+    private(set) var waitBeforeUpdate: CFTimeInterval = 0
+
+    func start() {
+        guard observer == nil else { return }
+        let activities: CFRunLoopActivity = [.beforeWaiting, .afterWaiting]
+        let token = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, Int.max) { [weak self] _, activity in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if activity == .beforeWaiting {
+                    self.waitingSince = CACurrentMediaTime()
+                } else if let start = self.waitingSince {
+                    self.accumulated += CACurrentMediaTime() - start
+                    self.waitingSince = nil
+                }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), token, .commonModes)
+        observer = token
+    }
+
+    func beginUpdate() {
+        waitBeforeUpdate = accumulated
+        accumulated = 0
+    }
+
+    func stop() {
+        if let observer { CFRunLoopObserverInvalidate(observer) }
+        observer = nil
+        waitingSince = nil
+        accumulated = 0
+        waitBeforeUpdate = 0
+    }
+}
+
 #if DEBUG
 /// iOS 诊断模式的被动掉帧观察器：只旁听 `UIUpdateLink`（不设 `requiresContinuousUpdates`，不挂常驻 60Hz `CADisplayLink`），
 /// 避免静止页面空转唤醒主线程并把 `FrameRateMonitor` 拖入 60Hz 假丢帧。
@@ -729,6 +772,7 @@ final class FrameHitchUpdateObserver {
     static let shared = FrameHitchUpdateObserver()
 
     private var updateLink: UIUpdateLink?
+    private let waitClock = FrameRunLoopWaitClock()
     private weak var attachedScene: UIWindowScene?
     private var pending: (presentation: Double, deadline: Double)?
     private var cadence = UIUpdateCadence()
@@ -764,9 +808,11 @@ final class FrameHitchUpdateObserver {
     private func attachIfNeeded() {
         guard let scene = FrameRateMonitor.activeScene, attachedScene !== scene else { return }
         updateLink?.isEnabled = false
+        waitClock.start()
         let updates = UIUpdateLink(windowScene: scene)
         updates.addAction(to: .beforeEventDispatch) { [weak self] _, info in
             MainActor.assumeIsolated {
+                self?.waitClock.beginUpdate()
                 self?.pending = (info.estimatedPresentationTime, info.completionDeadlineTime)
             }
         }
@@ -786,19 +832,16 @@ final class FrameHitchUpdateObserver {
             return
         }
         self.pending = nil
-        if RunLoop.main.currentMode != .tracking,
-           let last = cadence.lastShown,
-           pending.presentation - last > 0.20 {
-            cadence.reset()
-        }
         let screenMax = max(attachedScene?.screen.maximumFramesPerSecond ?? 60, 60)
         let maxHz = ProcessInfo.processInfo.isLowPowerModeEnabled ? min(screenMax, 60) : screenMax
         let base = 1.0 / Double(maxHz)
-        let missed = cadence.record(
+        let missed = cadence.recordUpdate(
             presentation: pending.presentation,
             deadline: pending.deadline,
             committed: committed,
-            interval: base
+            interval: base,
+            runLoopWait: waitClock.waitBeforeUpdate,
+            continuouslyDriven: RunLoop.main.currentMode == .tracking
         )
         guard missed > 0 else { return }
         let effective = cadence.effectiveInterval ?? base

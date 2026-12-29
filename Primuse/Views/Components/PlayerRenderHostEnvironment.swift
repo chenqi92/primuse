@@ -95,7 +95,6 @@ final class LyricRowRenderPass: @MainActor Equatable {
         let interludes: Bool
         let alwaysShowInterludes: Bool
         let words: Bool
-        let usesLiveWordTimeline: Bool
         let glow: Bool
         let waves: Bool
         let waveFeel: LyricSyllableWaveFeel
@@ -151,7 +150,8 @@ struct LyricRowPackedVisualState: Equatable, Sendable {
         isIntroActive: Bool,
         isInterludeActive: Bool,
         activeBackgroundMask: UInt64,
-        pulses: Bool
+        pulses: Bool,
+        usesLiveWordTimeline: Bool
     ) {
         self.opacityBits = (opacity + 0).bitPattern
         self.scaleBits = (scale + 0).bitPattern
@@ -164,6 +164,7 @@ struct LyricRowPackedVisualState: Equatable, Sendable {
         if isIntroActive { flags |= 1 << 3 }
         if isInterludeActive { flags |= 1 << 4 }
         if pulses { flags |= 1 << 5 }
+        if usesLiveWordTimeline { flags |= 1 << 6 }
         self.packedFlags = flags
     }
 

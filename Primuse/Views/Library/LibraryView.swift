@@ -266,8 +266,8 @@ final class LibraryStartupPlaybackCoordinator {
         task = nil
     }
 
-    func cancelIfSuperseded(by intent: LibraryStartupPlaybackIntent) {
-        if let pending, pending.intent != intent { cancel() }
+    func supersededRequestID(by player: AudioPlayerService) -> UUID? {
+        pending.flatMap { $0.intent == Self.intent(of: player) ? nil : $0.id }
     }
 
     func start(

@@ -1555,8 +1555,8 @@ struct HomeView: View {
             isSceneActive = scenePhase == .active
             startupPlayback.setContext(isVisible: true, isActive: isSceneActive)
         }
-        .onChange(of: LibraryStartupPlaybackCoordinator.intent(of: player)) { _, intent in
-            startupPlayback.cancelIfSuperseded(by: intent)
+        .onChange(of: startupPlayback.supersededRequestID(by: player)) { _, id in
+            if let id, startupPlayback.pending?.id == id { startupPlayback.cancel() }
         }
         .onChange(of: startupSourceIDs) { _, _ in startupPlayback.cancel() }
         .onChange(of: activeHomeFilter) { _, _ in

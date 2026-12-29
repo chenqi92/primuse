@@ -61,7 +61,7 @@ struct LyricsCompanionTrackButtons: View {
             let selection = trackStore.selection(forSongID: songID)
             let translationSettings = LyricsTranslationSettingsStore.shared
             let romanizationSettings = LyricsRomanizationSettingsStore.shared
-            companionTrackBar {
+            HStack(spacing: 6) {
                 if showsLanguage {
                     languageControl(
                         selection: selection,
@@ -85,27 +85,6 @@ struct LyricsCompanionTrackButtons: View {
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private func companionTrackBar<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        #if !os(tvOS)
-        if #available(iOS 26.0, macOS 26.0, *) {
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 6) {
-                    content()
-                }
-            }
-        } else {
-            HStack(spacing: 6) {
-                content()
-            }
-        }
-        #else
-        HStack(spacing: 6) {
-            content()
-        }
-        #endif
     }
 
     @ViewBuilder
@@ -342,7 +321,7 @@ struct LyricsCompanionTrackButtons: View {
         Menu {
             content()
         } label: {
-            pillLabel(title: title, systemImage: systemImage, isSelected: isSelected)
+            pillLabel(title: title, systemImage: systemImage)
         }
         #if os(tvOS)
         .buttonStyle(.bordered)
@@ -374,7 +353,7 @@ struct LyricsCompanionTrackButtons: View {
             onInteraction?()
             action()
         } label: {
-            pillLabel(title: title, systemImage: isOn ? "checkmark.circle.fill" : "circle", isSelected: isOn)
+            pillLabel(title: title, systemImage: isOn ? "checkmark.circle.fill" : "circle")
         }
         #if os(tvOS)
         .buttonStyle(.bordered)
@@ -389,7 +368,7 @@ struct LyricsCompanionTrackButtons: View {
         .accessibilityIdentifier(identifier)
     }
 
-    private func pillLabel(title: LocalizedStringKey, systemImage: String, isSelected: Bool) -> some View {
+    private func pillLabel(title: LocalizedStringKey, systemImage: String) -> some View {
         Label {
             Text(title).lineLimit(1)
         } icon: {
@@ -398,45 +377,13 @@ struct LyricsCompanionTrackButtons: View {
         #if !os(tvOS)
         .font(.caption2.weight(.semibold))
         .foregroundStyle(foreground)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5.5)
-        .lyricsTopLiquidGlassCapsule(isSelected: isSelected, fallbackFill: fill)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(fill, in: Capsule())
         #if os(iOS)
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
         #endif
-        #endif
-    }
-}
-
-extension View {
-    /// 歌词页顶部译文 / 音译 / 语言切换及翻译状态胶囊共用的原生液态玻璃修饰符。
-    @ViewBuilder
-    func lyricsTopLiquidGlassCapsule(
-        isSelected: Bool = false,
-        isInteractive: Bool = true,
-        fallbackFill: Color? = nil
-    ) -> some View {
-        #if !os(tvOS)
-        if #available(iOS 26.0, macOS 26.0, *) {
-            let shape = Capsule(style: .continuous)
-            if isSelected {
-                self.glassEffect(.regular.tint(.white.opacity(0.26)).interactive(isInteractive), in: shape)
-            } else {
-                self.glassEffect(.clear.interactive(isInteractive), in: shape)
-            }
-        } else {
-            self
-                .background {
-                    Capsule(style: .continuous).fill(.ultraThinMaterial)
-                    if let fallbackFill {
-                        Capsule(style: .continuous).fill(fallbackFill)
-                    }
-                }
-                .clipShape(Capsule(style: .continuous))
-        }
-        #else
-        self
         #endif
     }
 }

@@ -40,6 +40,31 @@ struct FrameDeliveryTests {
         #expect(missed == [0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
     }
 
+    @Test("A constant deadline offset only loses the initial refresh, even on a paced display", arguments: [1, 2])
+    func repeatedLateCommits(divisor: Int) {
+        let tick = frame120 * Double(divisor)
+        var cadence = UIUpdateCadence()
+        var ledger = FrameDeliveryLedger()
+        var misses = [Int]()
+        for index in 0...150 {
+            let presentation = 1 + Double(index) * tick
+            let deadline = presentation - tick
+            let missed = cadence.record(
+                presentation: presentation, deadline: deadline,
+                committed: deadline + (index < 5 ? -0.001 : 0.002), interval: frame120
+            )
+            misses.append(missed)
+            if let shown = cadence.lastShown {
+                ledger.record(.init(time: shown, missed: missed, interval: cadence.effectiveInterval ?? tick, cause: .mainThread))
+            }
+        }
+        #expect(misses[5] == 1)
+        #expect(misses.dropFirst(6).reduce(0, +) == 0)
+        let summary = ledger.summary(over: 1, now: cadence.lastShown ?? 0)
+        #expect(abs(summary.framesPerSecond - 1 / tick) < 0.5)
+        #expect(summary.mainThreadMissed == 0)
+    }
+
     @Test("A main thread busy across several refreshes counts the empty refreshes once")
     func longStall() {
         var cadence = UIUpdateCadence()
@@ -85,6 +110,31 @@ struct FrameDeliveryTests {
             interval: frame120
         )
         #expect(missed == 5)
+    }
+
+    @Test("Passive wake excludes idle gaps, retaining the new commit deadline", arguments: [14, 16, 23, 25])
+    func passiveWake(ticks: Int) {
+        let wake = 1 + Double(ticks) * frame120
+        for lateness in [-0.001, 0.012] {
+            var cadence = UIUpdateCadence()
+            _ = cadence.record(presentation: 1, deadline: 0.99, committed: 0.98, interval: frame120)
+            let missed = cadence.recordUpdate(
+                presentation: wake, deadline: wake - 0.01, committed: wake - 0.01 + lateness, interval: frame120,
+                runLoopWait: wake - 1 - 0.004, continuouslyDriven: false
+            )
+            #expect(missed == (lateness > 0 ? 2 : 0))
+        }
+    }
+
+    @Test("Busy main thread and actively driven scroll still report the whole gap", arguments: [false, true])
+    func activeStall(scrolling: Bool) {
+        var cadence = UIUpdateCadence()
+        _ = cadence.record(presentation: 1, deadline: 0.99, committed: 0.98, interval: frame120)
+        let missed = cadence.recordUpdate(
+            presentation: 1 + 23 * frame120, deadline: 1.18, committed: 1.17, interval: frame120,
+            runLoopWait: scrolling ? 0.19 : 0.01, continuouslyDriven: scrolling
+        )
+        #expect(missed == 22)
     }
 
     @Test("Gaps longer than a few seconds and invalid times are not hitches")

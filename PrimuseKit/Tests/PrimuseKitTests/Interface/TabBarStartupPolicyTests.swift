@@ -31,6 +31,26 @@ struct TabBarStartupPolicyTests {
         }
     }
 
+    @Test("Live transport commands must not invalidate the tab root through launch restoration")
+    func liveAccessoryDoesNotObserveRestoration() {
+        var reads = 0
+        func phase() -> PlaybackSessionRestoreLifecycle.Phase {
+            reads += 1
+            return .restoring
+        }
+        func accessory(live: Bool, suppressed: Bool) -> Policy.SystemBottomAccessoryState {
+            Policy.systemBottomAccessoryState(
+                hasLivePlayback: live, restorePhase: phase(), hasPersistedSession: true,
+                isSafeModeActive: false, isSuppressedByOverlay: suppressed
+            )
+        }
+        #expect(accessory(live: true, suppressed: false) == .live)
+        #expect(accessory(live: false, suppressed: true) == .hidden)
+        #expect(reads == 0)
+        #expect(accessory(live: false, suppressed: false) == .restoringPlaceholder)
+        #expect(reads == 1)
+    }
+
     @Test("Keeps accessory hidden on cold launch when no persisted session exists")
     func staysHiddenWithoutPersistedSession() {
         let state = Policy.systemBottomAccessoryState(

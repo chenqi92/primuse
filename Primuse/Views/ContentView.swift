@@ -1084,8 +1084,8 @@ struct LibraryReadyContent<Content: View>: View {
         .onChange(of: sceneActive) { _, active in
             startupPlayback.setContext(isVisible: isVisible, isActive: active)
         }
-        .onChange(of: LibraryStartupPlaybackCoordinator.intent(of: player)) { _, intent in
-            startupPlayback.cancelIfSuperseded(by: intent)
+        .onChange(of: startupPlayback.supersededRequestID(by: player)) { _, id in
+            if let id, startupPlayback.pending?.id == id { startupPlayback.cancel() }
         }
         .onChange(of: sourceIDs) { _, _ in startupPlayback.cancel() }
         .onChange(of: startupSection) { _, _ in startupPlayback.cancel() }

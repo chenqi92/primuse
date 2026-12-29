@@ -170,6 +170,22 @@ public struct UIUpdateCadence: Sendable {
 
     public init() {}
 
+    /// 被动监听时，主循环可能等到下一次输入才收到更新。只在有休眠证据时重新起算，
+    /// 唤醒后这次提交仍须按自己的截止时间计账。
+    public mutating func recordUpdate(
+        presentation: Double, deadline: Double, committed: Double, interval: Double,
+        runLoopWait: Double, continuouslyDriven: Bool
+    ) -> Int {
+        if !continuouslyDriven, let lastShown, runLoopWait.isFinite, runLoopWait > 0 {
+            let gap = presentation - lastShown
+            let budget = max(interval, effectiveInterval ?? interval)
+            if gap > 1 / Self.minimumPacedRefreshRate, gap - runLoopWait <= 2 * budget {
+                reset()
+            }
+        }
+        return record(presentation: presentation, deadline: deadline, committed: committed, interval: interval)
+    }
+
     /// 记一次界面更新，返回它相对当前有效刷新节奏错过了几次刷新。
     public mutating func record(presentation: Double, deadline: Double, committed: Double, interval: Double) -> Int {
         guard interval.isFinite, interval > 0, presentation.isFinite, presentation > 0,
@@ -192,6 +208,12 @@ public struct UIUpdateCadence: Sendable {
             clearPacing()
             effectiveInterval = interval
             return 0
+        }
+
+        // 连续晚交同样的时长只会整体推迟上屏。只有相邻上屏之间真的多空了一拍，才记新的缺口。
+        func missedRefreshes(at effective: Double) -> Int {
+            guard gap > effective + interval * 0.5 else { return 0 }
+            return max(1, Int((gap / effective).rounded()) - 1)
         }
 
         let steps = max(1, Int((gap / interval).rounded()))
@@ -217,7 +239,7 @@ public struct UIUpdateCadence: Sendable {
             activeDivisor = pending.fromDivisor
             let effective = Double(pending.fromDivisor) * interval
             effectiveInterval = effective
-            return backfilled + max(wasLate ? 1 : 0, Int((gap / effective).rounded()) - 1)
+            return backfilled + missedRefreshes(at: effective)
         }
 
         if let initial = unconfirmedInitialDivisor {
@@ -238,7 +260,7 @@ public struct UIUpdateCadence: Sendable {
             // 首拍分频未获第二拍确认（第二拍提速失败、超时或继续掉帧）：退回基础周期并补记首拍缺口。
             activeDivisor = 1
             effectiveInterval = interval
-            return (initial - 1) + max(wasLate ? 1 : 0, steps - 1)
+            return (initial - 1) + missedRefreshes(at: interval)
         }
 
         if isValidPacedStep {
@@ -273,7 +295,7 @@ public struct UIUpdateCadence: Sendable {
         let divisor = activeDivisor ?? 1
         let effective = Double(divisor) * interval
         effectiveInterval = effective
-        return max(wasLate ? 1 : 0, Int((gap / effective).rounded()) - 1)
+        return missedRefreshes(at: effective)
     }
 
     /// 外部高刷探针（如 `FrameRateGlassProbe` 短租期 120Hz 时钟）停下时调用：

@@ -33,6 +33,39 @@ final class HomeFaceStagingTests: XCTestCase {
         return memory
     }
 
+    func testHomeOnlyObservesTransportCommandsDuringPendingStartup() throws {
+        let suite = "HomeStartup.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let player = AudioPlayerService(playbackSettings: PlaybackSettingsStore(defaults: defaults),
+                                        activateAudioSession: { _ in XCTFail("Unexpected audio session") })
+        let startup = LibraryStartupPlaybackCoordinator()
+        startup.setContext(isVisible: true, isActive: true)
+        func observe() -> OSAllocatedUnfairLock<Bool> {
+            let changed = OSAllocatedUnfairLock(initialState: false)
+            withObservationTracking {
+                XCTAssertNil(startup.supersededRequestID(by: player))
+            } onChange: {
+                changed.withLock { $0 = true }
+            }
+            return changed
+        }
+
+        let idle = observe()
+        player.castingCommandGeneration &+= 1
+        XCTAssertFalse(idle.withLock { $0 })
+        let intent = LibraryStartupPlaybackCoordinator.intent(of: player)
+        startup.request(shuffled: false, intent: intent, sourceIDs: [], prepare: { true },
+                        currentIntent: { intent }, currentSourceIDs: { [] }) { _ in XCTFail("Unexpected playback") }
+        defer { startup.cancel() }
+        XCTAssertTrue(idle.withLock { $0 })
+        let id = try XCTUnwrap(startup.pending?.id)
+        let waiting = observe()
+        player.castingCommandGeneration &+= 1
+        XCTAssertTrue(waiting.withLock { $0 })
+        XCTAssertEqual(startup.supersededRequestID(by: player), id)
+    }
+
     func testFirstVisitBuildsEverything() {
         let session = HomeFaceStagingSession(context: context(), sections: order, memory: HomeFaceStagingMemory())
         XCTAssertTrue(session.deferredOrder.isEmpty)

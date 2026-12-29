@@ -226,7 +226,12 @@ struct NowPlayingTransportRowLayout: Layout {
 extension View {
     /// 标出这一行正中的播放键,挂在最外层(`NowPlayingTransportRowLayout`)。
     func transportPlayKey() -> some View {
+        #if os(iOS)
+        background { FrameRateHUDClearance(edge: .bottom).frame(minWidth: 44, minHeight: 44) }
+            .layoutValue(key: NowPlayingTransportRowLayout.PlayKey.self, value: true)
+        #else
         layoutValue(key: NowPlayingTransportRowLayout.PlayKey.self, value: true)
+        #endif
     }
 }
 

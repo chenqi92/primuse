@@ -152,13 +152,13 @@ enum FrameRateHUDWindow {
         }
     }
 
-    fileprivate static func clampIntoScene() {
+    static func clampIntoScene() {
         guard let window, let scene = window.windowScene else { return }
         let bounds = scene.coordinateSpace.bounds
         var insets = hostSafeAreaInsets(in: scene)
         // 浮层自己接收拖动。临时让开同一窗口场景的控件，收起后回到用户放置的位置。
         for view in protectedViews.allObjects where view.window?.windowScene === scene {
-            let rect = view.convert(view.bounds, to: scene.coordinateSpace).intersection(bounds)
+            let rect = view.visibleRect(in: scene).intersection(bounds)
             guard !rect.isNull, !rect.isEmpty else { continue }
             switch view.edge {
             case .top: insets.top = max(insets.top, rect.maxY - bounds.minY)
@@ -179,6 +179,19 @@ struct FrameRateHUDClearance: UIViewRepresentable {
 
     final class Marker: UIView {
         var edge: Edge = .top
+
+        func visibleRect(in scene: UIWindowScene) -> CGRect {
+            var rect = convert(bounds, to: scene.coordinateSpace)
+            var ancestor = superview
+            while let view = ancestor {
+                guard !view.isHidden, view.alpha > 0.01 else { return .null }
+                if view.clipsToBounds {
+                    rect = rect.intersection(view.convert(view.bounds, to: scene.coordinateSpace))
+                }
+                ancestor = view.superview
+            }
+            return rect
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()

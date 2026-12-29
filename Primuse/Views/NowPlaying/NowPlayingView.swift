@@ -18038,7 +18038,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
 
     private func makeRowPass() -> LyricRowRenderPass {
         let _ = playbackSnapshotRevision
-        let liveWords = isLoadedCurrentSong && visualActivityPolicy.shouldRunWordTimeline
         return LyricRowRenderPass(source: self, inputs: .init(
             browsing: isManuallyBrowsingLyrics,
             pinching: isPinchingLyrics,
@@ -18047,7 +18046,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             scheme: colorScheme, contrast: colorSchemeContrast, reduceMotion: reduceMotion,
             transparency: reduceTransparency, blur: blursInactiveLyrics, seek: tapLyricsToSeek,
             interludes: showsLyricsInterlude, alwaysShowInterludes: showsLyricsInterludeAlways,
-            words: highlightsWords, usesLiveWordTimeline: liveWords,
+            words: highlightsWords,
             glow: syllableEffects.glows, waves: syllableEffects.waves, waveFeel: syllableEffects.waveFeel, rowSpacing: lyricsRowSpacing,
             colorMode: lyricsColors.mode, custom: lyricsColors.customHex,
             gradientStart: lyricsColors.startHex, gradientEnd: lyricsColors.endHex,
@@ -18068,6 +18067,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
 
     private func packedRowVisualState(index: Int, line: LyricLine, activity: RowActivity, isLive: Bool) -> LyricRowPackedVisualState {
         let isActive = activeInterlude == nil && isSingingRow(index)
+        let backgroundMask = activeBackgroundMask(for: line, at: scrollDriver.polledTime)
         return LyricRowPackedVisualState(
             isLive: isLive,
             isActive: isActive,
@@ -18077,8 +18077,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
             blurRadius: inactiveLyricBlurRadius(for: index),
             isIntroActive: index == 0 && activeInterlude == .intro,
             isInterludeActive: activeInterlude == .afterLine(index),
-            activeBackgroundMask: activeBackgroundMask(for: line, at: scrollDriver.polledTime),
-            pulses: lineHandoff?.activeRow == index
+            activeBackgroundMask: backgroundMask, pulses: lineHandoff?.activeRow == index,
+            usesLiveWordTimeline: (isActive || backgroundMask != 0) && isLoadedCurrentSong && visualActivityPolicy.shouldRunWordTimeline
         )
     }
 
@@ -18967,8 +18967,7 @@ private struct LyricsTranslationStatusChip: View {
                     .frame(width: 16, height: 16)
                 if isExpanded {
                     Text(status.title)
-                        .lineLimit(1)
-                        .monospacedDigit()
+                        .lineLimit(1).monospacedDigit()
                         .fixedSize()
                         .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
                 }
@@ -18976,7 +18975,8 @@ private struct LyricsTranslationStatusChip: View {
             .font(.caption.weight(.semibold))
             .padding(.horizontal, isExpanded ? 10 : 6)
             .padding(.vertical, 6)
-            .lyricsTopLiquidGlassCapsule(isSelected: true)
+            .background(.ultraThinMaterial, in: Capsule())
+            .clipShape(Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
