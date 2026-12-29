@@ -1,6 +1,20 @@
 import SwiftUI
 import PrimuseKit
 
+/// 播放页遮住首页时沿用最后一排卡片，不再让视图订阅播放变化。露出时重新读取已失效的派生值。
+@MainActor
+final class HomeShelfRows<Item> {
+    private let cache = ObservedDerivation<Int, [Item]>()
+    private var lastRows: [Item]?
+
+    func value(for limit: Int, covered: Bool, compute: () -> [Item]) -> [Item] {
+        if covered, let lastRows { return lastRows }
+        let rows = cache.value(for: limit, compute: compute)
+        lastRows = rows
+        return rows
+    }
+}
+
 /// 首页切换时用上次量到的高度给屏幕外的区块占位。普通 iPhone 和 iPad 首次展示也能用加载骨架估高，
 /// 接近视口再构造，滑出后保留，防止高度变化反复触发卸载。折叠屏开合会改变栏数，保留完整排版。
 /// 设置里的首页编辑页始终单栏，各种设备都用估高：操作条当场就在，框里的内容排队一块块建。

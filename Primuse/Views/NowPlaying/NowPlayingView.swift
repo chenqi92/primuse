@@ -6994,33 +6994,6 @@ struct NowPlayingView: View {
         return skipButtonStyle.glyphSymbol(forward: forward)
     }
 
-    /// 播放页传输键一行的播放 / 暂停键:加载中转圈,其余按样式画。`diameter` 是键的边长;
-    /// `minimumTarget` 是点按范围的下限(无框的三角、两竖比手指小),极简歌词页那颗小键不给,免得把旁边的挤开。
-    private func transportPlayPauseFace(diameter: CGFloat, minimumTarget: CGFloat? = nil) -> some View {
-        ZStack {
-            // Anchor sizing so the button doesn't reflow.
-            Image(systemName: "play.circle.fill")
-                .font(.system(size: diameter)).opacity(0)
-            if player.showsLoadingIndicator {
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(appearance.primary)
-                    .pmFadeTransition(motion: .control)
-            } else {
-                NowPlayingPlayPauseFace(
-                    style: playButtonStyle,
-                    showsPause: player.isPlaying || player.isLoading,
-                    diameter: diameter,
-                    tint: appearance.primary
-                )
-                // symbolEffect 管不到 ProgressView 这一跳, 用透明度接上。
-                .pmFadeTransition(motion: .control)
-            }
-        }
-        .frame(minWidth: minimumTarget, minHeight: minimumTarget)
-        .contentShape(Rectangle())
-    }
-
     private var transportBackwardLabel: String {
         usesSpokenWordTransport
             ? String(localized: "a11y_skip_backward")
@@ -8991,17 +8964,9 @@ struct NowPlayingView: View {
     }
 
     func transportPlayButton(diameter: CGFloat, minimumTarget: CGFloat? = nil) -> some View {
-        Button {
-            guard !player.isLoading else { return }
-            PMHaptics.transportTapped()
-            player.togglePlayPause()
-        } label: {
-            transportPlayPauseFace(diameter: diameter, minimumTarget: minimumTarget)
-        }
-        .disabled(player.showsLoadingIndicator)
-        .accessibilityLabel(player.isPlaying || player.isLoading
-            ? String(localized: "a11y_pause")
-            : String(localized: "a11y_play"))
+        NowPlayingTransportPlayButton(
+            style: playButtonStyle, diameter: diameter, minimumTarget: minimumTarget, tint: appearance.primary
+        )
     }
 
     /// 竖版最下面那一排(默认歌词 · 投放 · 队列)。音乐见 `musicBottomBar`:空着的格不占位,其余的分开排。
@@ -19072,6 +19037,9 @@ fileprivate struct PlaybackProgressBar<CenterAccessory: View>: View {
         TimelineView(.animation(minimumInterval: 1.0 / 60, paused: session == nil || !surfaceIsAwake)) { _ in
             progressBar(holdPreviewTime: session?.position(at: CACurrentMediaTime()))
         }
+        #if os(iOS)
+        .background { FrameRateHUDClearance(edge: .bottom) }
+        #endif
     }
 
     private func progressBar(holdPreviewTime: TimeInterval?) -> some View {

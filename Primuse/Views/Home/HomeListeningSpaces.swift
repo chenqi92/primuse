@@ -134,9 +134,9 @@ struct HomeContinueSpacesRow: View {
             candidates.append(.init(space: .podcast, lastListenedAt: recent.position.updatedAt))
             contents[.podcast] = .podcast(recent)
         }
-
-        let playing = player.isPlaying ? player.currentListeningSpace : nil
-        return ListeningResumePolicy.cards(from: candidates, playingSpace: playing == .music ? nil : playing, now: Date())
+        guard !candidates.isEmpty else { return [] }
+        let playing = player.currentListeningSpace.flatMap { $0 != .music && player.isPlaying ? $0 : nil }
+        return ListeningResumePolicy.cards(from: candidates, playingSpace: playing, now: Date())
             .compactMap { candidate in
                 contents[candidate.space].map { Card(space: candidate.space, content: $0) }
             }

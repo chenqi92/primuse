@@ -83,8 +83,8 @@ struct StartListeningShelf: View {
     @State private var gridWidth: CGFloat = 0
     /// 展开过就一直展开,直到再点「收起」。只记在本机。
     @AppStorage(ListeningIntentService.gridExpandedKey) private var isGridExpanded = false
-    /// 这一排卡片:读到的点亮结果、接着听的队列、曲库没变时沿用(算「接着上次」要按 id 逐首查曲库)。
-    @State private var rowCache = ObservedDerivation<Int, [ListeningIntentShelfItem]>()
+    @Environment(\.playerCoversContent) private var playerCoversContent
+    @State private var rowCache = HomeShelfRows<ListeningIntentShelfItem>()
 
     nonisolated static let gridSpacing: CGFloat = 8
     /// 色块窄于这个宽度(手机上选了三四列)时换成紧凑的一格:名字可折两行,留白收窄。
@@ -94,7 +94,7 @@ struct StartListeningShelf: View {
     private var service: ListeningIntentService { .shared }
 
     var body: some View {
-        let items = rowCache.value(for: rowLimit) { service.row(player: player, limit: rowLimit) }
+        let items = rowCache.value(for: rowLimit, covered: playerCoversContent) { service.row(player: player, limit: rowLimit) }
         Group {
             if !items.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {

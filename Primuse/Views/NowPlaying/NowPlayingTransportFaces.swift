@@ -61,6 +61,54 @@ struct NowPlayingMinimalLyricsPage<HeaderActions: View, Lyrics: View, Footer: Vi
 }
 #endif
 
+/// 播放状态只改变这一颗键的图案、可用性和读屏名称，避免重新构造两侧的菜单和手势。
+struct NowPlayingTransportPlayButton: View {
+    @Environment(AudioPlayerService.self) private var player
+    let style: NowPlayingPlayButtonStyle
+    let diameter: CGFloat
+    let minimumTarget: CGFloat?
+    let tint: Color
+
+    var body: some View {
+        Button {
+            guard !player.isLoading else { return }
+            PMHaptics.transportTapped()
+            player.togglePlayPause()
+        } label: {
+            face
+        }
+        .disabled(player.showsLoadingIndicator)
+        .accessibilityLabel(player.isPlaying || player.isLoading
+            ? String(localized: "a11y_pause")
+            : String(localized: "a11y_play"))
+    }
+
+    private var face: some View {
+        ZStack {
+            // Anchor sizing so the button doesn't reflow.
+            Image(systemName: "play.circle.fill")
+                .font(.system(size: diameter)).opacity(0)
+            if player.showsLoadingIndicator {
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(tint)
+                    .pmFadeTransition(motion: .control)
+            } else {
+                NowPlayingPlayPauseFace(
+                    style: style,
+                    showsPause: player.isPlaying || player.isLoading,
+                    diameter: diameter,
+                    tint: tint
+                )
+                // symbolEffect 管不到 ProgressView 这一跳, 用透明度接上。
+                .pmFadeTransition(motion: .control)
+            }
+        }
+        .frame(minWidth: minimumTarget, minHeight: minimumTarget)
+        .contentShape(Rectangle())
+    }
+}
+
 /// 播放页的播放 / 暂停键面,按「播放页样式与按钮」里选的样式画。音乐、有声书、播客、电台的播放页
 /// 和设置里那张预览共用(#329)。
 ///

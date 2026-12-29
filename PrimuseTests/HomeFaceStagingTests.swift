@@ -84,6 +84,27 @@ final class HomeFaceStagingTests: XCTestCase {
         XCTAssertFalse(session.isBuilt(.folders))
     }
 
+    func testCoveredShelfStopsObservingUntilItIsShownAgain() {
+        let session = HomeFaceStagingSession(context: context(), sections: order, memory: memory())
+        let shelf = HomeShelfRows<Bool>()
+        let changes = OSAllocatedUnfairLock(initialState: 0)
+        func rows(covered: Bool) -> [Bool] {
+            shelf.value(for: 1, covered: covered) { [session.isBuilt(.folders)] }
+        }
+        XCTAssertEqual(rows(covered: false), [false])
+        withObservationTracking {
+            XCTAssertEqual(rows(covered: true), [false])
+        } onChange: {
+            changes.withLock { $0 += 1 }
+        }
+        session.release(.folders)
+        XCTAssertTrue(session.isBuilt(.folders))
+        XCTAssertEqual(changes.withLock { $0 }, 0)
+        XCTAssertEqual(rows(covered: true), [false])
+        XCTAssertEqual(rows(covered: false), [true])
+        XCTAssertEqual(shelf.value(for: 2, covered: false) { [true, false] }, [true, false])
+    }
+
     func testPadApproachOnlyInvalidatesTheSectionBeingBuilt() {
         var pad = context()
         pad.estimatedHeight = { _ in 280 }

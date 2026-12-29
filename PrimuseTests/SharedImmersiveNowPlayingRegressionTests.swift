@@ -41,6 +41,42 @@ final class SharedImmersiveNowPlayingRegressionTests: XCTestCase {
         }
     }
 
+    func testFrameRateHUDTracksProgressAboveTransportAndRestoresOnDismissal() throws {
+        let scene = try XCTUnwrap(FrameRateHUDWindow.activeScene)
+        let defaults = UserDefaults.standard
+        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        var enabled = arguments
+        enabled[FrameRateMonitor.enabledKey] = true
+        defaults.setVolatileDomain(enabled, forName: UserDefaults.argumentDomain)
+        defer {
+            defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            FrameRateHUDWindow.refresh()
+        }
+        FrameRateHUDWindow.refresh()
+        let hud = try XCTUnwrap(scene.windows.first {
+            $0.windowLevel == .alert - 1 && $0.frame.size == FrameRateHUDWindow.size
+        })
+        let preferred = hud.frame
+        let player = UIWindow(windowScene: scene)
+        player.rootViewController = UIViewController()
+        player.isHidden = false
+        defer { player.isHidden = true }
+        let controls = UIView(frame: CGRect(x: 0, y: preferred.midY, width: player.bounds.width, height: 140))
+        player.addSubview(controls)
+        let transport = FrameRateHUDClearance.Marker(frame: controls.bounds.offsetBy(dx: 0, dy: 75))
+        transport.edge = .bottom
+        controls.addSubview(transport)
+        let progress = FrameRateHUDClearance.Marker(frame: CGRect(x: 20, y: 0, width: controls.bounds.width - 40, height: 54))
+        progress.edge = .bottom
+        controls.addSubview(progress)
+        XCTAssertFalse(hud.isHidden)
+        XCTAssertLessThanOrEqual(hud.frame.maxY, progress.visibleRect(in: scene).minY - 8)
+        controls.isHidden = true
+        FrameRateHUDWindow.clampIntoScene()
+        XCTAssertEqual(hud.frame, preferred)
+        controls.removeFromSuperview()
+    }
+
     func testFrameRateHUDWindowClampsOutOfDynamicIslandAndCornerSafeAreas() {
         let bounds = CGRect(x: 0, y: 0, width: 393, height: 852)
         let portraitInsets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
