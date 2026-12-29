@@ -92,6 +92,7 @@ struct KaraokeLineView: View {
     /// 排版用的逐字块:整句或词组只打一个时间时拆到能折行的粒度,不然比歌词栏宽的
     /// 那一块会整句伸出右边(见 `LyricSyllableLayoutPolicy`)。同样建视图时算一次。
     private let layoutSyllables: [LyricSyllable]?
+    private let transitions: [LyricSyllableTransition]
     private let sustainedEmphasis: [Double]
     private let cjkLanguage: LyricsFontLanguage
 
@@ -144,6 +145,9 @@ struct KaraokeLineView: View {
         )
         let syllables = line.syllables.map(LyricSyllableLayoutPolicy.layoutSyllables)
         self.layoutSyllables = syllables
+        self.transitions = isAnimationEnabled && minimumProgressInterval == nil
+            ? LyricSyllableTransition.plan(for: syllables ?? [], completingBy: holdsCompletedFillOnDeactivation ? deactivationTime : nil)
+            : []
         let originalSyllables = line.syllables ?? []
         let emphasis = LyricSyllableEmphasisPolicy.sustainedEmphasis(in: originalSyllables, isDuet: isDuet)
         self.sustainedEmphasis = zip(originalSyllables, emphasis).flatMap { syllable, amount in
@@ -201,10 +205,6 @@ struct KaraokeLineView: View {
     /// 柔光半径与字号之比、最亮时的不透明度。
     private static let glowRadiusRatio: CGFloat = 0.22
     private static let glowOpacity: Double = 0.85
-
-    /// mask 扫光的边缘宽度 (0..1 progress 单位)。值越大边缘越柔, 越小越锐。
-    /// 0.12 在汉字宽度上看着像一道柔光从左扫到右。
-    private static let maskEdgeWidth: Double = 0.12
 
     @Environment(\.layoutDirection) private var inheritedLayoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -547,7 +547,13 @@ struct KaraokeLineView: View {
         )
         let anchorX = origin.x + bleed + textWidth * 0.5
         let anchorY = origin.y + bleed + textHeight
-        context.translateBy(x: anchorX, y: anchorY + dy)
+        // 运动中的字先在原位绘制，再把小数位移交给合成层采样。底字与高亮用同一变换。
+        if raise < 1, lineMotionEnabled {
+            context.addFilter(.projectionTransform(ProjectionTransform(CGAffineTransform(translationX: 0, y: dy))))
+            context.translateBy(x: anchorX, y: anchorY)
+        } else {
+            context.translateBy(x: anchorX, y: anchorY + dy)
+        }
         context.scaleBy(x: sx, y: sy)
         context.translateBy(x: -anchorX, y: -anchorY)
     }
@@ -573,13 +579,10 @@ struct KaraokeLineView: View {
             return (crest * lineHold, 0)
         }
         guard raisesDefaultSyllables else { return (0, 0) }
-        let raise = syllableRaise(
-            syllables[index],
-            previousSyllableStart: prevStart,
-            nextSyllableStart: nextStart,
-            lineHold: lineHold,
-            at: now
-        )
+        let raise = (lineMotionEnabled
+            ? transitions[index].rise(at: now)
+            : LyricSyllableEmphasisPolicy.rise(for: syllables[index], nextSyllableStart: nextStart, at: now)
+        ) * lineHold
         let emphasis = sustainedEmphasis.indices.contains(index) ? sustainedEmphasis[index] : 0
         return (raise, sustainedAmount(emphasis, raise: raise))
     }
@@ -686,10 +689,9 @@ struct KaraokeLineView: View {
                 let nextStart = syllables.indices.contains(index + 1)
                     ? syllables[index + 1].start
                     : nil
-                let progress = computeSweepProgress(
-                    syl: syllables[index],
-                    nextSyllableStart: nextStart,
-                    now: effectiveNow
+                let sweep = lineMotionEnabled ? transitions[index].sweep(at: effectiveNow) : nil
+                let progress = sweep?.clearStart ?? computeSweepProgress(
+                    syl: syllables[index], nextSyllableStart: nextStart, now: effectiveNow
                 )
                 guard progress > 0 else { continue }
 
@@ -736,31 +738,26 @@ struct KaraokeLineView: View {
                     }
                 }
 
-                if progress >= 1 {
+                if (sweep?.solidEnd ?? progress) >= 1 {
                     itemContext.draw(symbol, at: origin, anchor: .topLeading)
                     continue
                 }
 
                 let textWidth = max(0, symbol.size.width - bleed * 2)
-                let half = Self.maskEdgeWidth / 2
-                let leadingEnd = max(0, progress - half)
-                let trailingStart = min(1, progress + half)
+                let leadingEnd = sweep?.solidEnd ?? max(0, progress - 0.06)
+                let trailingStart = sweep?.clearStart ?? min(1, progress + 0.06)
+                let bright = Color.white.opacity(sweep?.leadingOpacity ?? 1)
+                let dim = Color.white.opacity(sweep?.trailingOpacity ?? 0)
                 let gradient = Gradient(stops: [
-                    .init(color: .white, location: 0),
-                    .init(color: .white, location: leadingEnd),
-                    .init(color: .clear, location: trailingStart),
-                    .init(color: .clear, location: 1),
+                    .init(color: bright, location: 0),
+                    .init(color: bright, location: leadingEnd),
+                    .init(color: dim, location: trailingStart),
+                    .init(color: dim, location: 1),
                 ])
                 let sweepRect = CGRect(
                     x: origin.x + bleed,
                     y: origin.y,
                     width: textWidth,
-                    height: symbol.size.height
-                )
-                let leadingBleedRect = CGRect(
-                    x: isRTL ? sweepRect.maxX : origin.x,
-                    y: origin.y,
-                    width: bleed,
                     height: symbol.size.height
                 )
                 let startPoint = isRTL
@@ -772,9 +769,8 @@ struct KaraokeLineView: View {
                 itemContext.drawLayer { layerContext in
                     layerContext.draw(symbol, at: origin, anchor: .topLeading)
                     layerContext.blendMode = .sourceIn
-                    layerContext.fill(Path(leadingBleedRect), with: .color(.white))
                     layerContext.fill(
-                        Path(sweepRect),
+                        Path(sweepRect.insetBy(dx: -bleed, dy: 0)),
                         with: .linearGradient(
                             gradient,
                             startPoint: startPoint,
@@ -803,23 +799,7 @@ struct KaraokeLineView: View {
         }
     }
 
-    /// 0...1：这个字现在浮起了多少（整句落回时一起乘下去）。逐字波浪时是这个字此刻的浪高。
-    private func syllableRaise(
-        _ syllable: LyricSyllable,
-        previousSyllableStart: TimeInterval?,
-        nextSyllableStart: TimeInterval?,
-        lineHold: Double,
-        at now: TimeInterval
-    ) -> Double {
-        guard showsSyllableLift, lineHold > 0 else { return 0 }
-        let rise = showsSyllableWave
-            ? LyricSyllableWavePolicy.crest(
-                for: syllable, previousSyllableStart: previousSyllableStart, nextSyllableStart: nextSyllableStart,
-                feel: waveFeel, at: now
-            )
-            : LyricSyllableEmphasisPolicy.rise(for: syllable, nextSyllableStart: nextSyllableStart, at: now)
-        return rise * lineHold
-    }
+    private var lineMotionEnabled: Bool { !transitions.isEmpty && !reduceMotion }
 
     /// 长音强调只在默认的逐字上浮里有;逐字波浪下每个字的浪一样高(见 `LyricSyllableWavePolicy`)。
     private func sustainedAmount(_ emphasis: Double, raise: Double) -> Double {

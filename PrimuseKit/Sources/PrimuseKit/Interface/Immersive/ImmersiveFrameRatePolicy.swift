@@ -46,6 +46,18 @@ public enum ImmersiveFrameRateMode: String, CaseIterable, Identifiable, Sendable
         }
     }
 
+    /// 盘面和透视共用同一节拍。固定档按屏幕刷新周期整分频，50 Hz 输出的 30 帧档取 25。
+    public func vinylFramesPerSecond(displayMaximumFramesPerSecond maximum: Int) -> Int {
+        let refresh = maximum > 0 ? maximum : 60
+        let limit: Int
+        switch self {
+        case .balanced, .fps30: limit = 30
+        case .fps60: limit = 60
+        case .display: return refresh
+        }
+        return refresh / (1 + (refresh - 1) / limit)
+    }
+
     /// 频谱的发布节奏。频谱环、声场地平线这类层不在 TimelineView 里，
     /// 每发布一次才重画一次，所以发布节奏就是它们的帧率。
     public func spectrumPacing(displayMaximumFramesPerSecond: Int) -> SpectrumPublishPacing {

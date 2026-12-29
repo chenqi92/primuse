@@ -10,6 +10,55 @@ struct LyricSyllableWavePolicyTests {
         LyricSyllable(text: text, start: start, end: start + duration, endTiming: .explicit)
     }
 
+    @Test("An early or late cue shares a moving edge with its neighbour", arguments: [-0.045, 0, 0.07])
+    func joinedSweep(gap: Double) throws {
+        let words = [syllable(1, 0.3), syllable(1.3 + gap, 2.5)]
+        let plan = LyricSyllableTransition.plan(for: words)
+        try #require(plan.count == 2)
+        let middle = 1.3 + gap / 2
+        for frame in -15...15 {
+            let t = middle + Double(frame) / 120
+            #expect(plan[0].sweep(at: t).trailingOpacity == plan[1].sweep(at: t).leadingOpacity)
+        }
+        #expect(abs(plan[1].sweep(at: middle).leadingOpacity - 0.5) < 1e-8)
+        #expect(plan[0].rise(at: middle) < 1)
+        #expect(plan[1].rise(at: middle) > 0)
+        #expect(plan[1].rise(at: words[1].end) == 1)
+    }
+
+    @Test("A held note keeps moving through the tail and freezes at handover")
+    func continuousHold() throws {
+        let plan = LyricSyllableTransition.plan(for: [syllable(10, 4)], completingBy: 13)
+        let note = try #require(plan.first)
+        var last = 0.0
+        for frame in 1...360 {
+            let t = 10 + Double(frame) / 120
+            let height = note.rise(at: t)
+            let sweep = note.sweep(at: t)
+            #expect(height > last && height - last < 0.004)
+            #expect(sweep.clearStart >= sweep.solidEnd)
+            #expect(sweep.leadingOpacity >= sweep.trailingOpacity)
+            last = height
+        }
+        #expect(note.rise(at: 12.85) - note.rise(at: 12.55) > 0.09)
+        #expect(note.rise(at: 13) == 1)
+        #expect(note.sweep(at: 13).solidEnd == 1)
+        #expect(note.sweep(at: 12.7).solidEnd < 0.95)
+    }
+
+    @Test("Breaths, inferred silence and separate voices stay independent")
+    func independentEdges() throws {
+        for first in [syllable(0, 0.3), syllable(0, 2), LyricSyllable(text: "A", start: 0, end: 1, endTiming: .inferred)] {
+            let plan = LyricSyllableTransition.plan(for: [first, syllable(1, 0.3)])
+            try #require(plan.count == 2)
+            #expect(plan[1].rise(at: 0.99) == 0)
+            #expect(plan[1].sweep(at: 0.99).clearStart == 0)
+            #expect((plan[0].sweep(at: 0.8).solidEnd == 1) == (first.end <= 1))
+        }
+        #expect(LyricSyllableTransition.plan(for: [syllable(.nan, 1)]).isEmpty)
+        #expect(LyricSyllableTransition.plan(for: [syllable(3, 1)], completingBy: 2).isEmpty)
+    }
+
     /// 在一个字从开唱前到落回之后的整段时间里取样,返回最高的浪。
     private func peak(of syllable: LyricSyllable) -> Double {
         let end = LyricSyllablePlaybackTimingPolicy.effectiveEnd(for: syllable)

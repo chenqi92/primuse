@@ -109,6 +109,57 @@ final class LyricsSyllableWaveTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(short.height - held.height), 1)
     }
 
+    func testHeldNoteMovesBetweenPixelBoundaries() throws {
+        let line = LyricLine(timestamp: 0, text: "M", syllables: [
+            .init(text: "M", start: 0, end: 3, endTiming: .explicit)
+        ])
+        // 只量底字的透明度重心，避免高亮移动误判为字形上升。
+        let centers = try (0...16).map { frame -> Double in
+            let time = 2.2 + Double(frame) / 60
+            let view = KaraokeLineView(
+                line: line, isDuet: false, fontSize: 48, weight: .bold,
+                activeColor: .clear, inactiveColor: .white,
+                timeAt: { _ in time }, fixedTime: time
+            )
+            let renderer = ImageRenderer(content: view.padding(14))
+            renderer.scale = 3
+            let image = try XCTUnwrap(renderer.uiImage?.cgImage)
+            let ink = try alpha(of: image)
+            var mass = 0, moment = 0
+            for i in ink.indices {
+                mass += Int(ink[i])
+                moment += Int(ink[i]) * (i / image.width)
+            }
+            return Double(moment) / Double(mass)
+        }
+        let steps = zip(centers, centers.dropFirst()).map { first, second in first - second }
+        XCTAssertGreaterThan(steps.reduce(0, +), 1)
+        XCTAssertGreaterThan(steps.filter { $0 > 0.01 }.count, 11)
+        XCTAssertLessThan(try XCTUnwrap(steps.max()), 0.48)
+    }
+
+    func testJoinedSweepAndLiftContinueAcrossTwoEqualWords() throws {
+        let line = LyricLine(timestamp: 0, text: "MMMM", syllables: [
+            .init(text: "MM", start: 0, end: 0.4, endTiming: .explicit),
+            .init(text: "MM", start: 0.4, end: 0.8, endTiming: .explicit)
+        ])
+        func frame(_ t: Double, background: Color) throws -> CGImage {
+            try image(KaraokeLineView(
+                line: line, isDuet: false, fontSize: 64, weight: .bold,
+                activeColor: .white, inactiveColor: background,
+                timeAt: { _ in t }, fixedTime: t
+            ), scale: 2)
+        }
+        let idle = try inkTops(frame(0, background: .white))
+        let crossing = try inkTops(frame(0.4, background: .white))
+        XCTAssertLessThan(crossing.right, idle.right)
+        XCTAssertLessThan(crossing.left, crossing.right)
+        let fill = try [0.34, 0.38, 0.4, 0.42, 0.46].map {
+            try alpha(of: frame($0, background: .clear)).reduce(0) { $0 + Int($1) }
+        }
+        for (a, b) in zip(fill, fill.dropFirst()) { XCTAssertGreaterThan(b, a) }
+    }
+
     // MARK: - 画图与量墨迹
 
     private func render(

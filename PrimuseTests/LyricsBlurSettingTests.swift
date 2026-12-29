@@ -142,6 +142,38 @@ final class LyricsBlurSettingTests: XCTestCase {
         }
     }
 
+    func testTappingAVisibleLineReordersBothSidesAndSettlesInEitherDirection() throws {
+        for direction in [-1.0, 1.0] {
+            let step = try XCTUnwrap(LyricLineHandoff(from: 3, to: 8, distance: 154 * direction,
+                viewportHeight: 460, elapsed: 0.3, style: .standard, tapped: true))
+            XCTAssertEqual(step.delay(for: 8), 0)
+            XCTAssertGreaterThan(step.delay(for: 6), step.delay(for: 7))
+            XCTAssertEqual(step.delay(for: 6), step.delay(for: 10))
+            XCTAssertGreaterThan(step.offset(for: 6, at: 0.15) * direction, step.offset(for: 8, at: 0.15) * direction)
+            for row in 0...18 {
+                XCTAssertEqual(step.offset(for: row, at: 0), 0)
+                XCTAssertEqual(step.offset(for: row, at: 1.1), 0)
+            }
+            XCTAssertNil(LyricLineHandoff(from: 3, to: 8, distance: 600 * direction,
+                viewportHeight: 460, elapsed: 2, style: .cascade, tapped: true))
+        }
+    }
+
+    func testTapOnlyReordersOnceAfterPlaybackAcceptsTheSeek() {
+        let tracker = LyricHandoffTracker()
+        tracker.requestTap(12, now: 1)
+        XCTAssertFalse(tracker.consumeTap(at: 30, now: 1.01))
+        XCTAssertTrue(tracker.consumeTap(at: 12.2, now: 1.23))
+        XCTAssertFalse(tracker.consumeTap(at: 12.24, now: 1.25))
+        tracker.requestTap(12, now: 2)
+        tracker.requestTap(16, now: 2.1)
+        XCTAssertFalse(tracker.consumeTap(at: 12, now: 2.12))
+        XCTAssertFalse(tracker.consumeTap(at: 16, now: 4))
+        tracker.requestTap(20, now: 5)
+        tracker.cancelTap()
+        XCTAssertFalse(tracker.consumeTap(at: 20, now: 5.01))
+    }
+
     private static func firstScroll(in view: UIView) -> UIScrollView? {
         if let scroll = view as? UIScrollView { return scroll }
         return view.subviews.lazy.compactMap { firstScroll(in: $0) }.first

@@ -53,10 +53,12 @@ struct ImmersiveDiscMenu: View {
     }
 }
 
-/// 沉浸模式无底座悬浮 3D 立体黑胶舞台：
-/// - 去除方形灰黑底板，单一常驻 120Hz `VinylMetalDiscView` 独立驱动丝滑旋转与盘内流光/星尘闪粉；
-/// - 切歌退场使用零 `MTKView` 的轻量快照层，彻底消除新建/销毁 `CAMetalLayer` 的首帧卡顿；
-/// - 外层透视视差时间线对齐屏幕原生刷新率（消除 24fps vs 120Hz 拍频抖动），并支持手动拨动摆针暂停/续播。
+extension EnvironmentValues {
+    /// 只在沉浸唱盘内指定节拍，普通播放页的唱盘保留原来的刷新策略。
+    @Entry var immersiveVinylFramesPerSecond: Int? = nil
+}
+
+/// 盘面常驻，切歌退场使用轻量快照，避免重建 Metal 图层。
 struct ImmersiveStereoTurntableView<Artwork: View>: View {
     var track: ImmersiveStageTrack
     var palette: ImmersiveArtworkPalette
@@ -201,6 +203,9 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
 
     var body: some View {
         let canvasWidth = diameter * 1.14
+        let fps = frameRate.vinylFramesPerSecond(
+            displayMaximumFramesPerSecond: ImmersiveDisplayRefresh.maximumFramesPerSecond
+        )
 
         ZStack {
             if discStyle == .compactDisc {
@@ -215,12 +220,13 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                     artwork(side)
                 }
             } else if stereoEnabled {
-                stereoFloatingStage(canvasWidth: canvasWidth)
+                stereoFloatingStage(canvasWidth: canvasWidth, framesPerSecond: fps)
             } else {
                 flatFloatingStage(canvasWidth: canvasWidth)
             }
         }
         .frame(width: canvasWidth, height: diameter)
+        .environment(\.immersiveVinylFramesPerSecond, fps)
         .animation(.easeInOut(duration: reduceMotion ? 0 : 0.32), value: discStyle)
         .animation(.easeInOut(duration: reduceMotion ? 0 : 0.36), value: stereoEnabled)
         .task(id: trackIdentity) {
@@ -247,7 +253,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
 
     // MARK: - 无底座五层景深 3D 悬浮立体黑胶舞台
 
-    private func stereoFloatingStage(canvasWidth: CGFloat) -> some View {
+    private func stereoFloatingStage(canvasWidth: CGFloat, framesPerSecond: Int) -> some View {
         let stageSide = diameter
         let vinylDiameter = diameter * 0.90
         let platterCenter = CGPoint(x: canvasWidth * 0.458, y: stageSide * 0.505)
@@ -264,16 +270,8 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
             isDraggingTonearm: isDraggingTonearm
         )
 
-        let stageInterval: TimeInterval? = if ProcessInfo.processInfo.isLowPowerModeEnabled {
-            1.0 / 60.0
-        } else if frameRate == .fps30 {
-            1.0 / 30.0
-        } else {
-            1.0 / Double(max(ImmersiveDisplayRefresh.maximumFramesPerSecond, 60))
-        }
-
         return TimelineView(.animation(
-            minimumInterval: stageInterval,
+            minimumInterval: 1.0 / Double(framesPerSecond),
             paused: reduceMotion || !isSpinning
         )) { context in
             let now = context.date.timeIntervalSinceReferenceDate

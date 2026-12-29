@@ -168,6 +168,8 @@ struct TVBackdropImageLayer: View {
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
+            // 淡入时只改变合成后的透明度。图片和遮罩各自淡入会让底部先变亮再压暗。
+            .compositingGroup()
         }
     }
 }

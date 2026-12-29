@@ -179,6 +179,65 @@ final class FullscreenOrientationUITests: XCTestCase {
         XCTAssertEqual(player.frame, originalFrame)
     }
 
+    func testImmersiveTopButtonsOpenEffectsAndExit() {
+        let app = orientationApp()
+        restoreHomeAfterTest(app)
+        app.launchEnvironment["PRIMUSE_EVIDENCE_LYRIC_LINES"] = "40"
+        for effect in ["vinylDeck", "coverGallery"] {
+            let gallery = effect == "coverGallery"
+            app.launchEnvironment["PRIMUSE_DEBUG_FPS_HUD"] = gallery ? "0" : "1"
+            app.launchEnvironment["PRIMUSE_EVIDENCE_PLAYING"] = gallery ? "1" : "0"
+            app.launchArguments = orientationArguments(effect: effect, placesToggle: false)
+            app.launch()
+            let hud = app.descendants(matching: .any)["diagnostics.frameRateHUD"].firstMatch
+            let center = CGVector(dx: 0.5, dy: 0.5)
+            let exit = app.buttons["Exit full-screen effect"].firstMatch
+            XCTAssertTrue(exit.wait(for: \.isHittable, toEqual: true, timeout: 20), effect)
+            if gallery {
+                XCTAssertTrue(exit.waitForNonExistence(timeout: 10))
+                app.coordinate(withNormalizedOffset: center).tap()
+                XCTAssertTrue(exit.wait(for: \.isHittable, toEqual: true, timeout: 3))
+            } else {
+                let disc = app.buttons["Disc Settings"].firstMatch
+                let start = hud.frame
+                hud.press(forDuration: 0.2, thenDragTo: disc)
+                XCTAssertLessThan(hud.frame.minY, start.minY)
+                XCTAssertGreaterThan(hud.frame.minY, disc.frame.maxY)
+                disc.tap()
+                XCTAssertTrue(app.buttons["Vinyl"].firstMatch.waitForExistence(timeout: 4))
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.75)).tap()
+                XCTAssertTrue(app.buttons["Vinyl"].firstMatch.waitForNonExistence(timeout: 4))
+                app.buttons["Queue"].firstMatch.tap()
+                XCTAssertTrue(app.navigationBars["Queue"].firstMatch.waitForExistence(timeout: 5))
+                app.buttons["Close"].firstMatch.tap()
+                XCTAssertTrue(app.navigationBars["Queue"].firstMatch.waitForNonExistence(timeout: 5))
+                let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.90))
+                hud.coordinate(withNormalizedOffset: center).press(forDuration: 0.2, thenDragTo: bottom)
+            }
+            let preferredFrame = gallery ? CGRect.zero : hud.frame
+            app.buttons["Full-screen effects"].firstMatch.tap()
+            let drawer = app.buttons["immersive.screenIdleMenu"].firstMatch
+            XCTAssertTrue(drawer.waitForExistence(timeout: 5), effect)
+            let close = app.buttons["Close"].firstMatch.frame
+            if !gallery {
+                XCTAssertGreaterThan(preferredFrame.maxY, close.minY)
+                XCTAssertLessThan(hud.frame.maxY, close.minY)
+                if app.buttons["player.orientation.toggle"].firstMatch.exists {
+                    rotate(app, toLandscape: true)
+                    XCTAssertLessThan(hud.frame.maxX, drawer.frame.minX)
+                    rotate(app, toLandscape: false)
+                }
+            }
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: close.midX, dy: close.midY)).tap()
+            XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), effect)
+            if !gallery { XCTAssertTrue(hud.wait(for: \.frame, toEqual: preferredFrame, timeout: 5)) }
+            exit.tap()
+            XCTAssertTrue(exit.waitForNonExistence(timeout: 5), effect)
+            XCTAssertTrue(app.buttons["nowPlaying.more"].firstMatch.waitForExistence(timeout: 5), effect)
+            app.terminate()
+        }
+    }
+
     func testEveryNonNativeEffectCanRotateInBothDirections() {
         let app = orientationApp()
         restoreHomeAfterTest(app)

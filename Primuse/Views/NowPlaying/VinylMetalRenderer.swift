@@ -10,11 +10,7 @@ import AppKit
 import UIKit
 #endif
 
-// 跨 iOS / macOS / tvOS 三端的纯透明无锁 120Hz 光学彩胶与真液态流芯渲染器：
-// - 彻底移除 `CAMetalDisplayLink`，避免其在 `RunLoop.main` 内部等待 3 缓冲 `nextDrawable` 造成主线程掉至 ~61fps，
-//   同时根除暂停态在设置页切换胶片样式时调用 `nextDrawable` 触发的 `NSException` 闪退；
-// - 主线程 `CADisplayLink(120Hz)` 仅推进标量物理与 CPU 预计算液滴坐标（<0.03ms），实际 `nextDrawable` 与 GPU 提交在独立
-//   `.userInteractive` 队列合并最新帧非阻塞完成，并受前台渲染闸门同步保护（退后台零 GPU 提交）。
+// 主线程只推进物理状态，由渲染队列合并待画帧、获取 drawable 并提交 GPU 命令。
 
 struct VinylMetalDiscView: View {
     var style: VinylPressingStyle
@@ -143,14 +139,7 @@ private struct VinylMetalRepresentable: NSViewRepresentable {
     func makeNSView(context: Context) -> VinylMetalHostView {
         let view = VinylMetalHostView(frame: .zero)
         context.coordinator.attach(to: view)
-        context.coordinator.apply(
-            modeIndex: modeIndex, seedPhase: seedPhase,
-            colorA: colorA, colorB: colorB, wantsSpin: wantsSpin, spinPeriod: spinPeriod,
-            bassProvider: bassProvider, fallbackBass: fallbackBass,
-            specularShift: specularShiftRadians, specularShiftBox: specularShiftBox,
-            cover: coverImage, coverKey: coverCacheKey,
-            reduceMotion: reduceMotion, stagePriority: stagePriority
-        )
+        updateNSView(view, context: context)
         return view
     }
 
@@ -161,6 +150,7 @@ private struct VinylMetalRepresentable: NSViewRepresentable {
             bassProvider: bassProvider, fallbackBass: fallbackBass,
             specularShift: specularShiftRadians, specularShiftBox: specularShiftBox,
             cover: coverImage, coverKey: coverCacheKey,
+            framesPerSecond: context.environment.immersiveVinylFramesPerSecond,
             reduceMotion: reduceMotion, stagePriority: stagePriority
         )
     }
@@ -234,14 +224,7 @@ private struct VinylMetalRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> VinylMetalHostView {
         let view = VinylMetalHostView(frame: .zero)
         context.coordinator.attach(to: view)
-        context.coordinator.apply(
-            modeIndex: modeIndex, seedPhase: seedPhase,
-            colorA: colorA, colorB: colorB, wantsSpin: wantsSpin, spinPeriod: spinPeriod,
-            bassProvider: bassProvider, fallbackBass: fallbackBass,
-            specularShift: specularShiftRadians, specularShiftBox: specularShiftBox,
-            cover: coverImage, coverKey: coverCacheKey,
-            reduceMotion: reduceMotion, stagePriority: stagePriority
-        )
+        updateUIView(view, context: context)
         return view
     }
 
@@ -252,6 +235,7 @@ private struct VinylMetalRepresentable: UIViewRepresentable {
             bassProvider: bassProvider, fallbackBass: fallbackBass,
             specularShift: specularShiftRadians, specularShiftBox: specularShiftBox,
             cover: coverImage, coverKey: coverCacheKey,
+            framesPerSecond: context.environment.immersiveVinylFramesPerSecond,
             reduceMotion: reduceMotion, stagePriority: stagePriority
         )
     }
@@ -410,6 +394,7 @@ final class VinylMetalCoordinator {
     private var uploadTask: Task<Void, Never>?
     private weak var hostView: VinylMetalHostView?
     private var displayLink: CADisplayLink?
+    private var framesPerSecond: Int?
     private var linkProxy: VinylDisplayLinkProxy?
     private var renderSlot = VinylFrameRenderSlot()
     private var lifecycleObservers: [NSObjectProtocol] = []
@@ -525,11 +510,7 @@ final class VinylMetalCoordinator {
         guard localSide > 2 else { return false }
         let projectedSide: CGFloat = {
             guard view.window != nil else { return localSide }
-            #if os(macOS)
             let rect = view.convert(view.bounds, to: nil)
-            #else
-            let rect = view.convert(view.bounds, to: nil)
-            #endif
             let s = max(rect.width, rect.height)
             return s > 2 ? min(localSide, s) : localSide
         }()
@@ -572,25 +553,31 @@ final class VinylMetalCoordinator {
             ?? screen?.displayLink(target: proxy, selector: #selector(VinylDisplayLinkProxy.tick(_:)))) else {
             return nil
         }
-        let maxFPS = Float(max(ImmersiveDisplayRefresh.maximumFramesPerSecond, 60))
-        let rate: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : maxFPS
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
-        #elseif os(tvOS)
-        let link = CADisplayLink(target: proxy, selector: #selector(VinylDisplayLinkProxy.tick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
         #else
         let link = CADisplayLink(target: proxy, selector: #selector(VinylDisplayLinkProxy.tick(_:)))
-        let screenMax = hostView?.window?.windowScene?.screen.maximumFramesPerSecond
-            ?? ImmersiveDisplayRefresh.maximumFramesPerSecond
-        let maxFPS = Float(max(screenMax, 60))
-        let rate: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : maxFPS
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
         #endif
+        configureRate(link)
         link.isPaused = true
         link.add(to: .main, forMode: .common)
         self.linkProxy = proxy
         self.displayLink = link
         return link
+    }
+
+    private func configureRate(_ link: CADisplayLink) {
+        let rate: Float
+        if let framesPerSecond {
+            rate = Float(framesPerSecond)
+        } else {
+            #if os(macOS)
+            let maximum = ImmersiveDisplayRefresh.maximumFramesPerSecond
+            #else
+            let maximum = hostView?.window?.windowScene?.screen.maximumFramesPerSecond
+                ?? ImmersiveDisplayRefresh.maximumFramesPerSecond
+            #endif
+            rate = ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : Float(max(maximum, 60))
+        }
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
     }
 
     func stageArbitrationDidChange() {
@@ -644,6 +631,7 @@ final class VinylMetalCoordinator {
         specularShiftBox: VinylSpecularShiftBox?,
         cover: CGImage?,
         coverKey: String,
+        framesPerSecond: Int?,
         reduceMotion: Bool,
         stagePriority: VinylMetalStagePriority
     ) {
@@ -665,6 +653,10 @@ final class VinylMetalCoordinator {
         self.specularShiftBox = specularShiftBox
         self.reduceMotion = reduceMotion
         self.stagePriority = stagePriority
+        if self.framesPerSecond != framesPerSecond {
+            self.framesPerSecond = framesPerSecond
+            if let displayLink { configureRate(displayLink) }
+        }
 
         if switchedToLiquid || seedChanged {
             liquidSim.reseed()
@@ -686,16 +678,15 @@ final class VinylMetalCoordinator {
             : coverKey
 
         if cover !== currentCover || effectiveKey != currentCoverKey {
+            uploadTask?.cancel()
             currentCover = cover
             currentCoverKey = effectiveKey
+            coverTexture = nil
+            extractedPrimary = nil
+            extractedSecondary = nil
             needsStaticRedraw = true
             if let cover {
                 resolveOrUploadCover(cover, key: effectiveKey)
-            } else {
-                uploadTask?.cancel()
-                coverTexture = nil
-                extractedPrimary = nil
-                extractedSecondary = nil
             }
         }
 
@@ -724,7 +715,8 @@ final class VinylMetalCoordinator {
         guard isAppActive else { return }
         uploadTask = Task { [weak self] in
             let prepared = await VinylMetalSharedAssets.prepareCoverPixels(image)
-            guard !Task.isCancelled, let self, let prepared, self.currentCoverKey == key, self.isAppActive else { return }
+            guard !Task.isCancelled, let self, let prepared, self.isAppActive,
+                  self.currentCoverKey == key, self.currentCover === image else { return }
             guard let uploaded = VinylMetalForegroundGate.shared.withRenderPermit({
                 assets.uploadPreparedCover(prepared, cacheKey: key)
             }) else { return }

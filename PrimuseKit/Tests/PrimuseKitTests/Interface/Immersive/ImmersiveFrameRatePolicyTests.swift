@@ -22,6 +22,23 @@ struct ImmersiveFrameRatePolicyTests {
         #endif
     }
 
+    @Test("Vinyl cadence follows the effective mode and the display's refresh period")
+    func vinylCadence() {
+        func rates(_ refresh: Int) -> [Int] {
+            let modes: [ImmersiveFrameRateMode] = [.balanced, .fps30, .fps60, .display]
+            return modes.map { $0.vinylFramesPerSecond(displayMaximumFramesPerSecond: refresh) }
+        }
+        #expect(rates(60) == [30, 30, 60, 60])
+        #expect(rates(120) == [30, 30, 60, 120])
+        #expect(rates(50) == [25, 25, 50, 50])
+        #expect(rates(24) == [24, 24, 24, 24])
+        #expect(rates(0) == rates(60))
+        let budget = ImmersiveRenderBudget(
+            selectedFrameRate: .display, selectedIntensity: .standard, constraint: .thermal
+        )
+        #expect(budget.frameRate.vinylFramesPerSecond(displayMaximumFramesPerSecond: 120) == 30)
+    }
+
     @Test("Balanced keeps every layer's tuned interval; fixed modes only speed layers up")
     func timelineIntervals() {
         #expect(ImmersiveFrameRateMode.balanced.minimumInterval(base: 1.0 / 15.0) == 1.0 / 15.0)

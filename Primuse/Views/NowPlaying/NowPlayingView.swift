@@ -10736,7 +10736,6 @@ struct NowPlayingView: View {
         #if os(iOS)
         .nowPlayingLyricsQuickControlsOverlay(
             isVisible: !usesSpokenWordTransport && !lyrics.isEmpty && !player.isLiveRadio,
-            hasBundledTranslation: lyricsHaveBundledTranslations,
             foreground: appearance.primary,
             accent: themedControlAccent,
             onInteraction: { lyricsChromeIdleClock.noteActivity() }
@@ -16590,18 +16589,6 @@ final class LyricRowAnchorYs {
     var values: [Int: CGFloat] = [:]
 }
 
-/// 歌词列表此刻滚到哪、视口多高。只在换句时读取滚动距离，
-/// 放在引用盒子里，滚动时写入不触发重绘。
-struct LyricScrollMetrics: Equatable {
-    var offsetY: CGFloat
-    var viewportHeight: CGFloat
-}
-
-final class LyricHandoffTracker {
-    var metrics: LyricScrollMetrics?
-    var lastAdvance = -TimeInterval.infinity
-}
-
 /// 拖动歌词时横在定位线上的标尺：一根两端淡出的细线，时间和播放键收在歌词
 /// 对齐方向的另一侧，尽量不压住正在看的那句。
 struct LyricsBrowseTimeline: View {
@@ -17807,6 +17794,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
     /// 恢复任务被生命周期切换取消后，不再有松手回调来清理浏览或捏合状态。
     /// 一并清掉临时状态，避免自动跟随已恢复、歌词却仍被当作正在浏览而保持清晰。
     private func resetLyricsInteraction() {
+        handoffTracker.cancelTap()
         lineHandoff = nil
         if lineAutoFollowResumeTask != nil {
             lineAutoFollowResumeTask?.cancel()
@@ -17822,6 +17810,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
     }
 
     private func beginLineManualBrowsing() {
+        handoffTracker.cancelTap()
         onUserScrollActivity?()
         headerActivity.setHoldingInteraction(true)
         scrollRestoreState.invalidate()
@@ -17876,16 +17865,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 timeText: Self.browseTimeText(line.timestamp),
                 placesControlsOnLeft: lyricsScaleAnchor.x > 0.5
             ) {
-                lastLyricRowTapAt = Date()
-                player.seekToTappedLine(at: line.timestamp)
-                // 跳过去之后立刻回到跟随，定位线随之收起。
-                lineAutoFollowResumeTask?.cancel()
-                lastUserScrollTime = .distantPast
-                withAnimation(.smooth(duration: Self.lyricsTransitionDuration, extraBounce: 0)) {
-                    isManuallyBrowsingLyrics = false
-                    browsedLineIndex = nil
-                }
-                headerActivity.setHoldingInteraction(false)
+                followTappedLine(line)
             }
             .padding(.horizontal, Self.lyricsHorizontalPadding - 12)
             .frame(height: 44)
@@ -17966,11 +17946,11 @@ struct LyricsScrollView: View, @MainActor Equatable {
         Self.lyricsActiveVisualScale * CGFloat(usesPulseStyle ? LyricPulseMotionPolicy.maximumScale : 1)
     }
 
-    private func handoff(to index: Int) -> LyricLineHandoff? {
+    private func handoff(to index: Int, tapped: Bool) -> LyricLineHandoff? {
         let now = ProcessInfo.processInfo.systemUptime
         defer { handoffTracker.lastAdvance = now }
-        guard !isSpokenWordTranscript, !isManuallyBrowsingLyrics, activeInterlude == nil,
-              visualActivityPolicy.shouldRunWordTimeline,
+        guard !isSpokenWordTranscript, !isManuallyBrowsingLyrics, tapped || activeInterlude == nil,
+              !reduceMotion, tapped || visualActivityPolicy.shouldRunWordTimeline,
               let anchorY = rowAnchorYs.values[index], let metrics = handoffTracker.metrics,
               !ProcessInfo.processInfo.isLowPowerModeEnabled else { return nil }
         switch ProcessInfo.processInfo.thermalState {
@@ -17981,7 +17961,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             from: currentLineIndex, to: index,
             distance: anchorY - metrics.viewportHeight * Self.lyricsVisualAnchor - metrics.offsetY,
             viewportHeight: metrics.viewportHeight, elapsed: now - handoffTracker.lastAdvance,
-            style: usesCascadeStyle ? .cascade : (usesPulseStyle ? .pulse : .standard)
+            style: usesCascadeStyle ? .cascade : (usesPulseStyle ? .pulse : .standard), tapped: tapped
         )
     }
 
@@ -18444,11 +18424,24 @@ struct LyricsScrollView: View, @MainActor Equatable {
     }
 
     private func seekToLyricLine(_ line: LyricLine) {
-        lastLyricRowTapAt = Date()
         guard canSeekToLyricLine(line) else { return }
         // 点一句歌词跳过去也是一次换位置,和传输键同一下轻震(#356)。
         PMHaptics.transportTapped()
+        followTappedLine(line)
+    }
+
+    private func followTappedLine(_ line: LyricLine) {
+        lastLyricRowTapAt = Date()
+        lineAutoFollowResumeTask?.cancel()
+        lastUserScrollTime = .distantPast
+        withAnimation(.smooth(duration: Self.lyricsTransitionDuration, extraBounce: 0)) {
+            isManuallyBrowsingLyrics = false
+            browsedLineIndex = nil
+        }
+        headerActivity.setHoldingInteraction(false)
+        handoffTracker.requestTap(line.timestamp)
         player.seekToTappedLine(at: line.timestamp)
+        updateCurrentLine()
     }
 
     private func canSeekToLyricLine(_ line: LyricLine) -> Bool {
@@ -18655,7 +18648,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
 
     @discardableResult
     private func updateCurrentLine(
-        disableAnimations: Bool = false
+        disableAnimations requestedSnap: Bool = false
     ) -> LyricsScrollTarget? {
         guard isLoadedCurrentSong else { return nil }
         guard hasSynchronizedLyrics else {
@@ -18664,8 +18657,9 @@ struct LyricsScrollView: View, @MainActor Equatable {
             if activeInterlude != nil { activeInterlude = nil }
             return nil
         }
-        if disableAnimations { lineHandoff = nil }
         let time = player.interpolatedTime()
+        let tapped = isLyricsSceneActive && !isRestoringVisualPosition && handoffTracker.consumeTap(at: time)
+        let disableAnimations = requestedSnap && !tapped
         scrollDriver.polledTime = time
         if !player.isPlaying || disableAnimations {
             if visualPlaybackTime != time { visualPlaybackTime = time }
@@ -18728,7 +18722,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
         let bgChanged = scrollDriver.activeBackgroundSummary != bgSummary
         scrollDriver.activeBackgroundSummary = bgSummary
         let changed = currentLineIndex != activeIndex || concurrentRows != concurrent || activeInterlude != interlude || bgChanged
-        guard changed else { return scrollTarget }
+        guard changed || tapped else { return scrollTarget }
         if visualPlaybackTime != time { visualPlaybackTime = time }
         let update = {
             if currentLineIndex != activeIndex { currentLineIndex = activeIndex }
@@ -18737,22 +18731,23 @@ struct LyricsScrollView: View, @MainActor Equatable {
             if bgChanged { playbackSnapshotRevision &+= 1 }
         }
         if disableAnimations {
+            lineHandoff = nil
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction, update)
         } else if let target = scrollTarget,
-                  target != previousTarget,
+                  tapped || target != previousTarget,
                   let proxy = scrollDriver.proxy,
                   isLyricsSceneActive,
                   !isRestoringVisualPosition,
                   !isPinchingLyrics,
                   !isManuallyBrowsingLyrics,
                   Date().timeIntervalSince(lastUserScrollTime) >= Self.manualScrollGracePeriod,
-                  (scrollDriver.animatesOnlyWhilePlaying ? player.isPlaying : true) {
+                  tapped || !scrollDriver.animatesOnlyWhilePlaying || player.isPlaying {
             // 换句状态更新与 ScrollView 滚屏合并进同一帧同一条平滑事务,消除两帧分裂提交。
             let resolved = lazyRowScrollTarget(for: target)
-            let step = interlude == nil ? handoff(to: activeIndex) : nil
-            suppressedAnimatedTarget = target
+            let step = interlude == nil ? handoff(to: activeIndex, tapped: tapped) : nil
+            suppressedAnimatedTarget = target != previousTarget ? target : nil
             withAnimation(.smooth(duration: Self.lyricsTransitionDuration, extraBounce: 0)) {
                 lineHandoff = step
                 update()
@@ -18981,8 +18976,7 @@ private struct LyricsTranslationStatusChip: View {
             .font(.caption.weight(.semibold))
             .padding(.horizontal, isExpanded ? 10 : 6)
             .padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: Capsule())
-            .clipShape(Capsule())
+            .lyricsTopLiquidGlassCapsule(isSelected: true)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

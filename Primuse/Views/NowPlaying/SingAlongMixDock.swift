@@ -16,7 +16,7 @@ struct SingAlongMixDock: View {
     var body: some View {
         if quickSing.isOverlayVisible {
             quickSingOverlay
-        } else if dock.expanded || (!fullscreen && session.isEnabled && showsHandle) {
+        } else if dock.expanded {
             let action = SingAlongDockPresentation.action(
                 enabled: session.isEnabled,
                 model: session.modelStatus,

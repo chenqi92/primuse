@@ -1,4 +1,5 @@
 import ImageIO
+import Metal
 import PrimuseKit
 import SwiftUI
 import XCTest
@@ -40,6 +41,28 @@ final class MissingArtworkRenderingTests: XCTestCase {
     }
 
     #if !os(tvOS)
+    func testTurntableKeepsTheOutgoingImageOnlyForItsOriginalSongAndRevision() throws {
+        var song = Song(id: "first", title: "Dawn", fileFormat: .flac, filePath: "one.flac",
+                        sourceID: "local", coverArtFileName: "cover.jpg")
+        func key(_ revision: Int = 0) -> String? {
+            NowPlayingArtworkSwapSubject(song: song, coverRevision: revision).turntableCoverKey
+        }
+        let original = try XCTUnwrap(key())
+        let image = try XCTUnwrap(ImageRenderer(content: Color.red.frame(width: 8, height: 8)).cgImage)
+        let loaded = TurntableCover(key: original, image: image)
+
+        XCTAssertNil(loaded.matching(key(1)))
+        song.coverArtFileName = "replacement.jpg"
+        XCTAssertNil(loaded.matching(key()))
+        song.coverArtFileName = "cover.jpg"
+        song.id = "second"
+        XCTAssertNil(loaded.matching(key()), "The incoming disc must be empty while its own image is loading")
+        song.id = "third"
+        XCTAssertNil(loaded.matching(key()), "A skipped track must not carry the first image forward")
+        XCTAssertNil(loaded.matching(nil))
+        XCTAssertTrue(loaded.matching(original)?.image === image)
+    }
+
     @MainActor private final class ReleaseCounter { var count = 0 }
 
     /// 惰性列表的边缘行可能在一次布局里移出又移回：不在布局当中清封面（清掉会重新加载、再触发布局，收不住就是主线程
@@ -165,6 +188,76 @@ final class MissingArtworkRenderingTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testTurntableMetalCacheFollowsTrackChangesAndLyricsRoundTrip() async throws {
+        try XCTSkipIf(VinylMetalSharedAssets.device == nil, "Metal is unavailable")
+        let shared = await VinylMetalSharedAssets.shared()
+        let assets = try XCTUnwrap(shared)
+        let services = AppServices.shared
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func subject(_ color: UIColor?, revision: Int = 0, id: String = UUID().uuidString) -> NowPlayingArtworkSwapSubject {
+            let song = Song(id: id, title: "Test", fileFormat: .mp3, filePath: "\(id).mp3", sourceID: "missing-source")
+            if let color {
+                let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { ctx in
+                    color.setFill()
+                    ctx.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+                }
+                CachedArtworkView.cacheMemorySongArtwork(image, coverRef: nil, songID: id, size: 512,
+                    sourceID: song.sourceID, filePath: song.filePath, fileFormat: song.fileFormat,
+                    cacheDiscriminator: String(revision))
+            }
+            return NowPlayingArtworkSwapSubject(song: song, coverRevision: revision)
+        }
+        func deck(_ value: NowPlayingArtworkSwapSubject, lyrics: Bool = false) -> some View {
+            NowPlayingTurntableDeckView(subject: value, renderSize: 180, isCoverPlacement: !lyrics,
+                isPlaying: false, isSurfaceAwake: true, loadsHighResolution: true, isLightAppearance: true)
+                .environment(services.sourceManager).environment(services.themeService)
+                .environment(services.playerService).environment(services.musicLibrary)
+        }
+        func pixel(_ value: NowPlayingArtworkSwapSubject) async throws -> [UInt8] {
+            let key = try XCTUnwrap(value.turntableCoverKey)
+            for _ in 0..<100 where assets.cachedCover(forKey: key) == nil {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let texture = try XCTUnwrap(assets.cachedCover(forKey: key)?.texture)
+            var rgba = [UInt8](repeating: 0, count: 4)
+            rgba.withUnsafeMutableBytes { bytes in
+                texture.getBytes(bytes.baseAddress!, bytesPerRow: 4, from: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0)
+            }
+            return rgba
+        }
+
+        let red = subject(.red), missing = subject(nil), blue = subject(.blue)
+        let host = UIHostingController(rootView: deck(red))
+        window.rootViewController = host
+        window.isHidden = false
+        let first = try await pixel(red)
+        XCTAssertGreaterThan(first[0], 220)
+        host.rootView = deck(missing)
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(60))
+        host.rootView = deck(blue)
+        let next = try await pixel(blue)
+        XCTAssertGreaterThan(next[2], 220)
+        XCTAssertNil(assets.cachedCover(forKey: try XCTUnwrap(missing.turntableCoverKey)))
+
+        host.rootView = deck(blue, lyrics: true)
+        host.view.layoutIfNeeded()
+        host.rootView = deck(blue)
+        host.view.layoutIfNeeded()
+        let restored = try await pixel(blue)
+        XCTAssertEqual(restored, next)
+        let replaced = subject(.green, revision: 1, id: try XCTUnwrap(blue.song?.id))
+        host.rootView = deck(replaced)
+        let updated = try await pixel(replaced)
+        XCTAssertGreaterThan(updated[1], 220)
+    }
+
     func testTrackChangeCancelsThePendingCoverWithoutRecordingAMiss() async throws {
         let id = UUID().uuidString
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(id)

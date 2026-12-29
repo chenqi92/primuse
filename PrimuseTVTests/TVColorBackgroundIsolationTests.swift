@@ -114,18 +114,46 @@ final class TVLyricsBackdropTests: XCTestCase {
         XCTAssertGreaterThan(light[288], light[392])
     }
 
+    func testDissolvingIdenticalArtKeepsBottomBrightnessStable() throws {
+        for isLight in [false, true] {
+            let artwork = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 400, height: 200)).image { renderer in
+                (isLight ? UIColor.black : UIColor.white).setFill()
+                renderer.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
+            }.cgImage)
+            let layer = TVBackdropImageLayer(
+                image: artwork, softenedImage: artwork, lyricsOpacity: 1,
+                luminance: isLight ? 0 : 1, isLight: isLight, strength: 0.7
+            )
+            let reference = try sampleRow(layer, fromBottom: 10)
+            for progress in [0.25, 0.5, 0.75] {
+                let blended = try sampleRow(ZStack {
+                    layer
+                    layer.opacity(progress)
+                }, fromBottom: 10)
+                for x in [80, 288] {
+                    XCTAssertEqual(Int(blended[x]), Int(reference[x]), accuracy: 2,
+                                   "isLight=\(isLight), progress=\(progress), x=\(x)")
+                }
+            }
+        }
+    }
+
     private func centerRow(_ artwork: CGImage, soft: CGImage, lyrics: Bool = true,
                            music: Bool = true, isLight: Bool = false) throws -> [UInt8] {
         let view = TVBackdropImageLayer(
             image: artwork, softenedImage: soft, lyricsOpacity: TVLyricsBackdrop.opacity(hasLyrics: lyrics, isMusic: music),
             luminance: 0.2, isLight: isLight, strength: 1
-        ).frame(width: 400, height: 200)
-        let bitmap = try XCTUnwrap(ImageRenderer(content: view).cgImage)
+        )
+        return try sampleRow(view, fromBottom: 100)
+    }
+
+    private func sampleRow(_ view: some View, fromBottom offset: CGFloat) throws -> [UInt8] {
+        let bitmap = try XCTUnwrap(ImageRenderer(content: view.frame(width: 400, height: 200)).cgImage)
         var samples = [UInt8](repeating: 0, count: 400)
         try samples.withUnsafeMutableBytes { bytes in
             let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 400, height: 1, bitsPerComponent: 8,
                                                    bytesPerRow: 400, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
-            context.draw(bitmap, in: CGRect(x: 0, y: -100, width: 400, height: 200))
+            context.draw(bitmap, in: CGRect(x: 0, y: -offset, width: 400, height: 200))
         }
         return samples
     }

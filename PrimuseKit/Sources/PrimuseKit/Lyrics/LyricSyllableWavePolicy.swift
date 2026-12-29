@@ -1,5 +1,87 @@
 import Foundation
 
+/// 相邻字共用交界处的渐变时间窗。左右两端分别计时，快字接长音时，
+/// 前一个字右边和下一个字左边仍在同一帧达到相同亮度。
+public struct LyricSyllableTransition: Sendable {
+    public struct Sweep: Sendable {
+        public let solidEnd: Double
+        public let clearStart: Double
+        public let leadingOpacity: Double
+        public let trailingOpacity: Double
+    }
+
+    private struct Edge: Sendable {
+        let first: TimeInterval
+        let last: TimeInterval
+
+        func opacity(at time: TimeInterval) -> Double {
+            min(1, max(0, (time - first) / (last - first)))
+        }
+    }
+
+    private let entry: Edge
+    private let exit: Edge
+
+    public static func plan(for words: [LyricSyllable], completingBy handover: TimeInterval? = nil) -> [Self] {
+        guard !words.isEmpty else { return [] }
+        var ends: [TimeInterval] = []
+        ends.reserveCapacity(words.count)
+        for (i, word) in words.enumerated() {
+            let next = i + 1 < words.count ? words[i + 1].start : nil
+            var end = LyricSyllablePlaybackTimingPolicy.effectiveEnd(for: word, nextSyllableStart: next)
+            if let handover { end = min(end, handover) }
+            guard word.start.isFinite, end.isFinite, end - word.start >= 0.04 else { return [] }
+            ends.append(end)
+        }
+        func join(at i: Int) -> Edge? {
+            guard i > 0, i < words.count else { return nil }
+            let start = words[i].start
+            let gap = start - ends[i - 1]
+            // 保留换气和真正的重叠。修饰只影响画面，不能改变歌词时间或点击定位。
+            guard abs(gap) <= 0.10, start > words[i - 1].start, ends[i] > ends[i - 1] else { return nil }
+            let center = start - gap * 0.5
+            let room = min(center - words[i - 1].start, ends[i] - center)
+            guard room >= 0.10 else { return nil }
+            let span = min(0.095, room * 0.30)
+            return Edge(first: center - span, last: center + span)
+        }
+        var previous: Edge?
+        return words.indices.map { i in
+            let start = words[i].start
+            let end = ends[i]
+            let next = join(at: i + 1)
+            let feather = min(0.15, (end - start) * 0.35)
+            let entry = previous ?? Edge(first: start, last: start + feather)
+            let exit = next ?? Edge(first: end - feather, last: end)
+            defer { previous = next }
+            return Self(entry: entry, exit: exit)
+        }
+    }
+
+    public func sweep(at time: TimeInterval) -> Sweep {
+        let t = time.isFinite ? time : entry.first
+        let solid = (t - entry.last) / (exit.last - entry.last)
+        let clear = (t - entry.first) / (exit.first - entry.first)
+        return Sweep(solidEnd: min(1, max(0, solid)), clearStart: min(1, max(0, clear)),
+                     leadingOpacity: entry.opacity(at: t), trailingOpacity: exit.opacity(at: t))
+    }
+
+    /// 短字互相衔接。长音只在起止处缓动，让尾部仍有足够位移。
+    public func rise(at time: TimeInterval) -> Double {
+        let riseStart = entry.first
+        let riseEnd = exit.last
+        guard time.isFinite, time > riseStart else { return 0 }
+        guard time < riseEnd else { return 1 }
+        let duration = riseEnd - riseStart
+        let p = (time - riseStart) / duration
+        let ramp = min(0.5, 0.18 / duration)
+        let speed = 1 / (1 - ramp)
+        if p < ramp { return speed * p * p / (2 * ramp) }
+        if p > 1 - ramp { return 1 - speed * (1 - p) * (1 - p) / (2 * ramp) }
+        return speed * (p - ramp / 2)
+    }
+}
+
 /// 歌词页的「逐字波浪」:唱到的字被一道浪轻轻托起,唱完后半秒内落回 —— 看上去是一道浪从句首走到句尾,
 /// 浪尖始终落在正在唱的那个字上。打开后取代默认的「唱过的字浮着、整句唱完再一起落回」
 /// (`LyricSyllableEmphasisPolicy.rise` 与 `lineHold`);整句落回的那一下(`lineHold`)照旧乘上去,

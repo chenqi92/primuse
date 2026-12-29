@@ -137,6 +137,38 @@ private struct TurntableBassFeed: View {
     }
 }
 
+/// 换歌后、加载任务启动前，上一张图仍可供退场动画使用，但不能写入新歌的纹理缓存。
+struct TurntableCover {
+    let key: String
+    let image: CGImage
+
+    func matching(_ requestKey: String?) -> Self? {
+        key == requestKey ? self : nil
+    }
+}
+
+extension NowPlayingArtworkSwapSubject {
+    var turntableCoverKey: String? {
+        guard let song else { return nil }
+        return ArtworkSourceRequestIdentity.key(
+            songID: song.id, artworkReference: song.coverArtFileName, sourceID: song.sourceID,
+            filePath: song.filePath, fileFormat: song.fileFormat.rawValue, revision: String(coverRevision)
+        )
+    }
+
+    @MainActor
+    func resolveTurntableCover(using sources: SourceManager?) async -> TurntableCover? {
+        guard let song, let sources, let key = turntableCoverKey else { return nil }
+        let image = await CachedArtworkView.resolveImage(
+            coverRef: song.coverArtFileName, songID: song.id, size: 512, sourceID: song.sourceID,
+            filePath: song.filePath, fileFormat: song.fileFormat, sourceManager: sources,
+            cacheDiscriminator: String(coverRevision)
+        )
+        guard !Task.isCancelled, let cgImage = image?.platformCGImage else { return nil }
+        return TurntableCover(key: key, image: cgImage)
+    }
+}
+
 /// 手机、平板与 Mac 普通模式共用的纯透明无底座悬浮光学唱盘：
 /// - 圆盘外每一像素均为 `alpha = 0` 直接透出播放页流光背景，外缘采用深色光学全反射暗角收边（零白圈、零灰黑方底）；
 /// - `CAMetalLayer` + `CAMetalDisplayLink` 与 UIKit 原生 120Hz `CADisplayLink` 唱臂驱动双路满帧同步，稳锁 ProMotion 120fps；
@@ -161,7 +193,7 @@ struct NowPlayingTurntableDeckView: View {
     @State private var localInteraction = TurntableTonearmInteraction()
     @State private var displayedSubject: NowPlayingArtworkSwapSubject?
     @State private var displayedColors = VinylPressingColors(accent: .purple)
-    @State private var currentCoverCG: CGImage?
+    @State private var resolvedCover: TurntableCover?
     @State private var outgoingGhost: OutgoingGhost?
     @State private var outgoingProgress: Double = 0
     @State private var incomingProgress: Double = 0
@@ -194,13 +226,11 @@ struct NowPlayingTurntableDeckView: View {
         ))
     }
 
-    private var coverResolveKey: String {
-        "\(subject.song?.id ?? "")|\(subject.song?.coverArtFileName ?? "")|\(subject.coverRevision)"
-    }
-
     var body: some View {
         let platterCenter = CGPoint(x: renderSize * 0.452, y: renderSize * 0.512)
         let vinylDiameter = renderSize * 0.905
+        let coverKey = isCoverPlacement ? subject.turntableCoverKey : nil
+        let cover = resolvedCover?.matching(coverKey)
         let activeSubject = displayedSubject ?? subject
         let activeSeed = Self.pressingSeed(for: activeSubject.song)
 
@@ -244,8 +274,8 @@ struct NowPlayingTurntableDeckView: View {
                     },
                     fallbackBass: isPlaying ? 0.32 : 0,
                     specularShiftDegrees: 0,
-                    coverImage: currentCoverCG,
-                    coverCacheKey: coverResolveKey,
+                    coverImage: cover?.image,
+                    coverCacheKey: cover?.key ?? "",
                     reduceMotion: reduceMotion,
                     stagePriority: .playerDeck
                 )
@@ -295,24 +325,10 @@ struct NowPlayingTurntableDeckView: View {
             }
         }
         .frame(width: renderSize, height: renderSize)
-        .task(id: coverResolveKey) {
-            guard let song = subject.song, let sources else {
-                currentCoverCG = nil
-                return
-            }
-            let image = await CachedArtworkView.resolveImage(
-                coverRef: song.coverArtFileName,
-                songID: song.id,
-                size: 512,
-                sourceID: song.sourceID,
-                filePath: song.filePath,
-                fileFormat: song.fileFormat,
-                sourceManager: sources,
-                cacheDiscriminator: String(subject.coverRevision)
-            )
-            if !Task.isCancelled {
-                currentCoverCG = image?.platformCGImage
-            }
+        .task(id: coverKey) {
+            let result = isCoverPlacement ? await subject.resolveTurntableCover(using: sources) : nil
+            guard !Task.isCancelled else { return }
+            resolvedCover = result
         }
         .onAppear {
             displayedSubject = subject
@@ -337,7 +353,7 @@ struct NowPlayingTurntableDeckView: View {
     ) {
         let previousSnapshot = displayedSubject ?? outgoing
         let previousColors = displayedColors
-        let previousCover = currentCoverCG
+        let previousCover = resolvedCover?.matching(previousSnapshot.turntableCoverKey)?.image
         displayedSubject = incoming
         displayedColors = currentColors
 
@@ -750,7 +766,7 @@ struct NowPlayingTurntablePreviewCard<Cover: View>: View {
     private var pressing = TurntablePressingPreferences()
     @Environment(SourceManager.self) private var sources: SourceManager?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var coverCG: CGImage?
+    @State private var resolvedCover: TurntableCover?
     @ViewBuilder var cover: (CGFloat) -> Cover
 
     init(
@@ -779,7 +795,9 @@ struct NowPlayingTurntablePreviewCard<Cover: View>: View {
         let platterCenter = CGPoint(x: side * 0.452, y: side * 0.512)
         let vinylDiameter = side * 0.905
         let style = pressing.style
-        let cacheKey = "\(song?.id ?? "")|\(coverRevision)"
+        let subject = NowPlayingArtworkSwapSubject(song: song, coverRevision: coverRevision)
+        let coverKey = subject.turntableCoverKey
+        let artwork = resolvedCover?.matching(coverKey)
 
         ZStack {
             VinylMetalDiscView(
@@ -790,8 +808,8 @@ struct NowPlayingTurntablePreviewCard<Cover: View>: View {
                 isSpinning: isPlaying,
                 spinPeriod: style.turntableSpinPeriod,
                 fallbackBass: isPlaying ? 0.30 : 0,
-                coverImage: coverCG,
-                coverCacheKey: cacheKey,
+                coverImage: artwork?.image,
+                coverCacheKey: artwork?.key ?? "",
                 reduceMotion: reduceMotion,
                 stagePriority: .settingsPreview
             )
@@ -820,19 +838,10 @@ struct NowPlayingTurntablePreviewCard<Cover: View>: View {
             #endif
         }
         .frame(width: side, height: side)
-        .task(id: cacheKey) {
-            guard let song, let sources else { coverCG = nil; return }
-            let img = await CachedArtworkView.resolveImage(
-                coverRef: song.coverArtFileName,
-                songID: song.id,
-                size: 512,
-                sourceID: song.sourceID,
-                filePath: song.filePath,
-                fileFormat: song.fileFormat,
-                sourceManager: sources,
-                cacheDiscriminator: String(coverRevision)
-            )
-            if !Task.isCancelled { coverCG = img?.platformCGImage }
+        .task(id: coverKey) {
+            let result = await subject.resolveTurntableCover(using: sources)
+            guard !Task.isCancelled else { return }
+            resolvedCover = result
         }
     }
 }

@@ -15,17 +15,16 @@ struct SingAlongLiquidGlassModifier<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         if !reduceTransparency, #available(iOS 26.0, macOS 26.0, *) {
-            content
-                .background {
-                    shape.fill(glassBackingTint)
-                    shape.fill(.clear)
-                        .glassEffect(.clear.tint(liquidTint).interactive(isInteractive), in: shape)
-                }
-                .overlay {
-                    shape.strokeBorder(rimGradient, lineWidth: isSelected ? 1.15 : 0.75)
-                }
-                .shadow(color: .black.opacity(elevated ? 0.24 : 0), radius: elevated ? 16 : 0, y: elevated ? 8 : 0)
-                .contentShape(shape)
+            if isSelected {
+                let effectiveTint: Color = tint == .mint ? .white.opacity(0.28) : tint.opacity(0.26)
+                content
+                    .glassEffect(.regular.tint(effectiveTint).interactive(isInteractive), in: shape)
+                    .contentShape(shape)
+            } else {
+                content
+                    .glassEffect((elevated ? Glass.regular : Glass.clear).interactive(isInteractive), in: shape)
+                    .contentShape(shape)
+            }
         } else {
             content
                 .background {
@@ -336,17 +335,17 @@ struct SingAlongLiveSingingHUD: View {
                          : LocalizedStringKey("sing_along_slide_up_to_lock"))
                         .font(.caption2.weight(.semibold))
                 }
-                .foregroundStyle(willLockOnRelease ? Color.black : .white.opacity(0.9))
+                .foregroundStyle(willLockOnRelease ? Color(red: 0.09, green: 0.10, blue: 0.15) : .white.opacity(0.92))
                 .padding(.horizontal, 12)
                 .frame(height: 26)
                 .background {
                     if willLockOnRelease {
-                        Capsule(style: .continuous).fill(Color.mint)
+                        Capsule(style: .continuous).fill(.white.opacity(0.88))
                     }
                 }
                 .singAlongLiquidGlass(
                     Capsule(style: .continuous),
-                    tint: .mint,
+                    tint: .white,
                     isSelected: willLockOnRelease,
                     isInteractive: false,
                     elevated: true
@@ -413,10 +412,10 @@ struct SingAlongLiveSingingHUD: View {
                             Text("karaoke_finish")
                                 .font(.footnote.weight(.bold))
                         }
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Color(red: 0.09, green: 0.10, blue: 0.15))
                         .padding(.horizontal, 14)
                         .frame(height: 36)
-                        .background(Color.mint, in: Capsule(style: .continuous))
+                        .background(.white.opacity(0.88), in: Capsule(style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("singAlong.quickSing.finish")
@@ -549,11 +548,11 @@ struct SingAlongTakeReviewCard: View {
                 ShareLink(item: take.recordingURL) {
                     Label("karaoke_share_recording", systemImage: "square.and.arrow.up")
                         .font(.footnote.weight(.bold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Color(red: 0.09, green: 0.10, blue: 0.15))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(Color.mint, in: Capsule(style: .continuous))
+                        .background(.white.opacity(0.88), in: Capsule(style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("singAlong.take.share")
@@ -594,10 +593,10 @@ struct SingAlongQuickSingFailureBanner: View {
             if failure == .effectsOutputRequired {
                 Button("karaoke_use_effects_output", action: onEffectsOutput)
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Color(red: 0.09, green: 0.10, blue: 0.15))
                     .padding(.horizontal, 10)
                     .frame(height: 28)
-                    .background(Color.mint, in: Capsule(style: .continuous))
+                    .background(.white.opacity(0.88), in: Capsule(style: .continuous))
                     .buttonStyle(.plain)
             }
             Button(action: onDismiss) {

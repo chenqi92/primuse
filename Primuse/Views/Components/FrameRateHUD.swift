@@ -8,6 +8,8 @@ import UIKit
 @MainActor
 enum FrameRateHUDWindow {
     private static var window: UIWindow?
+    private static var preferredOrigin = CGPoint.zero
+    fileprivate static let protectedViews = NSHashTable<FrameRateHUDClearance.Marker>.weakObjects()
     private static var observers: [NSObjectProtocol] = []
     static let size = CGSize(width: 204, height: 92)
 
@@ -69,6 +71,8 @@ enum FrameRateHUDWindow {
         window.windowLevel = .alert - 1
         window.backgroundColor = .clear
         let controller = FrameRateHUDController(rootView: FrameRateHUDView())
+        // 浮层窗口已按主窗口安全区定位，内容不再重复套用旋转前的边距。
+        controller.safeAreaRegions = []
         controller.view.backgroundColor = .clear
         window.rootViewController = controller
         let bounds = scene.coordinateSpace.bounds
@@ -77,10 +81,10 @@ enum FrameRateHUDWindow {
             x: bounds.maxX - size.width - 12,
             y: bounds.maxY - insets.bottom - size.height - 140
         )
-        let origin = clampedOrigin(proposed: proposed, size: size, bounds: bounds, safeAreaInsets: insets)
-        window.frame = CGRect(origin: origin, size: size)
-        window.isHidden = false
+        preferredOrigin = proposed
+        window.frame = CGRect(origin: proposed, size: size)
         self.window = window
+        clampIntoScene()
     }
 
     private static func detach() {
@@ -136,12 +140,13 @@ enum FrameRateHUDWindow {
             grab = CGPoint(x: point.x - window.frame.minX, y: point.y - window.frame.minY)
         case .changed:
             let proposed = CGPoint(x: point.x - grab.x, y: point.y - grab.y)
-            window.frame.origin = clampedOrigin(
+            preferredOrigin = clampedOrigin(
                 proposed: proposed,
                 size: window.frame.size,
                 bounds: scene.coordinateSpace.bounds,
                 safeAreaInsets: hostSafeAreaInsets(in: scene)
             )
+            clampIntoScene()
         default:
             break
         }
@@ -149,12 +154,55 @@ enum FrameRateHUDWindow {
 
     fileprivate static func clampIntoScene() {
         guard let window, let scene = window.windowScene else { return }
-        window.frame.origin = clampedOrigin(
-            proposed: window.frame.origin,
-            size: window.frame.size,
-            bounds: scene.coordinateSpace.bounds,
-            safeAreaInsets: hostSafeAreaInsets(in: scene)
-        )
+        let bounds = scene.coordinateSpace.bounds
+        var insets = hostSafeAreaInsets(in: scene)
+        // 浮层自己接收拖动。临时让开同一窗口场景的控件，收起后回到用户放置的位置。
+        for view in protectedViews.allObjects where view.window?.windowScene === scene {
+            let rect = view.convert(view.bounds, to: scene.coordinateSpace).intersection(bounds)
+            guard !rect.isNull, !rect.isEmpty else { continue }
+            switch view.edge {
+            case .top: insets.top = max(insets.top, rect.maxY - bounds.minY)
+            case .bottom: insets.bottom = max(insets.bottom, bounds.maxY - rect.minY)
+            case .left: insets.left = max(insets.left, rect.maxX - bounds.minX)
+            case .right: insets.right = max(insets.right, bounds.maxX - rect.minX)
+            }
+        }
+        let origin = clampedOrigin(proposed: preferredOrigin, size: size, bounds: bounds, safeAreaInsets: insets)
+        window.isHidden = !bounds.inset(by: insets).contains(CGRect(origin: origin, size: size))
+        window.frame = CGRect(origin: origin, size: size)
+    }
+}
+
+struct FrameRateHUDClearance: UIViewRepresentable {
+    enum Edge { case top, bottom, left, right }
+    let edge: Edge
+
+    final class Marker: UIView {
+        var edge: Edge = .top
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { FrameRateHUDWindow.protectedViews.add(self) }
+            else { FrameRateHUDWindow.protectedViews.remove(self) }
+            FrameRateHUDWindow.clampIntoScene()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            FrameRateHUDWindow.clampIntoScene()
+        }
+    }
+
+    func makeUIView(context: Context) -> Marker {
+        let view = Marker()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Marker, context: Context) {
+        guard view.edge != edge else { return }
+        view.edge = edge
+        view.setNeedsLayout()
     }
 }
 
@@ -272,6 +320,7 @@ struct FrameRateHUDView: View {
         .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.5) }
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("diagnostics.frameRateHUD")
     }
 
     private static func rateColor(_ snapshot: FrameRateSnapshot) -> Color {

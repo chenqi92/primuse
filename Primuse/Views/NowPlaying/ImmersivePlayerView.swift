@@ -277,22 +277,17 @@ struct ImmersivePlayerView: View {
                         .transition(.opacity.combined(with: .offset(y: 8)))
                 }
 
-                if showsChrome && !isAmbientRest && !presentsOnExternalDisplay && !showsEffectPicker
-                    && !player.currentItemIsSpokenWord && !player.isLiveRadio {
-                    VStack {
-                        Spacer(minLength: 0)
-                        HStack {
-                            Spacer(minLength: 0)
-                            NowPlayingLyricsQuickControls(
-                                hasBundledTranslation: companionTracks.contains(.translation),
-                                foreground: presentationEffect.prefersLightContent ? pillInk : .white,
-                                accent: artworkPalette.primary,
-                                onInteraction: { registerInteraction(revealControls: true) }
-                            )
-                        }
-                    }
+                if (showsChrome || KaraokeQuickSingController.shared.isCapturingOrStarting)
+                    && !isAmbientRest && !presentsOnExternalDisplay && !showsEffectPicker
+                    && !lyrics.isEmpty && !player.currentItemIsSpokenWord && !player.isLiveRadio {
+                    NowPlayingLyricsQuickControls(
+                        foreground: presentationEffect.prefersLightContent ? pillInk : .white,
+                        accent: artworkPalette.primary,
+                        onInteraction: { registerInteraction(revealControls: true) }
+                    )
                     .padding(.trailing, max(chromeMetrics.safeArea.trailing, 16))
                     .padding(.bottom, max(chromeMetrics.safeArea.bottom, 16) + 128)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .transition(.opacity)
                 }
 
@@ -682,7 +677,7 @@ struct ImmersivePlayerView: View {
         )
         return VStack(spacing: 0) {
             // 左右安全区按侧取值:折叠屏的系统竖栏只在一侧,另一侧不该陪着空出同样宽。
-            topChrome(metrics: metrics)
+            topChrome(metrics: metrics).background { FrameRateHUDClearance(edge: .top) }
             .padding(.leading, max(metrics.safeArea.leading + 16, 20, CGFloat(clearance.leading) + 12))
             .padding(.trailing, max(metrics.safeArea.trailing + 16, 20, CGFloat(clearance.trailing) + 12))
             .padding(.top, topInset)

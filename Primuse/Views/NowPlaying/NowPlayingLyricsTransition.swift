@@ -1,6 +1,33 @@
 import PrimuseKit
 import SwiftUI
 
+struct LyricScrollMetrics: Equatable {
+    var offsetY: CGFloat
+    var viewportHeight: CGFloat
+}
+
+/// 滚动几何只在换句时取样。点按只认播放器实际接受的位置，避免不可跳转的流或迟到的回调拉走歌词。
+final class LyricHandoffTracker {
+    var metrics: LyricScrollMetrics?
+    var lastAdvance = -TimeInterval.infinity
+    private var tap: (time: TimeInterval, uptime: TimeInterval)?
+
+    func requestTap(_ time: TimeInterval, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        tap = (time, now)
+    }
+
+    func cancelTap() { tap = nil }
+
+    func consumeTap(at time: TimeInterval, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard let tap else { return false }
+        let elapsed = now - tap.uptime
+        guard elapsed >= 0, elapsed < 1 else { cancelTap(); return false }
+        guard time >= tap.time - 0.08, time <= tap.time + min(0.50, 0.08 + elapsed * 2) else { return false }
+        cancelTap()
+        return true
+    }
+}
+
 /// 列表始终平滑滚到原生锚点。每行只画自己的弹簧与列表之间的差值，首尾都不移动排版框。
 struct LyricLineHandoff: Equatable {
     static let scrollDuration = 0.58
@@ -14,26 +41,35 @@ struct LyricLineHandoff: Equatable {
     let activeRow: Int
     let distance: CGFloat
     let style: PlayerLyricsMotion
+    let tapped: Bool
 
     init?(from previous: Int, to current: Int, distance: CGFloat, viewportHeight: CGFloat,
-          elapsed: TimeInterval, style: PlayerLyricsMotion) {
-        guard previous >= 0, current == previous + 1, distance > 0,
-              LyricCascadeMotionPolicy.shouldCascade(
-                scrollDistance: distance, viewportHeight: viewportHeight, sinceLastCascade: elapsed
-              ) else { return nil }
+          elapsed: TimeInterval, style: PlayerLyricsMotion, tapped: Bool = false) {
+        if tapped {
+            guard current >= 0, viewportHeight.isFinite, viewportHeight > 0, distance.isFinite,
+                  abs(distance) >= 1, abs(distance) <= viewportHeight else { return nil }
+        } else {
+            guard previous >= 0, current == previous + 1, distance > 0,
+                  LyricCascadeMotionPolicy.shouldCascade(
+                    scrollDistance: distance, viewportHeight: viewportHeight, sinceLastCascade: elapsed
+                  ) else { return nil }
+        }
+        self.tapped = tapped
         activeRow = current
         // 多行译文和大字号会把行高撑大，限制相邻行的相对位移，避免回弹挤到上一句。
-        self.distance = min(distance, 80)
+        self.distance = max(-80, min(distance, 80))
         self.style = style
     }
 
     func applies(to row: Int) -> Bool {
-        row == activeRow || (style == .cascade && row > activeRow
+        if tapped { return row >= 0 && abs(row - activeRow) <= 8 }
+        return row == activeRow || (style == .cascade && row > activeRow
             && row <= activeRow + LyricCascadeMotionPolicy.maximumDelayedRows + 4)
     }
 
     func delay(for row: Int) -> TimeInterval {
-        LyricCascadeMotionPolicy.delay(forRow: row, activeRow: activeRow)
+        if tapped { return Double(min(4, abs(row - activeRow))) * 0.032 }
+        return LyricCascadeMotionPolicy.delay(forRow: row, activeRow: activeRow)
     }
 
     func offset(for row: Int, at time: TimeInterval) -> CGFloat {
@@ -42,7 +78,7 @@ struct LyricLineHandoff: Equatable {
         let spring = row == activeRow ? Self.lead : Self.follower
         let delta = Self.scroll.value(target: 1.0, time: time) - spring.value(target: 1.0, time: localTime)
         // 视口边缘逐行收掉延迟，最末一行动起来时不会撞上没有参与动画的下一行。
-        let tail = max(0, row - activeRow - LyricCascadeMotionPolicy.maximumDelayedRows)
+        let tail = max(0, tapped ? abs(row - activeRow) - 4 : row - activeRow - LyricCascadeMotionPolicy.maximumDelayedRows)
         let weight = 1 - Double(tail) / 5
         let settle = min(1, max(0, (LyricPulseMotionPolicy.duration - localTime) / 0.10))
         return distance * delta * weight * settle
@@ -57,7 +93,7 @@ struct LyricLineHandoffEffect: ViewModifier {
     func body(content: Content) -> some View {
         let step = handoff.flatMap { $0.applies(to: row) ? $0 : nil }
         let duration = LyricPulseMotionPolicy.duration + (step?.delay(for: row) ?? 0)
-        content.keyframeAnimator(initialValue: 0.0, trigger: step?.activeRow) { view, time in
+        content.keyframeAnimator(initialValue: 0.0, trigger: step) { view, time in
             let pulses = step?.style == .pulse && step?.activeRow == row
             view.scaleEffect(LyricPulseMotionPolicy.scale(at: time / duration, isEnabled: pulses), anchor: anchor)
                 .offset(y: step?.offset(for: row, at: time) ?? 0)

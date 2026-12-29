@@ -56,13 +56,13 @@ public enum LyricDepthEffectPolicy {
 /// 当前句隔了几行，不看哪个字唱多久。
 public enum LyricCascadeMotionPolicy {
     /// 当前句往下，每一行比上一行晚出发多久。
-    public static let rowDelayStep: TimeInterval = 0.045
+    public static let rowDelayStep: TimeInterval = 0.038
     /// 最多晚几行：再往下的行和这一行同时出发，长歌词底下不会拖出一长串尾巴。
     public static let maximumDelayedRows = 8
     /// 每一行跟上来用的弹簧（SwiftUI `spring(response:dampingFraction:)` 的两个参数）：
     /// 只过冲一点，约半秒落稳。
     public static let springResponse: Double = 0.58
-    public static let springDampingFraction: Double = 0.82
+    public static let springDampingFraction: Double = 0.76
     /// 两次层叠至少隔多久。上一次还没落稳又换句（快歌、Rap）时这一次照旧整体平滑滚动，
     /// 免得还在路上的行被拽回去重来。
     public static let minimumInterval: TimeInterval = 0.9

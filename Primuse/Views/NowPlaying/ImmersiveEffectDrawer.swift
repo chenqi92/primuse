@@ -30,6 +30,7 @@ struct ImmersiveEffectDrawer: View {
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AudioPlayerService.self) private var player
     @Environment(MusicLibrary.self) private var library
@@ -92,6 +93,10 @@ struct ImmersiveEffectDrawer: View {
     var body: some View {
         let layout = drawerLayout
         return panel(layout: layout)
+            .background {
+                FrameRateHUDClearance(edge: layout.placement == .bottom ? .bottom :
+                    (layoutDirection == .rightToLeft ? .left : .right))
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment(layout.placement))
             .sensoryFeedback(.selection, trigger: selection)
             .accessibilityElement(children: .contain)
