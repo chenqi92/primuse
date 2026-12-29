@@ -108,6 +108,12 @@ struct HomePrimaryDestinationsModifier: ViewModifier {
                 case .smartPlaylist(let smart, let scope):
                     SmartPlaylistDetailView(smartPlaylistID: smart.id)
                         .mediaZoomDestination(.smartPlaylist, id: smart.id, scope: scope)
+                case .likedSongs(let slice, let scope):
+                    HomeFreeformSliceDetailView(destination: slice)
+                        #if os(iOS)
+                        .minimalNavigationDetail()
+                        #endif
+                        .mediaZoomDestination(.playlist, id: MusicLibrary.likedSongsPlaylistID, scope: scope)
                 }
             }
     }

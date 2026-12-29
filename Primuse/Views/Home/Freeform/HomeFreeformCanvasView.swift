@@ -538,6 +538,8 @@ struct HomeFreeformBlockSectionView: View {
     @Environment(HomeDiscoveryModel.self) private var injectedDiscovery: HomeDiscoveryModel?
     @State private var resolved: HomeFreeformResolvedBlock?
 
+    private var blockZoomScope: String { "home.freeform.\(block.id)" }
+
     private var refreshKey: String {
         [
             block.id,
@@ -613,7 +615,10 @@ struct HomeFreeformBlockSectionView: View {
                                 )
                             }
                         )
-                        .environment(\.freeformBlockZoomScope, editorMode ? nil : "home.freeform.\(block.id)")
+                        .environment(\.freeformBlockZoomScope, editorMode ? nil : FreeformBlockZoomScope(
+                            id: blockZoomScope,
+                            songsOpenLikedDetail: block.tapBehavior == .openDetail && resolved.viewAllSlice?.isLikedSongs == true
+                        ))
                     }
                     // 先声明成容器再给标识：直接挂在 VStack 上会盖掉里面每张卡片自己的标识。
                     .accessibilityElement(children: .contain)
@@ -702,12 +707,8 @@ struct HomeFreeformBlockSectionView: View {
 
     private func shouldShowHeader(resolved: HomeFreeformResolvedBlock) -> Bool {
         guard block.showsHeader else { return false }
-        if block.displayStyle == .heroBanner && resolved.items.count == 1 {
-            if case .slice = resolved.items[0].payload { return false }
-        }
-        if block.displayStyle == .collageCard && resolved.items.count == 1 {
-            if case .slice = resolved.items[0].payload { return false }
-        }
+        if block.displayStyle == .heroBanner || block.displayStyle == .collageCard,
+           resolved.items.count == 1, case .slice = resolved.items[0].payload { return false }
         return true
     }
 
@@ -730,6 +731,9 @@ struct HomeFreeformBlockSectionView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .if(!editorMode && onOpenScopedRoute != nil && resolved.viewAllSlice?.isLikedSongs == true) {
+                        $0.mediaZoomSource(.playlist, id: MusicLibrary.likedSongsPlaylistID, scope: blockZoomScope)
+                    }
                     .accessibilityIdentifier("home.freeform.viewAll.\(block.id)")
                 } else {
                     Text(resolved.headerTitle)
@@ -832,9 +836,17 @@ struct HomeFreeformBlockSectionView: View {
 
     private func triggerViewAll(resolved: HomeFreeformResolvedBlock) {
         if let slice = resolved.viewAllSlice {
-            onOpenSlice(slice)
+            openSlice(slice, scope: blockZoomScope)
         } else if let builtin = resolved.builtinDestination {
             onOpenBuiltin(builtin)
+        }
+    }
+
+    private func openSlice(_ slice: HomeFreeformSliceDestination, scope: String) {
+        if let onOpenScopedRoute, slice.isLikedSongs {
+            onOpenScopedRoute(.likedSongs(slice, scope: scope))
+        } else {
+            onOpenSlice(slice)
         }
     }
 
@@ -861,34 +873,21 @@ struct HomeFreeformBlockSectionView: View {
     }
 
     private func openDetail(for item: HomeFreeformCardItem, resolved: HomeFreeformResolvedBlock) {
-        let zoomScope = "home.freeform.\(block.id).\(item.id)"
+        let zoomScope = "\(blockZoomScope).\(item.id)"
+        func open(_ route: MediaZoomScopedDestination, fallback: () -> Void) {
+            if let onOpenScopedRoute { onOpenScopedRoute(route) } else { fallback() }
+        }
         switch item.payload {
         case .slice(let destination, _):
-            onOpenSlice(destination)
+            openSlice(destination, scope: zoomScope)
         case .album(let album):
-            if let onOpenScopedRoute {
-                onOpenScopedRoute(.album(album, scope: zoomScope))
-            } else {
-                onOpenAlbum(album)
-            }
+            open(.album(album, scope: zoomScope)) { onOpenAlbum(album) }
         case .artist(let artist):
-            if let onOpenScopedRoute {
-                onOpenScopedRoute(.artist(artist, scope: zoomScope))
-            } else {
-                onOpenArtist(artist)
-            }
+            open(.artist(artist, scope: zoomScope)) { onOpenArtist(artist) }
         case .playlist(let playlist, _):
-            if let onOpenScopedRoute {
-                onOpenScopedRoute(.playlist(playlist, scope: zoomScope))
-            } else {
-                onOpenPlaylist(playlist)
-            }
+            open(.playlist(playlist, scope: zoomScope)) { onOpenPlaylist(playlist) }
         case .smartPlaylist(let smart, _):
-            if let onOpenScopedRoute {
-                onOpenScopedRoute(.smartPlaylist(smart, scope: zoomScope))
-            } else {
-                onOpenSmartPlaylist(smart)
-            }
+            open(.smartPlaylist(smart, scope: zoomScope)) { onOpenSmartPlaylist(smart) }
         case .audiobook:
             onOpenBuiltin(.audiobooks)
         case .podcastShow:
@@ -899,7 +898,7 @@ struct HomeFreeformBlockSectionView: View {
             onOpenBuiltin(.radio)
         case .song, .listeningIntent:
             if let slice = resolved.viewAllSlice {
-                onOpenSlice(slice)
+                openSlice(slice, scope: zoomScope)
             } else {
                 HomeFreeformPlaybackCoordinator.playItem(
                     item, within: resolved.playableSongIDs, shuffled: false,
@@ -913,25 +912,25 @@ struct HomeFreeformBlockSectionView: View {
 struct HomeFreeformArtworkZoomSourceModifier: ViewModifier {
     let payload: HomeFreeformCardItem.Payload
     let itemID: String
-    let blockScope: String?
+    let blockScope: FreeformBlockZoomScope?
     let cornerRadius: CGFloat
+
+    private var target: (kind: MediaZoomTransitionID.Kind, id: String)? {
+        switch payload {
+        case .song where blockScope?.songsOpenLikedDetail == true: (.playlist, MusicLibrary.likedSongsPlaylistID)
+        case .slice(let slice, _) where slice.isLikedSongs: (.playlist, MusicLibrary.likedSongsPlaylistID)
+        case .playlist(let playlist, _): (.playlist, playlist.id)
+        case .smartPlaylist(let smart, _): (.smartPlaylist, smart.id)
+        case .album(let album): (.album, album.id)
+        case .artist(let artist): (.artist, artist.id)
+        default: nil
+        }
+    }
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if let blockScope {
-            let scope = "\(blockScope).\(itemID)"
-            switch payload {
-            case .playlist(let playlist, _):
-                content.mediaZoomSource(.playlist, id: playlist.id, scope: scope, shape: .roundedRect(cornerRadius))
-            case .smartPlaylist(let smart, _):
-                content.mediaZoomSource(.smartPlaylist, id: smart.id, scope: scope, shape: .roundedRect(cornerRadius))
-            case .album(let album):
-                content.mediaZoomSource(.album, id: album.id, scope: scope, shape: .roundedRect(cornerRadius))
-            case .artist(let artist):
-                content.mediaZoomSource(.artist, id: artist.id, scope: scope, shape: .roundedRect(cornerRadius))
-            default:
-                content
-            }
+        if let blockScope, let target {
+            content.mediaZoomSource(target.kind, id: target.id, scope: "\(blockScope.id).\(itemID)", shape: .roundedRect(cornerRadius))
         } else {
             content
         }

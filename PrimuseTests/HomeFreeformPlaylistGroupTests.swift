@@ -64,12 +64,11 @@ final class HomeFreeformPlaylistGroupTests: LibraryReleasedTwinTestCase {
         let services = AppServices.shared
         var block = HomeFreeformPreset.favorites.makeBlock { _ in "Autumn picks" }
         block.displayStyle = .horizontalList
-        let resolved = await HomeFreeformDataResolver.resolve(
-            block: block, library: library, snapshot: HomeFreeformSnapshotContext(),
-            books: nil, radioStore: services.radioStationsStore
-        )
-        let destination = try XCTUnwrap(resolved.viewAllSlice)
-        XCTAssertEqual(destination.displayTitle, block.title)
+        block.rowCount = 2
+        var duplicate = block
+        duplicate.id = "other-favorites"
+        duplicate.tapBehavior = .openDetail
+        let scheme = HomeFreeformScheme(name: "Home", blocks: [duplicate, block])
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let original = scene.windows.first(where: \.isKeyWindow)
         let window = AccessibilityTreeForTests.makeWindow(in: scene)
@@ -78,8 +77,38 @@ final class HomeFreeformPlaylistGroupTests: LibraryReleasedTwinTestCase {
             window.rootViewController = nil
             original?.makeKeyAndVisible()
         }
-        let host = UIHostingController(rootView: NavigationStack {
-            HomeFreeformSliceDetailView(destination: destination)
+        struct LikedHome: View {
+            let scheme: HomeFreeformScheme
+            let onOpen: (MediaZoomScopedDestination) -> Void
+            @State private var path: [MediaZoomScopedDestination] = []
+            @State private var hero = HomeHeroRecommendationCatalog()
+            @State private var podcasts = PodcastNavigationModel()
+            @Namespace private var zoom
+
+            var body: some View {
+                NavigationStack(path: $path) {
+                    ScrollView {
+                        HomeFreeformCanvasView(
+                            scheme: scheme, snapshot: HomeFreeformSnapshotContext(),
+                            cardSurface: Color(uiColor: .secondarySystemGroupedBackground),
+                            onOpenSlice: { _ in XCTFail("Missing liked songs transition") },
+                            onOpenScopedRoute: {
+                                onOpen($0)
+                                path.append($0)
+                            }
+                        )
+                    }
+                    .modifier(HomePrimaryDestinationsModifier(
+                        heroRecommendations: hero, showRadioBatchAdd: .constant(false),
+                        pushedSpacePage: .constant(nil), podcastNavigation: podcasts
+                    ))
+                }
+                .mediaZoomNamespace(zoom)
+            }
+        }
+        var opened: MediaZoomScopedDestination?
+        let host = UIHostingController(rootView: LikedHome(scheme: scheme) {
+            opened = $0
         }
         .environment(library).environment(services.playerService).environment(services.radioStationsStore)
         .environment(services.sourceManager).environment(services.sourcesStore)
@@ -87,6 +116,31 @@ final class HomeFreeformPlaylistGroupTests: LibraryReleasedTwinTestCase {
         .defaultAppStorage(defaults))
         window.rootViewController = host
         window.makeKeyAndVisible()
+
+        func navigation(in vc: UIViewController) -> UINavigationController? {
+            if let nav = vc as? UINavigationController { return nav }
+            return vc.children.lazy.compactMap(navigation).first
+        }
+        let entryID = "home.freeform.viewAll.\(block.id)"
+        let entry = try await waitForElement(identifier: entryID, in: window)
+        XCTAssertTrue(entry.accessibilityActivate())
+        let nav = try XCTUnwrap(navigation(in: host))
+        func waitForTransition(to count: Int) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while ContinuousClock.now < deadline {
+                window.layoutIfNeeded()
+                if nav.viewControllers.count == count, nav.transitionCoordinator == nil { return }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            XCTFail("Navigation did not settle at depth \(count)")
+        }
+        try await waitForTransition(to: 2)
+        guard case .likedSongs(let destination, let scope) = opened else {
+            return XCTFail("Expected the scoped liked songs route")
+        }
+        XCTAssertEqual(destination.displayTitle, block.title)
+        XCTAssertEqual(scope, "home.freeform.\(block.id)")
+        if !UIAccessibility.isReduceMotionEnabled { XCTAssertNotNil(nav.topViewController?.preferredTransition) }
 
         func checkWall(_ expected: Bool, line: UInt = #line) async throws {
             let deadline = ContinuousClock.now + .seconds(5)
@@ -104,6 +158,18 @@ final class HomeFreeformPlaylistGroupTests: LibraryReleasedTwinTestCase {
             XCTFail("Expected playable favorites with cover wall = \(expected)", line: line)
         }
         try await checkWall(true)
+        nav.popViewController(animated: true)
+        try await waitForTransition(to: 1)
+        let section = try await waitForElement(identifier: "home.freeform.section.\(duplicate.id)", in: window)
+        let tile = try XCTUnwrap(AccessibilityTreeForTests.first(in: section) {
+            AccessibilityTreeForTests.identifier(of: $0)?.hasPrefix("home.freeform.item.song:") == true
+        })
+        let itemID = try XCTUnwrap(AccessibilityTreeForTests.identifier(of: tile)).dropFirst("home.freeform.item.".count)
+        XCTAssertTrue(tile.accessibilityActivate())
+        try await waitForTransition(to: 2)
+        guard case .likedSongs(_, let itemScope) = opened else { return XCTFail("Missing song artwork route") }
+        XCTAssertEqual(itemScope, "home.freeform.\(duplicate.id).\(itemID)")
+        try await checkWall(true)
         let find = try await waitForElement(identifier: "home.freeform.likedFind", in: window)
         XCTAssertTrue(activateToolbarConfirmation(in: host, element: find))
         let cancel = try await waitForElement(identifier: "library.pageFind.cancel", in: window)
@@ -120,6 +186,9 @@ final class HomeFreeformPlaylistGroupTests: LibraryReleasedTwinTestCase {
         library.remove(songIDs: songs.dropFirst(3).map(\.id), fromPlaylist: likedID)
         await library.waitForCatalogMirror()
         try await checkWall(false)
+        nav.popViewController(animated: true)
+        try await waitForTransition(to: 1)
+        _ = try await waitForElement(identifier: entryID, in: window)
     }
 
     func testFreeformPlaylistGroupResolvesChosenOrderHidesUnavailableAndRestoresInPlace() async throws {

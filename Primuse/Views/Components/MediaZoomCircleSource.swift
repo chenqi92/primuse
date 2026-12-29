@@ -37,6 +37,7 @@ enum MediaZoomScopedDestination: Hashable {
     case artist(Artist, scope: String)
     case playlist(Playlist, scope: String)
     case smartPlaylist(SmartPlaylist, scope: String)
+    case likedSongs(HomeFreeformSliceDestination, scope: String)
 }
 
 /// 列表页缩放转场源的裁剪形状：纯封面或圆形头像直接按自身形状飞出与缩回，避免拉扯标题文字。
@@ -80,8 +81,13 @@ private struct MediaZoomSourceScopeEnvironmentKey: EnvironmentKey {
     static let defaultValue = "default"
 }
 
+struct FreeformBlockZoomScope: Equatable {
+    let id: String
+    let songsOpenLikedDetail: Bool
+}
+
 private struct FreeformBlockZoomScopeEnvironmentKey: EnvironmentKey {
-    static let defaultValue: String? = nil
+    static let defaultValue: FreeformBlockZoomScope? = nil
 }
 
 extension EnvironmentValues {
@@ -95,7 +101,7 @@ extension EnvironmentValues {
         set { self[MediaZoomSourceScopeEnvironmentKey.self] = newValue }
     }
 
-    var freeformBlockZoomScope: String? {
+    var freeformBlockZoomScope: FreeformBlockZoomScope? {
         get { self[FreeformBlockZoomScopeEnvironmentKey.self] }
         set { self[FreeformBlockZoomScopeEnvironmentKey.self] = newValue }
     }
