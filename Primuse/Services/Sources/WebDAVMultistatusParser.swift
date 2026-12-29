@@ -1,4 +1,47 @@
 import Foundation
+import PrimuseKit
+
+/// 新增时先用原地址读取目录。端口可达、甚至 OPTIONS 宣称支持 DAV，都不能代替这一步。
+enum WebDAVDraftValidation {
+    static func resolve(
+        _ source: MusicSource,
+        validate: @Sendable (MusicSource) async throws -> Void
+    ) async throws -> MusicSource {
+        try Task.checkCancellation()
+        do {
+            try await validate(source)
+            return source
+        } catch {
+            guard source.type == .webdav, suggestsMissingPath(error) else { throw error }
+            for route in source.connectionCandidates {
+                guard let corrected = WebDAVPathPolicy.appendingDAV(to: source, route: route.kind) else { continue }
+                try Task.checkCancellation()
+                // 限定在修改的线路上验证，不能因为另一条线路可用就把猜测的路径存下来。
+                var trial = corrected
+                trial.connectionConfiguration?.selectedRoute = route.kind
+                do {
+                    try await validate(trial.projectingPreferredConnectionForLegacy())
+                    try Task.checkCancellation()
+                    return corrected
+                } catch where suggestsMissingPath(error) {
+                    continue
+                }
+            }
+            throw error
+        }
+    }
+
+    private static func suggestsMissingPath(_ error: any Error) -> Bool {
+        switch error {
+        case SourceError.pathNotFound: return true
+        case SourceError.connectionFailed(let reason):
+            return reason == WebDAVMultistatusParser.invalidResponse || reason == WebDAVMultistatusParser.missingResource
+        case let status as RemoteDirectoryHTTPStatusError:
+            return !status.isRateLimited && [400, 404, 405, 501].contains(status.statusCode)
+        default: return false
+        }
+    }
+}
 
 struct WebDAVMultistatusEntry: Sendable {
     let href: String
@@ -49,7 +92,7 @@ struct WebDAVMultistatusParseResult: Sendable {
     private static func failure(ofDirectory path: String, reason: Int?) -> any Error {
         switch reason {
         case nil:
-            return SourceError.connectionFailed("WebDAV directory response did not describe the requested resource")
+            return SourceError.connectionFailed(WebDAVMultistatusParser.missingResource)
         case 401, 403:
             let isRoot = path.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")).isEmpty
             return isRoot ? SourceError.authenticationFailed as any Error : RemoteLocationUnreadableError.accessDenied(path)
@@ -62,6 +105,9 @@ struct WebDAVMultistatusParseResult: Sendable {
 }
 
 final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
+    fileprivate static let invalidResponse = "Invalid WebDAV multistatus response"
+    fileprivate static let missingResource = "WebDAV directory response did not describe the requested resource"
+
     private struct Properties {
         var displayName: String?
         var contentLength: Int64?
@@ -106,13 +152,12 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
         parser.delegate = delegate
-        guard parser.parse() else {
+        let parsed = parser.parse()
+        guard delegate.sawMultistatusRoot else { throw SourceError.connectionFailed(invalidResponse) }
+        guard parsed else {
             throw SourceError.connectionFailed(
                 parser.parserError?.localizedDescription ?? "Invalid WebDAV XML response"
             )
-        }
-        guard delegate.sawMultistatusRoot else {
-            throw SourceError.connectionFailed("Invalid WebDAV multistatus response")
         }
         return WebDAVMultistatusParseResult(
             entries: delegate.entries,

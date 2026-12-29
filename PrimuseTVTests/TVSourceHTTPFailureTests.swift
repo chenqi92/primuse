@@ -10,6 +10,7 @@ final class TVSourceHTTPFailureTests: XCTestCase {
             let error: any Error
             func list(_ path: String) async throws -> [TVDirEntry] { throw error }
         }
+        let source = MusicSource(name: "Library", type: .webdav, host: "dav.example")
         let cases: [(any Error, TVSourceDraftLogin.Result)] = [
             (SourceError.authenticationFailed, .failed(PMString("ext.tv.test.authFailed"))),
             (HTTPResponseFailure(statusCode: 401), .failed(PMString("ext.tv.test.authFailed"))),
@@ -18,14 +19,21 @@ final class TVSourceHTTPFailureTests: XCTestCase {
             (CancellationError(), .cancelled)
         ]
         for (error, expected) in cases {
-            let result = await TVSourceDraftLogin.check(lister: RejectingLister(error: error))
+            let result = await TVSourceDraftLogin.check(source: source) { _ in RejectingLister(error: error) }
             XCTAssertEqual(result, expected)
         }
         let emptyServer = TVTimingOutLister(folders: [:], slowPaths: [], timeouts: 0)
-        let result = await TVSourceDraftLogin.check(lister: emptyServer)
+        let result = await TVSourceDraftLogin.check(source: source) { _ in emptyServer }
         XCTAssertEqual(result, .connected)
         let paths = await emptyServer.listed
         XCTAssertEqual(paths, ["/"])
+        let corrected = await TVSourceDraftLogin.check(source: source) { candidate in
+            if candidate.basePath == "/dav" { return emptyServer }
+            return RejectingLister(error: RemoteDirectoryHTTPStatusError(service: "WebDAV", statusCode: 405))
+        }
+        guard case .corrected(let config) = corrected else { return XCTFail("Expected a validated DAV path") }
+        XCTAssertEqual(config.publicEndpoint?.pathPrefix, "/dav")
+        XCTAssertNil(config.selectedRoute)
     }
 
     func testDraftResultCannotAuthorizeChangedAddressOrSecret() {

@@ -385,6 +385,50 @@ private final class LiveScanFileManager: FileManager, @unchecked Sendable {
 }
 
 final class WebDAVDirectoryQuotaTests: XCTestCase {
+    func testInitialDirectorySelectionNeedsOnlyTheDepthOneListing() async throws {
+        let fixture = DirectoryQuotaFixture { request in
+            guard request.value(forHTTPHeaderField: "Depth") == "1" else { return (405, [:], Data()) }
+            return DirectoryQuotaFixture.listing(request)
+        }
+        let connector = makeSource(fixture, host: "selection.invalid")
+        _ = try await connector.openRootDirectory()
+        try await connector.connect()
+        XCTAssertEqual(fixture.requests.map(\.httpMethod), ["PROPFIND"])
+        XCTAssertEqual(fixture.requests.first?.url?.path, "/Music")
+    }
+
+    func testDraftTriesDAVOnlyAfterTheRootRejectsPROPFIND() async throws {
+        let fixture = DirectoryQuotaFixture { request in
+            if request.url?.path == "/" { return (405, [:], Data()) }
+            return DirectoryQuotaFixture.listing(request)
+        }
+        let draft = MusicSource(name: "DAV", type: .webdav, host: "dav.example", port: 5244, useSsl: true)
+        addTeardownBlock {
+            fixture.close()
+            let cache = FileManager.default.temporaryDirectory.appendingPathComponent("primuse_webdav_cache").appendingPathComponent(draft.id)
+            try? FileManager.default.removeItem(at: cache)
+        }
+        let checked = try await WebDAVDraftValidation.resolve(draft) { candidate in
+            let c = WebDAVSource(sourceID: candidate.id, host: candidate.host!, port: candidate.port,
+                                 useSsl: candidate.useSsl, basePath: candidate.basePath, username: "", password: "",
+                                 sessionConfiguration: { fixture.configuration() }, quotaRegistry: fixture.registry)
+            do { try await c.connect() } catch { await c.disconnect(); throw error }
+            await c.disconnect()
+        }
+        XCTAssertEqual(checked.basePath, "/dav")
+        XCTAssertEqual(fixture.requests.compactMap { $0.url?.absoluteString }, ["https://dav.example:5244/", "https://dav.example:5244/dav/"])
+    }
+
+    func testDraftRecognizesWebFrontendEvenWhenItReportsSuccess() async throws {
+        let draft = MusicSource(name: "DAV", type: .webdav, host: "dav.example")
+        let checked = try await WebDAVDraftValidation.resolve(draft) { candidate in
+            if candidate.basePath != "/dav" {
+                _ = try WebDAVMultistatusParser.parse(Data("<html><body>Welcome</body></html>".utf8))
+            }
+        }
+        XCTAssertEqual(checked.basePath, "/dav")
+    }
+
     func testSourcesShareEightSlotsAndCancellingOneAdmitsWaitingSource() async throws {
         let fixture = DirectoryQuotaFixture { request in
             request.url!.path.contains("held-") ? nil : DirectoryQuotaFixture.listing(request)

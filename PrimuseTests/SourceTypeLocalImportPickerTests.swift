@@ -38,31 +38,26 @@ final class SourceTypeLocalImportPickerTests: XCTestCase {
         for _ in 0..<40 where modes.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
 
         XCTAssertEqual(modes.first, .items)
-        // 默认收起远端协议与网盘分类，不铺出 SMB/WebDAV/网盘长列表；点开分类后再显示，再点收起。
-        let protocolHeader = try XCTUnwrap(element("sourceCategory.protocol", in: window))
-        XCTAssertNotNil(element("sourceCategory.cloudDrive", in: window))
-        XCTAssertNil(element("sourceType.smb", in: window))
-        XCTAssertNil(element("sourceType.webdav", in: window))
-        XCTAssertNil(element("sourceType.baiduPan", in: window))
+    }
 
-        XCTAssertTrue(protocolHeader.accessibilityActivate())
-        var smbRow: NSObject?
-        for _ in 0..<20 where smbRow == nil {
-            try await Task.sleep(for: .milliseconds(50))
-            window.layoutIfNeeded()
-            smbRow = element("sourceType.smb", in: window)
-        }
-        XCTAssertNotNil(smbRow)
+    func testNetworkGroupsStartOpenAndCollapseIndependently() async throws {
+        let window = try await hostSourceTypeSelection()
+        XCTAssertNotNil(element("sourceType.smb", in: window))
         XCTAssertNotNil(element("sourceType.webdav", in: window))
-        XCTAssertNil(element("sourceType.baiduPan", in: window))
+        XCTAssertNotNil(element("sourceType.baiduPan", in: window))
 
-        let expandedHeader = try XCTUnwrap(element("sourceCategory.protocol", in: window))
-        XCTAssertTrue(expandedHeader.accessibilityActivate())
-        for _ in 0..<20 where element("sourceType.smb", in: window) != nil {
-            try await Task.sleep(for: .milliseconds(50))
-            window.layoutIfNeeded()
+        for visible in [false, true] {
+            let header = try XCTUnwrap(element("sourceCategory.protocol", in: window))
+            XCTAssertTrue(header.accessibilityActivate())
+            for _ in 0..<30 {
+                try await Task.sleep(for: .milliseconds(50))
+                window.layoutIfNeeded()
+                if (element("sourceType.webdav", in: window) != nil) == visible { break }
+            }
+            XCTAssertEqual(element("sourceType.webdav", in: window) != nil, visible)
+            XCTAssertEqual(element("sourceType.smb", in: window) != nil, visible)
+            XCTAssertNotNil(element("sourceType.baiduPan", in: window))
         }
-        XCTAssertNil(element("sourceType.smb", in: window))
     }
 
     private func hostSourceTypeSelection() async throws -> UIWindow {
@@ -82,7 +77,7 @@ final class SourceTypeLocalImportPickerTests: XCTestCase {
         // 无障碍树只在辅助功能开着时才建,用测试工具取窗口(见 `AccessibilityTreeForTests`)。
         let window = AccessibilityTreeForTests.makeWindow(in: scene)
         // 列表只建看得见的行:窗口拉高,「本地」那一组不用滚动就在里面。
-        window.frame = CGRect(x: 0, y: 0, width: 390, height: 4_000)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 6_000)
         window.rootViewController = UIHostingController(rootView: root)
         previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
         window.makeKeyAndVisible()

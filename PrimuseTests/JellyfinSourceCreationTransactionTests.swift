@@ -179,6 +179,114 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
         }
     }
 
+    func testCheckedDraftSkipsLoginOnlyForUnchangedConnection() async {
+        enum Change: CaseIterable { case rename, secret, endpoint, headers, code, address, invalidate, retest }
+        for change in Change.allCases {
+            let transaction = MediaServerSourceCreationTransaction()
+            let original = makeSource(type: .navidrome)
+            transaction.submit(
+                source: original, secret: "key", addressSignature: "route",
+                validate: { _, _ in }, testOnly: true,
+                persistCredential: { _, _ in XCTFail(); return false }, removeCredential: { _ in false },
+                persistSource: { _ in XCTFail() }, onCommit: { _ in XCTFail() }
+            )
+            await waitUntil { !transaction.isRunning }
+            XCTAssertTrue(transaction.hasVerifiedAddress("route"))
+            XCTAssertFalse(transaction.hasVerifiedAddress("different"))
+            var next = original
+            next.id = UUID().uuidString
+            next.name = "Renamed"
+            next.modifiedAt = Date()
+            if change == .endpoint { next.port = 9000 }
+            if change == .invalidate { transaction.invalidateTest() }
+            var saved: [MusicSource] = []
+            transaction.submit(
+                source: next, secret: change == .secret ? "key " : "key",
+                headers: change == .headers ? [.init(name: "X-Test", value: "value")] : [],
+                accessCode: change == .code ? "new" : nil, addressSignature: change == .address ? "another" : "route",
+                validate: { _, _ in throw SourceError.authenticationFailed }, testOnly: change == .retest,
+                persistCredential: { _, _ in true }, removeCredential: { _ in true },
+                persistSource: { saved.append($0) }, onCommit: { _ in }
+            )
+            await waitUntil { !transaction.isRunning }
+            XCTAssertEqual(saved, change == .rename ? [next] : [], "\(change)")
+            if change != .rename {
+                guard case .failed(let rejection) = transaction.testResult else { return XCTFail("Expected revalidation for \(change)") }
+                XCTAssertEqual(rejection.kind, .authentication)
+            }
+        }
+    }
+
+    func testVerifiedWebDAVPathIsShownAndSavedWithoutRepeatingEitherProbe() async throws {
+        for manual in [false, true] {
+            let transaction = MediaServerSourceCreationTransaction()
+            let count = MediaServerPreflightCounter()
+            var displayed = makeSource(type: .webdav)
+            var saved: [MusicSource] = []
+            func submit(test: Bool) {
+                transaction.submit(
+                    source: displayed, secret: "fixture", addressSignature: displayed.basePath ?? "/",
+                    updateTestAddress: { checked in displayed = checked; return checked.basePath ?? "/" },
+                    validate: { source, _ in
+                        await count.increment()
+                        guard source.basePath == "/dav" else {
+                            throw RemoteDirectoryHTTPStatusError(service: "WebDAV", statusCode: 405)
+                        }
+                    },
+                    testOnly: test, persistCredential: { _, _ in true }, removeCredential: { _ in true },
+                    persistSource: { saved.append($0) }, onCommit: { _ in }
+                )
+            }
+            if manual {
+                submit(test: true)
+                await waitUntil { !transaction.isRunning }
+                XCTAssertEqual(displayed.basePath, "/dav")
+                XCTAssertTrue(transaction.hasVerifiedAddress("/dav"))
+                XCTAssertTrue(saved.isEmpty)
+            }
+            submit(test: false)
+            await waitUntil { !transaction.isRunning }
+            let checks = await count.value
+            XCTAssertEqual(checks, 2)
+            XCTAssertEqual(saved.count, 1)
+            XCTAssertEqual(saved.first?.connectionCandidates.first?.endpoint?.pathPrefix, "/dav")
+            XCTAssertEqual(saved.first?.basePath, "/dav")
+        }
+    }
+
+    func testFailedWebDAVGuessCannotChangeOfflineSaveAndAuthIsNeverRetried() async {
+        let failures: [(any Error, Int)] = [
+            (SourceError.pathNotFound("/"), 2), (SourceError.authenticationFailed, 1),
+            (URLError(.timedOut), 1), (URLError(.serverCertificateUntrusted), 1),
+            (TrustedHTTPTransportError.permissionRequired(host: "http://dav.example:5244"), 1),
+            (SourceError.connectionFailed("Not connected"), 1),
+            (RemoteDirectoryHTTPStatusError(service: "WebDAV", statusCode: 429), 1)
+        ]
+        for (error, expectedAttempts) in failures {
+            let transaction = MediaServerSourceCreationTransaction()
+            let source = makeSource(type: .webdav)
+            let count = MediaServerPreflightCounter()
+            var offline: MusicSource?
+            transaction.submit(
+                source: source, secret: "fixture",
+                validate: { _, _ in
+                    await count.increment()
+                    throw error
+                },
+                persistUnverified: { offline = $0 },
+                persistCredential: { _, _ in true }, removeCredential: { _ in true },
+                persistSource: { _ in XCTFail() }, onCommit: { _ in }
+            )
+            await waitUntil { !transaction.isRunning }
+            let attempts = await count.value
+            XCTAssertEqual(attempts, expectedAttempts)
+            XCTAssertNil(offline)
+            guard let failure = transaction.failure else { return XCTFail("Expected failure") }
+            transaction.saveAnyway(after: failure.id)
+            XCTAssertEqual(offline, source)
+        }
+    }
+
     func testNavidromeRejectsDraftCredentialsBeforePersistence() async throws {
         var source = makeSource(type: .navidrome)
         source.useSsl = true

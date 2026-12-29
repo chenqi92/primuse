@@ -11,6 +11,27 @@ public struct WebDAVPathPolicy: Equatable, Sendable {
         self.basePath = Self.normalizeAbsolutePath(basePath ?? "/")
     }
 
+    /// 只改本次验证的直连线路。保留反代前缀、手选线路和其他地址各自的目录。
+    public static func appendingDAV(to source: MusicSource, route: SourceConnectionCandidateKind) -> MusicSource? {
+        guard source.type == .webdav, var configuration = source.effectiveConnectionConfiguration,
+              var endpoint = source.connectionCandidates.first(where: { $0.kind == route })?.endpoint else { return nil }
+        let prefix = endpoint.pathPrefix ?? ""
+        let components = prefix.split(separator: "/").map { ($0.removingPercentEncoding ?? String($0)).lowercased() }
+        guard !components.contains(where: { ["dav", "webdav", ".", ".."].contains($0) }) else { return nil }
+        endpoint.pathPrefix = (prefix.hasSuffix("/") ? String(prefix.dropLast()) : prefix) + "/dav"
+        switch route {
+        case .localAddress: configuration.localEndpoint = endpoint
+        case .publicAddress: configuration.publicEndpoint = endpoint
+        case .alternative(let id):
+            guard let index = configuration.additionalEndpoints.firstIndex(where: { $0.id == id }) else { return nil }
+            configuration.additionalEndpoints[index].endpoint = endpoint
+        case .vendorRemote, .palveniConnect: return nil
+        }
+        var updated = source
+        updated.connectionConfiguration = configuration
+        return updated.projectingPreferredConnectionForLegacy()
+    }
+
     /// Converts a PROPFIND `<D:href>` to a source-relative path, resolving a
     /// relative reference against the configured base URL.
     ///

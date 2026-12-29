@@ -4,21 +4,22 @@ import Testing
 
 @Suite("新增音乐源分类折叠与检索策略")
 struct SourceCatalogPresentationPolicyTests {
-    @Test("远端四个分类默认收起，且完整覆盖全部非本机、非 Apple 的可选来源")
-    func collapsibleGroupsCoverAllRemoteCatalogTypesAndDefaultCollapsed() {
+    @Test("远端四个分类默认展开，且完整覆盖全部非本机、非 Apple 的可选来源")
+    func collapsibleGroupsCoverAllRemoteCatalogTypesAndDefaultExpanded() {
         let groups = SourceCatalogPresentationPolicy.collapsibleGroups()
         #expect(groups.map(\.category) == [.mediaServer, .nas, .protocol, .cloudDrive])
 
+        let initial = SourceCatalogPresentationPolicy.initiallyExpandedCategories
         for group in groups {
             #expect(!SourceCatalogPresentationPolicy.isCategoryExpanded(
                 group.category,
                 query: "",
-                manuallyExpanded: []
+                manuallyExpanded: initial.subtracting([group.category])
             ))
             #expect(SourceCatalogPresentationPolicy.isCategoryExpanded(
                 group.category,
                 query: "",
-                manuallyExpanded: [group.category]
+                manuallyExpanded: initial
             ))
         }
 

@@ -4,6 +4,30 @@ import Testing
 
 @Suite("WebDAV path policy")
 struct WebDAVPathPolicyTests {
+    @Test func draftCorrectionKeepsTheSelectedRouteAndOtherDirectories() throws {
+        let local = SourceConnectionEndpoint(host: "192.168.1.5", port: 5244, useSsl: false)
+        let remote = SourceConnectionEndpoint(host: "music.example", port: 443, useSsl: true, pathPrefix: "/proxy/")
+        let config = SourceConnectionConfiguration(localEndpoint: local, publicEndpoint: remote, selectedRoute: .publicAddress)
+        let source = MusicSource(name: "Library", type: .webdav, connectionConfiguration: config)
+        #expect(WebDAVPathPolicy.appendingDAV(to: source, route: .localAddress) == nil)
+        let corrected = try #require(WebDAVPathPolicy.appendingDAV(to: source, route: .publicAddress))
+        #expect(corrected.connectionConfiguration?.localEndpoint == local)
+        #expect(corrected.connectionConfiguration?.selectedRoute == .publicAddress)
+        #expect(corrected.basePath == "/proxy/dav")
+        #expect(corrected.host == remote.host && corrected.useSsl)
+        let restored = try JSONDecoder().decode(MusicSource.self, from: JSONEncoder().encode(corrected))
+        #expect(restored.connectionCandidates.first?.endpoint?.pathPrefix == "/proxy/dav")
+    }
+
+    @Test func davCorrectionNeverDoublesExistingPathsOrChangesOtherProtocols() {
+        for path in ["/dav", "/DAV/", "/sub/dav/Music", "/remote.php/webdav", "/remote.php/dav/files/me"] {
+            let source = MusicSource(name: "DAV", type: .webdav, host: "music.example", basePath: path)
+            #expect(WebDAVPathPolicy.appendingDAV(to: source, route: .publicAddress) == nil)
+        }
+        let source = MusicSource(name: "OpenList", type: .openList, host: "music.example")
+        #expect(WebDAVPathPolicy.appendingDAV(to: source, route: .publicAddress) == nil)
+    }
+
     @Test("Direct WebDAV roots map hrefs to source-relative paths")
     func directRoot() {
         let policy = WebDAVPathPolicy(basePath: "/dav/")

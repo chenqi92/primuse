@@ -138,6 +138,7 @@ struct TVSourceAddressRow: Identifiable, Equatable {
 struct TVSourceDraftLogin: Equatable, Sendable {
     enum Result: Equatable, Sendable {
         case connected
+        case corrected(SourceConnectionConfiguration)
         case needsTwoFactor
         case failed(String)
         case cancelled
@@ -179,20 +180,30 @@ struct TVSourceDraftLogin: Equatable, Sendable {
         }
         let scanner = TVSourceScanner()
         scanner.isTestingDraft = true
-        guard let lister = scanner.makeLister(source: source, credential: credential) else {
-            return .failed(PMString("ext.tv.test.missingCredential"))
+        return await Self.check(source: source) { candidate in
+            await scanner.makeLister(source: candidate, credential: credential)
         }
-        // Palveni Connect 等端口就绪后才由扫描器构建连接器，要保留到本次验证结束。
-        defer { withExtendedLifetime(scanner) {} }
-        return await Self.check(lister: lister)
     }
 
-    static func check(lister: any TVDirectoryLister) async -> Result {
+    static func check(
+        source: MusicSource,
+        makeLister: @escaping @Sendable (MusicSource) async -> (any TVDirectoryLister)?
+    ) async -> Result {
+        struct MissingCredential: Error {}
         do {
-            try await AsyncOperationTimeout.run(seconds: 15) {
-                _ = try await lister.list("/")
+            let checked = try await AsyncOperationTimeout.run(seconds: 15) {
+                try await WebDAVDraftValidation.resolve(source) { candidate in
+                    guard let lister = await makeLister(candidate) else { throw MissingCredential() }
+                    _ = try await lister.list("/")
+                }
             }
-            return Task.isCancelled ? .cancelled : .connected
+            try Task.checkCancellation()
+            if let config = checked.connectionConfiguration, config != source.connectionConfiguration {
+                return .corrected(config)
+            }
+            return .connected
+        } catch is MissingCredential {
+            return .failed(PMString("ext.tv.test.missingCredential"))
         } catch {
             if OperationCancellationPolicy.isCancellation(error) { return .cancelled }
             if SourceFailureClassifier.requiresTwoFactor(error) { return .needsTwoFactor }

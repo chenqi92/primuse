@@ -89,7 +89,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     @State var pendingRestoredCloudDraft: AddSourceDraftRestoration.Pending?
     @State var discoveryService = NetworkDiscoveryService()
     @State var searchQuery = ""
-    @State var expandedCategories: Set<SourceCategory> = []
+    @State var expandedCategories = SourceCatalogPresentationPolicy.initiallyExpandedCategories
     #if os(macOS)
     @State var pendingType: MusicSourceType?
     #endif

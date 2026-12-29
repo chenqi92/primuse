@@ -319,12 +319,9 @@ struct AddSourceView: View {
             guard !supportsAdaptiveConnections else { return }
             updateDefaultPortForSSLChange(port: $publicPort, from: oldValue, to: newValue)
         }
-        // 地址一改,正在跑的那一轮探测和它的结论就都作废 —— 留着会让用户以为
-        // 新地址也试过了,而那一轮拿回来的端点对应的已经是旧输入。只盯真正影响
-        // "连到哪里"的那几项,展开高级选项不该清空失败清单。
-        .onChange(of: addressProbeSignature) { _, _ in
+        .onChange(of: addressProbeSignature) { _, signature in
             cancelAddressProbe()
-            mediaServerCreationTransaction.invalidateTest()
+            if !mediaServerCreationTransaction.hasVerifiedAddress(signature) { mediaServerCreationTransaction.invalidateTest() }
         }
         .onChange(of: connectionTestFields) { mediaServerCreationTransaction.invalidateTest() }
         .onChange(of: customHeaders.rows) { mediaServerCreationTransaction.invalidateTest() }
@@ -1820,39 +1817,11 @@ struct AddSourceView: View {
     #endif
 
     private func loadAdaptiveConnectionFields(from source: MusicSource) {
-        let configuration = source.effectiveConnectionConfiguration
-            ?? SourceConnectionConfiguration()
+        let configuration = source.effectiveConnectionConfiguration ?? SourceConnectionConfiguration()
 
-        if let endpoint = configuration.localEndpoint {
-            host = endpoint.host
-            port = String(endpoint.port)
-            useSsl = endpoint.useSsl
-            if sourceType.supportsEndpointPathPrefix {
-                localPathPrefix = endpoint.pathPrefix ?? ""
-            }
-        } else {
-            host = ""
-            if !sourceType.supportsEndpointSpecificPath {
-                basePath = source.basePath ?? ""
-            }
-        }
-
-        if let endpoint = configuration.publicEndpoint {
-            publicHost = endpoint.host
-            publicPort = String(endpoint.port)
-            publicUseSsl = endpoint.useSsl
-            publicBasePath = endpoint.pathPrefix ?? ""
-        }
-        vendorIdentifier = configuration.vendorIdentifier ?? ""
-
-        if sourceType.usesSynologyConnectionMode {
-            synologyConnectionMode = configuration.remoteAccessMode == .vendor
-                ? .quickConnect
-                : .address
-        } else if sourceType == .fnMusic {
-            fnMusicConnectionMode = configuration.remoteAccessMode == .vendor
-                ? .fnConnect
-                : .address
+        applyResolvedConfiguration(configuration)
+        if configuration.localEndpoint == nil && !sourceType.supportsEndpointSpecificPath {
+            basePath = source.basePath ?? ""
         }
 
         // 已存的端点渲染回地址串,协议与端口都写在里面,再读一遍能原样回到同一个
@@ -1866,7 +1835,6 @@ struct AddSourceView: View {
                 addressRows.first { $0.savedRoute == selection }?.id
             }
         }
-        resolvedConfiguration = configuration
         addressBaseline = drafts.isEmpty ? nil : drafts
     }
 
@@ -2025,6 +1993,10 @@ struct AddSourceView: View {
     private func submit(testOnly: Bool = false) {
         guard !isSubmitDisabled, !testOnly || offersConnectionTest else { return }
         focusedField = nil
+        if !testOnly, offersConnectionTest, mediaServerCreationTransaction.hasVerifiedAddress(addressProbeSignature) {
+            saveSource()
+            return
+        }
         mediaServerCreationTransaction.invalidateTest()
         if sourceType == .infiniCloud,
            InfiniCloudAPIClient.needsDiscovery(
@@ -2269,6 +2241,19 @@ struct AddSourceView: View {
         if selectedAddressRowID == Self.palveniConnectSelectionID, palveniConnectBinding?.isUsable == true {
             configuration.selectedRoute = .palveniConnect
         }
+        applyResolvedConfiguration(configuration)
+        // SMB、NFS 和 FTP 把地址里的目录保存在源级字段。
+        let paths = reading.rows.compactMap { row -> String? in
+            guard case let .endpoint(endpoint) = row, endpoint.slot != nil else { return nil }
+            return endpoint.input.pathPrefix
+        }
+        applyAddressPath(paths.first)
+        autoAssignNameIfNeeded(
+            preferred: configuration.vendorIdentifier ?? configuration.localEndpoint?.host ?? configuration.publicEndpoint?.host
+        )
+    }
+
+    private func applyResolvedConfiguration(_ configuration: SourceConnectionConfiguration) {
         resolvedConfiguration = configuration
         let localEndpoint = configuration.localEndpoint
         let publicEndpoint = configuration.publicEndpoint
@@ -2292,16 +2277,6 @@ struct AddSourceView: View {
         if sourceType == .fnMusic {
             fnMusicConnectionMode = usesVendor ? .fnConnect : .address
         }
-
-        // SMB、NFS 和 FTP 把地址里的目录保存在源级字段。
-        let paths = reading.rows.compactMap { row -> String? in
-            guard case let .endpoint(endpoint) = row, endpoint.slot != nil else { return nil }
-            return endpoint.input.pathPrefix
-        }
-        applyAddressPath(paths.first)
-        autoAssignNameIfNeeded(
-            preferred: resolvedVendorIdentifier ?? localEndpoint?.host ?? publicEndpoint?.host
-        )
     }
 
     /// `smb://nas/music` 里的那截路径不属于端点:SMB 的共享名、NFS 的导出路径、
@@ -2538,7 +2513,13 @@ struct AddSourceView: View {
             let manager = sourceManager, continues = continuesToConnectionAfterSave
             mediaServerCreationTransaction.submit(
                 source: source, secret: draft.secret, gatewayCredential: gatewayPayload?.credential,
-                headers: draft.headers, validate: { source, _ in try await draft.validate(source, using: manager, allowsOpenListOTP: continues && !testOnly) },
+                headers: draft.headers, accessCode: draft.accessCode, addressSignature: addressProbeSignature,
+                updateTestAddress: { checked in
+                    loadAdaptiveConnectionFields(from: checked)
+                    addressBaseline = nil
+                    return addressProbeSignature
+                },
+                validate: { source, _ in try await draft.validate(source, using: manager, allowsOpenListOTP: continues && !testOnly) },
                 testOnly: testOnly, confirmedOffline: confirmedOffline,
                 persistUnverified: { source in
                     guard let onCreate else { throw MediaServerSourceCreationError.missingPersistenceHandler }

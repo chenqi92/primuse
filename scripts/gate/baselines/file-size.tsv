@@ -124,7 +124,7 @@ Primuse/Views/Settings/SettingsView.swift	3864
 Primuse/Views/Settings/ThemeColorSettingsView.swift	1074
 Primuse/Views/Sharing/LyricPoster/LyricPosterShareSheet.swift	1188
 Primuse/Views/Sharing/ServerMediaShareSheet.swift	2858
-Primuse/Views/Sources/AddSourceView.swift	2879
+Primuse/Views/Sources/AddSourceView.swift	2860
 Primuse/Views/Sources/BrowserChrome.swift	1285
 Primuse/Views/Sources/CloudDriveConnectionView.swift	1143
 Primuse/Views/Sources/ConnectionFlowView.swift	1728
@@ -199,7 +199,7 @@ PrimuseTV/Views/TVLibraryView.swift	2332
 PrimuseTV/Views/TVNowPlayingView.swift	2329
 PrimuseTV/Views/TVPodcastsView.swift	1479
 PrimuseTV/Views/TVRoot.swift	1089
-PrimuseTV/Views/TVSourceFormView.swift	2096
+PrimuseTV/Views/TVSourceFormView.swift	2094
 PrimuseTV/Views/TVSourcesView.swift	1665
 PrimuseTVTests/TVLibraryStateTests.swift	2476
 PrimuseTVTests/TVMetadataParityTests.swift	1322

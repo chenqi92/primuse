@@ -97,8 +97,7 @@ struct ConnectorDirectoryBrowserView: View {
                 load: { path in
                     try await OpenListCredentialPrompt.retryingWithPrompts(source: source) {
                         try await DirectoryBrowserTransportTrust.ensureInsecureHTTPAccess(for: source)
-                        try await connector.connect()
-                        let loaded = try await connector.listFiles(at: path)
+                        let loaded = try await browse(at: path)
                         await MainActor.run {
                             persistDirectoryNames(from: loaded)
                         }
@@ -461,9 +460,16 @@ struct ConnectorDirectoryBrowserView: View {
         )
         return try await DirectoryBrowserNetworkRetry.loadWithLocalNetworkAuthorizationGrace {
             try await DirectoryBrowserTransportTrust.ensureInsecureHTTPAccess(for: source)
-            try await connector.connect()
-            return try await connector.listFiles(at: connectorPath)
+            return try await browse(at: connectorPath)
         }
+    }
+
+    private func browse(at path: String) async throws -> [RemoteFileItem] {
+        if onConfirm != nil, source.type == .webdav, path == "/", let dav = connector as? WebDAVSource {
+            return try await dav.openRootDirectory()
+        }
+        try await connector.connect()
+        return try await connector.listFiles(at: path)
     }
 
     private var policySelectedDirectories: Binding<[String]> {

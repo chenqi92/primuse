@@ -480,11 +480,8 @@ struct TVSourceFormView: View {
                 to: newValue
             )
         }
-        // 地址一改,正在跑的那一轮探测和它的结论就都作废 —— 留着会让用户以为
-        // 新地址也试过了,而那一轮拿回来的端点对应的已经是旧输入。只盯真正影响
-        // "连到哪里"的那几项,展开高级选项不该清空失败清单。
-        .onChange(of: addressProbeSignature) { _, _ in
-            cancelAddressProbe()
+        .onChange(of: addressProbeSignature) { _, signature in
+            if resolvedSelection?.signature != signature { cancelAddressProbe() }
         }
         .onChange(of: [username, password, cloudAPIToken, fnConnectAccessCode, pathText, s3Region, effectiveAuthType.rawValue]) {
             testResult = nil
@@ -1151,18 +1148,15 @@ struct TVSourceFormView: View {
         testing = false
         savingAfterCheck = false
         testResult = nil
+        verifiedDraftIdentity = nil
+        verifiedDraftDeviceID = nil
         addressProbe.invalidate()
         resolvedSelection = nil
     }
 
     // MARK: - 提交
 
-    /// 按下「保存」或「测试连接」之后要做的那件事。写成枚举而不是回调闭包:
-    /// 探测在 `Task` 里跑,而闭包不是 `Sendable`,枚举是。
-    private enum AddressResolutionIntent {
-        case save
-        case test
-    }
+    private enum AddressResolutionIntent { case save, test }
 
     private func save() {
         guard canSubmitNow else { return }
@@ -1197,7 +1191,10 @@ struct TVSourceFormView: View {
         }
     }
 
-    private func runTest() { beginAddressResolution(for: .test) }
+    private func runTest() {
+        cancelAddressProbe()
+        beginAddressResolution(for: .test)
+    }
 
     private func beginAddressResolution(for intent: AddressResolutionIntent) {
         guard supportsAdaptiveConnections, type.requiresHost else {
@@ -1208,15 +1205,11 @@ struct TVSourceFormView: View {
         let reading = addressReading
         guard reading.isSubmittable(hasUsablePalveniConnect: hasUsablePalveniConnectRoute) else { return }
 
-        let probing = Set<UUID>(
-            zip(
-                addressRows,
-                SourceAddressFormPolicy.rowsRequiringProbe(drafts: addressRows.map(\.draft), baseline: addressBaseline)
-            ).compactMap { row, needsProbe in
-                guard needsProbe, selectedAddressRowID == nil || selectedAddressRowID == row.id else { return nil }
-                return row.id
-            }
-        )
+        let required = SourceAddressFormPolicy.rowsRequiringProbe(drafts: addressRows.map(\.draft), baseline: addressBaseline)
+        let probing = Set<UUID>(zip(addressRows, required).compactMap { row, needsProbe in
+            guard needsProbe, selectedAddressRowID == nil || selectedAddressRowID == row.id else { return nil }
+            return row.id
+        })
         plog(
             "🔎 Source address submit type=\(type.rawValue) editing=\(editing != nil) "
                 + "rows=\(addressRows.count) probing=\(probing.count)"
@@ -1228,8 +1221,7 @@ struct TVSourceFormView: View {
             return
         }
 
-        // 刚在「测试连接」里探过同一组地址,直接用那一轮的结论。
-        if let resolved = resolvedSelection, resolved.signature == addressProbeSignature {
+        if intent == .save, let resolved = resolvedSelection, resolved.signature == addressProbeSignature {
             applyAddressPlan(reading, selected: resolved.selected)
             perform(intent)
             return
@@ -1272,10 +1264,9 @@ struct TVSourceFormView: View {
         }
         guard canSubmitNow, let source = draftSource() else { return }
         let draft = draftAuthenticationIdentity(source)
-        if intent == .save, verifiedDraftIdentity == draft, verifiedDraftDeviceID != nil {
-            commitSave()
-            return
-        }
+        if intent == .save, verifiedDraftIdentity == draft { commitSave(); return }
+        verifiedDraftIdentity = nil
+        verifiedDraftDeviceID = nil
         testing = true
         savingAfterCheck = intent == .save
         testResult = nil
@@ -1286,8 +1277,15 @@ struct TVSourceFormView: View {
             savingAfterCheck = false
             guard let current = draftSource(), draftAuthenticationIdentity(current) == draft else { return }
             switch result {
-            case .connected:
-                testResult = PMString("ext.tv.test.connectedPrefix") + (source.host ?? source.name)
+            case .connected, .corrected:
+                if case let .corrected(config) = result {
+                    loadAddressRows(config)
+                    resolvedSelection = ResolvedAddressSelection(signature: addressProbeSignature, selected: [:])
+                    addressProbe.invalidate()
+                }
+                guard let checked = draftSource() else { return }
+                verifiedDraftIdentity = draftAuthenticationIdentity(checked)
+                testResult = PMString("ext.tv.test.connectedPrefix") + (checked.host ?? checked.name)
                 if intent == .save { commitSave() }
             case .needsTwoFactor:
                 saveAfterOTP = intent == .save

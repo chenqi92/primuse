@@ -1,14 +1,16 @@
 import Foundation
 
-/// 「新增音乐源」类型目录的分组顺序、默认折叠与关键词检索规则。
+/// 「新增音乐源」类型目录的分组顺序、展开状态与关键词检索规则。
 public enum SourceCatalogPresentationPolicy {
-    /// 远端与网络类来源按常见度排列，默认收起，避免一打开就把几十项协议与网盘同时铺满整页。
+    /// 远端与网络类来源按常见度排列。
     public static let collapsibleCategoryOrder: [SourceCategory] = [
         .mediaServer,
         .nas,
         .protocol,
         .cloudDrive,
     ]
+
+    public static let initiallyExpandedCategories = Set(collapsibleCategoryOrder)
 
     public static func normalizedQuery(_ query: String) -> String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)

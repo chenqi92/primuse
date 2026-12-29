@@ -42,15 +42,11 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     static let diagnosticBodyByteLimit = 4096
     private var metadataSuffixRangeCapabilityCache = MetadataSuffixRangeCapabilityCache()
     private var completeMetadataFallbackTasks: [String: Task<URL, Error>] = [:]
-    /// The server (or a reverse proxy in front of it) answered a byte-range
-    /// read with the whole file. Playback ranges are then cut from one local
-    /// copy instead of failing, or re-downloading the file, chunk by chunk.
+    /// 服务器忽略分段请求时，从同一份本地副本切片，避免反复下载整个文件。
     private var rangeRequestsUnsupported = false
     private let cacheDirectory: URL
 
-    /// 长生命周期 session, 让 fetchRange 复用 HTTP keep-alive 连接,
-    /// 避免每次 chunk fetch 都重新 SSL handshake。
-    /// 8 路并发: 配合 CloudPlaybackSource 小文件全 prefetch 时多 chunk 并发。
+    /// 目录和分段读取各自复用长连接。
     private var directorySession: URLSession?
     private var activeDirectoryTasks: [UUID: (session: URLSession, task: Task<(Data, URLResponse), Error>)] = [:]
     private var rangeSession: SourceRequestSession?
@@ -91,20 +87,16 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             .appendingPathComponent(MusicSourceSecurityRevision.cacheNamespace(for: sourceID))
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         self.cacheDirectory = cacheDir
-        self.directorySession = Self.makeRangeSession(
-            host: host, port: port, useSsl: useSsl, username: username, password: password,
-            alternateTLSValidationHostname: alternateTLSValidationHostname, configuration: sessionConfiguration()
-        )
-        self.rangeSession = SourceRequestSession(Self.makeRangeSession(
-            host: host, port: port, useSsl: useSsl, username: username, password: password,
-            alternateTLSValidationHostname: alternateTLSValidationHostname, configuration: sessionConfiguration()
-        ))
-        self.redirectedMediaSession = SourceRequestSession(Self.makeRangeSession(
-            host: host, port: port, useSsl: useSsl,
-            username: username, password: password,
-            alternateTLSValidationHostname: alternateTLSValidationHostname,
-            configuration: sessionConfiguration(), manualMediaRedirects: true
-        ))
+        func makeSession(manualMediaRedirects: Bool = false) -> URLSession {
+            Self.makeRangeSession(
+                host: host, port: port, useSsl: useSsl, username: username, password: password,
+                alternateTLSValidationHostname: alternateTLSValidationHostname,
+                configuration: sessionConfiguration(), manualMediaRedirects: manualMediaRedirects
+            )
+        }
+        self.directorySession = makeSession()
+        self.rangeSession = SourceRequestSession(makeSession())
+        self.redirectedMediaSession = SourceRequestSession(makeSession(manualMediaRedirects: true))
     }
 
     private static func makeRangeSession(
@@ -160,25 +152,35 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         ) { return }
         let task = Task { [weak self] in
             guard let self else { throw CancellationError() }
-            try await self.establishConnection(generation: generation, routeGeneration: routeGeneration)
+            _ = try await self.establishConnection(generation, routeGeneration, depth: "0")
         }
         connectTask = task
-        defer {
-            if connectionGeneration == generation { connectTask = nil }
-        }
+        defer { if connectionGeneration == generation { connectTask = nil } }
         try await task.value
         guard connectionGeneration == generation else { throw CancellationError() }
     }
 
-    private func establishConnection(generation: UUID, routeGeneration: UInt64) async throws {
+    /// 新建源已经测过连接。选目录时用实际列表建立新会话，避免再单独请求一次目录属性。
+    func openRootDirectory() async throws -> [RemoteFileItem] {
+        if isConnected || connectTask != nil {
+            try await connect()
+            return try await listFiles(at: "/")
+        }
+        ensureTransportSessions()
+        let generation = connectionGeneration
+        let route = await SourceConnectionRuntime.shared.routeGeneration()
+        return try await establishConnection(generation, route, depth: "1")
+    }
+
+    private func establishConnection(_ generation: UUID, _ routeGeneration: UInt64, depth: String) async throws -> [RemoteFileItem] {
         guard connectionGeneration == generation else { throw CancellationError() }
-        // All WebDAV transports use per-connector sessions.
         do {
-            _ = try await listFilesUsingTrustedTransport(at: "/", depth: "0")
+            let entries = try await listFilesUsingTrustedTransport(at: "/", depth: depth)
             try Task.checkCancellation()
             guard connectionGeneration == generation else { throw CancellationError() }
             isConnected = true
             verifiedRouteGeneration = routeGeneration
+            return entries
         } catch {
             guard connectionGeneration == generation else { throw CancellationError() }
             if useSsl, SSLTrustStore.sslErrorDomain(from: error) != nil {
@@ -210,9 +212,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     }
 
     func listFiles(at path: String) async throws -> [RemoteFileItem] {
-        guard isConnected else {
-            throw SourceError.connectionFailed("Not connected")
-        }
+        guard isConnected else { throw SourceError.connectionFailed("Not connected") }
 
         let generation = connectionGeneration
         var completedRetryAttempts = 0

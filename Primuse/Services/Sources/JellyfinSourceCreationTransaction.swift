@@ -197,6 +197,7 @@ final class MediaServerSourceCreationTransaction {
     private var task: Task<Void, Never>?
     private var generation: UInt64 = 0
     @ObservationIgnored private var pendingSave: (@MainActor () -> Void)?
+    @ObservationIgnored private var verified: VerifiedDraft?
 
     private(set) var isRunning = false
     private(set) var isTesting = false
@@ -212,12 +213,41 @@ final class MediaServerSourceCreationTransaction {
 extension MediaServerSourceCreationTransaction {
     typealias Preflight = @Sendable (MusicSource, String) async throws -> Void
 
+    /// 仅当前表单存活期间使用。每次提交都会新建源，临时 ID 和展示设置不参与登录。
+    private struct VerifiedDraft: Equatable {
+        var source: MusicSource
+        var secret: Data
+        var accessCode: String?
+        var headers: [SourceCustomHeader]
+        var addressSignature: String
+
+        init(_ source: MusicSource, _ secret: String, _ accessCode: String?, _ headers: [SourceCustomHeader], _ signature: String) {
+            self.source = source
+            self.source.id = ""
+            self.source.name = ""
+            self.source.modifiedAt = .distantPast
+            self.source.readOnlyMode = nil
+            self.source.excludedServerLibraryIDs = []
+            self.secret = Data(secret.utf8)
+            self.accessCode = accessCode
+            self.headers = headers
+            self.addressSignature = signature
+        }
+    }
+
     enum ConnectionResult: Equatable {
         case connected
         case failed(MediaServerSourceCreationFailure)
     }
 
-    func invalidateTest() { testResult = nil }
+    func hasVerifiedAddress(_ signature: String) -> Bool {
+        testResult == .connected && verified?.addressSignature == signature
+    }
+
+    func invalidateTest() {
+        verified = nil
+        testResult = nil
+    }
 
     func addressTestFailed() {
         testResult = .failed(.connection(URLError(.cannotConnectToHost)))
@@ -236,6 +266,9 @@ extension MediaServerSourceCreationTransaction {
         secret: String,
         gatewayCredential: FnConnectGatewayCredential? = nil,
         headers: [SourceCustomHeader] = [],
+        accessCode: String? = nil,
+        addressSignature: String = "",
+        updateTestAddress: @escaping @MainActor (MusicSource) -> String = { _ in "" },
         validate: @escaping Preflight,
         testOnly: Bool = false,
         confirmedOffline: Bool = false,
@@ -251,9 +284,11 @@ extension MediaServerSourceCreationTransaction {
         let requestGeneration = generation
         let timeout = timeout
         clearFailure()
+        let reuse = !testOnly && gatewayCredential == nil && hasVerifiedAddress(addressSignature)
+            && verified == VerifiedDraft(source, secret, accessCode, headers, addressSignature)
         invalidateTest()
 
-        let commit: @MainActor (@MainActor (MusicSource) throws -> Void) -> Void = { [weak self] persist in
+        let commit: @MainActor (MusicSource, @MainActor (MusicSource) throws -> Void) -> Void = { [weak self] source, persist in
             guard let self, self.generation == requestGeneration, !self.didCommit else { return }
             self.isRunning = true
             defer { self.isRunning = false }
@@ -271,7 +306,11 @@ extension MediaServerSourceCreationTransaction {
             onCommit(source)
         }
         if confirmedOffline, !testOnly, let persistUnverified {
-            commit(persistUnverified)
+            commit(source, persistUnverified)
+            return
+        }
+        if reuse {
+            commit(source, persistSource)
             return
         }
 
@@ -279,15 +318,15 @@ extension MediaServerSourceCreationTransaction {
         isTesting = testOnly
         task = Task { @MainActor [weak self] in
             do {
-                try await FnConnectGatewayContext.$overrideCredential.withValue(gatewayCredential) {
+                let validated = try await FnConnectGatewayContext.$overrideCredential.withValue(gatewayCredential) {
                     try await FnConnectGatewayContext.$sourceID.withValue(source.id) {
                         // 超时后连接器可能仍在退出，不能让迟到的清理覆盖已保存的请求头。
                         if !headers.isEmpty { SourceCustomHeaders.register(source: source, headers: headers) }
                         defer {
                             if !headers.isEmpty { SourceCustomHeaderStore.shared.unregister(sourceID: source.id) }
                         }
-                        try await AsyncOperationTimeout.run(seconds: timeout) {
-                            try await validate(source, secret)
+                        return try await AsyncOperationTimeout.run(seconds: timeout) {
+                            try await WebDAVDraftValidation.resolve(source) { try await validate($0, secret) }
                         }
                     }
                 }
@@ -296,9 +335,12 @@ extension MediaServerSourceCreationTransaction {
                 self.isTesting = false
                 if testOnly {
                     self.isRunning = false
+                    let signature = validated.connectionConfiguration == source.connectionConfiguration
+                        ? addressSignature : updateTestAddress(validated)
+                    self.verified = VerifiedDraft(validated, secret, accessCode, headers, signature)
                     self.testResult = .connected
                 } else {
-                    commit(persistSource)
+                    commit(validated, persistSource)
                 }
             } catch {
                 guard let self, self.generation == requestGeneration else { return }
@@ -309,7 +351,7 @@ extension MediaServerSourceCreationTransaction {
                 let reason = MediaServerSourceCreationFailure.connection(error, authType: source.authType)
                 self.testResult = .failed(reason)
                 guard !testOnly else { return }
-                if let persistUnverified { self.pendingSave = { commit(persistUnverified) } }
+                if let persistUnverified { self.pendingSave = { commit(source, persistUnverified) } }
                 self.failure = reason
             }
         }
