@@ -328,6 +328,12 @@ enum CarPlayTemplateImages {
 enum CarPlayContentArtwork: Sendable {
     case song(Song), album(Album), playlist(Playlist)
     case songReference(id: String, coverRef: String?)
+    case radio(RadioStationArtworkResolutionPlan, modifiedAt: Date)
+
+    static func stationLogo(_ station: RadioStation) -> Self? {
+        let plan = RadioStationArtworkResolutionPolicy.makePlan(for: station)
+        return plan.usesPlaceholderOnly ? nil : .radio(plan, modifiedAt: station.modifiedAt)
+    }
 
     /// 同一张封面在多次列表重建之间的稳定标识。歌曲带上 coverRef，换了封面文件
     /// 就是另一张图；专辑与歌单只认 ID，它们的封面变化由覆盖版本号负责作废。
@@ -335,6 +341,7 @@ enum CarPlayContentArtwork: Sendable {
         switch self {
         case .song(let song): "song:\(song.id):\(song.coverArtFileName ?? "")"
         case .songReference(let id, let coverRef): "song:\(id):\(coverRef ?? "")"
+        case .radio(let plan, let date): "radio:\(plan.identity.stationID):\(date.timeIntervalSinceReferenceDate.bitPattern):\(plan.identity.hashValue)"
         case .album(let album): "album:\(album.id)"
         case .playlist(let playlist): "playlist:\(playlist.id)"
         }
@@ -547,7 +554,7 @@ enum CarPlayHomeContent {
         let rep = library.songReplacementToken.uuidString
         let contentRevision: String
         switch artwork {
-        case .song:
+        case .song, .radio:
             contentRevision = "i:\(inv)"
         case .songReference:
             contentRevision = "i:\(inv):v:\(vis):d:\(dis):c:\(cat):r:\(rep)"
@@ -575,6 +582,8 @@ enum CarPlayHomeContent {
             if let ref = song.coverArtFileName, !ref.isEmpty { tokens.insert(ref) }
         case .songReference(_, let coverRef):
             if let ref = coverRef, !ref.isEmpty { tokens.insert(ref) }
+        case .radio(let plan, _):
+            for case .cachedOrSource(let request) in plan.candidates { tokens.insert(request.coverReference) }
         }
         return tokens
     }
@@ -642,6 +651,11 @@ enum CarPlayHomeContent {
             return await CarPlayArtworkDecoder.shared.thumbnail(forSongID: id, coverRef: coverRef, maximumPixelSize: pixelSize)
         case .song(let song):
             return await songArtwork(song, pixelSize: pixelSize)
+        case .radio(let plan, _):
+            return await RadioStationArtworkResourceResolver.resolve(
+                plan: plan, maximumPixelSize: pixelSize, networkPathGeneration: NetworkMonitor.shared.pathGeneration,
+                cacheRevision: CarPlayRenderedArtwork.currentInvalidationRevision, sourceManager: AppServices.shared.sourceManager
+            )?.value
         case .album(let album):
             owner = LibraryArtworkOwner(kind: .album, id: album.id)
         case .playlist(let playlist):
@@ -735,6 +749,10 @@ enum CarPlayHomeContent {
         switch artwork {
         case .song(let song): return [song.id]
         case .songReference(let id, _): return [id]
+        case .radio(let plan, _):
+            var ids = Set<String>()
+            for case .cachedOrSource(let request) in plan.candidates { ids.insert(request.songID) }
+            return ids
         case .playlist(let playlist): owner = LibraryArtworkOwner(kind: .playlist, id: playlist.id)
         case .album(let album): owner = LibraryArtworkOwner(kind: .album, id: album.id)
         }
@@ -786,7 +804,7 @@ enum CarPlayHomeContent {
                 return []
             }
             return [songID]
-        case .song, .songReference:
+        case .song, .songReference, .radio:
             return immediate
         }
     }

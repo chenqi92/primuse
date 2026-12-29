@@ -1451,7 +1451,7 @@ private struct RadioStationCoverTile<Actions: View>: View {
 }
 
 @MainActor
-private enum RadioStationArtworkResourceResolver {
+enum RadioStationArtworkResourceResolver {
     nonisolated(unsafe) private static let failedLoadCache: NSCache<NSString, NSDate> = {
         let cache = NSCache<NSString, NSDate>()
         cache.countLimit = 500
@@ -1466,7 +1466,7 @@ private enum RadioStationArtworkResourceResolver {
         networkPathGeneration: UInt64,
         cacheRevision: UInt64,
         sourceManager: SourceManager
-    ) async -> RadioStationArtworkResolution<PlatformRadioImage>? {
+    ) async -> RadioStationArtworkResolution<PlatformImage>? {
         await RadioStationArtworkResolver.resolve(plan: plan) { candidate in
             switch candidate {
             case .inline(let data):

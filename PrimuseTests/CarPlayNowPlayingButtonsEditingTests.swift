@@ -82,6 +82,7 @@ final class CarPlayNowPlayingButtonsEditingTests: XCTestCase {
         let shortcut = try XCTUnwrap(snapshot.blocks(for: config, shortcuts: rows).first)
         XCTAssertEqual(shortcut.items.map(\.id), ["resume.spokenWord", "resume.music", "daily"])
         XCTAssertEqual(shortcut.items.first?.title, ListeningSpace.spokenWord.title)
+        XCTAssertNil(shortcut.items.first?.artwork)
         XCTAssertEqual(shortcut.items[1].subtitle, "Northbound")
         XCTAssertTrue(shortcut.items[1].playing)
         XCTAssertNil(shortcut.items[1].layoutItem)
@@ -102,6 +103,77 @@ final class CarPlayNowPlayingButtonsEditingTests: XCTestCase {
         model.undo()
         XCTAssertEqual(model.configuration.shortcutOrder, [.music, .spokenWord, .podcast, .radio])
         XCTAssertEqual(model.configuration.hiddenShortcutSpaces, [])
+    }
+
+    func testQuickPlayPrefersEpisodeArtworkAndFallsBackToItsShow() throws {
+        var show = PodcastShow(id: "s", feedURL: try XCTUnwrap(URL(string: "https://example.invalid/feed")),
+                               title: "Night Walk", subscribedAt: Date())
+        show.artworkURL = URL(string: "https://example.invalid/show.jpg")
+        var episode = PodcastEpisode(id: "podcast:\(UUID().uuidString)", showID: show.id, guid: "1", title: "The Lake",
+                                     enclosureURL: try XCTUnwrap(URL(string: "https://example.invalid/1.mp3")), firstSeenAt: Date())
+        let fallback = CarPlayListeningShortcuts.episodeEntry(episode, show: show).item
+        guard case .song(let song) = fallback.artwork else { return XCTFail("Missing show artwork") }
+        XCTAssertEqual(song.coverArtFileName, show.artworkURL?.absoluteString)
+        episode.artworkURL = URL(string: "https://example.invalid/episode.jpg")
+        let item = CarPlayListeningShortcuts.episodeEntry(episode, show: show).item
+        guard case .song(let lead) = item.artwork else { return XCTFail("Missing episode artwork") }
+        XCTAssertEqual(lead.id, episode.id)
+        XCTAssertEqual(lead.coverArtFileName, episode.artworkURL?.absoluteString)
+        XCTAssertEqual(item.id, fallback.id)
+        XCTAssertNotEqual(item.artwork?.cacheIdentity, fallback.artwork?.cacheIdentity)
+    }
+
+    func testQuickPlayKeepsTheHeartForAnEmptyLikedPlaylist() throws {
+        let likes = Playlist(id: MusicLibrary.likedSongsPlaylistID, name: "Likes")
+        let catalog = CarPlayEditorCatalog.project(.init(songs: [], albums: [], playlists: [likes], memberships: [:],
+                                                        stations: [], artistNames: .defaultValue))
+        let block = try XCTUnwrap(catalog.blocks(for: .init()).first)
+        XCTAssertEqual(block.items.map(\.id), [likes.id])
+        let empty = try XCTUnwrap(block.items.last)
+        XCTAssertFalse(empty.enabled)
+        XCTAssertEqual(empty.symbol, LikeSymbolStyle.current.filled)
+        guard case .playlist(let playlist) = empty.artwork else { return XCTFail("Missing playlist artwork source") }
+        XCTAssertEqual(playlist.id, likes.id)
+    }
+
+    func testQuickPlayLoadsTheStationLogoIntoItsOwnNativeCard() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Row elements require iOS 26") }
+        let player = AudioPlayerService()
+        let lists = CarPlayCatalogLists()
+        var station = RadioStation(name: "Coast", streamURL: "https://example.invalid/live")
+        func currentItem() throws -> CarPlayHomeItem {
+            player.currentRadioStation = station
+            player.currentSong = station.playbackSong
+            return try XCTUnwrap(CarPlayListeningShortcuts.entry(.radio, library: AppServices.shared.musicLibrary,
+                                                                  player: player, lists: lists)?.item)
+        }
+        let plain = try currentItem()
+        XCTAssertNil(plain.artwork)
+        let logo = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        station.logoData = try XCTUnwrap(logo.pngData())
+        let item = try currentItem()
+        let artwork = try XCTUnwrap(item.artwork)
+        let browse = CarPlayListeningShortcuts.Entry(space: .music, destination: .browse).item
+        let delegate = CarPlaySceneDelegate()
+        let row = delegate.imageRow(delegate.homeEntries([browse, item]), style: .covers)
+        guard row.elements.count == 2 else { return XCTFail("Missing quick play cards") }
+        let untouched = row.elements[0].image.pngData()
+        let initial = row.elements[1].image
+        for _ in 0..<150 where row.elements[1].image === initial {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(row.elements[0].image.pngData(), untouched)
+        XCTAssertNotEqual(row.elements[1].image.pngData(), initial.pngData())
+        XCTAssertEqual((row.elements[1] as? CPListImageRowItemRowElement)?.subtitle, station.name)
+        station.logoData = nil
+        station.remoteLogoURL = "https://example.invalid/coast.jpg"
+        let remote = try XCTUnwrap(currentItem().artwork)
+        XCTAssertNotEqual(artwork.cacheIdentity, remote.cacheIdentity)
+        XCTAssertEqual(CarPlayHomeContent.artworkSongIDs(remote),
+                       [RadioStationArtworkResolutionPolicy.remoteLogoCacheSongID(for: station.id)])
     }
 
     func testRadioSelectionSkipsCurrentStationAndFavoritesSurviveLayoutChange() throws {

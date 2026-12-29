@@ -69,6 +69,7 @@ enum CarPlayListeningShortcuts {
         let destination: Destination
         var detail: String? = nil
         var playing = false
+        var artwork: CarPlayContentArtwork? = nil
 
         var item: CarPlayHomeItem {
             let title: String
@@ -84,7 +85,7 @@ enum CarPlayListeningShortcuts {
                 }
             }
             return CarPlayHomeItem(id: "resume." + space.rawValue, title: title, subtitle: detail,
-                                   symbol: space.systemImage, playing: playing, target: .listeningSpace(space))
+                                   symbol: space.systemImage, artwork: artwork, playing: playing, target: .listeningSpace(space))
         }
     }
 
@@ -107,26 +108,45 @@ enum CarPlayListeningShortcuts {
                       lists: CarPlayCatalogLists) -> Entry? {
         if player.currentListeningSpace == space, let song = player.currentSong {
             let detail: String?
+            let artwork: CarPlayContentArtwork?
             switch space {
-            case .radio: detail = player.currentRadioStation?.name
-            // 和锁屏、播放页同一份名字:书写书名和正在听的章节,播客写这一集和节目名。
-            case .spokenWord: detail = summary(player.spokenWordNames?.title, player.spokenWordNames?.part)
-            case .podcast: detail = summary(player.nowPlayingItemText.title, player.nowPlayingItemText.subtitle)
-            default: detail = summary(song.title, song.artistName)
+            case .radio:
+                detail = player.currentRadioStation?.name
+                artwork = player.currentRadioStation.flatMap(CarPlayContentArtwork.stationLogo)
+            case .spokenWord:
+                let names = player.spokenWordNames
+                detail = summary(names?.title, names?.part)
+                // 与车机书架一样取整本书的首章，换章时保留同一张书封。
+                if let first = player.currentSpokenWordBook?.items.first, first.id != song.id {
+                    artwork = .songReference(id: first.id, coverRef: nil)
+                } else {
+                    artwork = .song(song)
+                }
+            case .podcast:
+                let text = player.nowPlayingItemText
+                detail = summary(text.title, text.subtitle)
+                artwork = .song(song)
+            default:
+                detail = summary(song.title, song.artistName)
+                artwork = .song(song)
             }
-            return Entry(space: space, destination: .current, detail: detail, playing: player.isPlaying)
+            return Entry(space: space, destination: .current, detail: detail, playing: player.isPlaying, artwork: artwork)
         }
         switch space {
         case .music:
             if let saved = player.carPlayMusicMemory {
-                return Entry(space: space, destination: .music, detail: summary(saved.title, saved.subtitle))
+                return Entry(space: space, destination: .music, detail: summary(saved.title, saved.subtitle),
+                             artwork: .songReference(id: saved.songID, coverRef: saved.coverRef))
             }
             guard library.musicSongCount > 0 else { return nil }
         case .spokenWord:
             let shelf = lists.spokenWordShelf(.books, in: library)
             if let book = latestBook(shelf) {
+                let cover = shelf?.coverSongsByBookID[book.id].map(CarPlayContentArtwork.song)
+                    ?? book.items.first.map { .songReference(id: $0.id, coverRef: nil) }
                 return Entry(space: space, destination: .shelf(book.id, podcast: false),
-                             detail: summary(SpokenWordBookSupport.title(of: book), SpokenWordBookSupport.chapterPosition(book)))
+                             detail: summary(SpokenWordBookSupport.title(of: book), SpokenWordBookSupport.chapterPosition(book)),
+                             artwork: cover)
             }
             guard shelf?.books.isEmpty == false || (LibraryCountsModel.spokenWordBookCount(in: library) ?? 0) > 0 else { return nil }
         case .podcast:
@@ -138,26 +158,35 @@ enum CarPlayListeningShortcuts {
                let date = PodcastQueueMemoryStore.shared.memory?.savedAt,
                date.timeIntervalSinceReferenceDate >= (feed?.updatedAt ?? .distantPast).timeIntervalSinceReferenceDate,
                date.timeIntervalSinceReferenceDate >= (local?.lastListenedAt ?? .distantPast).timeIntervalSinceReferenceDate,
-               podcasts.episode(id: saved.lead.id) != nil || library.visibleSong(id: saved.lead.id) != nil {
-                return Entry(space: space, destination: .podcastQueue, detail: summary(saved.lead.title, saved.lead.subtitle))
+               let lead = podcasts.episode(id: saved.lead.id).map({ PodcastPlaybackSong.song(for: $0.episode, show: $0.show) })
+                   ?? library.visibleSong(id: saved.lead.id) {
+                return Entry(space: space, destination: .podcastQueue, detail: summary(saved.lead.title, saved.lead.subtitle),
+                             artwork: .song(lead))
             }
             if let feed, feed.updatedAt.timeIntervalSinceReferenceDate >= (local?.lastListenedAt ?? .distantPast).timeIntervalSinceReferenceDate {
-                return Entry(space: space, destination: .episode(feed.episode), detail: summary(feed.episode.title, feed.show.title))
+                return episodeEntry(feed.episode, show: feed.show)
             }
             if let local {
                 return Entry(space: space, destination: .shelf(local.id, podcast: true),
-                             detail: summary(local.resumeItem?.title, local.title))
+                             detail: summary(local.resumeItem?.title, local.title),
+                             artwork: local.resumeItemID.map { .songReference(id: $0, coverRef: nil) })
             }
             guard !podcasts.shows.isEmpty || shelf?.books.isEmpty == false || LibraryCountsModel.hasLocalPodcastEpisodes(in: library) else { return nil }
         case .radio:
             let stations = AppServices.shared.radioStationsStore.stations
             if let station = lastStation(in: stations) {
-                return Entry(space: space, destination: .station(station), detail: station.name)
+                return Entry(space: space, destination: .station(station), detail: station.name,
+                             artwork: .stationLogo(station))
             }
             guard !stations.isEmpty else { return nil }
         case .ambient: return nil
         }
         return Entry(space: space, destination: .browse)
+    }
+
+    static func episodeEntry(_ episode: PodcastEpisode, show: PodcastShow) -> Entry {
+        Entry(space: .podcast, destination: .episode(episode), detail: summary(episode.title, show.title),
+              artwork: .song(PodcastPlaybackSong.song(for: episode, show: show)))
     }
 
     static func lastStation(in stations: [RadioStation], excluding id: String? = nil) -> RadioStation? {

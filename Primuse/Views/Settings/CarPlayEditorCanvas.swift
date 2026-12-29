@@ -700,8 +700,7 @@ struct CarPlayPreviewArtwork: View {
         let library = AppServices.shared.musicLibrary
         let artwork: String
         switch item.artwork {
-        case .songReference(let id, let coverRef): artwork = id + (coverRef ?? "")
-        case .song(let song): artwork = song.id + (song.coverArtFileName ?? "")
+        case .songReference, .song, .radio: artwork = item.artwork?.cacheIdentity ?? item.id
         case .album(let album): artwork = album.id + "\(library.albumArtworkLookupRevision):\(library.artworkOverrideRevision)"
         case .playlist(let playlist): artwork = playlist.id + "\(playlist.updatedAt):\(library.artworkOverrideRevision):\(library.albumArtworkLookupRevision)"
         case nil: artwork = item.id
@@ -722,7 +721,8 @@ struct CarPlayPreviewArtwork: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .task(id: identity) {
-            guard let artwork = item.artwork else { image = nil; return }
+            image = nil
+            guard let artwork = item.artwork else { return }
             let loaded = await CarPlayHomeContent.artwork(artwork, pixelSize: pixelSize)
             guard !Task.isCancelled else { return }
             image = loaded

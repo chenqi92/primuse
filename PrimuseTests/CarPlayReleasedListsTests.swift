@@ -353,6 +353,29 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
     }
     #endif
 
+    func testQuickPlayLocalPodcastUsesTheEpisodeWithProgress() async throws {
+        let prefix = UUID().uuidString
+        let all = Self.carPlayFixture(prefix: prefix)
+        let history = CarPlayTestHistory()
+        let (library, _) = try makeLaunchedTwin(prefix, songs: all)
+        addTeardownBlock { @MainActor in await history.finishReading(library) }
+        await library.waitForCatalogMirror()
+        let lists = CarPlayCatalogLists()
+        let player = AudioPlayerService(library: library)
+        try await waitUntil("Podcasts ready") { lists.spokenWordShelf(.localPodcasts, in: library) != nil }
+        let episodes = all.filter { $0.id.hasPrefix(prefix + "-lpod-") }
+        defer { for episode in episodes { SpokenWordStore.shared.clearPosition(forSongID: episode.id) } }
+        XCTAssertEqual(episodes.count, 2)
+        for episode in episodes {
+            SpokenWordStore.shared.rememberPosition(37, duration: episode.duration, forSongID: episode.id)
+            let entry = CarPlayListeningShortcuts.entry(.podcast, library: library, player: player, lists: lists)
+            guard case .shelf(_, true) = entry?.destination else { return XCTFail("Missing local episode") }
+            let item = try XCTUnwrap(entry?.item)
+            XCTAssertTrue(item.subtitle?.contains(episode.title) == true)
+            XCTAssertEqual(CarPlayHomeContent.artworkSongIDs(try XCTUnwrap(item.artwork), library: library), [episode.id])
+        }
+    }
+
     func testCarPlayMusicAndBookResumeBothWaysWithoutReplacingTheSavedPlaylistWithASingle() async throws {
         let prefix = UUID().uuidString
         let all = Self.carPlayFixture(prefix: prefix)
@@ -385,6 +408,7 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         try await waitUntil("Shelf ready") { lists.spokenWordShelf(.books, in: library) != nil }
         player.setQueue(songs, startAt: 1)
         player.currentSong = songs[1]
+        XCTAssertEqual(entry(.music)?.item.artwork?.cacheIdentity, CarPlayContentArtwork.song(songs[1]).cacheIdentity)
         player.currentTime = 47
         player.setQueue(chapters, startAt: 1)
         player.currentSong = chapter
@@ -392,12 +416,16 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         player.duration = chapter.duration
         player.currentTime = 91
         guard case .music = entry(.music)?.destination else { return XCTFail("Music queue not available") }
+        XCTAssertEqual(entry(.music)?.item.artwork?.cacheIdentity, CarPlayContentArtwork.song(songs[1]).cacheIdentity)
+        let bookCover = try XCTUnwrap(entry(.spokenWord)?.item.artwork)
+        XCTAssertEqual(CarPlayHomeContent.artworkSongIDs(bookCover, library: library), [chapters[0].id])
         let resumed = await player.resumeCarPlayMusic(startPlayback: false)
         XCTAssertTrue(resumed)
         XCTAssertEqual(player.queue.map(\.id), songs.map(\.id))
         XCTAssertEqual(player.currentIndex, 1)
         XCTAssertEqual(player.currentTime, 47, accuracy: 0.1)
         guard case .shelf(let id, false) = entry(.spokenWord)?.destination else { return XCTFail("Missing book progress") }
+        XCTAssertEqual(entry(.spokenWord)?.item.artwork?.cacheIdentity, bookCover.cacheIdentity)
         let match = await SpokenWordCatalogShelf.resolveBookSongs(id: id, preferred: .books, in: library)
         let found = try XCTUnwrap(match)
         XCTAssertEqual(found.book.resumeItemID, chapter.id)
@@ -408,6 +436,7 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         player.currentTime = 28
         player.setQueue(chapters, startAt: 0)
         player.currentSong = chapters[0]
+        XCTAssertEqual(entry(.music)?.item.artwork?.cacheIdentity, CarPlayContentArtwork.song(songs[0]).cacheIdentity)
         let single = await player.resumeCarPlayMusic(startPlayback: false)
         XCTAssertTrue(single)
         XCTAssertEqual(player.currentSong?.id, songs[0].id)
