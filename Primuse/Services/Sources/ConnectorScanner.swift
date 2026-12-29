@@ -657,18 +657,12 @@ actor ConnectorScanner {
                         for directory in dirs {
                             try Task.checkCancellation()
                             do {
-                                let stream: AsyncThrowingStream<ConnectorScannedSong, Error>
-                                if let fingerprintAware = songConnector as? any ExistingSongAwareScanningConnector {
-                                    if let existingCatalog {
-                                        stream = try await fingerprintAware.scanSongs(from: directory, existingCatalog: existingCatalog, scanStartedAt: scanStartedAt)
-                                    } else {
-                                        stream = try await fingerprintAware.scanSongs(from: directory, existingSongs: existingSongs, scanStartedAt: scanStartedAt)
-                                    }
-                                } else {
-                                    stream = try await songConnector.scanSongs(from: directory)
-                                }
-
-                                for try await streamedSong in stream {
+                                var listing = try await songListing(
+                                    songConnector, from: directory, existingSongs: existingSongs,
+                                    existingCatalog: existingCatalog, scanStartedAt: scanStartedAt
+                                )
+                                try listing.pictures.recordImages(in: &walk, epoch: scanEpoch)
+                                for try await streamedSong in listing.songs {
                                     try Task.checkCancellation()
                                     let scannedSong = songIDsByServerSongID.isEmpty
                                         ? streamedSong
@@ -677,6 +671,7 @@ actor ConnectorScanner {
                                             songIDsByServerSongID: songIDsByServerSongID
                                         )
                                     encounteredSongIDs.insert(scannedSong.song.id)
+                                    listing.pictures.recordSong(scannedSong.song, in: &walk, epoch: scanEpoch)
                                     if !scannedSong.providerHierarchyItems.isEmpty {
                                         let existing = preferredProviderHierarchies[
                                             scannedSong.song.id

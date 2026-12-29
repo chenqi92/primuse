@@ -88,12 +88,14 @@ extension ScanService {
                 priorScopedIDs.insert(existingCatalog.start.ids[pos])
             }
         }
+        var pictures = SourceScanWalkLog()
         var visited: [Song] = []
         var visitedIDs: Set<String> = []
         var upserts: [Song] = []
         for root in orderedRoots {
-            let stream = try await local.scanSongs(from: root, existingCatalog: existingCatalog, scanStartedAt: scanStartedAt)
-            for try await row in stream {
+            let listing = try await local.scanListing(from: root, existingCatalog: existingCatalog, scanStartedAt: scanStartedAt)
+            try listing.pictures.recordImages(in: &pictures, epoch: epoch)
+            for try await row in listing.songs {
                 try Task.checkCancellation()
                 var song = row.song
                 guard isInScope(song.filePath) else { continue }
@@ -149,6 +151,7 @@ extension ScanService {
         for entry in state.index.values where isInScope(entry.path) && !(entry.isDirectory && roots.contains(entry.path)) {
             rebuilt.index[entry.stableKey] = nil
         }
+        for (key, picture) in pictures { rebuilt.index[key] = picture }
         // 先留着的歌还在原来的文件夹里显示，但不算这一轮看到的。
         if !held.isEmpty { rebuilt = reindexing(rebuilt, epoch: state.scanEpoch, songs: held) }
         rebuilt = reindexing(rebuilt, epoch: epoch, songs: visited)

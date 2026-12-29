@@ -720,7 +720,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         try await scanSongs(from: path, existingSongs: [])
     }
 
-    func scanSongs(from path: String, existingCatalog: ScanExistingSongsFromCatalog, scanStartedAt: Date = Date()) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+    func scanListing(from path: String, existingCatalog: ScanExistingSongsFromCatalog, scanStartedAt: Date) async throws -> SongScanListing {
         let start = existingCatalog.start
         var idsByPath: [String: String] = [:]
         var pathsByID: [String: String] = [:]
@@ -741,7 +741,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         )
     }
 
-    func scanSongs(from path: String, existingSongs: [Song], scanStartedAt: Date = Date()) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+    func scanListing(from path: String, existingSongs: [Song], scanStartedAt: Date) async throws -> SongScanListing {
         let existingByID = Dictionary(existingSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let existingIDsByPath = Dictionary(existingSongs.filter { !$0.isCueTrack }.map { ($0.filePath, $0.id) }, uniquingKeysWith: { first, _ in first })
         var cueOffsets: [String: [Int]] = [:]
@@ -759,7 +759,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         from path: String, scanStartedAt: Date, existingIDsByPath: [String: String], existingPathsByID: [String: String],
         hasExisting: @escaping @Sendable (String) -> Bool, existingSong: @escaping @Sendable (String) -> Song?,
         cueTracksAtPath: @escaping @Sendable (String) -> [Song]
-    ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+    ) async throws -> SongScanListing {
         let dateAdded = ServerSongCatalogMergePolicy.normalizedAddedDate(scanStartedAt)
         let inventory = try await Self.buildScanInventorySafe(
             sourceID: sourceID, startURLs: try scanStartURLs(for: path), paths: pathResolver()
@@ -789,7 +789,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         }
         let titleRepair = MetadataTitleResolutionPolicy.localTitleRepairPlan(regularFileCount: regularIDs.count, existingRegularCount: regularIDs.filter(hasExisting).count, alreadyCompleted: UserDefaults.standard.bool(forKey: titleRepairKey))
         if titleRepair.marksCompletedImmediately { UserDefaults.standard.set(true, forKey: titleRepairKey) }
-        return AsyncThrowingStream { continuation in
+        let songs = AsyncThrowingStream<ConnectorScannedSong, Error> { continuation in
             let task = Task {
                 do {
                     for item in inventory.items {
@@ -897,17 +897,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             }
             continuation.onTermination = { @Sendable _ in task.cancel() }
         }
-    }
-
-    struct LocalScanInventory: Sendable {
-        var items: [RemoteFileItem]
-        var cueURLs: [URL]
-        /// Sibling indexes of the directories that hold a CUE sheet, keyed by
-        /// the source-relative directory, for per-track lyric lookup.
-        var cueDirectoryIndexes: [String: SidecarHintResolver.DirectoryIndex] = [:]
-        /// 没进去的文件夹(系统文件夹、没有读权限的、扫描中途被删的),源里的路径:它下面以前扫进来的歌照旧交回去。
-        var skippedDirectories: [String] = []
-        var siblingNamesByDirPath: [String: [String]] = [:]
+        return SongScanListing(songs: songs, pictures: inventory.artistPictures)
     }
 
     func scanStartURLs(for path: String) throws -> [URL] {
@@ -925,6 +915,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     ) throws -> LocalScanInventory {
         let classification = SpokenWordStore.currentClassificationSnapshot
         var scannable: [RemoteFileItem] = []
+        var pictures = LocalArtistPictures()
         var cueDirectoryIndexes: [String: SidecarHintResolver.DirectoryIndex] = [:]
         var siblingNamesByDirPath: [String: [String]] = [:]
         for (parentPath, siblings) in filesByParent {
@@ -946,7 +937,10 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                 }
             }
             for item in siblings {
-                guard var decorated = SidecarHintResolver.scannableItem(item, index: sidecarIndex) else { continue }
+                guard var decorated = SidecarHintResolver.scannableItem(item, index: sidecarIndex) else {
+                    pictures.consider(item, siblings: sidecarIndex, revision: stampedRevision(item.revision ?? "", changed: attributeDates[item.path]))
+                    continue
+                }
                 decorated = attachingSpokenWordLyrics(to: decorated, matched: spokenLyrics[item.name])
                 let sidecarRevisions = [
                     decorated.sidecarHints?.coverPath, decorated.sidecarHints?.lyricsPath, decorated.sidecarHints?.mvPath,
@@ -965,7 +959,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         return LocalScanInventory(
             items: scannable,
             cueURLs: cueURLsByPath.values.sorted { $0.path < $1.path },
-            cueDirectoryIndexes: cueDirectoryIndexes,
+            artistPictures: pictures, cueDirectoryIndexes: cueDirectoryIndexes,
             skippedDirectories: skippedDirectories,
             siblingNamesByDirPath: siblingNamesByDirPath
         )

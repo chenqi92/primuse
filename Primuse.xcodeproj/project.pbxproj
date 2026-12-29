@@ -456,6 +456,7 @@
 		1458A29B8C92F9179350C6F6 /* ServerPlaybackReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1667AFF9DE50CC761B8537 /* ServerPlaybackReport.swift */; };
 		146D7BD447577CEE7F0718A0 /* MacLibraryPageGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14E480432C503281C03C1570 /* MacLibraryPageGate.swift */; };
 		1477F6895C795950038FF6F8 /* SongListView+SortOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A4C59FD3210930058B4945 /* SongListView+SortOrder.swift */; };
+		147B519683652F24E22CCE5B /* LocalFileSource+ArtistArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EB23C252489DF77413AFB84 /* LocalFileSource+ArtistArtwork.swift */; };
 		147E7E63C91BBAB85D2C9BA5 /* ImmersiveFrameRatePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1868B66D86BE0BC6B5ED6927 /* ImmersiveFrameRatePolicy.swift */; };
 		147F8D2160800141C98074A3 /* QueueRecordRackLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62B941F643145A699CC3F9C3 /* QueueRecordRackLayout.swift */; };
 		14838CAB9C4CAD4D159E2556 /* TVSMBKitReaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9355811F8636257CF18B0B3 /* TVSMBKitReaderTests.swift */; };
@@ -5263,6 +5264,7 @@
 		E02D543C41DFAD65DD34CD79 /* LibrarySnapshotSync+StagedPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 045159A6132E6BE82E1D593D /* LibrarySnapshotSync+StagedPreparation.swift */; };
 		E033450A9371A7BF05B5A587 /* ServerPlaylistSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFB1AA3E13884E8F217902DD /* ServerPlaylistSyncService.swift */; };
 		E0506F85F992D970FC298BCD /* LibraryIconSettingsSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7055A57791FBA3BEF55F6221 /* LibraryIconSettingsSections.swift */; };
+		E055A75083C8A4D36F55C1C7 /* LocalFileSource+ArtistArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EB23C252489DF77413AFB84 /* LocalFileSource+ArtistArtwork.swift */; };
 		E0875EE56410C916D5E2FE23 /* CloudKitSyncService+UserLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 799EB6BC932E33F4CF2ECF3D /* CloudKitSyncService+UserLyrics.swift */; };
 		E08851B7FF43EDE50DB58AEB /* ScrapeOptionsTaskTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04268E35349CDAE4C8DCD94E /* ScrapeOptionsTaskTests.swift */; };
 		E08CC78439AAFFC0AC813F62 /* MetadataBackfillService+RemainingRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4E3F7ADF07C79F6DC766C3 /* MetadataBackfillService+RemainingRows.swift */; };
@@ -8660,6 +8662,7 @@
 		8E8FE90B3241939ADD3F1BE7 /* AudioCalibrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCalibrationTests.swift; sourceTree = "<group>"; };
 		8E9331C4FF0398A26F758BA0 /* tr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = tr; path = tr.lproj/CacheSync.strings; sourceTree = "<group>"; };
 		8EA61CA82159B6E33C6FF108 /* DLNAOpenHomePlaylistModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DLNAOpenHomePlaylistModel.swift; sourceTree = "<group>"; };
+		8EB23C252489DF77413AFB84 /* LocalFileSource+ArtistArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalFileSource+ArtistArtwork.swift"; sourceTree = "<group>"; };
 		8ECFDEED1E57CE52C2B071B5 /* DebugAccessibilityScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugAccessibilityScript.swift; sourceTree = "<group>"; };
 		8ED5F60291AA4F12F41523A6 /* SnapshotFileTransaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotFileTransaction.swift; sourceTree = "<group>"; };
 		8F1EBA7BBCDCA9CD8EC954AD /* TVTuningServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVTuningServer.swift; sourceTree = "<group>"; };
@@ -11203,6 +11206,7 @@
 				F7DA41C7DF1FA794C8040A14 /* LocalFileChunkStream.swift */,
 				29C078EF9EC70E5577AB07FA /* LocalFileSelection.swift */,
 				2DF35A49EBE68F0FDA253D9A /* LocalFileSource.swift */,
+				8EB23C252489DF77413AFB84 /* LocalFileSource+ArtistArtwork.swift */,
 				01A7610D835052A636EB68BC /* LocalFileSource+ExclusiveRename.swift */,
 				F9A82DE166459BA9F6661461 /* LocalFileSource+InPlaceRewrite.swift */,
 				FB8B6D3784BDC44A6AF56B4A /* LocalFileSource+ReferenceLifecycle.swift */,
@@ -18795,6 +18799,7 @@
 				316B5DF0BFF0E60C140FBE64 /* LocalBookmarkStore.swift in Sources */,
 				4995E38B234AE2E47B768938 /* LocalFileChunkStream.swift in Sources */,
 				B8DD539929944E2211A58B52 /* LocalFileSelection.swift in Sources */,
+				147B519683652F24E22CCE5B /* LocalFileSource+ArtistArtwork.swift in Sources */,
 				378C3E1F5C0DE37AD9F32C8A /* LocalFileSource+ExclusiveRename.swift in Sources */,
 				9956D9BDE98A8594ECFEE9B9 /* LocalFileSource+InPlaceRewrite.swift in Sources */,
 				9BBC1923175DC79486B4A75D /* LocalFileSource+ReferenceLifecycle.swift in Sources */,
@@ -21081,6 +21086,7 @@
 				7797CFB95ADC01F53D418110 /* LocalBookmarkStore.swift in Sources */,
 				9E93C43468C881E3BBF6B932 /* LocalFileChunkStream.swift in Sources */,
 				D17F27D3BDEA2F5113E00871 /* LocalFileSelection.swift in Sources */,
+				E055A75083C8A4D36F55C1C7 /* LocalFileSource+ArtistArtwork.swift in Sources */,
 				1988AAB129E7948CC242ADEA /* LocalFileSource+ExclusiveRename.swift in Sources */,
 				5A978712EAD9C3A1D388CF03 /* LocalFileSource+InPlaceRewrite.swift in Sources */,
 				FEC90F7314C5BB8F4931E1F9 /* LocalFileSource+ReferenceLifecycle.swift in Sources */,

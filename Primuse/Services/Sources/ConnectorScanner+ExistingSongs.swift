@@ -72,3 +72,29 @@ extension ConnectorScanner {
             : refreshServerMetadata(existing: existing, incoming: incoming)
     }
 }
+
+struct SongScanListing: Sendable {
+    let songs: AsyncThrowingStream<ConnectorScannedSong, Error>
+    var pictures = LocalArtistPictures()
+}
+
+extension ConnectorScanner {
+    func songListing(
+        _ source: any SongScanningConnector, from directory: String, existingSongs: [Song],
+        existingCatalog: ScanExistingSongsFromCatalog?, scanStartedAt: Date
+    ) async throws -> SongScanListing {
+        if let local = source as? LocalFileSource {
+            if let existingCatalog {
+                return try await local.scanListing(from: directory, existingCatalog: existingCatalog, scanStartedAt: scanStartedAt)
+            }
+            return try await local.scanListing(from: directory, existingSongs: existingSongs, scanStartedAt: scanStartedAt)
+        }
+        if let aware = source as? any ExistingSongAwareScanningConnector {
+            if let existingCatalog {
+                return try await SongScanListing(songs: aware.scanSongs(from: directory, existingCatalog: existingCatalog, scanStartedAt: scanStartedAt))
+            }
+            return try await SongScanListing(songs: aware.scanSongs(from: directory, existingSongs: existingSongs, scanStartedAt: scanStartedAt))
+        }
+        return try await SongScanListing(songs: source.scanSongs(from: directory))
+    }
+}

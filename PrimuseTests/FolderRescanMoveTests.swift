@@ -8,18 +8,42 @@ final class FolderRescanMoveTests: XCTestCase {
     private func makeFixture(type: MusicSourceType = .webdav) throws -> Fixture {
         let env = try Fixture(type: type)
         let cache = CueSheetScanCache.directory(sourceID: env.source.id).deletingLastPathComponent()
-        addTeardownBlock { @MainActor [library = env.library, root = env.root] in
+        addTeardownBlock { @MainActor [root = env.root] in
             await withCheckedContinuation { continuation in
                 SourceCacheReclamationQueue.enqueue { continuation.resume() }
             }
-            await library.waitForCatalogMirror()
-            let catalog = library.catalogHost?.mirror.caughtUpCatalog
-            await library.stopCatalogMirror()
-            catalog?.close()
             try? FileManager.default.removeItem(at: root)
             try? FileManager.default.removeItem(at: cache)
         }
+        _ = closingAtTeardown(env.library)
         return env
+    }
+
+    func testArtistPictureDiscoveryByPathAndProviderID() async throws {
+        let sources: [MusicSourceType] = [
+            .webdav, .smb, .ftp, .sftp, .nfs, .s3, .openList, .infiniCloud, .oneDrive, .aliyunDrive,
+            .googleDrive, .dropbox, .drime, .pan115, .pan123, .guangya, .pcloud
+        ]
+        for type in sources {
+            let env = try makeFixture(type: type)
+            var files = ["Track.flac": Data(count: 2048), "cover.jpg": Data(count: 100)]
+            await env.files.set(["Album": files])
+            await env.scan()
+            let song = try XCTUnwrap(env.library.songs.first, type.rawValue)
+            func picture() -> String? {
+                let index = env.service.libraryFolderSyncIndex(for: env.source.id)
+                let catalog = SourceArtistArtworkCatalog.resolvable(sourceID: env.source.id, index: index)
+                let ref = catalog.automaticReference(forSongID: song.id, artistNames: ["Singer"])
+                return AutomaticArtistArtworkReference.resolve(ref)?.entry(forArtistName: "Singer")?.reference
+            }
+            XCTAssertNil(picture(), type.rawValue)
+            files["Singer.jpg"] = Data(count: 120)
+            await env.files.set(["Album": files])
+            await env.scan()
+            let expected = type.usesOpaqueDirectoryIdentifiers ? "Album-Singer.jpg" : "/Music/Album/Singer.jpg"
+            XCTAssertEqual(picture(), expected, type.rawValue)
+            XCTAssertEqual(env.library.songs.map(\.id), [song.id], type.rawValue)
+        }
     }
 
     func testRescanningOnlyDestinationPreservesTracksAndAllowsReusingOldPath() async throws {
@@ -498,7 +522,8 @@ final class FolderRescanMoveTests: XCTestCase {
         let files: Files
 
         init(type: MusicSourceType) throws {
-            source = MusicSource(id: UUID().uuidString, name: "Files", type: type, extraConfig: "[\"/Music\"]")
+            let config = MusicSource.encodeScannedDirectories(["/Music"], into: nil, type: type)
+            source = MusicSource(id: UUID().uuidString, name: "Files", type: type, extraConfig: config)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             library = MusicLibrary(storageDirectory: root.appendingPathComponent("Library"))
             store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("Sources"))

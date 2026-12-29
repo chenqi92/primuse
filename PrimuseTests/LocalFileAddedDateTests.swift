@@ -9,13 +9,8 @@ final class LocalFileAddedDateTests: XCTestCase {
     private let firstScan = Date(timeIntervalSince1970: 1_700_000_000)
     private let secondScan = Date(timeIntervalSince1970: 1_700_000_001)
     private let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    private var testLibrary: MusicLibrary?
 
     override func tearDown() async throws {
-        await testLibrary?.waitForCatalogMirror()
-        await testLibrary?.stopCatalogMirror()
-        testLibrary?.catalogHost?.mirror.caughtUpCatalog?.close()
-        testLibrary = nil
         await withCheckedContinuation { finished in
             SourceCacheReclamationQueue.enqueue { finished.resume() }
         }
@@ -33,18 +28,17 @@ final class LocalFileAddedDateTests: XCTestCase {
     }
 
     private func openLibrary() -> MusicLibrary {
-        let library = MusicLibrary(storageDirectory: temp.appendingPathComponent("Library"))
-        testLibrary = library
-        return library
+        closingAtTeardown(MusicLibrary(storageDirectory: temp.appendingPathComponent("Library")))
     }
 
-    private func writeMP3(_ title: String, to url: URL, fileDate: Date) throws {
+    private func writeMP3(_ title: String, to url: URL, fileDate: Date, artist: String? = nil) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         func frame(_ key: String, _ value: String) -> Data {
             let text = Data([0]) + Data(value.utf8)
             return Data(key.utf8) + Data([0, 0, 0, UInt8(text.count), 0, 0]) + text
         }
         var tags = frame("TIT2", title) + frame("TALB", url.deletingLastPathComponent().lastPathComponent)
+        if let artist { tags.append(frame("TPE1", artist)) }
         tags.append(Data(repeating: 0, count: 128 - tags.count))
         var bytes = Data([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 1, 0]) + tags
         let audio = Data([0xFF, 0xFB, 0x90, 0x64]) + Data(repeating: 0, count: 413)
@@ -154,6 +148,107 @@ final class LocalFileAddedDateTests: XCTestCase {
         library.addSongs(changed, pruneMissingSongs: false)
         try await library.persistNowAndWait().get()
         XCTAssertEqual(try catalog.song(id: prior.id)?.dateAdded, prior.dateAdded)
+    }
+
+    func testLocalArtistImageChangesWithoutRetaggingAudio() async throws {
+        let music = temp.appendingPathComponent("Music")
+        let album = music.appendingPathComponent("Singer/Album")
+        let parent = music.appendingPathComponent("Singer/Singer.jpg")
+        let nearby = album.appendingPathComponent("Singer.PNG")
+        try writeMP3("Track", to: album.appendingPathComponent("Track.mp3"), fileDate: oldFileDate, artist: "Singer")
+        try Data(count: 50).write(to: album.appendingPathComponent("cover.jpg"))
+        let source = MusicSource(id: UUID().uuidString, name: "Music", type: .local, basePath: music.path)
+        let connector = LocalFileSource(sourceID: source.id, basePath: music)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let library = openLibrary()
+        await library.whenUsable()
+        let store = SourcesStore(storageDirectoryURL: temp.appendingPathComponent("Sources"))
+        store.add(source)
+        let service = scanService(for: connector)
+        defer { service.postScanMaintenance.discard(sourceID: source.id) }
+        func rescan(_ folder: String? = nil) async throws {
+            let request = folder.map { SourceFolderRescanRequest(directoryCandidates: [$0]) }
+            XCTAssertTrue(service.scanSource(
+                source, sourceManager: manager, library: library, sourceStore: store,
+                folderRescan: request, requestsContinuedProcessing: false
+            ))
+            await service.waitForActiveScansToComplete()
+            for _ in 0..<200 where service.postScanMaintenance.isUnderway(sourceID: source.id) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertFalse(service.postScanMaintenance.pendingSourceIDs.contains(source.id))
+            await library.waitForPendingIndex()
+            XCTAssertNil(service.scanStates[source.id]?.failureMessage)
+        }
+        func artwork() -> SourceOwnedArtworkReference.Resolved? {
+            SourceOwnedArtworkReference.resolve(library.visibleArtist(named: "Singer")?.thumbnailPath)
+        }
+
+        try await rescan()
+        let first = try XCTUnwrap(library.songs.first)
+        let reader = stoppingAtTeardown(MetadataBackfillService(
+            library: library, sourceManager: manager, backfillableSourceIDs: { [source.id] },
+            offlineReadableSourceIDs: { [source.id] }, localFileSourceIDs: { [source.id] },
+            directFileSourceIDs: { [source.id] }, storageDirectory: temp.appendingPathComponent("Backfill")
+        ))
+        _ = await reader.rereadTags(songID: first.id, expectedSourceID: source.id)
+        await library.waitForPendingIndex()
+        XCTAssertNotNil(library.visibleArtist(named: "Singer"))
+        XCTAssertNil(artwork())
+        try Data(count: 60).write(to: parent)
+        try await rescan()
+        XCTAssertEqual(artwork()?.reference, "/Singer/Singer.jpg")
+        try Data(count: 70).write(to: nearby)
+        try await rescan("/Singer/Album")
+        let previous = try XCTUnwrap(artwork())
+        XCTAssertEqual(previous.reference, "/Singer/Album/Singer.PNG")
+        try Data(count: 80).write(to: nearby, options: .atomic)
+        try await rescan("/Singer/Album")
+        XCTAssertEqual(artwork()?.reference, previous.reference)
+        XCTAssertNotEqual(artwork()?.cacheDiscriminator, previous.cacheDiscriminator)
+        try FileManager.default.removeItem(at: nearby)
+        try await rescan("/Singer/Album")
+        XCTAssertEqual(artwork()?.reference, "/Singer/Singer.jpg")
+        try FileManager.default.removeItem(at: parent)
+        try await rescan()
+        XCTAssertNil(artwork())
+        XCTAssertEqual(library.songs.map(\.id), [first.id])
+        XCTAssertEqual(library.storedSong(id: first.id)?.coverArtFileName, first.coverArtFileName)
+
+        try Data(count: 60).write(to: parent)
+        try await rescan("/Singer")
+        XCTAssertEqual(artwork()?.reference, "/Singer/Singer.jpg")
+        // 新专辑在上次整源扫描时还不存在，重扫它也要能找到之前已经扫过的艺人图。
+        try writeMP3("New", to: music.appendingPathComponent("Singer/New/New.mp3"), fileDate: oldFileDate, artist: "Singer")
+        try await rescan("/Singer/New")
+        let newTrack = try XCTUnwrap(library.songs.first { $0.id != first.id })
+        let catalog = try XCTUnwrap(library.automaticArtistArtworkCatalogsBySource[source.id])
+        let value = catalog.automaticReference(forSongID: newTrack.id, artistNames: ["Singer"])
+        XCTAssertEqual(AutomaticArtistArtworkReference.resolve(value)?.entry(forArtistName: "Singer")?.reference, "/Singer/Singer.jpg")
+    }
+
+    func testLocalArtistPicturesReachEveryCueTrackButExcludeSongCovers() async throws {
+        let sourceID = UUID().uuidString
+        let local = LocalFileSource(sourceID: sourceID, basePath: temp)
+        try writeMP3("Disc", to: temp.appendingPathComponent("Disc.mp3"), fileDate: oldFileDate)
+        let cue = "FILE \"Disc.mp3\" MP3\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    INDEX 01 00:00:30\n"
+        try Data(cue.utf8).write(to: temp.appendingPathComponent("Disc.cue"))
+        for image in ["Singer.jpeg", "Disc.jpg", "Disc-cover.jpg", "cover.png", ".Hidden.jpg"] {
+            try Data(count: 40).write(to: temp.appendingPathComponent(image))
+        }
+        let scanner = ConnectorScanner(connector: local, sourceID: sourceID)
+        var tracks: [Song] = []
+        for try await update in await scanner.scan(directories: ["/"], existingSongs: [], scanStartedAt: firstScan) {
+            if update.carriesFullSnapshot { tracks = update.songs }
+        }
+        XCTAssertEqual(tracks.filter(\.isCueTrack).count, 2)
+        let index = await scanner.syncIndexSnapshot()
+        let catalog = SourceArtistArtworkCatalog.resolvable(sourceID: sourceID, index: index)
+        XCTAssertEqual(catalog.candidatesByDirectory.values.flatMap { $0.map(\.reference) }, ["/Singer.jpeg"])
+        for track in tracks {
+            let value = catalog.automaticReference(forSongID: track.id, artistNames: ["Singer"])
+            XCTAssertEqual(AutomaticArtistArtworkReference.resolve(value)?.entry(forArtistName: "Singer")?.reference, "/Singer.jpeg")
+        }
     }
 
     func testFolderRescanDatesNewFilesTogetherAndKeepsPriorImports() async throws {

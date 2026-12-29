@@ -43,10 +43,10 @@ Primuse/Services/Radio/RadioStationsStore.swift	1235
 Primuse/Services/Sources/CloudDrive/AliyunDriveSource.swift	1032
 Primuse/Services/Sources/CloudDrive/BaiduPanSource.swift	1911
 Primuse/Services/Sources/CloudDrive/U115Source.swift	1053
-Primuse/Services/Sources/ConnectorScanner.swift	2227
+Primuse/Services/Sources/ConnectorScanner.swift	2222
 Primuse/Services/Sources/FnMusicAPI.swift	1153
 Primuse/Services/Sources/LocalBookmarkStore.swift	1151
-Primuse/Services/Sources/LocalFileSource.swift	1867
+Primuse/Services/Sources/LocalFileSource.swift	1861
 Primuse/Services/Sources/MediaServerSource.swift	6280
 Primuse/Services/Sources/MusicSourceProtocol.swift	2511
 Primuse/Services/Sources/NFSSource.swift	1048

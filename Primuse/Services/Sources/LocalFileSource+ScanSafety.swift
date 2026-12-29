@@ -182,6 +182,18 @@ extension LocalFileSource {
         }.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
     }
 
+    struct LocalScanInventory: Sendable {
+        var items: [RemoteFileItem]
+        var cueURLs: [URL]
+        var artistPictures: LocalArtistPictures
+        /// Sibling indexes of the directories that hold a CUE sheet, keyed by
+        /// the source-relative directory, for per-track lyric lookup.
+        var cueDirectoryIndexes: [String: SidecarHintResolver.DirectoryIndex] = [:]
+        /// 没进去的文件夹(系统文件夹、没有读权限的、扫描中途被删的),源里的路径:它下面以前扫进来的歌照旧交回去。
+        var skippedDirectories: [String] = []
+        var siblingNamesByDirPath: [String: [String]] = [:]
+    }
+
     /// One filesystem enumeration gathers audio, STRM, CUE, covers, lyrics and
     /// MV candidates. Directory-local sibling decoration is applied afterward,
     /// so no second recursive walk is needed. Runs off the actor: a launch

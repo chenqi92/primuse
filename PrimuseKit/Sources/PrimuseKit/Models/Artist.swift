@@ -263,10 +263,8 @@ public struct SourceArtistArtworkCatalog: Codable, Equatable, Sendable {
             guard !item.isDirectory,
                   let parent = item.parentPath,
                   let name = item.displayName,
-                  isSupportedCandidateFileName(name) else { return }
+                  let normalizedStem = candidateName(forFileName: name) else { return }
             let stem = (name as NSString).deletingPathExtension
-            let normalizedStem = normalizedArtistName(stem)
-            guard !normalizedStem.isEmpty, !ignoredNames.contains(normalizedStem) else { return }
             images.append(ImageFile(
                 directory: parent, stem: stem, normalizedStem: normalizedStem, reference: item.path,
                 cacheDiscriminator: [
@@ -349,6 +347,13 @@ public struct SourceArtistArtworkCatalog: Codable, Equatable, Sendable {
         let fileName = name as NSString
         return !fileName.deletingPathExtension.isEmpty
             && imageExtensions.contains(fileName.pathExtension.lowercased())
+    }
+
+    /// 通用封面不参与艺人匹配。目录扫描可据此跳过只有专辑封面的子树。
+    public static func candidateName(forFileName name: String) -> String? {
+        guard isSupportedCandidateFileName(name) else { return nil }
+        let stem = normalizedArtistName((name as NSString).deletingPathExtension)
+        return stem.isEmpty || ignoredNames.contains(stem) ? nil : stem
     }
 
     public static func normalizedArtistName(_ value: String) -> String {
