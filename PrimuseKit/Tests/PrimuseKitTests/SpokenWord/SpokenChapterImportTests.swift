@@ -88,3 +88,26 @@ struct SpokenWordSleepSelectionTests {
         #expect(!lock.shouldStop(songID: "two", position: 100))
     }
 }
+
+extension SpokenChapterImportTests {
+    @Test func numberedChaptersMatchNamesByNumberAndPreserveEquals() throws {
+        let text = "\u{feff}CHAPTER02NAME=Part = two\r\nchapter1 = 00:00:00.000\r\n\r\nCHAPTER02=00:01:03.125\r\nCHAPTER01NAME=开场"
+        let chapters = try SpokenChapterImport.parse(Data(text.utf8), duration: 70)
+        #expect(chapters.map(\.title) == ["开场", "Part = two"])
+        #expect(chapters.map(\.startTime) == [0, 63.125])
+        #expect(try SpokenChapterImport.parse(Data("CHAPTER001=01:00:00".utf8)).first?.title ==
+                ChapterTimeFormatter.string(from: 3600))
+    }
+
+    @Test(arguments: [
+        "CHAPTER01NAME=missing",
+        "CHAPTER01=00:00:00\nCHAPTER1=00:01:00",
+        "CHAPTER01=00:00:00\nCHAPTER1NAME=A\nCHAPTER01NAME=B",
+        "CHAPTER1=00:00:01\nCHAPTER2=00:00:00",
+        "CHAPTER1=00:60:00", "CHAPTER1=00:00:60", "CHAPTER1=00:00:02\n00:04 Mixed",
+        "CHAPTER1=00:00:30"
+    ])
+    func malformedNumberedChaptersAreRejected(_ input: String) {
+        #expect(throws: (any Error).self) { try SpokenChapterImport.parse(Data(input.utf8), duration: 30) }
+    }
+}

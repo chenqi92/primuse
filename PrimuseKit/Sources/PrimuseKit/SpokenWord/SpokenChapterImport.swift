@@ -42,6 +42,8 @@ public enum SpokenChapterImport {
                                     title: title.flatMap { $0.isEmpty ? nil : $0 }
                                         ?? ChapterTimeFormatter.string(from: chapter.startTime), endTime: chapter.endTime)
             }
+        } else if text.prefix(7).lowercased() == "chapter" {
+            chapters = try numberedChapters(text)
         } else {
             chapters = try text.components(separatedBy: .newlines).compactMap { raw in
                 let line = raw.trimmingCharacters(in: .whitespaces)
@@ -73,6 +75,42 @@ public enum SpokenChapterImport {
             previous = chapter.startTime
         }
         return chapters
+    }
+
+    /// Matroska 简单章节格式按编号配对，名称行可以排在时间行前面。
+    private static func numberedChapters(_ text: String) throws -> [MediaChapter] {
+        struct Marker {
+            var start: TimeInterval?
+            var title: String?
+        }
+        var markers: [Int: Marker] = [:]
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+            guard let equals = trimmed.firstIndex(of: "=") else { throw Failure.invalidFormat }
+            let key = trimmed[..<equals].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = trimmed[trimmed.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+            let name = key.hasSuffix("name")
+            let digits = key.dropFirst(7).dropLast(name ? 4 : 0)
+            guard key.hasPrefix("chapter"), digits.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let number = Int(digits), number > 0 else { throw Failure.invalidFormat }
+            var marker = markers[number] ?? Marker()
+            if name {
+                guard marker.title == nil else { throw Failure.invalidFormat }
+                marker.title = value
+            } else {
+                guard marker.start == nil, let start = timestamp(value) else { throw Failure.invalidFormat }
+                marker.start = start
+            }
+            markers[number] = marker
+            guard markers.count <= maximumChapters else { throw Failure.tooLarge }
+        }
+        return try markers.sorted { $0.key < $1.key }.map { _, marker in
+            guard let start = marker.start else { throw Failure.invalidFormat }
+            guard start.isFinite, start <= 31_536_000 else { throw Failure.invalidTimeline }
+            let title = marker.title.flatMap { $0.isEmpty ? nil : $0 } ?? ChapterTimeFormatter.string(from: start)
+            return MediaChapter(startTime: start, title: title)
+        }
     }
 
     private static func timestamp(_ value: String) -> TimeInterval? {
