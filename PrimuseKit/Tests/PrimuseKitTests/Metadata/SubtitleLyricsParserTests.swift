@@ -153,6 +153,28 @@ struct SubtitleLyricsParserTests {
         #expect(texts == expected)
     }
 
+    @Test("Unclosed markup stays literal without disabling other tags or entity decoding")
+    func malformedDelimitersDoNotConsumeTheRemainingText() {
+        let openAngles = String(repeating: "<", count: 4_096)
+        let openBraces = String(repeating: "{\\", count: 4_096)
+        let document = """
+        WEBVTT
+
+        bad --> timing
+        00:00:01.000 --> 00:00:04.000
+        \(openAngles){\\an8}雾 &amp; 灯
+
+        00:00:04.000 --> 00:00:07.000
+        \(openBraces)<i>云</i> &lt; 星
+
+        00:00:07.000 --> 00:00:10.000
+        {纸船} {\\an8}远方
+        """
+        let lines = SubtitleLyricsParser.parse(document)
+        #expect(lines.map(\.text) == [openAngles + "雾 & 灯", openBraces + "云 < 星", "{纸船} 远方"])
+        #expect(lines.map(\.timestamp) == [1, 4, 7])
+    }
+
     @Test("SubRip counters, comma decimals and override blocks are handled")
     func parsesSubRip() throws {
         let document = """

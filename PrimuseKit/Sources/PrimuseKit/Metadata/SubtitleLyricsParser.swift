@@ -231,12 +231,20 @@ public enum SubtitleLyricsParser {
     private static func parseCue(_ block: [Substring]) -> Cue? {
         // Everything before the timing line is a cue identifier, including the
         // numeric counter SubRip puts there.
-        guard let timingIndex = block.firstIndex(where: { cueTiming(in: $0) != nil }),
-              let timing = cueTiming(in: block[timingIndex]) else { return nil }
+        for index in block.indices {
+            guard let timing = cueTiming(in: block[index]) else { continue }
+            return parsePayload(block[(index + 1)...], timing: timing)
+        }
+        return nil
+    }
 
+    private static func parsePayload(
+        _ lines: ArraySlice<Substring>,
+        timing: (start: TimeInterval, end: TimeInterval)
+    ) -> Cue? {
         var voice: String?
         var payload: [PayloadLine] = []
-        for raw in block[block.index(after: timingIndex)...] {
+        for raw in lines {
             let cleaned = clean(raw, voice: &voice)
             guard !isDiscardable(cleaned) else { continue }
             payload.append(cleaned)
@@ -304,12 +312,16 @@ public enum SubtitleLyricsParser {
             }
         }
 
+        // A failed search rules out that closer for the entire remaining suffix.
+        var noAngleClose = false
+        var noBraceClose = false
         var index = raw.startIndex
         while index < raw.endIndex {
             let character = raw[index]
             switch character {
-            case "<":
+            case "<" where !noAngleClose:
                 guard let close = raw[index...].firstIndex(of: ">") else {
+                    noAngleClose = true
                     // An unmatched `<` is literal text, not a broken tag.
                     append(String(character))
                     index = raw.index(after: index)
@@ -325,17 +337,19 @@ public enum SubtitleLyricsParser {
                     // A ruby annotation spells the line out; it is not sung.
                     index = skippingRubyAnnotation(in: raw, from: index)
                 }
-            case "{":
+            case "{" where !noBraceClose:
                 let bodyStart = raw.index(after: index)
                 // `{\an8}` and friends are ASS positioning overrides. A brace
                 // that opens anything else is ordinary lyric punctuation.
-                guard bodyStart < raw.endIndex, raw[bodyStart] == "\\",
-                      let close = raw[bodyStart...].firstIndex(of: "}") else {
-                    append(String(character))
-                    index = bodyStart
-                    continue
+                if bodyStart < raw.endIndex, raw[bodyStart] == "\\" {
+                    if let close = raw[bodyStart...].firstIndex(of: "}") {
+                        index = raw.index(after: close)
+                        continue
+                    }
+                    noBraceClose = true
                 }
-                index = raw.index(after: close)
+                append(String(character))
+                index = bodyStart
             case "&":
                 let entity = decodedEntity(in: raw, from: index)
                 append(entity.text)
