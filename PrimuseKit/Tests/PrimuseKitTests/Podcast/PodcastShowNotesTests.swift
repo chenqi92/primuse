@@ -4,6 +4,30 @@ import Testing
 
 @Suite("Podcast show notes, search, and queue memory")
 struct PodcastShowNotesTestsChapters {
+    @Test("Preserves URLs containing several timestamps and keeps surrounding seek links in order")
+    func inlineLinkTakesPriorityOverEmbeddedTimes() throws {
+        let url = "https://example.com/01:02?q=02:03"
+        let text = "序章 0:30 \(url)! 1:2:03 99:60 https://example.com/end. 03:45"
+        let runs = PodcastShowNotes.blocks(from: "- " + text).flatMap(\.runs)
+        #expect(runs.map(\.plainText).joined() == text)
+        let targets = runs.filter {
+            if case .text = $0 { return false }
+            return true
+        }
+        let first = try #require(URL(string: url))
+        let second = try #require(URL(string: "https://example.com/end"))
+        #expect(targets == [
+            .timestamp("0:30", 30), .link(url, first), .timestamp("1:2:03", 3723),
+            .link("https://example.com/end", second), .timestamp("03:45", 225)
+        ])
+    }
+
+    @Test("Retains an unclosed angle bracket and its trailing text after HTML")
+    func malformedTrailingTag() {
+        let blocks = PodcastShowNotes.blocks(from: "<p>Intro</p>2 < 3 &amp; 4")
+        #expect(blocks.map { $0.runs.map(\.plainText).joined() } == ["Intro", "2 < 3 & 4"])
+    }
+
     @Test("Synthesizes chapters from plain and HTML show-note timestamps with links")
     func synthesizesRichChaptersFromShowNotes() {
         let html = """

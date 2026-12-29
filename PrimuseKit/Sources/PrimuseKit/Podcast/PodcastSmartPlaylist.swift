@@ -479,7 +479,7 @@ public enum PodcastSmartPlaylistPolicy {
         let selectedSet = Set(playlist.selectedShowIDs)
         let maxSeconds = playlist.maxDurationMinutes.map { TimeInterval($0 * 60) }
 
-        let matched = episodes.filter { episode in
+        func matches(_ episode: PodcastEpisode) -> Bool {
             switch playlist.showScopeMode {
             case .all:
                 break
@@ -503,13 +503,25 @@ public enum PodcastSmartPlaylistPolicy {
             priorityRank[showID] = index
         }
 
-        let sorted = matched.sorted { lhs, rhs in
-            let leftRank = priorityRank[lhs.showID] ?? Int.max
-            let rightRank = priorityRank[rhs.showID] ?? Int.max
-            if leftRank != rightRank { return leftRank < rightRank }
-            return compare(lhs, rhs, by: playlist.sort)
+        func precedes(_ left: Int, _ right: Int) -> Bool {
+            let lhs = episodes[left], rhs = episodes[right]
+            if !priorityRank.isEmpty {
+                let leftRank = priorityRank[lhs.showID] ?? Int.max
+                let rightRank = priorityRank[rhs.showID] ?? Int.max
+                if leftRank != rightRank { return leftRank < rightRank }
+            }
+            return compare(lhs, rhs, by: playlist.sort, earlierInInput: left < right)
         }
-        return Array(sorted.prefix(limit))
+
+        // 只保留入选单集的下标，避免为每个列表复制所有匹配单集。
+        if limit >= episodes.count {
+            return episodes.indices.filter { matches(episodes[$0]) }.sorted(by: precedes).map { episodes[$0] }
+        }
+        var best = TopKBuffer<Int>(limit: limit, by: precedes)
+        for index in episodes.indices where matches(episodes[index]) {
+            best.insert(index)
+        }
+        return best.sorted().map { episodes[$0] }
     }
 
     public static func totalRemainingSeconds(
@@ -533,29 +545,27 @@ public enum PodcastSmartPlaylistPolicy {
     private static func compare(
         _ lhs: PodcastEpisode,
         _ rhs: PodcastEpisode,
-        by sort: PodcastSmartPlaylist.SortOrder
+        by sort: PodcastSmartPlaylist.SortOrder,
+        earlierInInput: Bool
     ) -> Bool {
         let ld = (lhs.publishedAt ?? lhs.firstSeenAt).timeIntervalSinceReferenceDate
         let rd = (rhs.publishedAt ?? rhs.firstSeenAt).timeIntervalSinceReferenceDate
         switch sort {
         case .newestFirst:
             if ld != rd { return ld > rd }
-            return lhs.id < rhs.id
         case .oldestFirst:
             if ld != rd { return ld < rd }
-            return lhs.id < rhs.id
         case .shortestFirst:
             let lDur = effectiveDuration(of: lhs) ?? .greatestFiniteMagnitude
             let rDur = effectiveDuration(of: rhs) ?? .greatestFiniteMagnitude
             if lDur != rDur { return lDur < rDur }
             if ld != rd { return ld > rd }
-            return lhs.id < rhs.id
         case .longestFirst:
             let lDur = effectiveDuration(of: lhs) ?? -1
             let rDur = effectiveDuration(of: rhs) ?? -1
             if lDur != rDur { return lDur > rDur }
             if ld != rd { return ld > rd }
-            return lhs.id < rhs.id
         }
+        return lhs.id == rhs.id ? earlierInInput : lhs.id < rhs.id
     }
 }

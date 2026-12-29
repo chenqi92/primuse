@@ -243,7 +243,11 @@ public enum PodcastShowNotes {
         var index = source.startIndex
         while index < source.endIndex {
             let character = source[index]
-            if character == "<", let close = source[index...].firstIndex(of: ">") {
+            if character == "<" {
+                guard let close = source[index...].firstIndex(of: ">") else {
+                    builder.appendText(decodeEntities(String(source[index...])))
+                    break
+                }
                 let tag = String(source[source.index(after: index)..<close])
                 builder.handleTag(tag)
                 index = source.index(after: close)
@@ -268,11 +272,10 @@ public enum PodcastShowNotes {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .map { line in
-                let runs = linkified(line, bold: false, italic: false)
                 if let marker = listMarker(in: line) {
                     return .listItem(linkified(String(line.dropFirst(marker.count)).trimmingCharacters(in: .whitespaces), bold: false, italic: false), marker: "•")
                 }
-                return .paragraph(runs)
+                return .paragraph(linkified(line, bold: false, italic: false))
             }
     }
 
@@ -309,33 +312,49 @@ public enum PodcastShowNotes {
         let run: Run
     }
 
+    private static let webLinkPattern = try? NSRegularExpression(
+        pattern: #"https?://[^\s<>"'，。、）)】]+"#, options: .caseInsensitive
+    )
+    private static let timestampPattern = try? NSRegularExpression(
+        pattern: #"(?<![\d:])(\d{1,2}:)?\d{1,3}:\d{2}(?![\d:])"#
+    )
+
     private static func inlineMatches(in text: String) -> [InlineMatch] {
-        var matches: [InlineMatch] = []
-        // 网址
-        var searchStart = text.startIndex
-        while let range = text.range(of: "https?://[^\\s<>\"'，。、）)】]+", options: [.regularExpression, .caseInsensitive], range: searchStart..<text.endIndex) {
-            var end = range.upperBound
-            // 句末标点不算进网址。
-            while end > range.lowerBound, let last = text[range.lowerBound..<end].last, ".,;:!?".contains(last) {
-                end = text.index(before: end)
+        guard text.utf8.contains(UInt8(ascii: ":")) else { return [] }
+        let fullRange = NSRange(location: 0, length: text.utf16.count)
+        var links: [InlineMatch] = []
+        if text.range(of: "://", options: .literal) != nil, let webLinkPattern {
+            for match in webLinkPattern.matches(in: text, range: fullRange) {
+                guard let range = Range(match.range, in: text) else { continue }
+                var end = range.upperBound
+                while end > range.lowerBound, ".,;:!?".contains(text[text.index(before: end)]) {
+                    end = text.index(before: end)
+                }
+                let literal = String(text[range.lowerBound..<end])
+                if let url = URL(string: literal) {
+                    links.append(InlineMatch(range: range.lowerBound..<end, run: .link(literal, url)))
+                }
             }
-            let literal = String(text[range.lowerBound..<end])
-            if let url = URL(string: literal) {
-                matches.append(InlineMatch(range: range.lowerBound..<end, run: .link(literal, url)))
-            }
-            searchStart = range.upperBound
         }
-        // 时间点
-        searchStart = text.startIndex
-        while let range = text.range(of: "(?<![\\d:])(\\d{1,2}:)?\\d{1,3}:\\d{2}(?![\\d:])", options: .regularExpression, range: searchStart..<text.endIndex) {
-            searchStart = range.upperBound
-            guard !matches.contains(where: { $0.range.overlaps(range) }) else { continue }
+
+        // 两组匹配各自有序。一个网址可能含有多个时间点，越过它的结尾后再移动游标。
+        guard let timestampPattern else { return links }
+        var matches: [InlineMatch] = []
+        var nextLink = 0
+        for match in timestampPattern.matches(in: text, range: fullRange) {
+            guard let range = Range(match.range, in: text) else { continue }
+            while nextLink < links.count, links[nextLink].range.upperBound <= range.lowerBound {
+                matches.append(links[nextLink])
+                nextLink += 1
+            }
+            if nextLink < links.count, links[nextLink].range.overlaps(range) { continue }
             let literal = String(text[range])
             if let seconds = timestamp(literal) {
                 matches.append(InlineMatch(range: range, run: .timestamp(literal, seconds)))
             }
         }
-        return matches.sorted { $0.range.lowerBound < $1.range.lowerBound }
+        matches.append(contentsOf: links[nextLink...])
+        return matches
     }
 
     /// `MM:SS` 或 `H:MM:SS`,秒和分(带小时时)必须小于 60。

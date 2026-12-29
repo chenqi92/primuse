@@ -43,6 +43,40 @@ struct PodcastSmartPlaylistTests {
         )
     }
 
+    @Test("Bounded selection keeps stable ties, the first priority rank and filtered input order")
+    func boundedPlaylistMatchesFullOrdering() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let lengths: [Double?] = [nil, -1, 0, 120, 30, .nan, 120]
+        let episodes = (0..<360).map { index in
+            var episode = makeEpisode(
+                id: "item\(index % 9)", showID: "feed\(index % 4)",
+                publishedAt: base.addingTimeInterval(Double(index % 5)),
+                duration: lengths[index % lengths.count]
+            )
+            episode.title = "row\(index)"
+            return episode
+        }
+        for order in PodcastSmartPlaylist.SortOrder.allCases {
+            let playlist = PodcastSmartPlaylist(
+                name: "Mixed", showScopeMode: .exclude, selectedShowIDs: ["feed3"],
+                priorityShowIDs: ["feed2", "feed1", "feed2"], filter: .all, sort: order
+            )
+            let complete = PodcastSmartPlaylistPolicy.episodes(
+                for: playlist, from: episodes, state: { _ in .untouched }, limit: .max
+            )
+            #expect(complete.prefix(90).allSatisfy { $0.showID == "feed2" })
+            for limit in [0, 1, 12, 200, 300] {
+                var visited: [String] = []
+                let selected = PodcastSmartPlaylistPolicy.episodes(
+                    for: playlist, from: episodes, state: { visited.append($0.title); return .untouched }, limit: limit
+                )
+                #expect(selected.map(\.title) == complete.prefix(limit).map(\.title))
+                let expected = limit == 0 ? [] : episodes.filter { $0.showID != "feed3" }.map(\.title)
+                #expect(visited == expected)
+            }
+        }
+    }
+
     @Test("Priority shows sort ahead of non-priority shows in exact priority order")
     func priorityShowOrderingAndScope() {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
