@@ -1977,8 +1977,7 @@ struct TagEditorView: View {
         var metadataSavedLocally = pictureNotice != nil
         var metadataWritebackNotice = pictureNotice
         if standardTagOrCoverChanged {
-            // 写不进源的修改(只读源、拒绝写入、连不上、写到一半失败)照样存在 Primuse,
-            // 和批量编辑同一套判断;没写成的说明原因,记进补写清单,音乐源能连上时自动再写。
+            // 同批量编辑一样，只有确定还需要写的修改才进入补写清单。
             let written: BatchTagEditService.Written
             var explainsKeptLocal = false
             do {
@@ -2001,6 +2000,7 @@ struct TagEditorView: View {
                     return false
                 }
                 written = BatchTagEditService.written(from: report)
+                if report.replacementUnverified { PendingTagWritebackStore.shared.remove(songIDs: [original.id]) }
                 sourceMutationOccurred = report.remoteMutationOccurred
                 // 拒绝写入、只读源的说明里已经写了「只保存在 Primuse」。
                 explainsKeptLocal = written.missedWrite && report.localSaveNotice == nil

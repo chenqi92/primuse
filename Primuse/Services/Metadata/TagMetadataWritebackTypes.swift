@@ -254,5 +254,7 @@ enum TagMetadataFieldWritebackDisposition: Sendable, Equatable {
 struct TagMetadataFieldWritebackResult: Sendable, Equatable {
     let field: TagMetadataWritebackField
     let disposition: TagMetadataFieldWritebackDisposition
+    /// 替换请求已经完成，多次回读仍不一致。保留错误，但不能按未上传处理。
+    var replacementUnverified = false
 }
 

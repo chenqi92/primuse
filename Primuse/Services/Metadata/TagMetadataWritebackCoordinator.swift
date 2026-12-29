@@ -40,15 +40,19 @@ struct TagMetadataWritebackReport: Sendable {
         }
     }
 
-    /// 嵌入写回没写成,而且不是源明确拒绝:连不上、超时、回读校验没过。修改照样存在 Primuse
-    /// (见 `TagWritebackKeepPolicy`),只是要说明文件没写成,之后自动再写一次。
+    /// 连不上、超时、回读校验没过都要报告失败。是否补写另由 keepOutcome 判断。
     var embeddedWriteFailed: Bool {
         mode == .embedded && hasFailures
     }
 
+    var replacementUnverified: Bool { fields.contains(where: \.replacementUnverified) }
+
     /// 这次没写到源的部分怎么留在 Primuse、之后要不要自动再写。
     var keepOutcome: TagWritebackKeepPolicy.Outcome {
-        TagWritebackKeepPolicy.outcome(
+        if replacementUnverified {
+            return .init(isLocalOnly: true, missedWrite: false, canRetry: false)
+        }
+        return TagWritebackKeepPolicy.outcome(
             fields: fields.map { TagWritebackKeepPolicy.Field(isCover: $0.field == .cover, result: $0.disposition.keepResult) },
             sourceTakesWrites: mode != .localOnly,
             refusedThisTime: localSaveNotice != nil
@@ -201,7 +205,9 @@ enum TagMetadataWritebackCoordinator {
                 report.setDisposition(.written, for: changed)
             }
             func recordFailure(_ error: any Error) {
-                if let error = error as? EmbeddedMetadataReplacementReadbackError {
+                if case EmbeddedMetadataCoordinatedWritebackError.remoteVerificationFailed(_, true) = error {
+                    report.setDisposition(.failed(error.localizedDescription), for: changed, replacementUnverified: true)
+                } else if let error = error as? EmbeddedMetadataReplacementReadbackError {
                     var relocated = original
                     relocated.filePath = error.filePath
                     relocated.fileSize = error.fileSize
@@ -295,7 +301,8 @@ enum TagMetadataWritebackCoordinator {
             }
             for field in changed {
                 if let fieldResult = result.fieldResults.last(where: { $0.field == field }) {
-                    report.setDisposition(fieldResult.disposition, for: [field])
+                    report.setDisposition(fieldResult.disposition, for: [field],
+                                          replacementUnverified: fieldResult.replacementUnverified)
                     continue
                 }
                 if field == .albumArtist {
@@ -573,13 +580,15 @@ enum EmbeddedMetadataWritebackRetryPolicy {
 private extension TagMetadataWritebackReport {
     mutating func setDisposition(
         _ disposition: TagMetadataFieldWritebackDisposition,
-        for targetFields: Set<TagMetadataWritebackField>
+        for targetFields: Set<TagMetadataWritebackField>,
+        replacementUnverified: Bool = false
     ) {
         fields = fields.map { result in
             guard targetFields.contains(result.field) else { return result }
             return TagMetadataFieldWritebackResult(
                 field: result.field,
-                disposition: disposition
+                disposition: disposition,
+                replacementUnverified: replacementUnverified
             )
         }
     }

@@ -2,6 +2,7 @@
 import CryptoKit
 import Foundation
 import Network
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -92,6 +93,162 @@ final class WebDAVRedirectAndRangeSafetyTests: XCTestCase {
         XCTAssertEqual(policy.sourcePath(forHref: "http://192.168.1.9:5005/dav/C# Minor.flac", baseURL: baseURL), "/C# Minor.flac")
         XCTAssertEqual(policy.sourcePath(forHref: "./", baseURL: baseURL, requestURL: dirURL), "/Albums/Rock")
         XCTAssertEqual(policy.sourcePath(forHref: "Song.flac", baseURL: baseURL, requestURL: dirURL), "/Albums/Rock/Song.flac")
+    }
+
+    func testLyricsReadbackFollowsRedirectAfterOnePutAndVerifiesTheBytes() async throws {
+        let host = "lyrics-\(UUID().uuidString.lowercased()).test"
+        let cdn = "lyrics-cdn-\(UUID().uuidString.lowercased()).test"
+        let lyrics = Data("[00:01.00]New line\n".utf8)
+        let requests = OSAllocatedUnfairLock(initialState: [URLRequest]())
+        let file = Self.file("/dav/song.lrc", length: lyrics.count)
+            .replacingOccurrences(of: "</D:prop>", with: "<D:getetag>\"lyrics\"</D:getetag></D:prop>")
+        Wave5WebDAVURLProtocol.register(host: host) { request in
+            if request.url?.path.trimmingSuffix("/") == "/dav" {
+                return Self.multistatus(Self.folder("/dav/") + file)
+            }
+            requests.withLock { $0.append(request) }
+            switch request.httpMethod {
+            case "PROPFIND": return Self.multistatus(file)
+            case "PUT": return (204, [:], Data())
+            case "GET": return (302, ["Location": "https://\(cdn)/storage/object"], Data())
+            default: return (405, [:], Data())
+            }
+        }
+        Wave5WebDAVURLProtocol.register(host: cdn) { request in
+            requests.withLock { $0.append(request) }
+            let isFirst = requests.withLock { $0.filter { $0.url?.host == cdn }.count == 1 }
+            return (200, ["Content-Type": "text/plain"], isFirst ? Data("[00:01.00]Old line\n".utf8) : lyrics)
+        }
+        let source = makeMockWebDAVSource(host: host)
+        try await source.connect()
+        let target = LyricsSidecarTarget(targetPath: "/song.lrc", fileName: "song.lrc", containerPath: "/", exists: true)
+        let receipt = try await source.writeLyricsSidecar(data: lyrics, target: target, priority: .background)
+        await source.disconnect()
+        XCTAssertEqual(receipt.readback, lyrics)
+        let trace = requests.withLock { $0 }
+        XCTAssertEqual(trace.filter { $0.httpMethod == "PUT" }.count, 1)
+        let reads = trace.filter { $0.httpMethod == "GET" && $0.value(forHTTPHeaderField: "Range") == nil }
+        XCTAssertEqual(reads.compactMap { $0.url?.host }, [host, cdn, host, cdn])
+        XCTAssertEqual(reads.first?.value(forHTTPHeaderField: "If-Match"), "\"lyrics\"")
+        XCTAssertNotNil(reads.first?.value(forHTTPHeaderField: "Authorization"))
+        for request in trace where request.url?.host == cdn {
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "If-Match"))
+        }
+    }
+
+    func testWritebackStopsAsSoonAsUploadedBytesAreVisible() async throws {
+        try await checkWriteback([.uploaded], delays: [])
+        try await checkWriteback([.old, .old, .uploaded], delays: [.seconds(2), .seconds(4)])
+    }
+
+    func testWritebackKeepsVerificationFailureAfterBoundedReadsWithoutReupload() async throws {
+        try await checkWriteback([.old, .old, .old, .old], delays: [.seconds(2), .seconds(4), .seconds(6)])
+    }
+
+    func testWritebackStopsOnReadDenialOrCancellationDuringWait() async throws {
+        try await checkWriteback([.old, .denied], delays: [.seconds(2)])
+        try await checkWriteback([.old], delays: [.seconds(2)], cancelDuringWait: true)
+    }
+
+    private enum Readback { case old, uploaded, denied }
+    private struct Exchange {
+        var methods: [String] = []
+        var delays: [Duration] = []
+        var upload = Data()
+        var moved = false
+        var reads = 0
+    }
+
+    private func checkWriteback(
+        _ responses: [Readback], delays: [Duration], cancelDuringWait: Bool = false
+    ) async throws {
+        let host = "writeback-\(UUID().uuidString.lowercased()).test"
+        let frame = Data([0xFF, 0xFB, 0x90, 0x64]) + Data(count: 413)
+        let original = Data(Array(repeating: frame, count: 12).joined())
+        let exchange = OSAllocatedUnfairLock(initialState: Exchange())
+        Wave5WebDAVURLProtocol.register(host: host) { request in
+            if request.url?.path.trimmingSuffix("/") == "/dav" { return Self.multistatus(Self.folder("/dav/")) }
+            return exchange.withLock { state in
+                let method = request.httpMethod ?? ""
+                state.methods.append(method)
+                let response = state.moved && responses.indices.contains(state.reads) ? responses[state.reads] : .old
+                let bytes = response == .uploaded ? state.upload : original
+                switch method {
+                case "PROPFIND":
+                    let etag = response == .uploaded ? "new" : "old"
+                    return Self.multistatus("""
+                        <D:response><D:href>/dav/song.mp3</D:href><D:propstat><D:prop>
+                        <D:getcontentlength>\(bytes.count)</D:getcontentlength><D:getetag>"\(etag)"</D:getetag>
+                        </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
+                        """)
+                case "GET":
+                    if state.moved {
+                        XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-cache")
+                        state.reads += 1
+                    }
+                    if response == .denied { return (403, [:], Data()) }
+                    return (200, ["Content-Type": "audio/mpeg"], bytes)
+                case "PUT":
+                    state.upload = Self.uploadBody(request)
+                    return (201, [:], Data())
+                case "MOVE":
+                    state.moved = true
+                    return (204, [:], Data())
+                default:
+                    return (405, [:], Data())
+                }
+            }
+        }
+        let source = makeMockWebDAVSource(host: host)
+        try await source.connect()
+        let song = Song(id: host, title: "Old", fileFormat: .mp3, filePath: "/song.mp3",
+                        sourceID: await source.sourceID, fileSize: Int64(original.count), revision: "\"old\"")
+        var edited = song
+        edited.title = "New title"
+        do {
+            let result = try await EmbeddedMetadataWritebackCoordinator.write(
+                adapter: source, original: song, updated: edited, coverData: nil,
+                sleepBeforeReadback: { delay in
+                    exchange.withLock { $0.delays.append(delay) }
+                    if cancelDuringWait { throw CancellationError() }
+                }
+            )
+            XCTAssertEqual(responses.last, .uploaded)
+            XCTAssertEqual(result.revision, "\"new\"")
+            XCTAssertEqual(result.fileSize, exchange.withLock { Int64($0.upload.count) })
+            XCTAssertEqual(result.verification.title, edited.title)
+        } catch EmbeddedMetadataCoordinatedWritebackError.remoteVerificationFailed(_, let retried) {
+            XCTAssertTrue(retried)
+            XCTAssertEqual(responses.last, .old)
+            XCTAssertFalse(cancelDuringWait)
+        } catch SourceError.authenticationFailed {
+            XCTAssertEqual(responses.last, .denied)
+        } catch is CancellationError {
+            XCTAssertTrue(cancelDuringWait)
+        }
+        await source.disconnect()
+        let trace = exchange.withLock { $0 }
+        XCTAssertFalse(trace.upload.isEmpty)
+        XCTAssertNotEqual(trace.upload, original)
+        XCTAssertEqual(trace.delays, delays)
+        XCTAssertEqual(trace.methods, ["PROPFIND", "GET", "PROPFIND", "PUT", "MOVE"]
+            + responses.flatMap { _ in ["PROPFIND", "GET"] })
+    }
+
+    private static func uploadBody(_ request: URLRequest) -> Data {
+        guard let stream = request.httpBodyStream else { return request.httpBody ?? Data() }
+        stream.open()
+        defer { stream.close() }
+        var bytes = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { return bytes }
+            bytes.append(contentsOf: buffer.prefix(count))
+        }
     }
 
     // MARK: - DEC-NEW-P0-2 (WebDAV): Reject non-media & non-audio HTTP-200 bodies before caching

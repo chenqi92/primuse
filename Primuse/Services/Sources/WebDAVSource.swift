@@ -6,8 +6,8 @@ import PrimuseKit
 struct WebDAVDirectoryUnauthorized: Error {}
 
 actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFileRenameConnector,
-    DestructiveDirectoryListingConfirmingConnector,
-    EmbeddedMetadataWritebackAdapter {
+    DestructiveDirectoryListingConfirmingConnector, EmbeddedMetadataWritebackAdapter {
+    static let metadataReadbackRetryDelays: [Duration] = [.seconds(2), .seconds(4), .seconds(6)]
     nonisolated let supportsSidecarWriting = true
     nonisolated let directoryListingConcurrency = 8
     let sourceID: String
@@ -330,6 +330,14 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     }
 
     func localURL(for path: String) async throws -> URL {
+        try await localURL(for: path, revalidate: false)
+    }
+
+    func metadataReadbackURL(for path: String) async throws -> URL {
+        try await localURL(for: path, revalidate: true)
+    }
+
+    private func localURL(for path: String, revalidate: Bool) async throws -> URL {
         guard isConnected else {
             throw SourceError.connectionFailed("Not connected")
         }
@@ -340,9 +348,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         let baseName = Self.cacheFileName(for: path)
         let localPath = cacheDirectory.appendingPathComponent(baseName)
 
-        if FileManager.default.fileExists(atPath: localPath.path) {
-            return localPath
-        }
+        if !revalidate, FileManager.default.fileExists(atPath: localPath.path) { return localPath }
 
         // Publish only complete downloads so cancellation cannot leave a partial
         // file that subsequent reads mistake for a complete cache hit.
@@ -351,7 +357,8 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         )
 
         do {
-            let request = try makeWebDAVRequest(url: fileURL(for: path), method: "GET")
+            var request = try makeWebDAVRequest(url: fileURL(for: path), method: "GET")
+            if revalidate { request.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
             let (downloadedURL, response) = try await downloadFollowingMediaRedirects(for: request)
             defer { try? FileManager.default.removeItem(at: downloadedURL) }
             try Task.checkCancellation()
@@ -368,6 +375,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             }
             try validateDownloadedMediaPayload(at: downloadedURL, path: path)
             try FileManager.default.moveItem(at: downloadedURL, to: tempPath)
+            if revalidate { invalidateLocalCache(for: path) }
             if FileManager.default.fileExists(atPath: localPath.path) {
                 try? FileManager.default.removeItem(at: tempPath)
             } else {
@@ -426,20 +434,18 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
 
         let response = try await send(data: data, for: request)
         try validateMutationResponse(response, operation: "PUT")
-
-        guard let written = try await resourceMetadata(at: path),
-              let writtenETag = WebDAVWritebackPolicy.strongETag(written.etag) else {
-            throw EmbeddedMetadataWritebackSourceError.missingStrongRevision
-        }
-        let fetched = try await fetchWholeResource(
-            at: path,
-            expectedETag: writtenETag,
-            maximumBytes: max(PlainHTTPClient.defaultMaxBytes, data.count + 64 * 1024)
-        )
-        guard Self.sha256(fetched) == Self.sha256(data) else {
-            throw EmbeddedMetadataWritebackSourceError.remoteVerificationFailed
-        }
         invalidateLocalCache(for: path)
+        let expected = Self.sha256(data)
+        let limit = max(PlainHTTPClient.defaultMaxBytes, data.count + 64 * 1024)
+        var retries = Self.metadataReadbackRetryDelays.makeIterator()
+        while true {
+            let fetched = try await fetchWholeResource(at: path, maximumBytes: limit)
+            if Self.sha256(fetched) == expected { return }
+            guard let delay = retries.next() else {
+                throw EmbeddedMetadataWritebackSourceError.remoteVerificationFailed
+            }
+            try await Task.sleep(for: delay)
+        }
     }
 
     func canMutateDirectories() async -> Bool { true }
@@ -1244,10 +1250,11 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         response: URLResponse
     ) -> URLRequest? {
         guard let http = response as? HTTPURLResponse else { return nil }
-        let redirected = HTTPMediaRedirectRequestPolicy.redirectedRequest(
-            from: request,
-            response: http
-        )
+        var redirected = HTTPMediaRedirectRequestPolicy.redirectedRequest(from: request, response: http)
+        // 对象存储的 ETag 和 WebDAV 资源的 ETag 不一定相同，跨站后用文件内容校验。
+        if let url = request.url, !HTTPRedirectSecurityPolicy.allows(from: url, to: redirected?.url) {
+            redirected?.setValue(nil, forHTTPHeaderField: "If-Match")
+        }
         logMediaRedirect(from: request, response: http, redirected: redirected)
         return redirected
     }
@@ -1637,22 +1644,15 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         }
     }
 
-    private func fetchWholeResource(
-        at path: String,
-        expectedETag: String?,
-        maximumBytes: Int
-    ) async throws -> Data {
+    private func fetchWholeResource(at path: String, maximumBytes: Int) async throws -> Data {
+        guard let written = try await resourceMetadata(at: path),
+              let etag = WebDAVWritebackPolicy.strongETag(written.etag) else {
+            throw EmbeddedMetadataWritebackSourceError.missingStrongRevision
+        }
         var request = try makeWebDAVRequest(url: fileURL(for: path), method: "GET")
-        if let expectedETag {
-            request.setValue(expectedETag, forHTTPHeaderField: "If-Match")
-        }
-        let (data, response) = try await withDigestChallengeContext {
-            try await TrustedHTTPTransport.data(
-                for: request,
-                session: try requireTransportSession(rangeSession),
-                maxBytes: maximumBytes
-            )
-        }
+        request.setValue(etag, forHTTPHeaderField: "If-Match")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        let (data, response) = try await dataFollowingMediaRedirects(for: request, maxBytes: maximumBytes)
         guard let http = response as? HTTPURLResponse else {
             throw EmbeddedMetadataWritebackSourceError.invalidResponse
         }

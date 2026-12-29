@@ -217,6 +217,32 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
     // MARK: - 2. Bounded Pending Tag Retries, Loop Circuit-Breakers & Fallbacks
 
     @MainActor
+    func testUnverifiedWebDAVReplacementKeepsEditAndDoesNotQueueAnotherUpload() async {
+        let original = sampleSong(sourceID: "webdav")
+        var edited = original
+        edited.title = "Edited"
+        let connector = Wave4RecordingConnector(
+            sourceID: original.sourceID,
+            embeddedWriteError: EmbeddedMetadataCoordinatedWritebackError.remoteVerificationFailed(
+                source: "WebDAV", readbackRetried: true
+            )
+        )
+        let report = await TagMetadataWritebackCoordinator.write(
+            mode: .embedded, connector: connector, original: original, updated: edited, coverData: nil
+        )
+        let result = BatchTagEditService.written(from: report)
+        XCTAssertTrue(report.hasFailures)
+        XCTAssertFalse(report.remoteMutationOccurred)
+        XCTAssertNotNil(result.notice)
+        XCTAssertEqual(result.song.title, edited.title)
+        XCTAssertTrue(result.isLocalOnly)
+        XCTAssertFalse(result.missedWrite)
+        XCTAssertFalse(result.canRetry)
+        let attempts = await connector.embeddedWriteCount
+        XCTAssertEqual(attempts, 1)
+    }
+
+    @MainActor
     func testPendingTagWritebackEntryDecodesLegacyJSONAndCapsRefusedRetries() async throws {
         // A list saved by an older version does not know `refusedAutomaticAttempts`.
         let legacyJSON = Data("""

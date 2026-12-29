@@ -254,7 +254,7 @@ enum EmbeddedMetadataCoordinatedWritebackError: LocalizedError, Equatable {
         detail: String,
         isTransient: Bool = false
     )
-    case remoteVerificationFailed(source: String)
+    case remoteVerificationFailed(source: String, readbackRetried: Bool = false)
 
     var errorDescription: String? {
         switch self {
@@ -274,7 +274,7 @@ enum EmbeddedMetadataCoordinatedWritebackError: LocalizedError, Equatable {
                 stage.localizedName,
                 detail
             )
-        case .remoteVerificationFailed(let source):
+        case .remoteVerificationFailed(let source, _):
             return String(
                 format: String(localized: "metadata_writeback_error_readback_format"),
                 source
@@ -301,6 +301,9 @@ private extension EmbeddedMetadataWritebackStage {
 protocol EmbeddedMetadataWritebackAdapter: MusicSourceConnector {
     /// 扫描时记进歌曲 revision 的，除了音频本身还有同名封面、歌词、MV 文件的指纹。
     static var revisionFoldsSidecarFingerprints: Bool { get }
+    /// 替换后下载地址可能暂时指向旧文件。只有整文件摘要不符时才按这些间隔重读。
+    static var metadataReadbackRetryDelays: [Duration] { get }
+    func metadataReadbackURL(for path: String) async throws -> URL
     func metadataWritebackState(for path: String) async throws -> EmbeddedMetadataRemoteFileState
     func replaceMetadataFile(
         at path: String,
@@ -384,6 +387,8 @@ struct EmbeddedMetadataReplacementReadbackError: LocalizedError {
 
 extension EmbeddedMetadataWritebackAdapter {
     static var revisionFoldsSidecarFingerprints: Bool { false }
+    static var metadataReadbackRetryDelays: [Duration] { [] }
+    func metadataReadbackURL(for path: String) async throws -> URL { try await localURL(for: path) }
 
     func invalidateMetadataWritebackCache(for path: String) async {}
 
@@ -486,7 +491,8 @@ enum EmbeddedMetadataWritebackCoordinator {
         writesTextTags: Bool = true,
         comment: EmbeddedLyricsEdit = .keep,
         assetPolicy: EmbeddedAssetWritePolicy = .replace,
-        pictureEdits: [String: Data] = [:]
+        pictureEdits: [String: Data] = [:],
+        sleepBeforeReadback: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) async throws -> EmbeddedMetadataWritebackResult {
         guard AudioMetadataWritebackPolicy.embeddedFormats.contains(updated.fileFormat),
               !updated.isCueTrack,
@@ -689,31 +695,20 @@ enum EmbeddedMetadataWritebackCoordinator {
             )
         }
 
-        await adapter.invalidateMetadataWritebackCache(for: original.filePath)
-        await adapter.invalidateMetadataWritebackCache(for: replacementPath)
+        if replacementPath != original.filePath {
+            await adapter.invalidateMetadataWritebackCache(for: original.filePath)
+        }
         do {
-            let finalState = try await run(source: sourceName, stage: .readback) {
-                try await adapter.metadataWritebackState(for: replacementPath)
-            }
-            let readbackURL = try await run(source: sourceName, stage: .readback) {
-                try await adapter.localURL(for: replacementPath)
-            }
-            let readbackSHA256 = try await run(source: sourceName, stage: .readback) {
-                try SHA256FileDigest.hexDigest(at: readbackURL)
-            }
-            // 回读只为核对摘要, 下回来的这份同样不留。
-            await adapter.invalidateMetadataWritebackCache(for: replacementPath)
-            guard readbackSHA256 == editedSHA256 else {
-                throw EmbeddedMetadataCoordinatedWritebackError.remoteVerificationFailed(
-                    source: sourceName
-                )
-            }
+            let finalState = try await verifiedReadback(
+                adapter: adapter, path: replacementPath, source: sourceName,
+                previousState: initialState, expectedSHA256: editedSHA256, sleep: sleepBeforeReadback
+            )
 
             return EmbeddedMetadataWritebackResult(
                 fileSize: finalState.fileSize,
                 modifiedDate: finalState.modifiedDate,
                 revision: finalState.revision,
-                fileSHA256: readbackSHA256,
+                fileSHA256: editedSHA256,
                 verification: verification,
                 filePath: replacementPath,
                 previousTags: previousTags,
@@ -727,6 +722,40 @@ enum EmbeddedMetadataWritebackCoordinator {
                 fileSize: Int64(size ?? 0),
                 detail: error.localizedDescription
             )
+        }
+    }
+
+    private static func verifiedReadback<Adapter: EmbeddedMetadataWritebackAdapter>(
+        adapter: Adapter, path: String, source: String,
+        previousState: EmbeddedMetadataRemoteFileState, expectedSHA256: String,
+        sleep: @Sendable (Duration) async throws -> Void
+    ) async throws -> EmbeddedMetadataRemoteFileState {
+        let delays = Adapter.metadataReadbackRetryDelays
+        var attempt = 0
+        while true {
+            await adapter.invalidateMetadataWritebackCache(for: path)
+            let state = try await run(source: source, stage: .readback) {
+                try await adapter.metadataWritebackState(for: path)
+            }
+            let url = try await run(source: source, stage: .readback) {
+                try await adapter.metadataReadbackURL(for: path)
+            }
+            let digest = try await run(source: source, stage: .readback) {
+                try SHA256FileDigest.hexDigest(at: url)
+            }
+            await adapter.invalidateMetadataWritebackCache(for: path)
+            if digest == expectedSHA256 { return state }
+            if !delays.isEmpty {
+                plog("Writeback digest mismatch source=\(source) read=\(attempt + 1) of \(delays.count + 1) before-to-read=\(previousState.mismatchSummary(against: state))")
+            }
+            guard attempt < delays.count else {
+                throw EmbeddedMetadataCoordinatedWritebackError.remoteVerificationFailed(
+                    source: source, readbackRetried: attempt > 0
+                )
+            }
+            try await sleep(delays[attempt])
+            attempt += 1
+            try Task.checkCancellation()
         }
     }
 
