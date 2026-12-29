@@ -986,6 +986,8 @@
 "ext.widget.spokenWord.listening" = "듣는 중";
 "ext.widget.spokenWord.partFormat" = "%1$ld/%2$ld부";
 "spoken_word_chapter_number_format" = "%ld장";
+"spoken_word_chapter_range_format" = "%@장";
+"spoken_word_listening_at_format" = "%ld장 듣는 중";
 "ext.widget.spokenWord.remainingFormat" = "%@ 남음";
 "ext.widget.spokenWord.bookProgress" = "책 진행률";
 "ext.widget.spokenWord.skipBackFormat" = "%ld초 뒤로";

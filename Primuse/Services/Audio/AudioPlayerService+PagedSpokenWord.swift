@@ -18,6 +18,13 @@ final class PagedSpokenWordPlaybackTracker {
 
     private init() {}
 
+    func project(_ window: SpokenWordBook) -> SpokenWordBook {
+        guard let session = activeSession, session.reference.serverBookKey == window.id else { return window }
+        return PagedSpokenWordProgress.forBook(session.reference).project(
+            window, offset: session.windowStartOffset, totalCount: session.totalCount, totalDuration: session.totalDuration
+        )
+    }
+
     func install(
         reference: ServerPagedBookReference,
         windowStartOffset: Int,
@@ -93,6 +100,7 @@ extension AudioPlayerService {
             totalCount: totalCount,
             totalDuration: totalDuration
         )
+        spokenWordBookCache = SpokenWordCurrentBookCache()
     }
 
     /// 切到远程按需分页加载的章节时：记录续播章锚点、更新本地书籍代表行进度，并在接近页尾时自动拉取下一页追加到队列。
@@ -104,7 +112,9 @@ extension AudioPlayerService {
               ServerPagedBookReference.fromCatalogEntry(sourceID: song.sourceID, filePath: song.filePath) == nil else {
             return
         }
-        let chapterIndex = song.trackNumber.map { max(0, $0 - 1) }
+        let chapterIndex = tracker.activeSession.flatMap { session in
+            queueEntries.firstIndex { $0.song.id == song.id }.map { session.windowStartOffset + $0 }
+        } ?? song.trackNumber.map { max(0, $0 - 1) }
         ServerPagedBookResumeStore.record(
             bookKey: reference.serverBookKey,
             chapterSongID: song.id,

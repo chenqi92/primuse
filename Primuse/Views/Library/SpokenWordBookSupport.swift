@@ -77,7 +77,7 @@ enum SpokenWordBookSupport {
         return SpokenWordChapterNamer(
             names(of: book), items: book.items, playing: playing,
             server: playing == nil ? nil : player?.serverSpokenWordChapters
-        ).name(of: item, number: place + 1, saved: library?.generatedChapters(for: item.id)).line
+        ).name(of: item, number: book.chapterNumber(at: place), saved: library?.generatedChapters(for: item.id)).line
     }
 
     /// 收听记录里的一条有声书怎么写,和锁屏、目录同一套规矩;记录里存的原文不改。不是有声书时为 nil。
@@ -129,13 +129,20 @@ enum SpokenWordBookSupport {
         at position: TimeInterval? = nil,
         player: AudioPlayerService
     ) {
-        if let pagedRef = ServerPagedBookReference.catalogOnlyReference(for: book) {
+        let page = book.pagedProgress
+        let targetID = itemID ?? book.resumeItemID
+        let needsAnotherPage = page?.needsPlaybackPage(targetID: targetID, songs: songs) == true
+        if let pagedRef = ServerPagedBookReference.catalogOnlyReference(for: book)
+            ?? (needsAnotherPage ? ServerPagedBookReference.fromBookID(book.id) : nil) {
             Task { @MainActor in
                 guard let resolved = await SpokenWordCatalogShelf.resolvePagedServerBookSongs(
                     reference: pagedRef,
-                    requestedItemID: itemID
+                    requestedItemID: page == nil ? itemID : targetID,
+                    requestedIndex: page.map { $0.resumeIndex ?? 0 }
                 ), !resolved.songs.isEmpty else { return }
-                let startID = (itemID != pagedRef.catalogEntrySongID ? itemID : nil) ?? resolved.book.resumeItemID
+                let startID = [targetID, resolved.book.resumeItemID].compactMap { $0 }.first { id in
+                    resolved.songs.contains { $0.id == id }
+                } ?? resolved.songs.first?.id
                 play(resolved.book, songs: resolved.songs, from: startID, at: position, player: player)
             }
             return
@@ -156,6 +163,14 @@ enum SpokenWordBookSupport {
         }
         if let position {
             player.pendingSpokenWordSeekOverride = (target.id, max(0, position))
+        }
+        if let page, let reference = ServerPagedBookReference.fromBookID(book.id) {
+            let end = page.offset + songs.count
+            player.installPagedSpokenWordSession(
+                reference: reference, windowStartOffset: page.offset,
+                nextOffset: end < page.totalCount ? end : nil,
+                totalCount: page.totalCount, totalDuration: page.totalDuration
+            )
         }
         Task { await player.play(queue: songs, startingAt: index, startsAtChosenSong: itemID != nil || position != nil || SongloftAudiobookIndex.bookID(target) == nil) }
     }
@@ -186,7 +201,7 @@ enum SpokenWordBookSupport {
               let index = book.items.firstIndex(where: { $0.id == itemID }) else { return nil }
         return String(
             format: String(localized: "spoken_word_chapter_position_format"),
-            index + 1,
+            book.chapterNumber(at: index),
             book.chapterCount
         )
     }

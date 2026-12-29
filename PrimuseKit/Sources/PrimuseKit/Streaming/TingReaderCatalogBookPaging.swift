@@ -108,15 +108,16 @@ extension TingReaderBook {
                         position: progress.position,
                         duration: progress.duration,
                         isFinished: progress.isFinished,
-                        updatedAt: progress.updatedAt
+                        updatedAt: progress.updatedAt,
+                        chapterIndex: position
                     )
                 )
             }
         }
 
-        let effectiveDuration = totalDuration > 0
-            ? totalDuration
-            : (reportedDuration > 0 ? reportedDuration : songs.reduce(0) { $0 + max(0, $1.duration) })
+        let entireBook = offset == 0 && songs.count == totalCount && songs.allSatisfy { $0.duration > 0 }
+        let effectiveDuration = totalDuration > 0 ? totalDuration
+            : (reportedDuration > 0 ? reportedDuration : (entireBook ? songs.reduce(0) { $0 + $1.duration } : 0))
         return ServerBookChapterPage(
             offset: offset,
             limit: limit,
@@ -192,7 +193,7 @@ extension TingReaderServiceClient {
             )
         }
         let chapters = parsed.rawChapters.compactMap(TingReaderChapter.init(json:)).filter { !$0.isSystemSidecar }
-        let reportedTotal = parsed.total ?? (
+        let reportedTotal = parsed.total ?? book.reportedChapterCount ?? (
             parsed.rawChapters.count < clampedLimit
                 ? clampedOffset + chapters.count
                 : clampedOffset + chapters.count + 1
@@ -218,7 +219,7 @@ extension TingReaderServiceClient {
         let total = all.count
         let end = min(total, offset + limit)
         let slice = offset < end ? all[offset..<end] : ArraySlice()
-        let totalDuration = all.reduce(0) { $0 + max(0, $1.duration) }
+        let totalDuration = all.allSatisfy { $0.duration > 0 } ? all.reduce(0) { $0 + $1.duration } : 0
         var latestIndex: Int?
         var latestTime: TimeInterval = -.infinity
         for (idx, ch) in all.enumerated() {
@@ -243,7 +244,7 @@ extension TingReaderServiceClient {
         // 把其余页中带进度的章节一并附在 progressRecords 里，方便打开书页时精准显示各章进度与整书完成度。
         if total > slice.count {
             var allProgress: [ServerBookChapterPage.ProgressRecord] = []
-            for ch in all {
+            for (index, ch) in all.enumerated() {
                 guard let prog = TingReaderProgressPolicy.progress(for: ch) else { continue }
                 allProgress.append(
                     ServerBookChapterPage.ProgressRecord(
@@ -251,7 +252,8 @@ extension TingReaderServiceClient {
                         position: prog.position,
                         duration: prog.duration,
                         isFinished: prog.isFinished,
-                        updatedAt: prog.updatedAt
+                        updatedAt: prog.updatedAt,
+                        chapterIndex: index
                     )
                 )
             }
@@ -310,5 +312,33 @@ public enum TingReaderCatalogWalk {
                 }
             }
         }
+    }
+}
+
+extension ServerBookChapterPage {
+    /// 分页接口只给当页进度。最近记录即使全是已听完的章节，也要计入整本书。
+    public func mergingTingReaderProgress(
+        _ recent: [TingReaderListeningProgress], bookID: String, sourceID: String
+    ) -> Self {
+        var records = Dictionary(progressRecords.map { ($0.songID, $0) }, uniquingKeysWith: { a, b in
+            a.updatedAt > b.updatedAt ? a : b
+        })
+        for entry in recent where entry.bookID == bookID {
+            let id = TingReaderCatalogBook.songID(sourceID: sourceID, chapterID: entry.chapterID)
+            let progress = entry.progress
+            if let existing = records[id], existing.updatedAt >= progress.updatedAt { continue }
+            records[id] = ProgressRecord(
+                songID: id, position: progress.position, duration: progress.duration,
+                isFinished: progress.isFinished, updatedAt: progress.updatedAt, chapterIndex: records[id]?.chapterIndex
+            )
+        }
+        let resume = records.values.lazy.filter { !$0.isFinished && $0.position > 0 }
+            .max { $0.updatedAt < $1.updatedAt }
+        let index = resume.flatMap { record in songs.firstIndex { $0.id == record.songID } }
+        return Self(
+            offset: offset, limit: limit, totalCount: totalCount, totalDuration: totalDuration,
+            songs: songs, embeddedChapters: embeddedChapters, progressRecords: Array(records.values),
+            resumeSongID: resume?.songID, resumeChapterIndex: index.map { offset + $0 }
+        )
     }
 }

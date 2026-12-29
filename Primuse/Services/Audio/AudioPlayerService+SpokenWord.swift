@@ -871,7 +871,7 @@ extension AudioPlayerService {
             progressKey: "\(store.revision)",
             itemID: song.id,
             group: { groupCurrentBook(song) },
-            progress: { store.progress(forSongID: $0) }
+            progress: store.progress(forSongID:), project: PagedSpokenWordPlaybackTracker.shared.project
         )
         spokenWordBookCache = cache
         return book
@@ -917,12 +917,12 @@ extension AudioPlayerService {
         let chapterIndex = currentChapterIndex
         let key = "\(spokenWordBookCache.key ?? song.id)|\(chapterCount)|\(chapterIndex ?? -1)"
         if let cache = spokenWordPartPositionCache, cache.key == key { return cache.part }
-        let part = SpokenWordNowPlayingPolicy.partPosition(
-            bookItemIDs: book?.items.map(\.id),
-            currentItemID: song.id,
-            chapterCount: chapterCount,
-            currentChapterIndex: chapterIndex
-        )
+        let part = book.flatMap { SpokenWordWidgetPolicy.partPosition(of: song.id, in: $0) }
+            .map { SpokenWordPartPosition(index: $0.index, count: $0.count, isChapterMark: false) }
+            ?? SpokenWordNowPlayingPolicy.partPosition(
+                bookItemIDs: nil, currentItemID: song.id, chapterCount: chapterCount,
+                currentChapterIndex: chapterIndex
+            )
         spokenWordPartPositionCache = (key, part)
         return part
     }

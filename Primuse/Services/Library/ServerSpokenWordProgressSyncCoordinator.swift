@@ -495,3 +495,100 @@ actor AudiobookshelfProgressReader {
         return output.flatMap { $0 }
     }
 }
+
+/// 详情页、续听和后台预取共用同一份单书索引。仅保留最近打开的几本书，不持有章节模型。
+@MainActor
+final class PagedSpokenWordProgress {
+    private static var recent: [PagedSpokenWordProgress] = []
+    private let reference: ServerPagedBookReference
+    private var index = ServerPagedBookProgressIndex()
+
+    private init(_ reference: ServerPagedBookReference) {
+        self.reference = reference
+    }
+
+    static func forBook(_ reference: ServerPagedBookReference) -> PagedSpokenWordProgress {
+        let entry: PagedSpokenWordProgress
+        if let i = recent.firstIndex(where: { $0.reference == reference }) {
+            entry = recent.remove(at: i)
+        } else {
+            entry = PagedSpokenWordProgress(reference)
+            if recent.count == 4 { recent.removeFirst() }
+        }
+        recent.append(entry)
+        return entry
+    }
+
+    func receive(_ page: ServerBookChapterPage, store: SpokenWordStore = .shared) {
+        if !page.progressRecords.isEmpty {
+            let entries: [SpokenWordStore.ServerProgress] = page.progressRecords.map {
+                ($0.songID, $0.position, $0.duration, $0.isFinished, $0.updatedAt)
+            }
+            let adopted = store.adoptServerProgress(entries[...], audiobookshelf: reference.provider == .audiobookshelf)
+            if adopted > 0 { store.persistLocally(waitForWrite: false) }
+        }
+        if !reference.isPodcast { index.include(page, progress: store.progress(forSongID:)) }
+        // 浏览另一页不能用请求时间覆盖更新的本机续听位置。
+        if let id = page.resumeSongID, let stamp = store.position(forSongID: id)?.updatedAt {
+            ServerPagedBookResumeStore.record(
+                bookKey: reference.serverBookKey, chapterSongID: id, chapterIndex: page.resumeIndex, updatedAt: stamp
+            )
+        }
+    }
+
+    func startPage(
+        requestedID: String? = nil, requestedIndex: Int? = nil,
+        pageSize: Int = ServerBookChapterPage.defaultPageSize,
+        store: SpokenWordStore = .shared,
+        fetch: (Int) async throws -> ServerBookChapterPage
+    ) async throws -> (page: ServerBookChapterPage, startSongID: String?) {
+        let key = reference.serverBookKey
+        let previous = ServerPagedBookResumeStore.anchor(forBookKey: key)
+        let initial = requestedIndex ?? previous?.chapterIndex ?? 0
+        var page = try await fetch(ServerBookChapterPage.pageOffset(containingIndex: initial, pageSize: pageSize))
+        let anchor = ServerPagedBookResumeStore.anchor(forBookKey: key)
+        let wanted = requestedID ?? anchor?.chapterSongID ?? page.resumeSongID
+        let ordinal = requestedIndex ?? anchor?.chapterIndex ?? page.resumeIndex
+        if page.offset > 0 && page.songs.isEmpty {
+            page = try await fetch(0)
+        } else if let ordinal, (0..<page.totalCount).contains(ordinal),
+                  !page.songs.contains(where: { $0.id == wanted }) {
+            let target = ServerBookChapterPage.pageOffset(containingIndex: ordinal, pageSize: pageSize)
+            if target != page.offset { page = try await fetch(target) }
+        }
+        if let requestedIndex, requestedID == nil, page.songs.indices.contains(requestedIndex - page.offset) {
+            return (page, page.songs[requestedIndex - page.offset].id)
+        }
+        if let playable = page.songs.first(where: { song in
+            song.id == wanted && (requestedID != nil || !store.isFinished(songID: song.id)
+                || store.position(forSongID: song.id) != nil)
+        }) {
+            return (page, playable.id)
+        }
+        if !reference.isPodcast, !page.songs.isEmpty, page.songs.allSatisfy({ store.isFinished(songID: $0.id) }) {
+            let first = index.firstUnfinishedIndex(totalCount: page.totalCount, progress: store.progress(forSongID:)) ?? 0
+            let target = ServerBookChapterPage.pageOffset(containingIndex: first, pageSize: pageSize)
+            if target != page.offset { page = try await fetch(target) }
+        }
+        let firstUnfinished = page.songs.first { !store.isFinished(songID: $0.id) }
+        return (page, firstUnfinished?.id ?? page.songs.first?.id)
+    }
+
+    func project(
+        _ window: SpokenWordBook, offset: Int, totalCount: Int, totalDuration: TimeInterval,
+        store: SpokenWordStore = .shared
+    ) -> SpokenWordBook {
+        guard !reference.isPodcast, totalCount > 1, window.id == reference.serverBookKey else { return window }
+        #if os(tvOS)
+        let entryID = TVScanPipelinePolicy.canonicalSongID(reference.catalogEntrySongID)
+        #else
+        let entryID = reference.catalogEntrySongID
+        #endif
+        return index.project(
+            window, offset: offset, totalCount: totalCount, totalDuration: totalDuration,
+            catalog: store.progress(forSongID: entryID),
+            anchor: ServerPagedBookResumeStore.anchor(forBookKey: reference.serverBookKey),
+            progress: store.progress(forSongID:)
+        )
+    }
+}

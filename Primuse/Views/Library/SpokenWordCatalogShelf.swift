@@ -179,12 +179,13 @@ enum SpokenWordCatalogShelf {
     static func resolvePagedServerBookSongs(
         reference: ServerPagedBookReference,
         requestedItemID: String? = nil,
+        requestedIndex: Int? = nil,
         store: SpokenWordStore = .shared
     ) async -> (book: SpokenWordBook, songs: [Song])? {
         do {
             let resolved = try await AppServices.shared.sourceManager.resolveInitialBookPlaybackPage(
                 for: reference,
-                requestedItemID: requestedItemID
+                requestedItemID: requestedItemID, requestedIndex: requestedIndex
             )
             let page = resolved.page
             guard !page.songs.isEmpty else { return nil }
@@ -197,7 +198,10 @@ enum SpokenWordCatalogShelf {
             )
             let grouped = await grouped(page.songs, store: store)
             guard let book = grouped.first else { return nil }
-            return (book, page.songs)
+            let projected = PagedSpokenWordProgress.forBook(reference).project(
+                book, offset: page.offset, totalCount: page.totalCount, totalDuration: page.totalDuration, store: store
+            )
+            return (projected, page.songs)
         } catch {
             if !(error is CancellationError) {
                 plog("⚠️ Paged server book playback resolution failed: \(error.localizedDescription)")

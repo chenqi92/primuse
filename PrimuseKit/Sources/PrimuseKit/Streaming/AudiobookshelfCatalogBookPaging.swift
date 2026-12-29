@@ -203,7 +203,7 @@ extension AudiobookshelfCatalogItem {
         var output: [ServerBookChapterPage.ProgressRecord] = []
         for record in relevant {
             guard let stamp = record.lastUpdate else { continue }
-            for track in trackProgress(from: record, episodeIndex: episodeIdx) {
+            for (index, track) in trackProgress(from: record, episodeIndex: episodeIdx).enumerated() {
                 let songID = AudiobookshelfAPIProtocol.songID(sourceID: sourceID, itemID: id, kind: track.kind)
                 output.append(
                     ServerBookChapterPage.ProgressRecord(
@@ -211,7 +211,8 @@ extension AudiobookshelfCatalogItem {
                         position: track.position,
                         duration: track.duration,
                         isFinished: track.isFinished,
-                        updatedAt: stamp
+                        updatedAt: stamp,
+                        chapterIndex: mediaType == .book ? index : nil
                     )
                 )
             }

@@ -93,6 +93,9 @@ public enum SpokenWordNowPlayingPolicy {
         var items = book?.items ?? []
         if let index = items.firstIndex(where: { $0.id == currentItemID }) {
             var current = items[index]
+            if let progress = book?.pagedProgress {
+                return progress.summary(for: current, index: index, position: livePosition, duration: duration)
+            }
             if duration > 0 { current.duration = duration }
             current.position = livePosition
             // A finished item heard again stays finished: the book keeps
@@ -345,7 +348,7 @@ public enum SpokenWordContentsPolicy {
             )]
         }
 
-        if items.count == 1, chapters.count > 1, items[0].id == currentItemID {
+        if items.count == 1, book?.pagedProgress == nil, chapters.count > 1, items[0].id == currentItemID {
             return chapterRows(
                 itemID: items[0].id,
                 position: livePosition,
@@ -378,13 +381,14 @@ public enum SpokenWordContentsPolicy {
             } else {
                 state = .unplayed
             }
+            let number = book?.chapterNumber(at: offset) ?? (offset + 1)
             let name = isPodcast
                 ? SpokenWordChapterName(title: item.title)
-                : namer.name(of: item, number: offset + 1, saved: savedChapters(item.id))
+                : namer.name(of: item, number: number, saved: savedChapters(item.id))
             rows.append(SpokenWordContentsRow(
                 kind: .item,
                 itemID: item.id,
-                number: offset + 1,
+                number: number,
                 title: name.title,
                 duration: itemDuration > 0 ? itemDuration : nil,
                 state: state,

@@ -146,9 +146,9 @@ public enum SpokenWordWidgetPolicy {
     /// Where `itemID` sits in the book, 1-based, with the book's part count;
     /// nil for a single-part book or an item not in it.
     public static func partPosition(of itemID: String?, in book: SpokenWordBook) -> (index: Int, count: Int)? {
-        guard book.items.count > 1, let itemID,
+        guard book.chapterCount > 1, let itemID,
               let index = book.items.firstIndex(where: { $0.id == itemID }) else { return nil }
-        return (index + 1, book.items.count)
+        return (book.chapterNumber(at: index), book.chapterCount)
     }
 
     /// `names` is what the app writes for the book; nil reads it off the book itself.
@@ -167,7 +167,7 @@ public enum SpokenWordWidgetPolicy {
             fractionComplete: book.fractionComplete,
             remaining: book.remainingDuration,
             partIndex: part?.index,
-            partCount: book.items.count,
+            partCount: book.chapterCount,
             lastListenedAt: book.lastListenedAt
         )
     }

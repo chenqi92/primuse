@@ -101,6 +101,45 @@ struct ServerPagedBookChapterTests {
 
         let ranges = ServerBookChapterPage.pageRanges(totalCount: 250, pageSize: 100)
         #expect(ranges.map(\.label) == ["1–100", "101–200", "201–250"])
+
+        let middlePage = expanded.chapterPage(sourceID: "src", offset: 100, limit: 100, progressRecords: [progress])
+        let stored = Dictionary(uniqueKeysWithValues: firstPage.progressRecords.map { record in
+            (record.songID, SpokenWordItemProgress(
+                knownDuration: record.duration, position: record.isFinished ? nil : record.position,
+                positionUpdatedAt: record.isFinished ? nil : record.updatedAt,
+                finishedAt: record.isFinished ? record.updatedAt : nil
+            ))
+        })
+        func state(_ id: String) -> SpokenWordItemProgress { stored[id] ?? .init() }
+        var index = ServerPagedBookProgressIndex()
+        for page in [firstPage, middlePage, lastPage, firstPage] {
+            index.include(page, progress: state)
+            #expect(index.firstUnfinishedIndex(totalCount: page.totalCount, progress: state) == 135)
+            let window = try #require(SpokenWordBookGrouping.books(from: page.songs.map { song in
+                SpokenWordBookItem(song: song).replacingProgress(state(song.id), songHasDuration: true)
+            }).first)
+            let book = index.project(
+                window, offset: page.offset, totalCount: page.totalCount, totalDuration: page.totalDuration,
+                catalog: .init(), anchor: nil, progress: state
+            )
+            #expect(book.chapterCount == 250)
+            #expect(book.finishedCount == 135)
+            #expect(book.totalDuration == 150_000)
+            #expect(abs(book.fractionComplete - (135.2 / 250)) < 0.00001)
+            #expect(book.canContinue && !book.isFinished)
+            #expect(book.resumeItemID == middlePage.songs[35].id)
+            #expect(book.pagedProgress?.resumeIndex == 135)
+            #expect(book.pagedProgress?.needsPlaybackPage(targetID: book.resumeItemID, songs: page.songs) == (page.offset != 100))
+            if page.offset == 100 {
+                let live = SpokenWordNowPlayingPolicy.summary(
+                    book: book, currentItemID: page.songs[35].id, position: 300, duration: 600,
+                    chapterCount: 0, currentChapterIndex: nil
+                )
+                #expect(live.partIndex == 136 && live.partCount == 250)
+                #expect(abs(live.bookFraction - (135.5 / 250)) < 0.00001)
+                #expect(abs((live.bookRemaining ?? 0) - 68_700) < 0.001)
+            }
+        }
     }
 
     @Test("Ting Reader chapterPage issues a single paged HTTP request instead of walking all chapters")
@@ -176,7 +215,96 @@ struct ServerPagedBookChapterTests {
         #expect(fetched.page.songs.count == 100)
         #expect(fetched.page.songs.first?.trackNumber == 1_501)
         #expect(fetched.page.songs.last?.trackNumber == 1_600)
+        #expect(fetched.page.totalDuration == 0)
         let recorded = await counter.queries
         #expect(recorded.count == 1, "must fetch only the requested 100-chapter page, not all 32 pages")
+    }
+
+    @Test("A partial last page keeps global numbering and sparse completion, even after a manual change")
+    func sparseProgressAndLastPage() throws {
+        let book = TingReaderBook(id: "b1", libraryID: "lib", title: "远山", author: "甲", reportedChapterCount: 201)
+        let chapter = try #require(TingReaderChapter(json: [
+            "id": "c201", "book_id": "b1", "path": "/201.mp3", "duration": 200
+        ]))
+        let page = book.makeChapterPage(chaptersSlice: [chapter][...], offset: 200, limit: 100, totalCount: 201, sourceID: "s")
+        let finished = try #require(TingReaderListeningProgress(json: [
+            "chapter_id": "c2", "book_id": "b1", "position": 100, "duration": 100, "updated_at": "2026-12-28T11:00:00Z"
+        ]))
+        let merged = page.mergingTingReaderProgress([finished, finished], bookID: "b1", sourceID: "s")
+        #expect(merged.progressRecords.count == 1)
+        let other = try #require(merged.progressRecords.first).songID
+        let last = try #require(page.songs.first)
+        let window = try #require(SpokenWordBookGrouping.books(from: [SpokenWordBookItem(song: last)]).first)
+        var stored = [other: SpokenWordItemProgress(finishedAt: Date())]
+        var index = ServerPagedBookProgressIndex()
+        index.include(merged) { stored[$0] ?? .init() }
+        func project() -> SpokenWordBook {
+            index.project(window, offset: 200, totalCount: 201, totalDuration: 0, catalog: .init(), anchor: nil) {
+                stored[$0] ?? .init()
+            }
+        }
+        let projected = project()
+        #expect(projected.finishedCount == 1)
+        #expect(projected.fractionComplete == 1.0 / 201)
+        #expect(projected.remainingDuration == nil)
+        #expect(projected.totalDuration == 0)
+        #expect(ServerBookChapterPage.pageRanges(totalCount: 201).last?.label == "201")
+        #expect(SpokenWordWidgetPolicy.partPosition(of: last.id, in: projected)?.index == 201)
+        let rows = SpokenWordContentsPolicy.rows(
+            book: projected, currentItemID: last.id, position: 20, duration: 200,
+            chapters: [], currentChapterIndex: nil
+        )
+        #expect(rows.first?.number == 201)
+        stored[last.id] = .init(finishedAt: Date())
+        #expect(project().finishedCount == 2)
+        stored[other] = nil
+        #expect(project().finishedCount == 1)
+
+        let stamp = Date()
+        let anchor = ServerPagedBookResumeStore.Anchor(
+            chapterSongID: other, chapterIndex: 1, updatedAt: stamp.timeIntervalSinceReferenceDate
+        )
+        stored[other] = .init(knownDuration: 100, position: 25, positionUpdatedAt: stamp)
+        func outsidePage(_ catalog: SpokenWordItemProgress) -> SpokenWordBook {
+            var fresh = ServerPagedBookProgressIndex()
+            return fresh.project(window, offset: 200, totalCount: 201, totalDuration: 0, catalog: catalog, anchor: anchor) {
+                stored[$0] ?? .init()
+            }
+        }
+        let playing = outsidePage(.init())
+        #expect(playing.fractionComplete == 1.25 / 201)
+        #expect(playing.pagedProgress?.resumeIndex == 1)
+        let replay = outsidePage(.init(finishedAt: stamp))
+        #expect(replay.isFinished && replay.canContinue)
+        #expect(replay.resumeItemID == other)
+    }
+
+    @Test("Finishing the first page selects the next chapter, not the start of the page being browsed")
+    func completedPageContinuesAcrossBoundary() throws {
+        let book = TingReaderBook(id: "b", libraryID: "lib", title: "渡口")
+        let chapters = (0..<101).map { i in
+            TingReaderChapter(id: "c\(i)", bookID: "b", title: "篇\(i)", path: "/\(i).mp3", duration: 60)
+        }
+        let page = book.makeChapterPage(
+            chaptersSlice: chapters[..<100], offset: 0, limit: 100, totalCount: 101, totalDuration: 6060, sourceID: "s"
+        )
+        let window = try #require(SpokenWordBookGrouping.books(from: page.songs.map { SpokenWordBookItem(song: $0) }).first)
+        var index = ServerPagedBookProgressIndex()
+        let stamp = Date()
+        let projected = index.project(
+            window, offset: 0, totalCount: 101, totalDuration: 6060, catalog: .init(), anchor: nil
+        ) { _ in .init(finishedAt: stamp) }
+        #expect(projected.finishedCount == 100 && !projected.isFinished && projected.canContinue)
+        #expect(projected.pagedProgress?.resumeIndex == 100)
+        #expect(projected.pagedProgress?.needsPlaybackPage(targetID: projected.resumeItemID, songs: page.songs) == true)
+        let end = book.makeChapterPage(
+            chaptersSlice: chapters[100...], offset: 100, limit: 100, totalCount: 101, totalDuration: 6060, sourceID: "s"
+        )
+        let last = try #require(SpokenWordBookGrouping.books(from: end.songs.map { SpokenWordBookItem(song: $0) }).first)
+        let completed = index.project(
+            last, offset: 100, totalCount: 101, totalDuration: 6060, catalog: .init(), anchor: nil
+        ) { _ in .init(finishedAt: stamp) }
+        #expect(completed.isFinished && completed.fractionComplete == 1)
+        #expect(completed.pagedProgress?.needsPlaybackPage(targetID: nil, songs: end.songs) == true)
     }
 }

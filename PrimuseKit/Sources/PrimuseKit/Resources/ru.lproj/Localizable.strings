@@ -933,6 +933,8 @@
 "ext.widget.spokenWord.listening" = "Слушаю";
 "ext.widget.spokenWord.partFormat" = "Часть %1$ld из %2$ld";
 "spoken_word_chapter_number_format" = "Глава %ld";
+"spoken_word_chapter_range_format" = "Главы %@";
+"spoken_word_listening_at_format" = "На главе %ld";
 "ext.widget.spokenWord.remainingFormat" = "Осталось %@";
 "ext.widget.spokenWord.bookProgress" = "Прогресс книги";
 "ext.widget.spokenWord.skipBackFormat" = "Назад на %ld с";

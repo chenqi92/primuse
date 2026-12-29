@@ -933,6 +933,8 @@
 "ext.widget.spokenWord.listening" = "Ouvindo";
 "ext.widget.spokenWord.partFormat" = "Parte %1$ld de %2$ld";
 "spoken_word_chapter_number_format" = "Capítulo %ld";
+"spoken_word_chapter_range_format" = "Capítulos %@";
+"spoken_word_listening_at_format" = "No capítulo %ld";
 "ext.widget.spokenWord.remainingFormat" = "Faltam %@";
 "ext.widget.spokenWord.bookProgress" = "Progresso do livro";
 "ext.widget.spokenWord.skipBackFormat" = "Voltar %ld segundos";

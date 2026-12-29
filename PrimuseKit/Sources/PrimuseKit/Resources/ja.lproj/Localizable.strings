@@ -986,6 +986,8 @@
 "ext.widget.spokenWord.listening" = "再生中";
 "ext.widget.spokenWord.partFormat" = "パート %1$ld/%2$ld";
 "spoken_word_chapter_number_format" = "第%ld章";
+"spoken_word_chapter_range_format" = "第%@章";
+"spoken_word_listening_at_format" = "第%ld章まで再生";
 "ext.widget.spokenWord.remainingFormat" = "残り %@";
 "ext.widget.spokenWord.bookProgress" = "本の進捗";
 "ext.widget.spokenWord.skipBackFormat" = "%ld 秒戻る";

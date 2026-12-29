@@ -293,15 +293,21 @@ public struct SpokenWordBook: SpokenWordShelfBook, Hashable, Sendable {
     public let resumeItemID: String?
     public let lastListenedAt: Date?
 
-    public var chapterCount: Int { items.count }
-    public var finishedCount: Int { items.filter(\.isFinished).count }
-    public var totalDuration: TimeInterval { items.reduce(0) { $0 + max(0, $1.duration) } }
-    public var isFinished: Bool { !items.isEmpty && finishedCount == items.count }
+    /// 远程长书的 items 仅供目录和播放队列使用，书上的统计覆盖所有章节。
+    public internal(set) var pagedProgress: ServerPagedBookProgress?
+    public var chapterCount: Int { pagedProgress?.totalCount ?? items.count }
+    public var finishedCount: Int { pagedProgress?.finishedCount ?? items.filter(\.isFinished).count }
+    public var totalDuration: TimeInterval { pagedProgress?.totalDuration ?? items.reduce(0) { $0 + max(0, $1.duration) } }
+    public var isFinished: Bool { chapterCount > 0 && finishedCount == chapterCount }
+    public func chapterNumber(at index: Int) -> Int { (pagedProgress?.offset ?? 0) + index + 1 }
     /// Started and not finished: what the "continue listening" shelf shows.
     public var isInProgress: Bool { lastListenedAt != nil && !isFinished }
     /// Whether playing it picks up mid-way: in progress, or finished and
     /// being heard again. Decides "continue" over "start".
-    public var canContinue: Bool { isInProgress || resumeItem?.position != nil }
+    public var canContinue: Bool {
+        if pagedProgress != nil, isFinished { return resumeItemID != nil }
+        return isInProgress || resumeItem?.position != nil
+    }
 
     public var resumeItem: SpokenWordBookItem? {
         guard let resumeItemID else { return nil }
@@ -313,6 +319,7 @@ public struct SpokenWordBook: SpokenWordShelfBook, Hashable, Sendable {
     /// it is known so a two-minute preface does not weigh like a two-hour
     /// chapter.
     public var fractionComplete: Double {
+        if let pagedProgress { return pagedProgress.fraction }
         guard !items.isEmpty else { return 0 }
         let total = totalDuration
         if total > 0, items.allSatisfy({ $0.duration > 0 }) {
@@ -325,6 +332,7 @@ public struct SpokenWordBook: SpokenWordShelfBook, Hashable, Sendable {
 
     /// Time left, for the shelf: nil when a duration is unknown.
     public var remainingDuration: TimeInterval? {
+        if let pagedProgress { return pagedProgress.remaining }
         guard items.allSatisfy({ $0.duration > 0 }) else { return nil }
         return items.reduce(0.0) { $0 + $1.duration * (1 - $1.fractionComplete) }
     }

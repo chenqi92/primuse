@@ -145,6 +145,39 @@ struct TVSpokenWordBookmarkTicks: View {
 
 // MARK: - 右栏:目录与书签
 
+struct TVSpokenWordChapterRanges: View {
+    @Environment(TVStore.self) private var store
+    let model: TVPagedSpokenWordDetailModel
+    let listeningIndex: Int?
+    let isPodcast: Bool
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(model.pageRanges) { range in
+                        let selected = range.offset == model.browsingOffset
+                        let listening = listeningIndex.map { range.contains(index: $0) } ?? false
+                        TVPillButton(
+                            title: isPodcast ? range.label : range.chapterTitle,
+                            systemImage: listening ? "headphones" : (selected ? "checkmark" : "list.number"),
+                            style: selected ? .solid : .glass, isSelected: selected
+                        ) {
+                            model.selectRange(range, store: store)
+                        }
+                        .id(range.offset)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .onChange(of: model.browsingOffset, initial: true) {
+                proxy.scrollTo(model.browsingOffset, anchor: .center)
+            }
+            .focusSection()
+        }
+    }
+}
+
 /// 播放页右栏:这本书的目录,切到「书签」看整本书的书签。选一条就从那里播。
 /// 目录列这本书的各个文件;正在播的文件带章节标记时列在它下面,单文件的书直接列标记。
 struct TVSpokenWordContentsColumn: View {

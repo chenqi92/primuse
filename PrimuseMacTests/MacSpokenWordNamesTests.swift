@@ -118,6 +118,46 @@ final class MacSpokenWordNamesTests: XCTestCase {
         XCTAssertEqual(titles, ["第一章 来信", "第二章 灯塔"])
     }
 
+    func testContinueLoadsOnlyTheNeededRangeAndAdvancesPastAFinishedPage() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = SpokenWordStore(storeURL: url)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let reference = ServerPagedBookReference(provider: .tingReader, sourceID: UUID().uuidString, itemID: "b")
+        let progress = PagedSpokenWordProgress.forBook(reference)
+        let songs = (1...5).map { chapter("第\($0)章", track: $0, file: "chapter-\($0)") }
+        store.markFinished(true, songIDs: songs.prefix(2).map(\.id))
+        var requests: [Int] = []
+        func fetch(_ offset: Int) -> ServerBookChapterPage {
+            requests.append(offset)
+            let page = ServerBookChapterPage(
+                offset: offset, limit: 2, totalCount: songs.count, songs: Array(songs.dropFirst(offset).prefix(2))
+            )
+            progress.receive(page, store: store)
+            return page
+        }
+        let next = try await progress.startPage(pageSize: 2, store: store) { fetch($0) }
+        XCTAssertEqual(requests, [0, 2])
+        XCTAssertEqual(next.startSongID, songs[2].id)
+        requests.removeAll()
+        let resume = try await progress.startPage(
+            requestedID: songs[3].id, requestedIndex: 3, pageSize: 2, store: store
+        ) { fetch($0) }
+        XCTAssertEqual(requests, [2])
+        XCTAssertEqual(resume.startSongID, songs[3].id)
+    }
+
+    func testChapterRangeAndResumeControlReflowInNarrowWindows() throws {
+        let ranges = ServerBookChapterPage.pageRanges(totalCount: 12_050)
+        let bar = SpokenWordBookRangePicker(
+            ranges: ranges, active: try XCTUnwrap(ranges.last), listeningIndex: 10_015,
+            onSelect: { _ in }, onLocate: { _ in }
+        )
+        let wide = NSHostingView(rootView: bar.frame(width: 640).fixedSize(horizontal: false, vertical: true))
+        let narrow = NSHostingView(rootView: bar.frame(width: 230).fixedSize(horizontal: false, vertical: true))
+        XCTAssertGreaterThan(wide.fittingSize.height, 0)
+        XCTAssertGreaterThan(narrow.fittingSize.height, wide.fittingSize.height)
+    }
+
     func testMacBookHeaderAlignsCoverTopAndBottomAndSuppressesIdleOfflineProse() {
         var coverFrame: CGRect = .zero
         var titleFrame: CGRect = .zero

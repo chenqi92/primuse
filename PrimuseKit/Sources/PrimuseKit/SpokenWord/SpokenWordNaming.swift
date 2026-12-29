@@ -125,7 +125,7 @@ public enum SpokenWordNaming {
             names ?? Self.book(book), items: book.items, playing: playing, server: server
         )
         return book.items.enumerated().map { offset, item in
-            namer.name(of: item, number: offset + 1, saved: saved(item.id))
+            namer.name(of: item, number: book.chapterNumber(at: offset), saved: saved(item.id))
         }
     }
 
@@ -181,7 +181,7 @@ public enum SpokenWordNaming {
         let matcher = namer.matcher
         let place = book.items.firstIndex { $0.id == file.itemID }
         let name: SpokenWordChapterName? = if let place {
-            namer.ownName(of: book.items[place], number: place + 1, saved: saved)
+            namer.ownName(of: book.items[place], number: book.chapterNumber(at: place), saved: saved)
         } else {
             chapter(SpokenWordChapterFacts(number: 1, count: 1, title: file.title), matcher: matcher)
         }

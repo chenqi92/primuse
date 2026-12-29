@@ -118,7 +118,10 @@ public struct ServerBookChapterPage: Sendable, Equatable {
         public var id: Int { offset }
         public var startNumber: Int { offset + 1 }
         public var endNumber: Int { offset + max(1, count) }
-        public var label: String { "\(startNumber)–\(endNumber)" }
+        public var label: String { count == 1 ? "\(startNumber)" : "\(startNumber)–\(endNumber)" }
+        public var chapterTitle: String {
+            count == 1 ? SpokenWordNaming.numbered(startNumber) : PMString("spoken_word_chapter_range_format", label)
+        }
 
         public func contains(index: Int) -> Bool {
             index >= offset && index < offset + count
@@ -136,13 +139,18 @@ public struct ServerBookChapterPage: Sendable, Equatable {
         public let duration: TimeInterval
         public let isFinished: Bool
         public let updatedAt: Date
+        public let chapterIndex: Int?
 
-        public init(songID: String, position: TimeInterval, duration: TimeInterval, isFinished: Bool, updatedAt: Date) {
+        public init(
+            songID: String, position: TimeInterval, duration: TimeInterval, isFinished: Bool, updatedAt: Date,
+            chapterIndex: Int? = nil
+        ) {
             self.songID = songID
             self.position = position
             self.duration = duration
             self.isFinished = isFinished
             self.updatedAt = updatedAt
+            self.chapterIndex = chapterIndex
         }
     }
 
@@ -183,6 +191,13 @@ public struct ServerBookChapterPage: Sendable, Equatable {
         let end = offset + songs.count
         guard !songs.isEmpty, end < totalCount else { return nil }
         return end
+    }
+
+    public var resumeIndex: Int? {
+        if let resumeSongID, let local = songs.firstIndex(where: { $0.id == resumeSongID }) {
+            return offset + local
+        }
+        return resumeChapterIndex.flatMap { (0..<totalCount).contains($0) ? $0 : nil }
     }
 
     public static func pageOffset(containingIndex index: Int, pageSize: Int = defaultPageSize) -> Int {
@@ -240,7 +255,11 @@ public enum ServerPagedBookResumeStore {
         if let existing = all[bookKey], existing.updatedAt > incomingTime {
             return
         }
-        all[bookKey] = Anchor(chapterSongID: chapterSongID, chapterIndex: chapterIndex, updatedAt: incomingTime)
+        let previous = all[bookKey]
+        let index = chapterIndex ?? (previous?.chapterSongID == chapterSongID ? previous?.chapterIndex : nil)
+        let anchor = Anchor(chapterSongID: chapterSongID, chapterIndex: index, updatedAt: incomingTime)
+        guard anchor != previous else { return }
+        all[bookKey] = anchor
         if all.count > maxEntries {
             let trimmed = all.sorted { $0.value.updatedAt > $1.value.updatedAt }.prefix(maxEntries)
             all = Dictionary(uniqueKeysWithValues: trimmed.map { ($0.key, $0.value) })
@@ -257,5 +276,166 @@ public enum ServerPagedBookResumeStore {
             return [:]
         }
         return decoded
+    }
+}
+
+/// 一次展示所需的全书统计。更新播放头只替换当前章的贡献，不重复扫描听过的章节。
+public struct ServerPagedBookProgress: Hashable, Sendable {
+    public let offset: Int
+    public let totalCount: Int
+    public let totalDuration: TimeInterval
+    public let finishedCount: Int
+    public let resumeIndex: Int?
+    fileprivate let fractionByTime: Bool
+    public let fraction: Double
+
+    public var remaining: TimeInterval? {
+        fractionByTime ? max(0, totalDuration * (1 - fraction)) : nil
+    }
+
+    /// 续听可能在别的页，未开始或整本听完时从第一章开始。
+    public func needsPlaybackPage(targetID: String?, songs: [Song]) -> Bool {
+        if let targetID { return !songs.contains { $0.id == targetID } }
+        return !songs.indices.contains((resumeIndex ?? 0) - offset)
+    }
+
+    func summary(for item: SpokenWordBookItem, index: Int, position: TimeInterval, duration: TimeInterval) -> SpokenWordNowPlayingSummary {
+        let length = duration > 0 ? duration : item.duration
+        var live = fraction
+        if !item.isFinished, length > 0, finishedCount < totalCount {
+            let delta = min(1, position / length) - item.fractionComplete
+            live += delta * (fractionByTime ? length / totalDuration : 1 / Double(totalCount))
+        }
+        live = min(1, max(0, live))
+        return SpokenWordNowPlayingSummary(
+            partIndex: offset + index + 1, partCount: totalCount,
+            bookFraction: live, bookRemaining: fractionByTime ? totalDuration * (1 - live) : nil
+        )
+    }
+}
+
+/// 只索引这一本书有收听记录的章节。翻页不保留旧页的 Song，也不把跳过的章节算作已听完。
+public struct ServerPagedBookProgressIndex {
+    private struct Chapter {
+        var duration: TimeInterval
+        var index: Int?
+    }
+    private var heard: [String: Chapter] = [:]
+
+    public init() {}
+
+    public mutating func include(_ page: ServerBookChapterPage, progress: (String) -> SpokenWordItemProgress) {
+        let resumeIndex = page.resumeIndex
+        for record in page.progressRecords {
+            let ordinal = record.chapterIndex ?? (record.songID == page.resumeSongID ? resumeIndex : nil)
+            remember(record.songID, duration: record.duration, index: ordinal, state: progress(record.songID))
+        }
+        for (local, song) in page.songs.enumerated() {
+            remember(song.id, duration: song.duration, index: page.offset + local, state: progress(song.id))
+        }
+    }
+
+    /// 仅在起播页已全部听完时查找下一章，不为查找进度逐页取目录。
+    public func firstUnfinishedIndex(totalCount: Int, progress: (String) -> SpokenWordItemProgress) -> Int? {
+        var finished = IndexSet()
+        for (id, chapter) in heard {
+            if let i = chapter.index, (0..<totalCount).contains(i), progress(id).finishedAt != nil { finished.insert(i) }
+        }
+        let first = Self.firstGap(in: finished)
+        return first < totalCount ? first : nil
+    }
+
+    private static func firstGap(in indices: IndexSet) -> Int {
+        indices.first == 0 ? (indices.rangeView.first?.upperBound ?? 0) : 0
+    }
+
+    private mutating func remember(_ id: String, duration: TimeInterval, index: Int?, state: SpokenWordItemProgress) {
+        guard state.finishedAt != nil || state.position != nil else {
+            heard[id] = nil
+            return
+        }
+        let previous = heard[id]
+        let length = duration > 0 ? duration : (previous?.duration ?? state.knownDuration ?? 0)
+        heard[id] = Chapter(duration: length, index: index ?? previous?.index)
+    }
+
+    public mutating func project(
+        _ window: SpokenWordBook, offset: Int, totalCount: Int, totalDuration: TimeInterval,
+        catalog: SpokenWordItemProgress, anchor: ServerPagedBookResumeStore.Anchor?,
+        progress: (String) -> SpokenWordItemProgress
+    ) -> SpokenWordBook {
+        guard totalCount > 1 else { return window }
+        for (local, item) in window.items.enumerated() {
+            remember(item.id, duration: item.duration, index: offset + local, state: progress(item.id))
+        }
+        var finished = 0
+        var finishedIndices = IndexSet()
+        var seconds = 0.0
+        var units = 0.0
+        var timed = totalDuration.isFinite && totalDuration > 0
+        var latest = catalog.positionUpdatedAt ?? catalog.finishedAt
+        var resumeID: String?
+        var resumeIndex: Int?
+        var resumeTime = -Double.infinity
+        if let anchor, anchor.chapterIndex.map({ (0..<totalCount).contains($0) }) ?? true {
+            let state = progress(anchor.chapterSongID)
+            // 翻页后才落盘的播放位置也要计入总进度。
+            remember(anchor.chapterSongID, duration: 0, index: anchor.chapterIndex, state: state)
+            if state.finishedAt == nil || state.position != nil {
+                resumeID = anchor.chapterSongID
+                resumeIndex = anchor.chapterIndex ?? heard[anchor.chapterSongID]?.index
+                resumeTime = anchor.updatedAt
+                latest = max(latest ?? .distantPast, Date(timeIntervalSinceReferenceDate: resumeTime))
+            }
+        }
+        for (id, chapter) in heard {
+            if let index = chapter.index, index >= totalCount { continue }
+            let state = progress(id)
+            guard state.finishedAt != nil || state.position != nil else { continue }
+            if let stamp = state.positionUpdatedAt, stamp.timeIntervalSinceReferenceDate > resumeTime {
+                resumeTime = stamp.timeIntervalSinceReferenceDate
+                resumeID = id
+                resumeIndex = chapter.index
+            }
+            latest = max(latest ?? .distantPast, state.finishedAt ?? .distantPast, state.positionUpdatedAt ?? .distantPast)
+            let length = chapter.duration > 0 ? chapter.duration : (state.knownDuration ?? 0)
+            if length <= 0 || !length.isFinite { timed = false }
+            if state.finishedAt != nil {
+                finished += 1
+                if let index = chapter.index { finishedIndices.insert(index) }
+                units += 1
+                seconds += length
+            } else if let position = state.position, position.isFinite, length > 0 {
+                let time = min(length, max(0, position))
+                seconds += time
+                units += time / length
+            }
+        }
+        if catalog.finishedAt != nil { finished = totalCount }
+        let complete = finished >= totalCount
+        var fraction = timed ? seconds / totalDuration : units / Double(totalCount)
+        if units == 0, resumeID == nil, let position = catalog.position, let length = catalog.knownDuration, length > 0 {
+            fraction = position / length
+        }
+        if complete {
+            fraction = 1
+            if let id = resumeID, progress(id).position == nil {
+                resumeID = nil
+                resumeIndex = nil
+            }
+        } else if resumeID == nil {
+            let first = Self.firstGap(in: finishedIndices)
+            if window.items.indices.contains(first - offset) { resumeID = window.items[first - offset].id }
+            if first > 0 { resumeIndex = first }
+        }
+        return SpokenWordBook(
+            id: window.id, title: window.title, author: window.author, items: window.items,
+            resumeItemID: resumeID, lastListenedAt: latest,
+            pagedProgress: ServerPagedBookProgress(
+                offset: offset, totalCount: totalCount, totalDuration: max(0, totalDuration),
+                finishedCount: min(totalCount, finished), resumeIndex: resumeIndex,
+                fractionByTime: timed, fraction: min(1, max(0, fraction))
+            )
+        )
     }
 }

@@ -680,48 +680,10 @@ extension TingReaderSource: ServerPagedBookConnector {
             }
             chapterSnapshots[bookID] = (now, all)
         }
-        if fetched.page.resumeSongID != nil {
+        guard fetched.page.resumeSongID == nil, let recent = try? await client.recentProgress() else {
             return fetched.page
         }
-        // 分页服务端不一次返回全书进度时，从轻量 recentProgress 补齐本书最新续播章。
-        if let recent = try? await client.recentProgress() {
-            let bookRecent = recent
-                .filter { $0.bookID == bookID && !$0.progress.isFinished }
-                .max {
-                    $0.progress.updatedAt.timeIntervalSinceReferenceDate
-                        < $1.progress.updatedAt.timeIntervalSinceReferenceDate
-                }
-            if let bookRecent {
-                let resumeID = TingReaderCatalogBook.songID(sourceID: sourceID, chapterID: bookRecent.chapterID)
-                var mergedProgress = fetched.page.progressRecords
-                for rec in recent where rec.bookID == bookID {
-                    let sid = TingReaderCatalogBook.songID(sourceID: sourceID, chapterID: rec.chapterID)
-                    if !mergedProgress.contains(where: { $0.songID == sid }) {
-                        mergedProgress.append(
-                            ServerBookChapterPage.ProgressRecord(
-                                songID: sid,
-                                position: rec.progress.position,
-                                duration: rec.progress.duration,
-                                isFinished: rec.progress.isFinished,
-                                updatedAt: rec.progress.updatedAt
-                            )
-                        )
-                    }
-                }
-                return ServerBookChapterPage(
-                    offset: fetched.page.offset,
-                    limit: fetched.page.limit,
-                    totalCount: fetched.page.totalCount,
-                    totalDuration: fetched.page.totalDuration,
-                    songs: fetched.page.songs,
-                    embeddedChapters: fetched.page.embeddedChapters,
-                    progressRecords: mergedProgress,
-                    resumeSongID: resumeID,
-                    resumeChapterIndex: fetched.page.resumeChapterIndex
-                )
-            }
-        }
-        return fetched.page
+        return fetched.page.mergingTingReaderProgress(recent, bookID: bookID, sourceID: sourceID)
     }
 }
 

@@ -6374,7 +6374,7 @@ extension TVStore {
             progressKey: "\(store.revision)",
             itemID: songID,
             group: { spokenWordPlaybackBook(id: bookID, kind: .books, containing: songID) },
-            progress: { store.progress(forSongID: $0) }
+            progress: store.progress(forSongID:), project: TVPagedSpokenWordPlaybackTracker.shared.project
         )
         spokenWordBookCache = cache
         return book

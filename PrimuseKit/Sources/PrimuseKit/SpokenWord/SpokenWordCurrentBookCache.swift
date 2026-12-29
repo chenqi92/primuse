@@ -84,7 +84,8 @@ public struct SpokenWordCurrentBookCache {
         progressKey: String,
         itemID: String,
         group: () -> Grouped,
-        progress: (String) -> SpokenWordItemProgress
+        progress: (String) -> SpokenWordItemProgress,
+        project: (SpokenWordBook) -> SpokenWordBook = { $0 }
     ) -> SpokenWordBook? {
         let key = "\(groupingKey)#\(progressKey)#\(itemID)"
         if key == self.key { return grouped.book }
@@ -103,6 +104,7 @@ public struct SpokenWordCurrentBookCache {
             grouped = group()
             self.groupingKey = groupingKey
         }
+        grouped.book = grouped.book.map(project)
         self.itemID = itemID
         self.key = key
         return grouped.book

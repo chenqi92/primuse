@@ -160,7 +160,7 @@ extension AudioPlayerService {
         }
         guard let place = places[song.id], book.items.indices.contains(place) else { return nil }
         return chapterNamer(of: book, groupingKey: groupingKey)
-            .name(of: book.items[place], number: place + 1, saved: library?.generatedChapters(for: song.id))
+            .name(of: book.items[place], number: book.chapterNumber(at: place), saved: library?.generatedChapters(for: song.id))
     }
 
     /// 队列里一行的标题:正在放的这本书的章节用它的章节名,只有一个文件的书写书名,别的照歌名写。

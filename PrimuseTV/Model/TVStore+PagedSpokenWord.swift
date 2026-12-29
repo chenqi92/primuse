@@ -80,26 +80,7 @@ actor TVServerPagedBookCache {
             var page = fetched.page
             if page.resumeSongID == nil,
                let recent = try? await client.recentProgress() {
-                let latest = recent
-                    .filter { $0.bookID == book.id && !$0.progress.isFinished }
-                    .max {
-                        $0.progress.updatedAt.timeIntervalSinceReferenceDate
-                            < $1.progress.updatedAt.timeIntervalSinceReferenceDate
-                    }
-                if let latest {
-                    let resumeID = TingReaderCatalogBook.songID(sourceID: reference.sourceID, chapterID: latest.chapterID)
-                    page = ServerBookChapterPage(
-                        offset: page.offset,
-                        limit: page.limit,
-                        totalCount: page.totalCount,
-                        totalDuration: page.totalDuration,
-                        songs: page.songs,
-                        embeddedChapters: page.embeddedChapters,
-                        progressRecords: page.progressRecords,
-                        resumeSongID: resumeID,
-                        resumeChapterIndex: page.resumeChapterIndex
-                    )
-                }
+                page = page.mergingTingReaderProgress(recent, bookID: book.id, sourceID: reference.sourceID)
             }
             return Self.canonicalizePageForTV(page)
         }
@@ -117,7 +98,8 @@ actor TVServerPagedBookCache {
                 position: rec.position,
                 duration: rec.duration,
                 isFinished: rec.isFinished,
-                updatedAt: rec.updatedAt
+                updatedAt: rec.updatedAt,
+                chapterIndex: rec.chapterIndex
             )
         }
         return ServerBookChapterPage(
@@ -150,6 +132,13 @@ final class TVPagedSpokenWordPlaybackTracker {
     private var fetchTask: Task<Void, Never>?
 
     private init() {}
+
+    func project(_ window: SpokenWordBook) -> SpokenWordBook {
+        guard let session = activeSession, session.reference.serverBookKey == window.id else { return window }
+        return PagedSpokenWordProgress.forBook(session.reference).project(
+            window, offset: session.windowStartOffset, totalCount: session.totalCount, totalDuration: session.totalDuration
+        )
+    }
 
     func install(
         reference: ServerPagedBookReference,
@@ -209,16 +198,8 @@ extension TVStore {
                 limit: limit
             )
         }
-        if !page.progressRecords.isEmpty {
-            let entries: [SpokenWordStore.ServerProgress] = page.progressRecords.map {
-                ($0.songID, $0.position, $0.duration, $0.isFinished, $0.updatedAt)
-            }
-            let adopted = SpokenWordStore.shared.adoptServerProgress(
-                entries[...],
-                audiobookshelf: reference.provider == .audiobookshelf
-            )
-            if adopted > 0 { SpokenWordStore.shared.persistLocally(waitForWrite: false) }
-        }
+        try Task.checkCancellation()
+        PagedSpokenWordProgress.forBook(reference).receive(page)
         return page
     }
 
@@ -245,34 +226,21 @@ extension TVStore {
             totalCount: totalCount,
             totalDuration: totalDuration
         )
+        spokenWordBookCache = SpokenWordCurrentBookCache()
         let ids = songs.map(\.id)
         return playSpokenWordBook(songIDs: ids, startingAt: itemID, resume: resume)
     }
 
     func resolveAndPlayPagedSpokenWordFromShelf(
         reference: ServerPagedBookReference,
-        resume: Bool = true
+        resume: Bool = true, requestedID: String? = nil, requestedIndex: Int? = nil
     ) async -> Bool {
         do {
-            var page = try await fetchPagedSpokenWordBookPage(
-                reference: reference,
-                offset: 0,
-                limit: ServerBookChapterPage.defaultPageSize
-            )
-            if let wanted = page.resumeSongID,
-               !page.songs.contains(where: { $0.id == wanted }),
-               let resumeIdx = page.resumeChapterIndex {
-                let targetOffset = ServerBookChapterPage.pageOffset(containingIndex: resumeIdx)
-                if targetOffset != page.offset {
-                    page = try await fetchPagedSpokenWordBookPage(
-                        reference: reference,
-                        offset: targetOffset,
-                        limit: ServerBookChapterPage.defaultPageSize
-                    )
-                }
+            let (page, startID) = try await PagedSpokenWordProgress.forBook(reference).startPage(
+                requestedID: requestedID, requestedIndex: requestedIndex
+            ) { offset in
+                try await fetchPagedSpokenWordBookPage(reference: reference, offset: offset)
             }
-            let startID = page.resumeSongID.flatMap { id in page.songs.contains(where: { $0.id == id }) ? id : nil }
-                ?? page.songs.first?.id
             return playPagedSpokenWordWindow(
                 reference: reference,
                 songs: page.songs,
@@ -301,7 +269,12 @@ extension TVStore {
         // 更新目录代表行的汇总收听时间，让电视端「在听」同步置顶。
         if !reference.isPodcast {
             let bookEntryID = TVScanPipelinePolicy.canonicalSongID(reference.catalogEntrySongID)
-            let chapterIndex = max(0, (rawSong.trackNumber ?? 1) - 1)
+            let chapterIndex = tracker.activeSession.flatMap { session in
+                queue.firstIndex(of: songID).map { session.windowStartOffset + $0 }
+            } ?? max(0, (rawSong.trackNumber ?? 1) - 1)
+            ServerPagedBookResumeStore.record(
+                bookKey: reference.serverBookKey, chapterSongID: songID, chapterIndex: chapterIndex
+            )
             let total = max(1, tracker.activeSession?.totalCount ?? (chapterIndex + 1))
             let totalDur = max(60, tracker.activeSession?.totalDuration ?? Double(total) * max(60, rawSong.duration))
             let approxPos = max(1, min(totalDur - 1, totalDur * (Double(chapterIndex) / Double(total))))
@@ -398,7 +371,8 @@ final class TVPagedSpokenWordDetailModel {
     private(set) var totalDuration: TimeInterval = 0
     // crash-pattern: allow library-array-property bounded paged chapters for the single opened TV audiobook
     private(set) var loadedSongs: [Song] = []
-    private(set) var resumeSongID: String?
+    private(set) var browsingOffset = 0
+    @ObservationIgnored private var requestedOffset: Int?
     private(set) var isLoadingInitial = false
     private(set) var isLoadingMore = false
     private(set) var errorMessage: String?
@@ -419,7 +393,13 @@ extension TVPagedSpokenWordDetailModel {
     func prepareIfNeeded(for reference: ServerPagedBookReference, store: TVStore) {
         if activeReference == reference, (!loadedSongs.isEmpty || isLoadingInitial) { return }
         activeReference = reference
-        loadPage(offset: 0, store: store)
+        totalCount = 0
+        totalDuration = 0
+        windowStartOffset = 0
+        browsingOffset = 0
+        loadedSongs = []
+        nextOffset = nil
+        loadPage(offset: nil, store: store)
     }
 
     func selectRange(_ range: ServerBookChapterPage.PageRange, store: TVStore) {
@@ -430,10 +410,12 @@ extension TVPagedSpokenWordDetailModel {
 
     func retry(store: TVStore) {
         guard activeReference != nil else { return }
-        loadPage(offset: windowStartOffset, store: store)
+        loadPage(offset: requestedOffset, store: store)
     }
 
     func loadNextPageIfNeeded(focusedIndex: Int, store: TVStore) {
+        let offset = ServerBookChapterPage.pageOffset(containingIndex: windowStartOffset + focusedIndex)
+        if offset != browsingOffset { browsingOffset = offset }
         guard !isLoadingInitial, !isLoadingMore,
               let reference = activeReference,
               let targetNext = nextOffset,
@@ -458,7 +440,6 @@ extension TVPagedSpokenWordDetailModel {
                 self.nextOffset = page.nextOffset
                 self.totalCount = max(self.totalCount, page.totalCount)
                 if page.totalDuration > 0 { self.totalDuration = page.totalDuration }
-                if let resume = page.resumeSongID { self.resumeSongID = resume }
             } catch {
                 if !(error is CancellationError) {
                     plog("⚠️ TV spoken-word detail next page failed: \(error.localizedDescription)")
@@ -467,34 +448,35 @@ extension TVPagedSpokenWordDetailModel {
         }
     }
 
-    private func loadPage(offset: Int, store: TVStore) {
+    private func loadPage(offset: Int?, store: TVStore) {
         guard let reference = activeReference else { return }
         loadTask?.cancel()
         moreTask?.cancel()
         isLoadingMore = false
         isLoadingInitial = true
         errorMessage = nil
-        windowStartOffset = max(0, offset)
-        loadedSongs = []
-        nextOffset = nil
+        requestedOffset = offset
         generation &+= 1
         let gen = generation
         loadTask = Task { @MainActor [weak self] in
             defer { if let self, self.generation == gen { self.isLoadingInitial = false } }
             guard let self else { return }
             do {
-                let page = try await store.fetchPagedSpokenWordBookPage(
-                    reference: reference,
-                    offset: offset,
-                    limit: Self.pageSize
-                )
+                let page: ServerBookChapterPage
+                if let offset {
+                    page = try await store.fetchPagedSpokenWordBookPage(reference: reference, offset: offset)
+                } else {
+                    page = try await PagedSpokenWordProgress.forBook(reference).startPage { start in
+                        try await store.fetchPagedSpokenWordBookPage(reference: reference, offset: start)
+                    }.page
+                }
                 guard !Task.isCancelled, self.generation == gen else { return }
                 self.windowStartOffset = page.offset
                 self.loadedSongs = page.songs
                 self.nextOffset = page.nextOffset
                 self.totalCount = page.totalCount
                 self.totalDuration = page.totalDuration
-                self.resumeSongID = page.resumeSongID
+                self.browsingOffset = page.offset
             } catch {
                 guard !Task.isCancelled, self.generation == gen else { return }
                 self.errorMessage = error.localizedDescription
@@ -516,7 +498,11 @@ extension TVPagedSpokenWordDetailModel {
                 finishedAt: spoken.finishedDate(forSongID: song.id)
             )
         }
-        return SpokenWordBookGrouping.books(from: items).first ?? fallback
+        guard let window = SpokenWordBookGrouping.books(from: items).first, let activeReference else { return fallback }
+        return PagedSpokenWordProgress.forBook(activeReference).project(
+            window, offset: windowStartOffset, totalCount: totalCount,
+            totalDuration: totalDuration > 0 ? totalDuration : fallback.totalDuration
+        )
     }
 }
 #endif

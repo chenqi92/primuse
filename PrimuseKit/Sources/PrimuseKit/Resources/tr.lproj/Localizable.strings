@@ -933,6 +933,8 @@
 "ext.widget.spokenWord.listening" = "Dinleniyor";
 "ext.widget.spokenWord.partFormat" = "Bölüm %1$ld / %2$ld";
 "spoken_word_chapter_number_format" = "Bölüm %ld";
+"spoken_word_chapter_range_format" = "Bölümler %@";
+"spoken_word_listening_at_format" = "Kaldığın bölüm: %ld";
 "ext.widget.spokenWord.remainingFormat" = "%@ kaldı";
 "ext.widget.spokenWord.bookProgress" = "Kitap ilerlemesi";
 "ext.widget.spokenWord.skipBackFormat" = "%ld saniye geri";

@@ -41,7 +41,7 @@ struct TVSpokenWordChapterNames {
 
     func name(forSongID id: String, saved: [MediaChapter]?) -> SpokenWordChapterName? {
         guard let place = places[id], book.items.indices.contains(place) else { return nil }
-        return namer.name(of: book.items[place], number: place + 1, saved: saved)
+        return namer.name(of: book.items[place], number: book.chapterNumber(at: place), saved: saved)
     }
 }
 

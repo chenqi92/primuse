@@ -596,21 +596,21 @@ struct TVSpokenWordBookDetailView: View {
                     if !subtitle.isEmpty {
                         Text(subtitle).tvFont(.body).foregroundStyle(TVColor.textMuted)
                     }
-                    if !isPodcast, let remaining = TVSpokenWordBooks.remaining(book) {
+                    if !isPodcast, let remaining = TVSpokenWordBooks.remaining(activeBook) {
                         Text(remaining).tvFont(.caption).foregroundStyle(TVColor.textFaint)
                     }
                     if !isPodcast {
-                        TVSpokenWordProgressBar(fraction: book.fractionComplete, finished: book.isFinished)
+                        TVSpokenWordProgressBar(fraction: activeBook.fractionComplete, finished: activeBook.isFinished)
                             .frame(width: 320)
                     }
                     TVPillButton(
-                        title: book.canContinue
+                        title: activeBook.canContinue
                             ? String(localized: isPodcast ? "podcast_continue" : "spoken_word_continue")
                             : String(localized: isPodcast ? "podcast_play" : "spoken_word_start"),
                         systemImage: "play.fill",
                         style: .solid
                     ) {
-                        play(activeBook, from: isPodcast ? nil : (pagedModel.resumeSongID ?? activeBook.resumeItemID), resume: !isPodcast)
+                        play(activeBook, from: isPodcast ? nil : activeBook.resumeItemID, resume: !isPodcast)
                     }
                     .tvFocusedSpeculativeWarmStart { _ in (isPodcast ? listed.first?.id : activeBook.resumeItemID) ?? activeBook.items.first?.id }
                     if isPodcast {
@@ -630,27 +630,14 @@ struct TVSpokenWordBookDetailView: View {
                                 : String(localized: "tv_spoken_word_chapters"))
                                 .padding(.bottom, 6)
                             if !pagedModel.pageRanges.isEmpty {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 12) {
-                                        ForEach(pagedModel.pageRanges) { range in
-                                            let selected = range.offset >= pagedModel.windowStartOffset
-                                                && range.offset < max(pagedModel.windowStartOffset + 1, pagedModel.windowStartOffset + pagedModel.loadedSongs.count)
-                                            TVPillButton(
-                                                title: range.label, systemImage: "list.number",
-                                                isSelected: selected
-                                            ) {
-                                                pagedModel.selectRange(range, store: store)
-                                            }
-                                        }
-                                    }
-                                    .padding(.vertical, 6)
-                                }
-                                .focusSection()
+                                TVSpokenWordChapterRanges(
+                                    model: pagedModel, listeningIndex: activeBook.pagedProgress?.resumeIndex, isPodcast: isPodcast
+                                )
                             }
-                            if isUnloadedPaged && pagedModel.isLoadingInitial {
+                            if pagedModel.isLoadingInitial {
                                 ProgressView()
                                     .frame(maxWidth: .infinity, minHeight: 240)
-                            } else if isUnloadedPaged, let err = pagedModel.errorMessage {
+                            } else if let err = pagedModel.errorMessage {
                                 VStack(spacing: 16) {
                                     Text(verbatim: err).tvFont(.body).foregroundStyle(TVColor.textMuted)
                                     TVPillButton(title: String(localized: "retry"), systemImage: "arrow.clockwise") {
@@ -673,7 +660,7 @@ struct TVSpokenWordBookDetailView: View {
                                     title: namer?.name(
                                         of: item, number: displayNumber + 1, saved: store.library.generatedChapters(for: item.id)
                                     ).title ?? item.title,
-                                    isResume: item.id == (pagedModel.resumeSongID ?? activeBook.resumeItemID),
+                                    isResume: item.id == activeBook.resumeItemID,
                                     podcastEpisodes: isPodcast ? ordered : nil,
                                     order: settings.order,
                                     onFocusChanged: { focused in
@@ -935,9 +922,15 @@ struct TVSpokenWordBookDetailView: View {
 
     private func play(_ activeBook: SpokenWordBook, from itemID: String?, resume: Bool = false) {
         if let pagedReference {
-            if pagedModel.loadedSongs.isEmpty {
+            let needsOtherPage = resume && activeBook.pagedProgress?.needsPlaybackPage(
+                targetID: itemID, songs: pagedModel.loadedSongs
+            ) == true
+            if pagedModel.loadedSongs.isEmpty || needsOtherPage {
                 Task { @MainActor in
-                    if await store.resolveAndPlayPagedSpokenWordFromShelf(reference: pagedReference, resume: resume) {
+                    if await store.resolveAndPlayPagedSpokenWordFromShelf(
+                        reference: pagedReference, resume: resume, requestedID: needsOtherPage ? itemID : nil,
+                        requestedIndex: activeBook.pagedProgress.map { $0.resumeIndex ?? 0 }
+                    ) {
                         openPlayer()
                     }
                 }
