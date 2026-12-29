@@ -14,62 +14,115 @@ public struct LyricSyllableTransition: Sendable {
         let first: TimeInterval
         let last: TimeInterval
 
+        var duration: TimeInterval { last - first }
+
         func opacity(at time: TimeInterval) -> Double {
-            min(1, max(0, (time - first) / (last - first)))
+            guard time > first else { return 0 }
+            guard time < last else { return 1 }
+            return (time - first) / duration
         }
     }
 
     private let entry: Edge
     private let exit: Edge
+    private let settle: Edge
+    private let riseStart: TimeInterval
 
     public static func plan(for words: [LyricSyllable], completingBy handover: TimeInterval? = nil) -> [Self] {
         guard !words.isEmpty else { return [] }
-        var ends: [TimeInterval] = []
-        ends.reserveCapacity(words.count)
+        let deadline = handover.flatMap { $0.isFinite ? $0 : nil } ?? .infinity
+        // 换句最多会提前 100 ms。只在紧贴换句的部分逐渐借用这段预热时间，
+        // 相邻两字共用同一个边界，快句也不会挤成同时亮起。
+        func onset(_ time: TimeInterval) -> TimeInterval {
+            time - min(0.10, max(0, (time - (deadline - 0.30)) * 0.5))
+        }
+        var windows = [Edge?](repeating: nil, count: words.count)
         for (i, word) in words.enumerated() {
+            guard word.start.isFinite, word.end.isFinite else { continue }
             let next = i + 1 < words.count ? words[i + 1].start : nil
             var end = LyricSyllablePlaybackTimingPolicy.effectiveEnd(for: word, nextSyllableStart: next)
-            if let handover { end = min(end, handover) }
-            guard word.start.isFinite, end.isFinite, end - word.start >= 0.04 else { return [] }
-            ends.append(end)
+            // 另一个字已经开唱时，不把最短显示时长造成的延长当成原唱重叠。
+            if let next, next > word.start { end = min(end, max(word.end, next)) }
+            let start = onset(word.start)
+            guard end.isFinite, start < min(end, deadline) else { continue }
+            windows[i] = Edge(first: start, last: end)
+            guard i > 0, let previous = windows[i - 1], end > previous.last else { continue }
+            let gap = word.start - previous.last
+            guard abs(gap) <= 0.10, word.start > words[i - 1].start else { continue }
+            let center = onset(word.start - gap * 0.5)
+            guard center > previous.first, center < min(end, deadline) else { continue }
+            windows[i - 1] = Edge(first: previous.first, last: center)
+            windows[i] = Edge(first: center, last: end)
         }
+        var lastStart = -TimeInterval.infinity
+        var lastEnd = -TimeInterval.infinity
+        for i in windows.indices {
+            guard let window = windows[i] else { continue }
+            lastStart = max(lastStart, window.first)
+            lastEnd = max(lastEnd, window.last)
+            if window.last > deadline { windows[i] = Edge(first: window.first, last: deadline) }
+        }
+        guard lastEnd.isFinite else { return [] }
+        // 先给末字留出抬升时间。正常句尾仍停留 200 ms 再落回，紧接下一句时只压缩收尾。
+        let settleEnd = min(deadline, lastEnd + LyricSyllableEmphasisPolicy.settleHold
+                            + LyricSyllableEmphasisPolicy.settleDuration)
+        let release = min(LyricSyllableEmphasisPolicy.settleDuration, (settleEnd - lastStart) * 0.42)
+        let settle = Edge(first: settleEnd - release, last: settleEnd)
         func join(at i: Int) -> Edge? {
-            guard i > 0, i < words.count else { return nil }
-            let start = words[i].start
-            let gap = start - ends[i - 1]
-            // 保留换气和真正的重叠。修饰只影响画面，不能改变歌词时间或点击定位。
-            guard abs(gap) <= 0.10, start > words[i - 1].start, ends[i] > ends[i - 1] else { return nil }
-            let center = start - gap * 0.5
-            let room = min(center - words[i - 1].start, ends[i] - center)
-            guard room >= 0.10 else { return nil }
-            let span = min(0.095, room * 0.30)
-            return Edge(first: center - span, last: center + span)
+            guard i > 0, i < windows.count, let left = windows[i - 1], let right = windows[i],
+                  left.last == right.first else { return nil }
+            let span = min(0.095, min(left.duration, right.duration) * 0.30)
+            return Edge(first: right.first - span, last: right.first + span)
         }
         var previous: Edge?
         return words.indices.map { i in
-            let start = words[i].start
-            let end = ends[i]
+            guard let window = windows[i] else {
+                // 保留排版索引，坏时间戳只跳过这个字。
+                let inactive = Edge(first: .infinity, last: .infinity)
+                previous = nil
+                return Self(entry: inactive, exit: inactive, settle: settle, riseStart: .infinity)
+            }
             let next = join(at: i + 1)
-            let feather = min(0.15, (end - start) * 0.35)
-            let entry = previous ?? Edge(first: start, last: start + feather)
-            let exit = next ?? Edge(first: end - feather, last: end)
+            let feather = min(0.15, window.duration * 0.35)
+            let lead = i == 0 ? min(0.10, window.duration * 0.25) * min(1, max(0, (1 - window.duration) * 2)) : 0
+            let entry = previous ?? Edge(first: max(words[i].start - 0.10, window.first - lead),
+                                         last: window.first + feather)
+            let exit = next ?? Edge(first: window.last - feather, last: window.last)
             defer { previous = next }
-            return Self(entry: entry, exit: exit)
+            return Self(entry: entry, exit: exit, settle: settle, riseStart: previous?.first ?? window.first)
         }
     }
 
     public func sweep(at time: TimeInterval) -> Sweep {
-        let t = time.isFinite ? time : entry.first
-        let solid = (t - entry.last) / (exit.last - entry.last)
-        let clear = (t - entry.first) / (exit.first - entry.first)
-        return Sweep(solidEnd: min(1, max(0, solid)), clearStart: min(1, max(0, clear)),
-                     leadingOpacity: entry.opacity(at: t), trailingOpacity: exit.opacity(at: t))
+        guard time.isFinite, time > entry.first else {
+            return Sweep(solidEnd: 0, clearStart: 0, leadingOpacity: 0, trailingOpacity: 0)
+        }
+        let solid = Edge(first: entry.last, last: exit.last).opacity(at: time)
+        let clear = Edge(first: entry.first, last: exit.first).opacity(at: time)
+        // 拖音中段也保留可见的渐变带；接近笔画两端时收窄，交界处仍用两字共享的亮度。
+        let center = (solid + clear) * 0.5
+        let halfWidth = min(0.14, center, 1 - center)
+        return Sweep(solidEnd: min(solid, center - halfWidth), clearStart: max(clear, center + halfWidth),
+                     leadingOpacity: entry.opacity(at: time), trailingOpacity: exit.opacity(at: time))
     }
 
-    /// 短字互相衔接。长音只在起止处缓动，让尾部仍有足够位移。
-    public func rise(at time: TimeInterval) -> Double {
-        let riseStart = entry.first
-        let riseEnd = exit.last
+    public func lineHold(at time: TimeInterval) -> Double {
+        let t = settle.opacity(at: time)
+        return 1 - t * t * (3 - 2 * t)
+    }
+
+    /// 波浪和柔光各有固定的起效时长。只在赶不上换句时，让它们跟随末字提前达到峰值。
+    public func emphasisTime(at time: TimeInterval, start: TimeInterval, attack: TimeInterval) -> TimeInterval {
+        let shortage = start + attack - settle.first
+        guard shortage > 0, riseStart.isFinite, start.isFinite else { return time }
+        let lead = min(shortage, max(0, start - riseStart))
+        let progress = Edge(first: start - lead, last: settle.first).opacity(at: time)
+        return time + lead + (shortage - lead) * progress
+    }
+
+    /// 短字互相衔接。长音只在起止处缓动，让尾部仍有足够位移。整行落回前先抬满。
+    public func rise(at time: TimeInterval, settlingWithLine: Bool = false) -> Double {
+        let riseEnd = settlingWithLine ? min(exit.last, settle.first) : exit.last
         guard time.isFinite, time > riseStart else { return 0 }
         guard time < riseEnd else { return 1 }
         let duration = riseEnd - riseStart

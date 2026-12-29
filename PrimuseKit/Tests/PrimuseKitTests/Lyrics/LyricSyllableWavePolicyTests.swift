@@ -59,6 +59,76 @@ struct LyricSyllableWavePolicyTests {
         #expect(LyricSyllableTransition.plan(for: [syllable(3, 1)], completingBy: 2).isEmpty)
     }
 
+    @Test("Every word lifts and lights up before a close line change", arguments: [0.08, 0.12, 0.18, 0.24, 0.4])
+    func fastHandover(duration: Double) throws {
+        let words = Array("轻舟入湾").enumerated().map { index, character in
+            syllable(5 + Double(index) * duration, duration, text: String(character))
+        }
+        let lines = [LyricLine(timestamp: 5, text: "轻舟入湾", syllables: words),
+                     LyricLine(timestamp: 5 + 4 * duration, text: "暮色渐浓")]
+        let end = try #require(LyricPlaybackPositionPolicy.wordLevelDeactivationTime(
+            in: lines, afterLine: 0, lookahead: 0.10))
+        let plan = LyricSyllableTransition.plan(for: words, completingBy: end)
+        try #require(plan.count == words.count)
+        for i in words.indices {
+            let note = plan[i]
+            let times = stride(from: 4.9, to: end, by: 1.0 / 60)
+            let heights = times.map { note.rise(at: $0, settlingWithLine: true) * note.lineHold(at: $0) }
+            #expect(heights.max() ?? 0 > 0.92)
+            #expect(heights.filter { $0 > 0.05 && $0 < 0.95 }.count >= 2)
+            #expect(note.lineHold(at: end) == 0)
+            #expect(note.sweep(at: end).solidEnd == 1)
+            let fills = times.map { note.sweep(at: $0) }
+            #expect(fills.contains { $0.clearStart > 0 && $0.solidEnd < 1 })
+            #expect(zip(fills, fills.dropFirst()).allSatisfy {
+                $0.solidEnd <= $1.solidEnd && $0.clearStart <= $1.clearStart
+            })
+            if i > 0 {
+                #expect(times.allSatisfy {
+                    plan[i - 1].sweep(at: $0).trailingOpacity == note.sweep(at: $0).leadingOpacity
+                })
+            }
+        }
+    }
+
+    @Test("A broken or out-of-range cue cannot cancel the rest of the line")
+    func badCueStaysLocal() throws {
+        let words = [syllable(1, 0.32), syllable(1.32, 0.35), syllable(.nan, 0.2),
+                     syllable(2, 0.4), syllable(3, 0.2)]
+        let plan = LyricSyllableTransition.plan(for: words, completingBy: 2.8)
+        try #require(plan.count == words.count)
+        #expect(abs(plan[1].sweep(at: 1.32).leadingOpacity - 0.5) < 1e-8)
+        #expect(plan[2].sweep(at: 2.2).clearStart == 0)
+        #expect(plan[2].rise(at: 2.2) == 0)
+        #expect(plan[3].sweep(at: 1.99).clearStart == 0)
+        #expect(plan[3].sweep(at: 2.2).clearStart > 0.5)
+        #expect(plan[4].sweep(at: 2.8).clearStart == 0)
+    }
+
+    @Test("Sub-frame rounding between rapid cues does not turn them into overlapping vocals")
+    func rapidCuesWithRoundedEnds() throws {
+        let words = [LyricSyllable(text: "星", start: 160, end: 160.06.nextUp),
+                     syllable(160.06, 0.06, text: "河")]
+        let plan = LyricSyllableTransition.plan(for: words)
+        try #require(plan.count == 2)
+        let left = plan[0].sweep(at: 160.06)
+        let right = plan[1].sweep(at: 160.06)
+        #expect(abs(left.trailingOpacity - 0.5) < 1e-8)
+        #expect(left.trailingOpacity == right.leadingOpacity)
+    }
+
+    @Test("A long note retains a soft moving edge in both directions of seeking")
+    func sustainedFeather() throws {
+        let note = try #require(LyricSyllableTransition.plan(for: [syllable(1, 5)]).first)
+        for time in [3.5, 2, 5, 3.5] {
+            let sweep = note.sweep(at: time)
+            #expect(sweep.clearStart - sweep.solidEnd >= 0.25)
+            #expect(abs((sweep.solidEnd + sweep.clearStart) / 2 - (time - 1) / 5) < 0.02)
+        }
+        #expect(note.sweep(at: 1).clearStart == 0)
+        #expect(note.sweep(at: 6).solidEnd == 1)
+    }
+
     /// 在一个字从开唱前到落回之后的整段时间里取样,返回最高的浪。
     private func peak(of syllable: LyricSyllable) -> Double {
         let end = LyricSyllablePlaybackTimingPolicy.effectiveEnd(for: syllable)

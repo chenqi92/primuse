@@ -107,6 +107,96 @@ final class LyricsBlurSettingTests: XCTestCase {
         }
     }
 
+    private func syllableInk(_ view: KaraokeLineView) throws -> (width: Int, pixels: [UInt8]) {
+        let renderer = ImageRenderer(content: view.padding(14).environment(\.displayScale, 3))
+        renderer.scale = 3
+        let image = try XCTUnwrap(renderer.uiImage?.cgImage)
+        let width = image.width
+        var pixels = [UInt8](repeating: 0, count: width * image.height)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: width, height: image.height,
+                bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: image.height))
+        }
+        return (width, pixels)
+    }
+
+    func testRisingCharactersStayInTheirColumnAndHeldNotesMoveBetweenPixels() throws {
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled)
+        for (text, frames, size) in [("风经", 27, 32.0), ("云在", 27, 35.5), ("湖宁", 180, 35.5)] {
+            let line = LyricLine(timestamp: 0, text: text, syllables: [
+                .init(text: String(text.prefix(1)), start: 0, end: 0.25, endTiming: .explicit),
+                .init(text: String(text.suffix(1)), start: 0.25, end: 0.25 + Double(frames) / 60, endTiming: .explicit)
+            ])
+            // 只量底字，避免扫光从左到右的亮度变化带偏重心。
+            let centers = try (0...frames).map { frame -> CGPoint in
+                let time = 0.25 + Double(frame) / 60
+                let (width, pixels) = try syllableInk(KaraokeLineView(
+                    line: line, isDuet: false, fontSize: size, weight: .semibold,
+                    activeColor: .clear, inactiveColor: .white, timeAt: { _ in time }, fixedTime: time
+                ))
+                var mass = 0, x = 0, y = 0
+                for i in pixels.indices where i % width > width / 2 {
+                    let ink = Int(pixels[i])
+                    mass += ink
+                    x += ink * (i % width)
+                    y += ink * (i / width)
+                }
+                let total = Double(try XCTUnwrap(mass > 0 ? mass : nil, "未能绘制字形"))
+                return CGPoint(x: Double(x) / total, y: Double(y) / total)
+            }
+            let xs = centers.map(\.x)
+            XCTAssertLessThan(try XCTUnwrap(xs.max()) - XCTUnwrap(xs.min()), 0.15, text)
+            let steps = zip(centers, centers.dropFirst()).map { $0.y - $1.y }
+            XCTAssertGreaterThan(steps.reduce(0, +), 5, text)
+            if frames == 180 {
+                XCTAssertLessThan(try XCTUnwrap(steps.max()), 0.4)
+                XCTAssertGreaterThan(try XCTUnwrap(steps.min()), -0.03)
+                XCTAssertGreaterThan(steps.filter { $0 > 0.01 }.count, 160)
+            }
+        }
+    }
+
+    func testShortFinalGlyphLiftsAndFillsBeforeTheNextLineTakesOver() throws {
+        let line = LyricLine(timestamp: 1, text: "舟舟", syllables: [
+            .init(text: "舟", start: 1, end: 1.36),
+            .init(text: "舟", start: 1.36, end: 1.48)
+        ])
+        let next = LyricLine(timestamp: 1.48, text: "静水映云")
+        let end = try XCTUnwrap(LyricPlaybackPositionPolicy.wordLevelDeactivationTime(
+            in: [line, next], afterLine: 0, lookahead: 0.10))
+        func lastGlyph(_ time: TimeInterval, fillOnly: Bool = false,
+                       wave: LyricSyllableWaveFeel? = nil) throws -> (top: Int, ink: Int) {
+            let view = KaraokeLineView(
+                line: line, isDuet: false, fontSize: 48, weight: .bold,
+                activeColor: fillOnly ? .white : .clear, inactiveColor: fillOnly ? .clear : .white,
+                timeAt: { _ in time }, fixedTime: time, isPlaybackActive: false,
+                deactivationTime: end, holdsCompletedFillOnDeactivation: true,
+                wavesSyllables: wave != nil, waveFeel: wave ?? .lively
+            )
+            let (width, alpha) = try syllableInk(view)
+            let right = alpha.indices.filter { $0 % width > width / 2 + 2 && alpha[$0] > 100 }
+            return ((right.first ?? alpha.count) / width, right.count)
+        }
+        let idle = try lastGlyph(1.15)
+        let peak = try lastGlyph(end - 0.05)
+        if UIAccessibility.isReduceMotionEnabled {
+            XCTAssertEqual(peak.top, idle.top, accuracy: 1)
+            return
+        }
+        XCTAssertGreaterThan(idle.top - peak.top, 8)
+        XCTAssertEqual(try lastGlyph(end).top, idle.top, accuracy: 1)
+        for wave in LyricSyllableWaveFeel.allCases {
+            XCTAssertGreaterThan(try idle.top - lastGlyph(end - 0.05, wave: wave).top, 8)
+        }
+        let midway = try lastGlyph(end - 0.06, fillOnly: true).ink
+        let full = try lastGlyph(end, fillOnly: true).ink
+        XCTAssertGreaterThan(midway, full / 5)
+        XCTAssertLessThan(midway, full * 4 / 5)
+        XCTAssertEqual(try lastGlyph(end - 0.05).top, peak.top)
+    }
+
     func testHandoffReboundsAndSettlesWithoutAccumulatingOffsets() throws {
         for style in PlayerLyricsMotion.allCases {
             let step = try XCTUnwrap(LyricLineHandoff(from: 6, to: 7, distance: 72, viewportHeight: 450,
