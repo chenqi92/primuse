@@ -326,7 +326,10 @@ extension ServerBookChapterPage {
         for entry in recent where entry.bookID == bookID {
             let id = TingReaderCatalogBook.songID(sourceID: sourceID, chapterID: entry.chapterID)
             let progress = entry.progress
-            if let existing = records[id], existing.updatedAt >= progress.updatedAt { continue }
+            if let existing = records[id],
+               existing.updatedAt.timeIntervalSinceReferenceDate >= progress.updatedAt.timeIntervalSinceReferenceDate {
+                continue
+            }
             records[id] = ProgressRecord(
                 songID: id, position: progress.position, duration: progress.duration,
                 isFinished: progress.isFinished, updatedAt: progress.updatedAt, chapterIndex: records[id]?.chapterIndex
