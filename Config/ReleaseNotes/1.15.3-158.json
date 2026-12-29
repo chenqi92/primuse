@@ -1,0 +1,954 @@
+{
+  "version": "1.15.3",
+  "build": "158",
+  "previousBuild": "157",
+  "date": "2026-12-29",
+  "changes": [
+    {
+      "id": "source-check",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "اختبار المصدر قبل إضافته",
+          "تظهر النتيجة أسفل بيانات الدخول. يُفحص الاتصال أيضًا عند الحفظ. إذا فشل، عدّل البيانات أو احفظ المصدر دون بدء الفحص."
+        ],
+        "de": [
+          "Quellen vorab testen",
+          "Teste die Verbindung unter den Anmeldedaten. Auch beim Sichern erfolgt eine Prüfung. Schlägt sie fehl, kannst du die Angaben ändern oder ohne sofortigen Scan sichern."
+        ],
+        "en": [
+          "Check a source before adding it",
+          "Test the connection below your credentials. Saving also runs a check. If it fails, edit the details or save without starting a scan."
+        ],
+        "es-MX": [
+          "Prueba la conexión al agregar una fuente",
+          "Consulta el resultado debajo de tus credenciales. Al guardar se vuelve a comprobar la conexión. Si falla, corrige los datos o guarda sin iniciar el análisis."
+        ],
+        "fr": [
+          "Tester une source avant de l’ajouter",
+          "Le résultat apparaît sous les identifiants. La connexion est aussi vérifiée à l’enregistrement. En cas d’échec, corrigez les données ou enregistrez sans lancer d’analyse."
+        ],
+        "hi": [
+          "स्रोत जोड़ने से पहले कनेक्शन जाँचें",
+          "लॉगिन विवरण के नीचे नतीजा देखें। सहेजते समय भी जाँच होती है। विफल होने पर विवरण सुधारें या बिना स्कैन शुरू किए सहेजें।"
+        ],
+        "ja": [
+          "追加する前に接続をテスト",
+          "ログイン情報の下に結果が表示されます。保存時にも接続を確認します。失敗した場合は情報を修正するか、スキャンせずに保存できます。"
+        ],
+        "ko": [
+          "새 음원 연결 미리 확인",
+          "로그인 정보 아래에서 결과를 확인하세요. 저장할 때도 자동으로 확인합니다. 실패하면 정보를 수정하거나 스캔을 시작하지 않고 저장할 수 있습니다."
+        ],
+        "pl": [
+          "Sprawdź źródło przed dodaniem",
+          "Wynik pojawi się pod danymi logowania. Przy zapisie połączenie jest sprawdzane ponownie. Po błędzie popraw dane lub zapisz bez skanowania."
+        ],
+        "pt-BR": [
+          "Teste a conexão ao adicionar uma fonte",
+          "Veja o resultado abaixo das credenciais. Ao salvar, a conexão também é verificada. Se falhar, corrija os dados ou salve sem iniciar a varredura."
+        ],
+        "ru": [
+          "Проверка нового источника",
+          "Результат виден под полями входа. При сохранении подключение проверяется снова. Если оно не удалось, исправьте данные или сохраните источник без сканирования."
+        ],
+        "th": [
+          "ทดสอบการเชื่อมต่อก่อนเพิ่มแหล่งเพลง",
+          "ดูผลใต้ข้อมูลเข้าสู่ระบบ ระบบจะตรวจอีกครั้งเมื่อบันทึก หากไม่สำเร็จ ให้แก้ข้อมูลหรือบันทึกโดยยังไม่เริ่มสแกน"
+        ],
+        "tr": [
+          "Yeni kaynağın bağlantısını sınayın",
+          "Sonuç giriş bilgilerinin altında görünür. Kaydederken bağlantı tekrar sınanır. Hata olursa bilgileri düzeltin veya tarama başlatmadan kaydedin."
+        ],
+        "uk": [
+          "Перевірка нового джерела",
+          "Результат видно під полями входу. Під час збереження з’єднання перевіряється знову. Якщо сталася помилка, виправте дані або збережіть джерело без сканування."
+        ],
+        "zh-Hans": [
+          "新建音乐源时先测试连接",
+          "在凭据下方查看测试结果。保存时会自动验证，失败后可修改信息或仍然保存，未验证的源不会立即扫描。"
+        ],
+        "zh-Hant": [
+          "新增音樂來源時先測試連線",
+          "在登入資料下方查看測試結果。儲存時會自動驗證，失敗後可修改資料或仍然儲存，未驗證的來源不會立即掃描。"
+        ]
+      }
+    },
+    {
+      "id": "library-cloud",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "تحميل أسرع للمكتبات والكتب الصوتية",
+          "تقل قراءة البيانات المكررة عند تحديث WebDAV والسحابة، ويحظى التشغيل بالأولوية على التحميل المسبق. يعرض Audiobookshelf وTing Reader الكتب أولًا ثم يحمّلان الفصول على دفعات عند التصفح أو التشغيل."
+        ],
+        "de": [
+          "Schneller zu Musik und Hörbüchern",
+          "WebDAV und Cloudspeicher lesen bei Updates weniger Daten erneut. Wiedergabe hat Vorrang vor dem Vorladen. Audiobookshelf und Ting Reader zeigen zuerst Bücher und laden Kapitel beim Öffnen oder Abspielen nach."
+        ],
+        "en": [
+          "Faster libraries and audiobooks",
+          "WebDAV and cloud scans reread less data. Playback takes priority over prefetching. Audiobookshelf and Ting Reader list books first and load chapters in batches as you browse or play."
+        ],
+        "es-MX": [
+          "Bibliotecas y audiolibros más ágiles",
+          "WebDAV y la nube evitan lecturas repetidas y dan prioridad a la reproducción. Audiobookshelf y Ting Reader muestran primero los libros y cargan los capítulos por lotes al abrirlos o reproducirlos."
+        ],
+        "fr": [
+          "Bibliothèques et livres audio plus réactifs",
+          "Les analyses WebDAV et cloud relisent moins de données. La lecture passe avant le préchargement. Audiobookshelf et Ting Reader affichent les livres puis chargent les chapitres par lots à la demande."
+        ],
+        "hi": [
+          "लाइब्रेरी और ऑडियोबुक जल्दी खुलती हैं",
+          "WebDAV और क्लाउड अपडेट में डेटा कम बार दोबारा पढ़ा जाता है। पहले से लोड करने की तुलना में प्लेबैक को प्राथमिकता मिलती है। Audiobookshelf और Ting Reader पहले किताबें दिखाते हैं और खोलने या सुनने पर अध्याय समूहों में लोड करते हैं।"
+        ],
+        "ja": [
+          "ライブラリとオーディオブックをすばやく表示",
+          "WebDAV とクラウドの差分スキャンで重複する読み込みを減らし、先読みより再生を優先します。Audiobookshelf と Ting Reader では書籍を先に表示し、開いたときや再生時に章を分けて読み込みます。"
+        ],
+        "ko": [
+          "더 빠른 보관함과 오디오북",
+          "WebDAV와 클라우드의 변경 사항을 스캔할 때 중복 읽기를 줄이고 미리 읽기보다 재생을 우선합니다. Audiobookshelf와 Ting Reader는 책을 먼저 표시하고 열거나 재생할 때 챕터를 나눠 불러옵니다."
+        ],
+        "pl": [
+          "Szybsza biblioteka i audiobooki",
+          "WebDAV i chmura rzadziej odczytują te same dane. Odtwarzanie ma pierwszeństwo przed buforowaniem. Audiobookshelf i Ting Reader wyświetlają książki i wczytują rozdziały partiami na żądanie."
+        ],
+        "pt-BR": [
+          "Bibliotecas e audiolivros mais rápidos",
+          "As atualizações de WebDAV e nuvem evitam leituras repetidas. A reprodução tem prioridade sobre a pré-carga. Audiobookshelf e Ting Reader listam os livros e carregam capítulos em lotes ao abrir ou ouvir."
+        ],
+        "ru": [
+          "Быстрее к музыке и аудиокнигам",
+          "WebDAV и облачные хранилища реже читают данные повторно. Воспроизведение важнее предзагрузки. Audiobookshelf и Ting Reader сначала выводят книги, затем загружают главы частями по мере просмотра или прослушивания."
+        ],
+        "th": [
+          "โหลดคลังและหนังสือเสียงเร็วขึ้น",
+          "การอัปเดต WebDAV และคลาวด์อ่านข้อมูลซ้ำน้อยลงและให้ความสำคัญกับการเล่นก่อนโหลดล่วงหน้า Audiobookshelf และ Ting Reader แสดงรายชื่อหนังสือก่อน แล้วโหลดบทเป็นชุดเมื่อเปิดหรือเล่น"
+        ],
+        "tr": [
+          "Kitaplıklar ve sesli kitaplar daha hızlı",
+          "WebDAV ve bulut taramalarında yinelenen okumalar azaldı. Çalma, ön yüklemeden önce gelir. Audiobookshelf ve Ting Reader önce kitapları gösterir, bölümleri açtıkça veya dinledikçe gruplar halinde yükler."
+        ],
+        "uk": [
+          "Швидший доступ до музики й аудіокниг",
+          "WebDAV і хмарні сховища рідше читають дані повторно. Відтворення має пріоритет над попереднім завантаженням. Audiobookshelf і Ting Reader спершу показують книги й завантажують розділи частинами під час перегляду чи прослуховування."
+        ],
+        "zh-Hans": [
+          "大曲库与有声书加载更轻快",
+          "WebDAV 和网盘增量扫描减少重复读取，播放优先于后台预取。Audiobookshelf 和 Ting Reader 先列出书籍，打开或播放时再分批加载章节。"
+        ],
+        "zh-Hant": [
+          "大型資料庫與有聲書載入更快",
+          "WebDAV 和雲端硬碟增量掃描減少重複讀取，優先載入播放中的內容。Audiobookshelf 和 Ting Reader 先列出書籍，瀏覽或播放時再分批載入章節。"
+        ]
+      }
+    },
+    {
+      "id": "history-and-art",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "سجل الاستماع وصور الفنانين",
+          "اختر المصادر التي ترسل سجل الاستماع وحدد مدة أو نسبة تشغيل أو كليهما. يمكنك استخدام مفتاح Fanart.tv الخاص بك في إعدادات البيانات الوصفية."
+        ],
+        "de": [
+          "Hörverlauf und Künstlerbilder",
+          "Wähle Quellen fürs Scrobbeln und lege Dauer, Anteil oder beides fest. In den Metadaten-Einstellungen kannst du deinen Fanart.tv-Schlüssel nutzen."
+        ],
+        "en": [
+          "Listening history and artist images",
+          "Choose which sources scrobble and set a time threshold, a percentage or both. You can use your own Fanart.tv key in metadata settings."
+        ],
+        "es-MX": [
+          "Historial e imágenes de artistas",
+          "Elige qué fuentes envían reproducciones y define un tiempo, un porcentaje o ambos. Usa tu propia clave de Fanart.tv en los ajustes de metadatos."
+        ],
+        "fr": [
+          "Historique et images des artistes",
+          "Choisissez les sources qui transmettent les écoutes et fixez une durée, un pourcentage ou les deux. Utilisez votre clé Fanart.tv dans les réglages des métadonnées."
+        ],
+        "hi": [
+          "सुनने का इतिहास और कलाकारों की तस्वीरें",
+          "चुनें कि किन स्रोतों का इतिहास भेजना है। समय, गाने का प्रतिशत या दोनों तय करें। मेटाडेटा सेटिंग में अपनी Fanart.tv कुंजी इस्तेमाल करें।"
+        ],
+        "ja": [
+          "再生履歴とアーティスト画像",
+          "再生履歴を送るソースを選び、再生時間や割合、または両方の条件を設定できます。メタデータ設定で自分の Fanart.tv キーを使えます。"
+        ],
+        "ko": [
+          "청취 기록과 아티스트 이미지",
+          "재생 기록을 전송할 음원을 고르고 재생 시간이나 비율 또는 두 조건을 모두 설정하세요. 메타데이터 설정에서 본인의 Fanart.tv 키를 사용할 수 있습니다."
+        ],
+        "pl": [
+          "Historia i zdjęcia wykonawców",
+          "Wybierz źródła wysyłające historię oraz próg czasu, procent utworu lub oba warunki. W ustawieniach metadanych możesz użyć własnego klucza Fanart.tv."
+        ],
+        "pt-BR": [
+          "Histórico e imagens de artistas",
+          "Escolha as fontes que enviam reproduções e defina tempo, porcentagem ou ambos. Use sua chave do Fanart.tv nos ajustes de metadados."
+        ],
+        "ru": [
+          "История и изображения исполнителей",
+          "Выберите источники для скробблинга и задайте время, процент трека или оба условия. В настройках метаданных можно указать свой ключ Fanart.tv."
+        ],
+        "th": [
+          "ประวัติการฟังและภาพศิลปิน",
+          "เลือกแหล่งที่จะส่งประวัติและกำหนดเวลา สัดส่วนที่ฟัง หรือทั้งสองเงื่อนไข ใช้คีย์ Fanart.tv ของคุณในการตั้งค่าเมทาดาทาได้"
+        ],
+        "tr": [
+          "Dinleme geçmişi ve sanatçı görselleri",
+          "Dinleme bildiren kaynakları seçin. Süre, yüzde veya ikisini birden ayarlayın. Üst veri ayarlarında kendi Fanart.tv anahtarınızı kullanın."
+        ],
+        "uk": [
+          "Історія та зображення виконавців",
+          "Виберіть джерела для скроблінгу й укажіть час, відсоток треку або обидві умови. У налаштуваннях метаданих можна ввести власний ключ Fanart.tv."
+        ],
+        "zh-Hans": [
+          "自定听歌记录与艺人图片",
+          "按音乐源选择是否上报记录，可按时长、播放比例或两者组合设置条件。在刮削设置中可使用自己的 Fanart.tv 密钥。"
+        ],
+        "zh-Hant": [
+          "自訂聆聽紀錄與藝人圖片",
+          "依來源選擇是否回報紀錄，可設定播放時間、比例或同時採用兩者。可在中繼資料設定中使用自己的 Fanart.tv 金鑰。"
+        ]
+      }
+    },
+    {
+      "id": "support-badges",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "شارات الدعم",
+          "يتقدم كل مستوى بشكل مستقل. اقلب الشارة لعرض الإحصاءات. لا تُحتسب مدفوعات TestFlight."
+        ],
+        "de": [
+          "Abzeichen für Trinkgelder",
+          "Jede Stufe zählt separat. Drehe ein Abzeichen für die Statistik um. TestFlight-Zahlungen zählen nicht."
+        ],
+        "en": [
+          "Tip badges",
+          "Each tier progresses separately. Flip a badge to see its stats. TestFlight payments do not count."
+        ],
+        "es-MX": [
+          "Insignias de propinas",
+          "Cada nivel avanza por separado. Voltea una insignia para ver estadísticas. Los pagos de TestFlight no cuentan."
+        ],
+        "fr": [
+          "Badges de soutien",
+          "Chaque niveau progresse séparément. Retournez un badge pour voir les statistiques. Les paiements TestFlight ne comptent pas."
+        ],
+        "hi": [
+          "सहयोग के बैज",
+          "हर स्तर की प्रगति अलग है। आँकड़े देखने के लिए बैज पलटें। TestFlight के भुगतान नहीं गिने जाते।"
+        ],
+        "ja": [
+          "サポートバッジ",
+          "金額ごとに進捗が記録されます。バッジを裏返すと統計を確認できます。TestFlight でのテスト支払いは対象外です。"
+        ],
+        "ko": [
+          "후원 배지",
+          "등급별로 따로 누적됩니다. 배지를 뒤집으면 통계가 보입니다. TestFlight 결제는 포함되지 않습니다."
+        ],
+        "pl": [
+          "Odznaki za wsparcie",
+          "Każdy poziom ma osobny postęp. Odwróć odznakę, by zobaczyć statystyki. Płatności TestFlight nie są wliczane."
+        ],
+        "pt-BR": [
+          "Medalhas de contribuição",
+          "Cada faixa tem seu próprio progresso. Vire a medalha para ver as estatísticas. Pagamentos no TestFlight não contam."
+        ],
+        "ru": [
+          "Значки за поддержку",
+          "Прогресс каждого уровня считается отдельно. Переверните значок для просмотра статистики. Платежи TestFlight не учитываются."
+        ],
+        "th": [
+          "เหรียญผู้สนับสนุน",
+          "แต่ละระดับสะสมแยกกัน พลิกเหรียญเพื่อดูสถิติ การจ่ายเงินใน TestFlight ไม่นับรวม"
+        ],
+        "tr": [
+          "Destek rozetleri",
+          "Her seviye ayrı ilerler. İstatistikleri görmek için rozeti çevirin. TestFlight ödemeleri sayılmaz."
+        ],
+        "uk": [
+          "Відзнаки за підтримку",
+          "Кожен рівень має окремий прогрес. Переверніть відзнаку, щоб побачити статистику. Платежі TestFlight не враховуються."
+        ],
+        "zh-Hans": [
+          "打赏纪念徽章",
+          "各档徽章独立进阶，点按翻面查看统计。TestFlight 测试付款不计入进度。"
+        ],
+        "zh-Hant": [
+          "贊助紀念徽章",
+          "各等級的徽章獨立累計，翻面可查看統計。TestFlight 測試付款不計入進度。"
+        ]
+      }
+    },
+    {
+      "id": "playlists-home",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "متابعة التشغيل من الرئيسية",
+          "تتذكر الأقسام المخصصة موضع التشغيل وتعرض بطاقات الفنانين عدد الألبومات. أضف الأغاني إلى القوائم الأخيرة واحتفظ بفلتر المفضلة في الألبومات وحدد عدة حلقات بودكاست كغير مشغلة من السجل."
+        ],
+        "de": [
+          "Auf der Startseite weiterhören",
+          "Eigene Bereiche merken sich die Position. Künstlerkarten zeigen die Albumzahl. Wähle beim Hinzufügen zuletzt verwendete Playlists. Alben merken sich den Favoritenfilter. Markiere mehrere Podcastfolgen im Verlauf als ungespielt."
+        ],
+        "en": [
+          "Resume from Home and add to recent playlists",
+          "Custom Home sections can remember your position. Artist cards show album counts. Choose recent playlists when adding tracks, keep the favorites filter on albums and mark multiple podcast episodes unplayed from history."
+        ],
+        "es-MX": [
+          "Continúa desde Inicio",
+          "Las secciones personalizadas recuerdan tu posición. Las tarjetas de artistas muestran el número de álbumes. Agrega canciones a listas recientes, conserva el filtro de favoritos en los álbumes y marca varios episodios como no reproducidos desde el historial."
+        ],
+        "fr": [
+          "Reprendre depuis l’accueil",
+          "Les sections personnalisées mémorisent la position. Les fiches d’artistes affichent le nombre d’albums. Ajoutez des titres aux playlists récentes, gardez le filtre des favoris par album et marquez plusieurs épisodes comme non lus dans l’historique."
+        ],
+        "hi": [
+          "होम से सुनना जारी रखें",
+          "कस्टम सेक्शन याद रखते हैं कि आप कहाँ रुके थे। कलाकार कार्ड पर एल्बम की संख्या दिखती है। हाल की प्लेलिस्ट में गाने जोड़ें। एल्बम में पसंदीदा का फ़िल्टर बना रहता है। इतिहास से कई पॉडकास्ट एपिसोड को एक साथ अनसुना चिह्नित करें।"
+        ],
+        "ja": [
+          "ホームから続きを再生",
+          "カスタムセクションが再生位置を記憶し、アーティストカードにはアルバム数が表示されます。最近使ったプレイリストに曲を追加できます。アルバムはお気に入りの絞り込みを記憶し、ポッドキャストの履歴では複数のエピソードを未再生に戻せます。"
+        ],
+        "ko": [
+          "홈에서 이어 듣기",
+          "사용자 설정 홈 섹션이 재생 위치를 기억하고 아티스트 카드에 앨범 수가 표시됩니다. 최근 플레이리스트에 곡을 추가하고 앨범의 즐겨찾기 필터를 유지하세요. 팟캐스트 기록에서 여러 에피소드를 재생 안 함으로 표시할 수 있습니다."
+        ],
+        "pl": [
+          "Wznawianie na stronie głównej",
+          "Własne sekcje pamiętają pozycję. Karty wykonawców pokazują liczbę albumów. Dodawaj utwory do ostatnich playlist, zachowaj filtr ulubionych w albumach i oznaczaj grupy odcinków podcastów jako nieodtworzone w historii."
+        ],
+        "pt-BR": [
+          "Continue de onde parou no Início",
+          "Seções personalizadas lembram sua posição. Cartões de artistas mostram quantos álbuns há. Adicione músicas às playlists recentes, mantenha o filtro de favoritas nos álbuns e marque vários episódios como não reproduzidos no histórico."
+        ],
+        "ru": [
+          "Продолжайте с главной страницы",
+          "Свои разделы запоминают позицию. Карточки исполнителей показывают число альбомов. Добавляйте треки в недавние плейлисты. Альбомы запоминают фильтр избранного. В истории подкастов можно отметить несколько выпусков как непрослушанные."
+        ],
+        "th": [
+          "ฟังต่อจากหน้าแรก",
+          "ส่วนที่กำหนดเองจำตำแหน่งที่เล่น การ์ดศิลปินแสดงจำนวนอัลบั้ม เพิ่มเพลงในเพลย์ลิสต์ล่าสุดได้ อัลบั้มจำตัวกรองรายการโปรด และทำเครื่องหมายหลายตอนในประวัติพอดแคสต์ว่ายังไม่ได้ฟังได้"
+        ],
+        "tr": [
+          "Ana sayfadan devam edin",
+          "Özel bölümler konumunuzu hatırlar. Sanatçı kartları albüm sayısını gösterir. Son kullanılan listelere parça ekleyin, albümlerde favori filtresini koruyun ve geçmişte birden fazla podcast bölümünü çalınmadı olarak işaretleyin."
+        ],
+        "uk": [
+          "Продовжуйте з головної сторінки",
+          "Власні розділи пам’ятають позицію. Картки виконавців показують кількість альбомів. Додавайте треки до недавніх списків. Альбоми зберігають фільтр улюблених. В історії подкастів можна позначити кілька епізодів як непрослухані."
+        ],
+        "zh-Hans": [
+          "从首页续播，快速收藏到歌单",
+          "自由首页区块可记住进度，艺人卡片展示专辑数。添加歌曲时可直接选最近用过的歌单。专辑会记住仅看收藏的选择，播客收听历史支持批量标为未播放。"
+        ],
+        "zh-Hant": [
+          "從首頁繼續播放",
+          "自訂首頁區塊可記住進度，藝人卡片顯示專輯數。加入歌曲時可直接選最近用過的播放列表。專輯會記住只顯示喜愛項目的設定，Podcast 聆聽紀錄支援批次標示為未播放。"
+        ]
+      }
+    },
+    {
+      "id": "tag-and-audio",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "مطابقة الألبومات والوسوم وتحليل الصوت",
+          "طابق المقاطع المحددة مع ألبوم واحد. اربط Navidrome أو Subsonic بمساحة تخزين SMB أو WebDAV قابلة للكتابة لتعديل الوسوم وإعادة الفحص. عاين الموجة وكبّر الطيف واطلب إحصاءات مفصلة. يمكنك إيقاف حماية المعادل من قص الصوت."
+        ],
+        "de": [
+          "Alben, Tags und Spektrum",
+          "Ordne ausgewählte Titel einem Album zu. Verknüpfe Navidrome oder Subsonic mit beschreibbarem SMB- oder WebDAV-Speicher, um Tags zu ändern und neu zu scannen. Sieh dir Wellenform, Spektrum und Detailwerte an. Der Übersteuerungsschutz im EQ ist abschaltbar."
+        ],
+        "en": [
+          "Album matching, tags and audio analysis",
+          "Match selected tracks to one album. Link writable SMB or WebDAV storage to Navidrome or Subsonic to edit tags and rescan. Preview waveforms, expand the spectrum or request detailed stats. You can turn off EQ clipping protection."
+        ],
+        "es-MX": [
+          "Álbumes, etiquetas y espectro",
+          "Asocia varias canciones a un álbum. Vincula Navidrome o Subsonic con almacenamiento SMB o WebDAV con acceso de escritura para editar etiquetas y volver a analizar. Consulta la onda, amplía el espectro o pide estadísticas detalladas. Puedes desactivar la protección contra saturación del ecualizador."
+        ],
+        "fr": [
+          "Albums, balises et analyse audio",
+          "Associez plusieurs titres à un album. Reliez Navidrome ou Subsonic à un stockage SMB ou WebDAV accessible en écriture pour modifier les balises et relancer l’analyse. Affichez la forme d’onde, le spectre agrandi et les statistiques à la demande. La protection contre l’écrêtage de l’égaliseur est désactivable."
+        ],
+        "hi": [
+          "एल्बम मिलान, टैग और ऑडियो विश्लेषण",
+          "चुने हुए गानों को एक एल्बम से मिलाएँ। टैग बदलने और फिर स्कैन करने के लिए Navidrome या Subsonic को लिखने की अनुमति वाले SMB या WebDAV स्टोरेज से जोड़ें। तरंग देखें, स्पेक्ट्रम बड़ा करें या विस्तृत आँकड़े खोलें। इक्वलाइज़र में क्लिपिंग से बचाव बंद कर सकते हैं।"
+        ],
+        "ja": [
+          "アルバム照合とタグ編集、音声解析",
+          "選んだ曲を同じアルバムに照合できます。Navidrome や Subsonic に書き込み可能な SMB または WebDAV を連携してタグを編集し、再スキャンできます。波形のプレビュー、スペクトルの拡大、詳細な統計に対応。イコライザのクリッピング防止をオフにできます。"
+        ],
+        "ko": [
+          "앨범 매칭, 태그 및 오디오 분석",
+          "선택한 곡을 한 앨범에 매칭하세요. Navidrome이나 Subsonic에 쓰기 가능한 SMB 또는 WebDAV 저장소를 연결해 태그를 수정하고 다시 스캔할 수 있습니다. 파형을 미리 보고 스펙트럼을 확대하거나 상세 통계를 불러오세요. 이퀄라이저의 클리핑 방지를 끌 수 있습니다."
+        ],
+        "pl": [
+          "Albumy, tagi i analiza dźwięku",
+          "Dopasuj utwory do jednego albumu. Połącz Navidrome lub Subsonic z zapisywalnym magazynem SMB lub WebDAV, aby zmieniać tagi i ponawiać skanowanie. Zobacz przebieg fali, powiększ widmo lub pobierz statystyki. W korektorze można wyłączyć ochronę przed przesterowaniem."
+        ],
+        "pt-BR": [
+          "Álbuns, tags e análise de áudio",
+          "Associe faixas a um único álbum. Vincule o Navidrome ou Subsonic a um armazenamento SMB ou WebDAV gravável para editar tags e refazer a varredura. Veja a forma de onda, amplie o espectro ou solicite estatísticas. A proteção contra saturação do equalizador pode ser desativada."
+        ],
+        "ru": [
+          "Альбомы, теги и анализ звука",
+          "Сопоставьте выбранные треки с одним альбомом. Подключите к Navidrome или Subsonic хранилище SMB или WebDAV с правом записи для правки тегов и повторного сканирования. Просматривайте форму волны, раскрывайте спектр и запрашивайте статистику. Защиту эквалайзера от клиппинга можно отключить."
+        ],
+        "th": [
+          "จับคู่อัลบั้ม แก้แท็ก และวิเคราะห์เสียง",
+          "จับคู่เพลงที่เลือกกับอัลบั้มเดียว เชื่อม Navidrome หรือ Subsonic กับพื้นที่ SMB หรือ WebDAV ที่เขียนได้เพื่อแก้แท็กแล้วสแกนใหม่ ดูรูปคลื่น ขยายสเปกตรัม หรือเรียกดูสถิติเชิงลึกได้ ปิดการป้องกันเสียงแตกจากการเร่งเกนในอีควอไลเซอร์ได้"
+        ],
+        "tr": [
+          "Albüm eşleştirme, etiketler ve ses analizi",
+          "Parçaları tek albümle eşleştirin. Etiketleri düzenleyip yeniden taramak için Navidrome veya Subsonic’e yazılabilir SMB ya da WebDAV depolama bağlayın. Dalga biçimini görün, spektrumu büyütün veya ayrıntılı istatistikleri açın. Ekolayzırın kırpma koruması kapatılabilir."
+        ],
+        "uk": [
+          "Альбоми, теги й аналіз звуку",
+          "Зіставте вибрані треки з одним альбомом. Під’єднайте до Navidrome чи Subsonic сховище SMB або WebDAV із правом запису для редагування тегів і повторного сканування. Переглядайте форму хвилі, спектр та докладну статистику. Захист еквалайзера від кліпінгу можна вимкнути."
+        ],
+        "zh-Hans": [
+          "匹配专辑、写入标签与查看频谱",
+          "可将所选单曲合并匹配同一专辑。Navidrome 和 Subsonic 可关联有写入权限的 SMB 或 WebDAV 存储来修改标签并重扫。音频分析先显示波形，可展开频谱或按需查看深度统计。均衡器可关闭防削波衰减。"
+        ],
+        "zh-Hant": [
+          "比對專輯、寫入標籤與查看頻譜",
+          "可將所選單曲比對至同一張專輯。Navidrome 和 Subsonic 可連結可寫入的 SMB 或 WebDAV 儲存空間來編輯標籤並重新掃描。可預覽波形、展開頻譜或載入詳細統計。等化器可關閉防削波衰減。"
+        ]
+      }
+    },
+    {
+      "id": "lyrics-turntable",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "كلمات أكثر سلاسة وأسطوانات جديدة",
+          "ينتقل التظليل بسلاسة بين الكلمات وتتحرك السطور المجاورة عند الضغط على سطر. تجهّز الأدوات السطور الطويلة مبكرًا. خصص لون كل أسطوانة جديدة على حدة."
+        ],
+        "de": [
+          "Fließende Liedtexte und neue Vinyloptik",
+          "Wörter und Zeilen gehen weicher ineinander über. Beim Antippen folgen die Nachbarzeilen. Widgets bereiten lange Zeilen früher vor. Neue Vinylstile lassen sich einzeln einfärben."
+        ],
+        "en": [
+          "Smoother lyrics and new vinyl finishes",
+          "Highlights flow between words and lines follow when you tap to seek. Widgets prepare long lines earlier. Adjust each new vinyl finish independently."
+        ],
+        "es-MX": [
+          "Letras más fluidas y nuevos vinilos",
+          "El resaltado fluye entre palabras y las líneas se desplazan al tocar una letra. Los widgets preparan antes las líneas largas. Ajusta el color de cada nuevo vinilo por separado."
+        ],
+        "fr": [
+          "Paroles fluides et nouveaux vinyles",
+          "Le surlignage suit les mots et les lignes se déplacent ensemble quand vous touchez les paroles. Les widgets anticipent les lignes longues. Chaque nouveau vinyle a sa propre teinte."
+        ],
+        "hi": [
+          "गीत के बोल और नए विनाइल",
+          "हर शब्द सहजता से उभरता है और टैप करने पर आसपास की पंक्तियाँ साथ चलती हैं। विजेट लंबी पंक्तियाँ पहले तैयार करते हैं। हर नई विनाइल शैली का रंग अलग चुनें।"
+        ],
+        "ja": [
+          "滑らかな歌詞と新しいレコードの質感",
+          "ハイライトが単語の間を滑らかに移動し、歌詞をタップすると前後の行も追従します。ウィジェットは長い行を早めに準備します。新しいレコードの色は個別に調整できます。"
+        ],
+        "ko": [
+          "부드러운 가사와 새로운 레코드 질감",
+          "단어별 강조가 자연스럽게 이어지고 가사를 탭하면 주변 줄이 함께 움직입니다. 위젯은 긴 줄을 미리 준비합니다. 새 레코드 스타일마다 색상을 따로 설정하세요."
+        ],
+        "pl": [
+          "Płynne teksty i nowe winyle",
+          "Podświetlenie płynnie przechodzi między słowami. Po stuknięciu wiersza sąsiednie podążają za nim. Widżety wcześniej przygotowują długie wersy. Każdy nowy winyl ma własny kolor."
+        ],
+        "pt-BR": [
+          "Letras mais fluidas e novos vinis",
+          "O destaque acompanha as palavras e as linhas se movem juntas ao tocar na letra. Os widgets preparam versos longos com antecedência. Ajuste a cor de cada novo vinil."
+        ],
+        "ru": [
+          "Плавный текст и новый винил",
+          "Подсветка плавно переходит между словами. Касание строки сдвигает соседние. Виджеты раньше готовят длинные строки. У каждого нового оформления пластинки свой цвет."
+        ],
+        "th": [
+          "เนื้อเพลงลื่นไหลและแผ่นเสียงแบบใหม่",
+          "ไฮไลต์ต่อเนื่องระหว่างคำ บรรทัดรอบข้างเลื่อนตามเมื่อแตะเนื้อเพลง วิดเจ็ตเตรียมบรรทัดยาวเร็วขึ้น ปรับสีแผ่นเสียงแบบใหม่แต่ละแบบได้แยกกัน"
+        ],
+        "tr": [
+          "Akıcı şarkı sözleri ve yeni plaklar",
+          "Vurgu kelimeler arasında akar, dokunduğunuz satırı diğerleri izler. Araç takımları uzun satırları daha erken hazırlar. Yeni plakların rengini ayrı ayrı ayarlayın."
+        ],
+        "uk": [
+          "Плавні тексти й новий вініл",
+          "Підсвічування плавно переходить між словами, сусідні рядки рухаються за вибраним. Віджети раніше готують довгі рядки. Колір кожної нової платівки налаштовується окремо."
+        ],
+        "zh-Hans": [
+          "歌词随音乐流动",
+          "逐字高亮和换句更连贯，点按歌词跳转时周围行跟随移动，小组件更早更新长句。唱盘新增可独立调色的材质。"
+        ],
+        "zh-Hant": [
+          "歌詞隨音樂流動",
+          "逐字反白和換行更連貫，點選歌詞跳轉時相鄰歌詞跟著移動，小工具更早更新長句。唱盤新增可獨立調色的材質。"
+        ]
+      }
+    },
+    {
+      "id": "ios-discovery",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "ar": [
+          "البحث في المجلدات ورف الأسطوانات",
+          "تظهر نتائج المجلد الحالي والمجلدات الفرعية منفصلة. جرّب شبكة الأغلفة ورف الأسطوانات والعنوان المصغر للقوائم. أخفِ الأنواع قليلة الأغاني واختر شعارات الفنانين ومصادر صور مخصصة."
+        ],
+        "de": [
+          "Ordnersuche und Plattenregal",
+          "Treffer im Ordner und in Unterordnern erscheinen getrennt. Probiere Coverraster, Plattenregal und kompakte Playlist-Köpfe aus. Blende kleine Genres aus und wähle Künstlerlogos und eigene Bildquellen."
+        ],
+        "en": [
+          "Search folders and browse the record rack",
+          "See results in this folder and its subfolders separately. Try the record rack or compact playlist header, hide sparse genres and choose artist logos and custom image sources."
+        ],
+        "es-MX": [
+          "Busca en carpetas y explora discos",
+          "Separa resultados de la carpeta actual y sus subcarpetas. Prueba la cuadrícula de portadas, el estante de discos y el encabezado compacto. Oculta géneros pequeños y elige logotipos y fuentes de imágenes de artistas."
+        ],
+        "fr": [
+          "Recherche par dossier et bac à disques",
+          "Distinguez les résultats du dossier et des sous-dossiers. Essayez la grille de pochettes, le bac à disques et l’en-tête compact des playlists. Masquez les genres peu fournis et choisissez logos et sources d’images des artistes."
+        ],
+        "hi": [
+          "फ़ोल्डर खोज और रिकॉर्ड रैक",
+          "मौजूदा फ़ोल्डर और सबफ़ोल्डर के नतीजे अलग देखें। प्लेलिस्ट में कवर ग्रिड, रिकॉर्ड रैक और छोटा हेडर आज़माएँ। कम गानों वाली शैलियाँ छिपाएँ और कलाकार के लोगो व तस्वीरों के स्रोत चुनें।"
+        ],
+        "ja": [
+          "フォルダ検索とレコードラック",
+          "現在のフォルダとサブフォルダの検索結果を分けて表示します。プレイリストにジャケットのグリッド、レコードラック、コンパクトな見出しを追加。曲数の少ないジャンルを隠し、アーティストのロゴや独自の画像ソースを選べます。"
+        ],
+        "ko": [
+          "폴더 검색과 레코드 선반",
+          "현재 폴더와 하위 폴더의 결과를 따로 표시합니다. 플레이리스트에 커버 격자, 레코드 선반과 작은 머리말을 적용해 보세요. 곡이 적은 장르를 숨기고 아티스트 로고와 이미지 출처를 선택할 수 있습니다."
+        ],
+        "pl": [
+          "Wyszukiwanie w folderach i półka z płytami",
+          "Wyniki z folderu i podfolderów są oddzielne. Wypróbuj siatkę okładek, półkę z płytami i zwarty nagłówek playlisty. Ukryj małe gatunki, wybierz logo i własne źródła obrazów."
+        ],
+        "pt-BR": [
+          "Busca em pastas e estante de discos",
+          "Veja resultados da pasta atual e das subpastas separadamente. Experimente a grade de capas, a estante e o cabeçalho compacto de playlists. Oculte gêneros com poucas músicas e escolha logotipos e fontes de imagens de artistas."
+        ],
+        "ru": [
+          "Поиск в папках и полка пластинок",
+          "Результаты для папки и подпапок разделены. Попробуйте сетку обложек, полку пластинок и компактную шапку плейлиста. Скрывайте редкие жанры, выбирайте логотипы и свои источники изображений исполнителей."
+        ],
+        "th": [
+          "ค้นหาในโฟลเดอร์และเรียกดูชั้นแผ่นเสียง",
+          "ผลในโฟลเดอร์ปัจจุบันและโฟลเดอร์ย่อยแยกกัน ลองตารางปก ชั้นแผ่นเสียง และส่วนหัวเพลย์ลิสต์ขนาดย่อ ซ่อนแนวเพลงที่มีเพลงน้อยและเลือกโลโก้กับแหล่งภาพศิลปินเองได้"
+        ],
+        "tr": [
+          "Klasör araması ve plak rafı",
+          "Klasör ve alt klasör sonuçları ayrı gösterilir. Kapak ızgarasını, plak rafını ve küçük liste başlığını deneyin. Az parçalı türleri gizleyin, sanatçı logoları ve özel görsel kaynakları seçin."
+        ],
+        "uk": [
+          "Пошук у папках і полиця платівок",
+          "Результати в папці та підпапках розділено. Спробуйте сітку обкладинок, полицю платівок і компактну шапку списку. Приховуйте рідкісні жанри й вибирайте логотипи та власні джерела зображень."
+        ],
+        "zh-Hans": [
+          "搜索文件夹与浏览唱片架",
+          "在目录内查找歌曲，分开查看本层和子目录结果。歌单支持封面网格、唱片架和紧凑页头，流派页可隐藏零散流派。艺人页支持透明字标和自定义图片来源。"
+        ],
+        "zh-Hant": [
+          "搜尋檔案夾與瀏覽唱片架",
+          "分開查看目前檔案夾和子檔案夾的搜尋結果。播放列表新增封面格狀瀏覽、唱片架和精簡頁首。可隱藏零散曲風，選用藝人透明標誌和自訂圖片來源。"
+        ]
+      }
+    },
+    {
+      "id": "ios-controls",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "ar": [
+          "تحكم أوسع في التشغيل",
+          "اضبط صوت التطبيق والتشغيل مع تطبيقات أخرى من مركز التحكم. امزج الأصوات المحيطة بمستوى مستقل. خصص الاستجابة اللمسية وأيقونات AirPods وقرص التحكم. أظهر فقاعات الترجمة أو أخفها ومرر على الميكروفون لضبط صوت المغني."
+        ],
+        "de": [
+          "Mehr Kontrolle bei der Wiedergabe",
+          "Ändere App-Lautstärke und parallele Wiedergabe im Kontrollzentrum. Mische Umgebungsgeräusche separat dazu. Passe Haptik, AirPods-Symbole und Drehregler an. Schalte Übersetzungsblasen um oder streiche zum Regeln der Stimme über das Mikrofon."
+        ],
+        "en": [
+          "More playback controls",
+          "Change app volume or allow other audio in Control Center. Mix ambient sounds with music or books at a separate volume. Customize haptics, AirPods icons and the player dial. Toggle translation bubbles or slide on the mic to adjust vocals."
+        ],
+        "es-MX": [
+          "Más controles de reproducción",
+          "Cambia el volumen de la app y permite audio simultáneo desde el Centro de control. Mezcla sonidos ambientales con volumen independiente. Personaliza la vibración, los íconos de AirPods y el dial. Alterna las burbujas de traducción y desliza sobre el micrófono para ajustar la voz."
+        ],
+        "fr": [
+          "Commandes de lecture",
+          "Réglez le volume de l’app et la lecture simultanée dans le centre de contrôle. Mixez les sons ambiants séparément. Personnalisez les vibrations, les icônes AirPods et la molette. Affichez les bulles de traduction ou glissez sur le micro pour régler la voix."
+        ],
+        "hi": [
+          "प्लेबैक पर ज़्यादा नियंत्रण",
+          "कंट्रोल सेंटर से ऐप का वॉल्यूम और दूसरे ऐप के साथ प्लेबैक बदलें। परिवेश की आवाज़ अलग वॉल्यूम पर मिलाएँ। संगीत के कंपन, AirPods आइकन और डायल को अपने हिसाब से बदलें। अनुवाद के बुलबुले दिखाएँ या छिपाएँ और गायकी के लिए माइक्रोफ़ोन पर स्वाइप करें।"
+        ],
+        "ja": [
+          "再生コントロールを拡充",
+          "コントロールセンターでアプリの音量や他のアプリとの同時再生を切り替えられます。環境音は別の音量で重ねられます。音楽の触覚、AirPods アイコン、ダイヤルをカスタマイズできます。翻訳の吹き出しを切り替えたり、マイクをなぞってボーカルを調整したりできます。"
+        ],
+        "ko": [
+          "다양한 재생 제어",
+          "제어 센터에서 앱 음량과 다른 앱과의 동시 재생을 조절하세요. 배경음을 섞고 음량을 따로 조절할 수 있습니다. 음악 햅틱, AirPods 아이콘과 다이얼을 맞춤 설정하고 번역 말풍선을 켜거나 마이크를 쓸어 보컬을 조절하세요."
+        ],
+        "pl": [
+          "Więcej opcji odtwarzania",
+          "Zmieniaj głośność aplikacji i odtwarzanie równoległe w centrum sterowania. Dodaj dźwięki tła z osobną głośnością. Dostosuj haptykę, ikony AirPods i pokrętło. Przełączaj dymki tłumaczeń lub przesuń palcem po mikrofonie, by zmienić głośność wokalu."
+        ],
+        "pt-BR": [
+          "Mais controles de reprodução",
+          "Ajuste o volume do app e o áudio simultâneo na Central de Controle. Misture sons ambientes com volume independente. Personalize respostas táteis, ícones dos AirPods e o seletor giratório. Ative balões de tradução ou deslize sobre o microfone para ajustar a voz."
+        ],
+        "ru": [
+          "Больше настроек плеера",
+          "В Пункте управления меняйте громкость приложения и разрешайте параллельный звук. Добавляйте фоновые звуки с отдельной громкостью. Настройте вибрацию, значки AirPods и колесо плеера. Включайте подсказки перевода и регулируйте вокал движением по микрофону."
+        ],
+        "th": [
+          "ควบคุมการเล่นได้มากขึ้น",
+          "ปรับเสียงแอปและการเล่นพร้อมแอปอื่นในศูนย์ควบคุม ผสมเสียงบรรยากาศโดยแยกระดับเสียง ปรับการสั่นตามเพลง ไอคอน AirPods และวงล้อ เปิดปิดกรอบคำแปลหรือปัดที่ไมโครโฟนเพื่อปรับเสียงร้อง"
+        ],
+        "tr": [
+          "Daha fazla çalma denetimi",
+          "Denetim Merkezi’nde uygulama sesini ve eşzamanlı çalmayı değiştirin. Ortam seslerini ayrı ses düzeyiyle ekleyin. Dokunuşları, AirPods simgelerini ve çalma kadranını özelleştirin. Çeviri balonlarını açıp kapatın, vokal için mikrofonda kaydırın."
+        ],
+        "uk": [
+          "Більше засобів керування",
+          "У Центрі керування змінюйте гучність програми й одночасне відтворення. Додавайте фонові звуки з окремою гучністю. Налаштуйте вібрацію, іконки AirPods і коліщатко. Вмикайте бульбашки перекладу й регулюйте вокал рухом по мікрофону."
+        ],
+        "zh-Hans": [
+          "更多播放控制",
+          "从控制中心调整应用内音量或切换与其他应用同播。环境音可与音乐或有声书混播并单独调音量。可自定义音乐触感、AirPods 图标和播放转轮，也可开关翻译气泡，滑动麦克风调节人声。"
+        ],
+        "zh-Hant": [
+          "更多播放控制",
+          "在控制中心調整 App 音量或允許與其他 App 同時播放。環境音可搭配音樂或有聲書並單獨調整音量。可自訂音樂觸覺回饋、AirPods 圖示和播放轉輪，切換翻譯泡泡或滑動麥克風調整人聲。"
+        ]
+      }
+    },
+    {
+      "id": "ios-player",
+      "kind": "fix",
+      "affectedBuild": "157",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "ar": [
+          "تصحيح الغلاف وأزرار ملء الشاشة",
+          "يظهر الغلاف الصحيح عند تغيير الأغنية ولا يغطي عداد الإطارات الأزرار ولا تبدأ الموسيقى عرضًا عند العودة للرئيسية. تحسن التمرير والتعرف على AirPlay وإخراج DoP عبر USB DAC، ويظهر سبب التحول إلى PCM."
+        ],
+        "de": [
+          "Richtiges Cover und freie Tasten",
+          "Vinyl zeigt nach dem Wechsel das richtige Cover. Die FPS-Anzeige verdeckt keine Tasten mehr. Die Startseite scrollt besser und startet beim Zurückkehren keine Musik versehentlich. Verbesserte AirPlay-Erkennung und DoP-Ausgabe über USB-DAC mit Erklärung beim Wechsel zu PCM."
+        ],
+        "en": [
+          "Correct covers and accessible full-screen controls",
+          "Fixed stale vinyl covers, buttons blocked by the frame counter and accidental playback on return to Home. Large libraries scroll more smoothly. AirPlay detection and USB DAC DoP playback improved, with reasons for PCM fallback."
+        ],
+        "es-MX": [
+          "Portadas y botones en pantalla completa",
+          "El vinilo ya no conserva la portada anterior, el contador de fps deja libres los botones y volver a Inicio no inicia música por accidente. Mejoran el desplazamiento, la detección de AirPlay y la salida DoP por DAC USB. Se indica por qué se cambia a PCM."
+        ],
+        "fr": [
+          "Pochettes et boutons en plein écran",
+          "Le vinyle affiche la bonne pochette et le compteur d’images ne masque plus les boutons. Le retour à l’accueil ne déclenche plus de lecture accidentelle. Défilement, détection AirPlay et sortie DoP sur DAC USB améliorés. Le passage au PCM est expliqué."
+        ],
+        "hi": [
+          "सही कवर और फ़ुल स्क्रीन बटन",
+          "अब पिछले गाने का कवर नहीं रहता, फ़्रेम काउंटर बटन नहीं ढकता और होम पर लौटने से गाना गलती से नहीं चलता। स्क्रॉलिंग, AirPlay पहचान और USB DAC पर DoP आउटपुट बेहतर हुए। PCM पर जाने का कारण दिखता है।"
+        ],
+        "ja": [
+          "ジャケットとフルスクリーン操作の修正",
+          "前の曲の画像が残る、フレームレート表示がボタンに重なる、ホームに戻ると誤再生する問題を修正しました。スクロール、AirPlay の認識と USB DAC の DoP 出力を改善し、PCM に切り替えた理由を表示します。"
+        ],
+        "ko": [
+          "커버와 전체 화면 버튼 오류 수정",
+          "이전 곡 커버가 남거나 프레임 표시가 버튼을 가리고 홈으로 돌아갈 때 곡이 잘못 재생되던 문제를 해결했습니다. 스크롤, AirPlay 인식 및 USB DAC의 DoP 출력을 개선하고 PCM 전환 이유를 표시합니다."
+        ],
+        "pl": [
+          "Właściwe okładki i dostępne przyciski",
+          "Winyl nie zachowuje starej okładki. Licznik klatek nie zasłania przycisków, a powrót na stronę główną nie włącza muzyki. Ulepszono przewijanie, wykrywanie AirPlay i DoP przez przetwornik USB. Widać powód przejścia na PCM."
+        ],
+        "pt-BR": [
+          "Capas corretas e botões acessíveis",
+          "O vinil troca de capa com a faixa, o contador de fps libera os botões e voltar ao Início não toca músicas por engano. Melhoramos a rolagem, a detecção do AirPlay e a saída DoP via DAC USB. A mudança para PCM mostra o motivo."
+        ],
+        "ru": [
+          "Обложки и кнопки в полноэкранном режиме",
+          "Исправлены старая обложка на виниле, перекрытие кнопок счётчиком кадров и случайный запуск при возврате на главную. Улучшены прокрутка, распознавание AirPlay и DoP на USB-ЦАП. Видна причина перехода на PCM."
+        ],
+        "th": [
+          "แก้ปกเพลงและปุ่มเต็มหน้าจอ",
+          "แผ่นเสียงไม่ค้างปกเดิม ตัวนับเฟรมไม่บังปุ่ม และการกลับหน้าแรกไม่ทำให้เล่นเพลงโดยไม่ตั้งใจ เลื่อนหน้าจอได้ดีขึ้น ปรับการตรวจจับ AirPlay และการส่ง DoP ผ่าน USB DAC พร้อมแสดงเหตุผลเมื่อเปลี่ยนเป็น PCM"
+        ],
+        "tr": [
+          "Doğru kapaklar ve erişilebilir düğmeler",
+          "Plakta eski kapağın kalması, kare sayacının düğmeleri örtmesi ve ana sayfaya dönerken yanlışlıkla çalma düzeltildi. Kaydırma, AirPlay algılama ve USB DAC üzerinden DoP iyileştirildi. PCM’e geçiş nedeni gösterilir."
+        ],
+        "uk": [
+          "Обкладинки та кнопки на весь екран",
+          "Виправлено стару обкладинку вінілу, перекриття кнопок лічильником кадрів і випадкове відтворення після повернення на головну. Поліпшено гортання, виявлення AirPlay і DoP на USB-ЦАП. Видно причину переходу на PCM."
+        ],
+        "zh-Hans": [
+          "修复切歌封面与沉浸模式触控",
+          "修复彩胶唱盘沿用上一首封面、帧率浮层挡住按钮和返回首页误播的问题。大曲库首页滚动更流畅。改善隔空播放音箱识别和 USB DAC 的 DoP 输出，回退至 PCM 时可查看原因。"
+        ],
+        "zh-Hant": [
+          "修正換歌封面與沉浸模式觸控",
+          "修正彩膠唱盤沿用上一首封面、影格率浮窗遮住按鈕和返回首頁誤播的問題。大型資料庫捲動更流暢。改善 AirPlay 揚聲器辨識與 USB DAC 的 DoP 輸出，改用 PCM 時可查看原因。"
+        ]
+      }
+    },
+    {
+      "id": "mac-output",
+      "kind": "fix",
+      "affectedBuild": "157",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "إخراج حصري أكثر استقرارًا",
+          "يحرر Direct HAL الجهاز بشكل أفضل عند تبديل المخرج أو إنهاء الوضع الحصري. تحسن التخزين المؤقت للبث واستئناف التشغيل بعد إعادة تشغيل خدمة الصوت."
+        ],
+        "de": [
+          "Zuverlässigere exklusive Ausgabe",
+          "Direct HAL gibt Geräte beim Wechsel des Ausgangs oder Verlassen des Exklusivmodus zuverlässiger frei. Streaming-Cache und Wiederherstellung nach Neustart des Audiodienstes wurden verbessert."
+        ],
+        "en": [
+          "More reliable exclusive output",
+          "Direct HAL releases devices more reliably when you switch outputs or leave exclusive mode. Streaming cache handling and recovery after audio service restarts have improved."
+        ],
+        "es-MX": [
+          "Salida exclusiva más estable",
+          "Direct HAL libera mejor el dispositivo al cambiar de salida o salir del modo exclusivo. Mejoran la caché de streaming y la recuperación tras reiniciar el servicio de audio."
+        ],
+        "fr": [
+          "Sortie exclusive plus fiable",
+          "Direct HAL libère mieux les appareils au changement de sortie ou à la fin du mode exclusif. Le cache de diffusion et la reprise après redémarrage du service audio ont été améliorés."
+        ],
+        "hi": [
+          "एक्सक्लूसिव आउटपुट में सुधार",
+          "आउटपुट बदलने या एक्सक्लूसिव मोड छोड़ने पर Direct HAL डिवाइस को बेहतर ढंग से मुक्त करता है। स्ट्रीमिंग कैश और ऑडियो सेवा रीस्टार्ट होने पर प्लेबैक की बहाली बेहतर हुई।"
+        ],
+        "ja": [
+          "排他出力の安定性を改善",
+          "出力の切り替えや排他モードの終了時に Direct HAL が機器を確実に解放できるよう改善しました。ストリーミングキャッシュと音声サービス再起動後の復帰も改善しました。"
+        ],
+        "ko": [
+          "안정적인 독점 출력",
+          "출력을 바꾸거나 독점 모드를 종료하면 Direct HAL이 기기를 더 안정적으로 해제합니다. 스트리밍 캐시와 오디오 서비스 재시작 후 복구를 개선했습니다."
+        ],
+        "pl": [
+          "Stabilniejsze wyjście na wyłączność",
+          "Direct HAL lepiej zwalnia urządzenia po zmianie wyjścia lub trybu. Ulepszono buforowanie strumieni i wznawianie po restarcie usługi audio."
+        ],
+        "pt-BR": [
+          "Saída exclusiva mais confiável",
+          "O Direct HAL libera o dispositivo ao mudar a saída ou sair do modo exclusivo. Melhoramos o cache de streaming e a retomada após reiniciar o serviço de áudio."
+        ],
+        "ru": [
+          "Надёжнее монопольный вывод",
+          "Direct HAL освобождает устройство при смене выхода или выходе из монопольного режима. Улучшены кэш потокового аудио и восстановление после перезапуска аудиослужбы."
+        ],
+        "th": [
+          "เอาต์พุตเฉพาะแอปเสถียรขึ้น",
+          "Direct HAL คืนสิทธิ์ใช้อุปกรณ์ได้ดีขึ้นเมื่อเปลี่ยนเอาต์พุตหรือออกจากโหมดเฉพาะแอป ปรับแคชสตรีมและการเล่นต่อหลังบริการเสียงเริ่มใหม่"
+        ],
+        "tr": [
+          "Daha güvenilir özel çıkış",
+          "Çıkışı değiştirirken veya özel moddan çıkarken Direct HAL aygıtı daha güvenilir biçimde serbest bırakır. Yayın önbelleği ve ses hizmeti yeniden başladığında çalmaya dönüş iyileştirildi."
+        ],
+        "uk": [
+          "Надійніший монопольний режим",
+          "Direct HAL звільняє пристрій під час зміни виходу чи завершення монопольного режиму. Поліпшено кеш потокового аудіо та відновлення після перезапуску аудіослужби."
+        ],
+        "zh-Hans": [
+          "修复独占输出切换",
+          "切换输出或退出独占播放时，Direct HAL 更可靠地释放音频设备。改善流式播放缓存和系统音频服务重启后的恢复。"
+        ],
+        "zh-Hant": [
+          "修正獨佔輸出切換",
+          "切換輸出或結束獨佔播放時，Direct HAL 更可靠地釋放音訊裝置。改善串流快取和系統音訊服務重啟後的復原。"
+        ]
+      }
+    },
+    {
+      "id": "tv-background",
+      "kind": "fix",
+      "affectedBuild": "157",
+      "platforms": [
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "خلفيات الكلمات دون وميض أسود",
+          "تتلاشى الصورة وظلها معًا. يتبع دوران الأسطوانة وحركتها ثلاثية الأبعاد معدل الإطارات نفسه في الوضع الغامر."
+        ],
+        "de": [
+          "Kein schwarzes Aufblitzen beim Bildwechsel",
+          "Liedtexthintergrund und Schattierung blenden zusammen über. Im immersiven Modus verwenden Platte und 3D-Bewegung dieselbe Bildrate."
+        ],
+        "en": [
+          "No more black flashes between backgrounds",
+          "Lyric images and shading now fade together. In immersive mode the disc and its 3D motion follow the same frame rate."
+        ],
+        "es-MX": [
+          "Fondos de letras sin destellos negros",
+          "La imagen y su sombreado cambian juntos. En modo inmersivo el giro y el movimiento 3D usan la misma frecuencia de cuadros."
+        ],
+        "fr": [
+          "Transitions sans flash noir",
+          "Le fond des paroles et son ombrage changent ensemble. En mode immersif, la rotation et le mouvement 3D du vinyle utilisent la même cadence."
+        ],
+        "hi": [
+          "गीत की पृष्ठभूमि में काली झलक ठीक हुई",
+          "तस्वीर और उसकी छाया साथ बदलती हैं। इमर्सिव मोड में रिकॉर्ड के घूमने और 3D गति की फ़्रेम दर एक है।"
+        ],
+        "ja": [
+          "歌詞の背景切り替え時の暗転を修正",
+          "画像と影が一緒に切り替わります。没入モードではレコードの回転と立体的な動きに同じフレームレートを使います。"
+        ],
+        "ko": [
+          "가사 배경 전환 중 검은 깜박임 수정",
+          "배경 이미지와 음영이 함께 전환됩니다. 몰입형 모드의 레코드 회전과 입체 움직임에 같은 프레임률을 적용합니다."
+        ],
+        "pl": [
+          "Tło tekstu bez czarnych błysków",
+          "Obraz i cień zmieniają się razem. W trybie immersyjnym obrót i ruch płyty w 3D mają tę samą liczbę klatek na sekundę."
+        ],
+        "pt-BR": [
+          "Fundos sem flashes pretos",
+          "A imagem e a sombra da letra mudam juntas. No modo imersivo, o giro e o movimento 3D usam a mesma taxa de quadros."
+        ],
+        "ru": [
+          "Фон без чёрных вспышек",
+          "Изображение и затемнение за текстом меняются вместе. В иммерсивном режиме вращение и объёмное движение пластинки используют одну частоту кадров."
+        ],
+        "th": [
+          "แก้พื้นหลังเนื้อเพลงกะพริบดำ",
+          "ภาพและเงาจางพร้อมกัน ในโหมดเต็มอารมณ์ การหมุนและการเคลื่อนไหวสามมิติของแผ่นเสียงใช้อัตราเฟรมเดียวกัน"
+        ],
+        "tr": [
+          "Siyah parlamayan arka planlar",
+          "Şarkı sözü arka planı ve gölgesi birlikte değişir. Sürükleyici modda plak dönüşü ve 3B hareket aynı kare hızını kullanır."
+        ],
+        "uk": [
+          "Тло без чорних спалахів",
+          "Зображення та затемнення за текстом змінюються разом. В імерсивному режимі обертання й об’ємний рух платівки мають спільну частоту кадрів."
+        ],
+        "zh-Hans": [
+          "修复歌词背景轮播闪黑",
+          "背景图片与遮罩一起淡入淡出。沉浸唱盘的旋转与立体浮动现在遵循同一帧率设置。"
+        ],
+        "zh-Hant": [
+          "修正歌詞背景切換時閃黑",
+          "背景圖片與遮罩一起淡入淡出。沉浸唱盤的旋轉與立體浮動現在採用相同影格率。"
+        ]
+      }
+    }
+  ],
+  "test": {
+    "IOS": {
+      "ar": "اختبر مصدرًا جديدًا وصحح كلمة المرور ثم أعد المحاولة. اضغط على سطر متزامن وبدّل الأغنية عدة مرات في عرض الأسطوانة. شغّل عداد الإطارات وتحقق من الغلاف والأزرار العلوية بملء الشاشة. عند حدوث خلل أرسل طراز الجهاز والمصدر والخطوات.",
+      "de": "Teste eine neue Quelle, korrigiere das Passwort und versuche es erneut. Tippe im Liedtext auf eine Zeile und wechsle in der Vinylansicht mehrfach den Titel. Prüfe Cover und obere Tasten bei aktiver FPS-Anzeige im Vollbild. Melde bei Fehlern Gerät, Quelle und Schritte.",
+      "en": "Test a new source, correct the password and retry. Tap a timed lyric, switch to vinyl and skip several tracks. Enable the frame counter and open full-screen effects. Check the cover and top buttons. Report your device, source and steps if anything lags or looks wrong.",
+      "es-MX": "Prueba una fuente nueva, corrige la contraseña y reintenta. Toca una línea sincronizada y cambia de canción varias veces en vinilo. Activa el contador de fps y revisa la portada y los botones superiores en pantalla completa. Si hay fallas, indica dispositivo, fuente y pasos.",
+      "fr": "Testez une source, corrigez le mot de passe et réessayez. Touchez les paroles synchronisées, puis changez de titre en vue vinyle. Activez le compteur d’images et vérifiez la pochette et les boutons du haut en plein écran. En cas de défaut, indiquez appareil, source et étapes.",
+      "hi": "नया स्रोत जाँचें, पासवर्ड सुधारें और फिर प्रयास करें। बोल पर टैप करें और विनाइल में कई गाने बदलें। फ़्रेम काउंटर चालू करके फ़ुल स्क्रीन पर कवर और ऊपर के बटन जाँचें। समस्या होने पर डिवाइस, स्रोत और चरण बताएँ।",
+      "ja": "新しいソースをテストし、パスワードを修正して再試行してください。同期歌詞をタップし、レコード表示で数曲スキップしてください。フレームレートを表示し、全画面でジャケットと上部ボタンを確認してください。不具合があれば機種、ソース、手順をお知らせください。",
+      "ko": "새 음원을 테스트하고 암호를 고쳐 다시 시도하세요. 가사를 탭하고 레코드 화면에서 여러 곡을 넘기세요. 프레임 표시를 켜고 전체 화면에서 커버와 상단 버튼을 확인하세요. 이상이 있으면 기기, 음원과 재현 단계를 알려 주세요.",
+      "pl": "Sprawdź źródło, popraw hasło i ponów próbę. Stuknij wers i zmień kilka utworów w widoku winylu. Włącz licznik klatek. Sprawdź okładkę i górne przyciski na pełnym ekranie. W razie błędu podaj urządzenie, źródło i kroki.",
+      "pt-BR": "Teste uma fonte, corrija a senha e tente de novo. Toque na letra sincronizada e pule várias faixas no vinil. Ative o contador de fps e confira capa e botões superiores em tela cheia. Se houver falhas, informe aparelho, fonte e passos.",
+      "ru": "Проверьте новый источник, исправьте пароль и повторите. Коснитесь строки текста и смените несколько треков в режиме винила. Включите счётчик кадров, проверьте обложку и верхние кнопки на полном экране. При сбое укажите устройство, источник и шаги.",
+      "th": "ทดสอบแหล่งใหม่ แก้รหัสผ่านแล้วลองอีกครั้ง แตะเนื้อเพลงและข้ามหลายเพลงในหน้าแผ่นเสียง เปิดตัวนับเฟรมแล้วตรวจปกกับปุ่มด้านบนในโหมดเต็มหน้าจอ หากพบปัญหา โปรดแจ้งรุ่นอุปกรณ์ แหล่งเพลง และขั้นตอน",
+      "tr": "Yeni kaynağı sınayın, parolayı düzeltip yineleyin. Sözlere dokunun ve plak görünümünde birkaç parça atlayın. Kare sayacını açıp tam ekranda kapağı ve üst düğmeleri kontrol edin. Sorun varsa aygıtı, kaynağı ve adımları bildirin.",
+      "uk": "Перевірте джерело, виправте пароль і повторіть. Торкніться рядка й змініть кілька треків у режимі вінілу. Увімкніть лічильник кадрів. Перевірте обкладинку й верхні кнопки на весь екран. У разі збою вкажіть пристрій, джерело й кроки.",
+      "zh-Hans": "新建源时先测试连接，再改正密码并重试。播放逐字歌词，点按跳转，切到彩胶后连续换歌，再打开帧率浮层和全屏效果。确认封面与歌曲一致、顶部按钮可用。若卡顿或错位，请反馈机型、音源和操作步骤。",
+      "zh-Hant": "新增來源時測試連線，修正密碼後重試。點選逐字歌詞跳轉，切到彩膠後連續換歌，再開啟影格率浮窗和全螢幕效果。確認封面正確、頂端按鈕可用。若有延遲或錯位，請提供機型、來源和操作步驟。"
+    },
+    "MAC_OS": {
+      "ar": "تنقل بين الرئيسية والقوائم في مكتبة كبيرة وانتقل إلى فصل لاحق. بدّل مخرج الصوت الخارجي ثم أغلق الوضع الحصري وتأكد من سماع التطبيقات الأخرى. عند غياب الصوت أو خطأ الفصل أرسل إصدار macOS والجهاز والخطوات.",
+      "de": "Wechsle in einer großen Mediathek zwischen Startseite und Playlists und springe zu einem späteren Kapitel. Wechsle den Ausgang und beende den Exklusivmodus. Prüfe den Ton anderer Apps. Melde bei Ton- oder Kapitelfehlern macOS-Version, Gerät und Schritte.",
+      "en": "Switch between Home and playlists in a large library and jump to a later chapter. On an external device, switch outputs and leave exclusive mode. Check that other apps can play. Report macOS version, device and steps for silence or incorrect chapters.",
+      "es-MX": "Alterna entre Inicio y listas en una biblioteca grande y salta a otro capítulo. Cambia la salida externa, sal del modo exclusivo y comprueba el audio de otras apps. Si falta audio o falla el capítulo, indica versión de macOS, dispositivo y pasos.",
+      "fr": "Passez de l’accueil aux playlists dans une grande bibliothèque et sautez un chapitre. Changez de sortie puis quittez le mode exclusif. Vérifiez le son des autres apps. En cas de silence ou de chapitre incorrect, précisez macOS, matériel et étapes.",
+      "hi": "बड़ी लाइब्रेरी में होम और प्लेलिस्ट बदलें और अगले अध्याय पर जाएँ। बाहरी आउटपुट बदलकर एक्सक्लूसिव मोड छोड़ें। दूसरे ऐप की आवाज़ जाँचें। आवाज़ या अध्याय की समस्या पर macOS संस्करण, डिवाइस और चरण बताएँ।",
+      "ja": "大きなライブラリでホームとプレイリストを切り替え、次の章へ移動してください。外部出力を切り替えて排他モードを終了し、他のアプリから音が出ることを確認してください。無音や章の誤りがあれば macOS のバージョン、機器、手順をお知らせください。",
+      "ko": "큰 보관함에서 홈과 플레이리스트를 오가고 오디오북 챕터를 건너뛰세요. 외부 출력을 바꾸고 독점 모드를 종료해 다른 앱의 소리를 확인하세요. 소리나 챕터가 잘못되면 macOS 버전, 기기와 단계를 알려 주세요.",
+      "pl": "Przełączaj stronę główną i playlisty w dużej bibliotece. Przeskocz rozdział. Zmień wyjście, wyłącz tryb wyłączności i sprawdź dźwięk innych aplikacji. Przy braku dźwięku lub złym rozdziale podaj wersję macOS, urządzenie i kroki.",
+      "pt-BR": "Alterne entre Início e playlists numa biblioteca grande e pule capítulos. Mude a saída externa e saia do modo exclusivo. Confira o áudio de outros apps. Em caso de silêncio ou capítulo errado, informe versão do macOS, aparelho e passos.",
+      "ru": "В большой медиатеке откройте главную и плейлисты, перейдите к другой главе. Смените выход и отключите монопольный режим. Проверьте звук других приложений. При ошибке главы или пропаже звука укажите версию macOS, устройство и шаги.",
+      "th": "สลับหน้าแรกกับเพลย์ลิสต์ในคลังใหญ่และข้ามบทหนังสือ เปลี่ยนเอาต์พุตภายนอกแล้วออกจากโหมดเฉพาะแอป ตรวจเสียงแอปอื่น หากไม่มีเสียงหรือบทผิด โปรดแจ้งรุ่น macOS อุปกรณ์ และขั้นตอน",
+      "tr": "Büyük kitaplıkta ana sayfa ve listeler arasında geçin. Kitapta bölüm atlayın. Harici çıkışı değiştirin, özel moddan çıkın ve diğer uygulamaların sesini sınayın. Ses veya bölüm hatasında macOS sürümünü, aygıtı ve adımları iletin.",
+      "uk": "У великій медіатеці відкрийте головну та списки, перейдіть до іншого розділу книги. Змініть вихід і вимкніть монопольний режим. Перевірте звук інших програм. Якщо зник звук або розділ хибний, укажіть версію macOS, пристрій і кроки.",
+      "zh-Hans": "在大曲库中切换首页与歌单，播放有声书并跳到后续章节。使用外接设备时切换独占输出，再退出独占，确认其他应用可正常发声。若无声或章节错误，请反馈系统版本、设备和切换顺序。",
+      "zh-Hant": "在大型資料庫中切換首頁與播放列表，播放有聲書並跳到後續章節。使用外接裝置時切換輸出，再結束獨佔模式，確認其他 App 可正常發聲。若無聲或章節錯誤，請提供系統版本、裝置和操作順序。"
+    },
+    "TV_OS": {
+      "ar": "اختبر مصدرًا وانتقل بين فصول كتاب طويل بجهاز التحكم. راقب خلفيات الكلمات وبدّل بين 30 و60 إطارًا في الثانية للأسطوانة. إذا ظهر وميض أو تغيرت سرعة الدوران فأرسل طراز التلفزيون ووضع العرض والخطوات.",
+      "de": "Teste mit der Fernbedienung eine Quelle und springe in einem langen Hörbuch zwischen Kapiteln. Prüfe die Hintergrundwechsel und wechsle bei Vinyl zwischen 30 und 60 fps. Melde Blitze oder Tempoänderungen mit TV-Modell, Bildmodus und Schritten.",
+      "en": "Use the remote to test a new source and skip chapters in a long book. Watch lyric backgrounds change and switch vinyl between 30 and 60 fps. Check for flashes or changes in rotation speed. Report TV model, display mode and steps.",
+      "es-MX": "Prueba una fuente con el control remoto y salta capítulos de un libro largo. Observa los fondos de letras y alterna entre 30 y 60 fps en vinilo. Si hay destellos o cambios de velocidad, indica modelo de TV, modo de imagen y pasos.",
+      "fr": "Testez une source et changez de chapitre avec la télécommande. Observez les fonds des paroles et passez de 30 à 60 i/s sur le vinyle. En cas de flash ou de variation de vitesse, précisez le téléviseur, le mode d’affichage et les étapes.",
+      "hi": "रिमोट से स्रोत जाँचें और लंबी किताब के अध्याय बदलें। बोल की पृष्ठभूमि देखें और विनाइल पर 30 और 60 fps बदलें। झलक या गति में अंतर हो तो टीवी मॉडल, डिस्प्ले मोड और चरण बताएँ।",
+      "ja": "リモコンでソースをテストし、長い本の章を移動してください。歌詞の背景を観察し、レコードの設定を 30 と 60 fps で切り替えてください。暗転や回転速度の変化があればテレビの機種、表示モード、手順をお知らせください。",
+      "ko": "리모컨으로 새 음원을 테스트하고 긴 책의 챕터를 바꾸세요. 가사 배경을 지켜보고 레코드를 30과 60fps로 전환하세요. 깜박임이나 회전 속도 변화가 있으면 TV 모델, 화면 모드와 단계를 알려 주세요.",
+      "pl": "Pilotem sprawdź źródło i zmień rozdział długiej książki. Obserwuj tło tekstu i przełączaj winyl między 30 a 60 kl./s. Jeśli obraz miga lub zmienia się prędkość obrotu, podaj model TV, tryb obrazu i kroki.",
+      "pt-BR": "Com o controle remoto, teste uma fonte e pule capítulos de um livro longo. Observe os fundos das letras e alterne o vinil entre 30 e 60 fps. Se piscar ou mudar a velocidade, informe modelo da TV, modo de imagem e passos.",
+      "ru": "Проверьте источник и смените главу длинной книги с пульта. Следите за фоном текста и переключайте винил между 30 и 60 кадрами/с. При вспышках или изменении скорости укажите модель ТВ, режим экрана и шаги.",
+      "th": "ใช้รีโมตทดสอบแหล่งใหม่และข้ามบทในหนังสือยาว ดูพื้นหลังเนื้อเพลงและสลับแผ่นเสียงระหว่าง 30 กับ 60 fps หากกะพริบหรือความเร็วเปลี่ยน โปรดแจ้งรุ่นทีวี โหมดแสดงผล และขั้นตอน",
+      "tr": "Kumandayla kaynak sınayın ve uzun bir kitapta bölüm değiştirin. Sözlerin arka planını izleyin, plakta 30 ve 60 fps arasında geçin. Parlama veya hız farkı olursa TV modelini, görüntü modunu ve adımları iletin.",
+      "uk": "Пультом перевірте джерело та змініть розділ довгої книги. Стежте за тлом тексту й перемикайте вініл між 30 і 60 кадрами/с. Якщо є спалахи чи зміна швидкості, укажіть модель ТВ, режим екрана й кроки.",
+      "zh-Hans": "用遥控器测试新建源，打开长篇有声书并跨章节播放。观察歌词背景轮播，再切换唱盘的 30 与 60 帧设置。确认背景无黑闪、转速一致。若有异常，请反馈电视型号、显示模式和复现步骤。",
+      "zh-Hant": "用遙控器測試新來源，開啟長篇有聲書並跨章節播放。觀察歌詞背景切換，再切換唱盤的 30 與 60 fps。確認背景不閃黑、轉速一致。若有異常，請提供電視型號、顯示模式和操作步驟。"
+    }
+  }
+}
