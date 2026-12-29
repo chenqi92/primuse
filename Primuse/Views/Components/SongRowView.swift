@@ -38,6 +38,8 @@ struct SongRowView: View {
     /// 容器量出来的对齐列。带默认值的纯值类型，独立宿主里读也不会崩；
     /// 没挂 `songRowColumnsContainer` 的列表拿到的是「一列都不显示」。
     @Environment(\.songRowColumns) private var songRowColumns
+    @Environment(\.songRowContainerWidth) private var songRowContainerWidth
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// 封面多大、字多大。极简模式的列表行封面更大，副标题前带音质标。
     @Environment(\.songRowStyle) private var rowStyle
     @Environment(\.locale) private var locale
@@ -419,9 +421,11 @@ struct SongRowView: View {
         let restriction = unreachable ? nil : appleMusicRestriction
         let unreachableDimming: Double = unreachable || restriction != nil ? 0.45 : 1
         let columns = songRowColumns
-        let effectiveShowAlbum = showAlbum && SongRowPreferences.shared.showsAlbumName
+        let effectiveShowAlbum = SongRowPreferences.showsAlbumName(callerShowsAlbum: showAlbum)
         let showsAlbumColumn = columns.showsAlbum && effectiveShowAlbum
-        let showsDurationColumn = columns.showsDuration && showsDuration
+        let durationPlacement = resolvedDurationPlacement(columns: columns)
+        let showsDurationColumn = durationPlacement == .column
+        let showsTrailingDuration = durationPlacement == .trailing
         let style = rowStyle
         HStack(spacing: style.artworkSpacing) {
             if showsArtwork {
@@ -537,7 +541,7 @@ struct SongRowView: View {
                         let artist = library.artistDisplayName(for: song)
                         let album = effectiveShowAlbum && !showsAlbumColumn ? song.albumDisplayTitle : nil
                         // 独立 MV 时长可能尚未回填, 不显示 0:00
-                        let durationInSubtitle = showsDuration && !showsDurationColumn && song.duration > 0
+                        let durationInSubtitle = durationPlacement == .subtitle
                         let leadsWithStatus = song.isStandaloneMusicVideo || unreachable || restriction != nil
                         if let artist {
                             if leadsWithStatus { Text("·") }
@@ -576,25 +580,22 @@ struct SongRowView: View {
                     .accessibilityHidden(true)
             }
 
-            if showsDurationColumn {
+            if showsDurationColumn || showsTrailingDuration {
                 // 动态字号放大时让它自己撑宽, 而不是把时间截掉。
                 Text(verbatim: song.duration > 0 ? formatDuration(song.duration) : "")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .lineLimit(1)
-                    .frame(minWidth: columns.durationWidth, alignment: .trailing)
+                    .fixedSize(horizontal: showsTrailingDuration, vertical: false)
+                    .frame(minWidth: showsDurationColumn ? columns.durationWidth : nil, alignment: .trailing)
                     .accessibilityHidden(true)
             }
 
             SongRowDislikeMarker(songID: song.id)
             SongRowOfflineStatusBadge(song: song, reservesSpace: columns.isActive)
 
-            #if !os(macOS)
-            if showsActions && SongRowPreferences.shared.showsActionButton {
-                songActionMenu
-            }
-            #endif
+            if showsTrailingActionButton { songActionMenu }
         }
     }
 
@@ -700,13 +701,24 @@ struct SongRowView: View {
         PMHaptics.songRowTapped()
     }
 
+    private var showsTrailingActionButton: Bool {
+        SongRowPreferences.showsTrailingActionButton(callerShowsActions: showsActions)
+    }
+
     /// Width of the trailing ⋯ button, which has to stay tappable.
-    private var unreachableTapTrailingInset: CGFloat {
-        #if os(macOS)
-        0
+    private var unreachableTapTrailingInset: CGFloat { showsTrailingActionButton ? 44 : 0 }
+
+    private func resolvedDurationPlacement(columns: SongRowColumns) -> SongRowDurationPlacement {
+        #if os(iOS)
+        let prefersTrailing = UIDevice.current.userInterfaceIdiom == .phone
         #else
-        showsActions ? 44 : 0
+        let prefersTrailing = false
         #endif
+        return SongRowColumnsPolicy.durationPlacement(
+            showsDuration: showsDuration, hasDuration: song.duration > 0, showsDetailsStatus: showsDetailsStatus,
+            columns: columns, prefersTrailingOnCompact: prefersTrailing,
+            containerWidth: songRowContainerWidth, isAccessibilityDynamicType: dynamicTypeSize.isAccessibilitySize
+        )
     }
 
     private func retryUnreachableSource() {
@@ -1593,7 +1605,7 @@ private struct SongRowOfflineStatusBadge: View {
         let snapshot = song.sourceID == AppleMusicLibraryService.systemSourceID
             ? OfflineAudioCacheSnapshot.notCached
             : sourceManager.offlineAudioSnapshotEntry(for: song).snapshot
-        let badge = OfflineAudioStatusBadge(snapshot: snapshot, reservesSpace: reservesSpace)
+        let badge = OfflineAudioStatusBadge(snapshot: snapshot, reservesSpace: reservesSpace, compactCheckmark: true)
         if snapshot.state == .failed {
             Button { showsFailure = true } label: {
                 badge
@@ -1665,8 +1677,11 @@ private extension View {
 struct OfflineAudioStatusBadge: View {
     let snapshot: OfflineAudioCacheSnapshot
     var reservesSpace = false
+    var compactCheckmark = false
     /// 下载完成(进度环换成对勾)那一下让对勾弹一下。滚进来就已经下好的行不弹。
     @State private var completionPulse = 0
+
+    static func checkmarkFont(compact: Bool) -> Font { compact ? .footnote : .callout }
 
     @ViewBuilder
     var body: some View {
@@ -1689,14 +1704,14 @@ struct OfflineAudioStatusBadge: View {
                         .pmFadeTransition()
                 case .pinned:
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.callout)
+                        .font(Self.checkmarkFont(compact: compactCheckmark))
                         .foregroundStyle(.green)
                         .symbolEffect(.bounce, options: .nonRepeating, value: completionPulse)
                         .accessibilityLabel("offline_available")
                         .pmFadeTransition()
                 case .cached:
                     Image(systemName: "checkmark.circle")
-                        .font(.callout)
+                        .font(Self.checkmarkFont(compact: compactCheckmark))
                         .foregroundStyle(.secondary)
                         .symbolEffect(.bounce, options: .nonRepeating, value: completionPulse)
                         .accessibilityLabel("offline_cached")
@@ -2177,15 +2192,8 @@ struct SongRowStyle: Equatable, Sendable {
     }
 }
 
-private struct SongRowStyleEnvironmentKey: EnvironmentKey {
-    static let defaultValue = SongRowStyle.standard
-}
-
 extension EnvironmentValues {
-    var songRowStyle: SongRowStyle {
-        get { self[SongRowStyleEnvironmentKey.self] }
-        set { self[SongRowStyleEnvironmentKey.self] = newValue }
-    }
+    @Entry var songRowStyle = SongRowStyle.standard
 }
 
 /// 副标题最前面说明这首现在为什么放不了：源连不上，或者系统音乐库里没订阅放不了。
@@ -2218,16 +2226,11 @@ private struct SongRowPlaybackStatus: View {
 
 // MARK: - 行内对齐列
 
-private struct SongRowColumnsEnvironmentKey: EnvironmentKey {
-    static let defaultValue = SongRowColumns.hidden
-}
-
 extension EnvironmentValues {
     /// 承载歌曲行的容器量出来的对齐列。默认一列都不显示。
-    var songRowColumns: SongRowColumns {
-        get { self[SongRowColumnsEnvironmentKey.self] }
-        set { self[SongRowColumnsEnvironmentKey.self] = newValue }
-    }
+    @Entry var songRowColumns = SongRowColumns.hidden
+    /// 承载歌曲行的容器实测宽度；未挂容器修饰符或尚未量出时为 nil。
+    @Entry var songRowContainerWidth: CGFloat? = nil
 }
 
 extension View {
@@ -2245,17 +2248,13 @@ extension View {
 
 private struct SongRowColumnsContainerModifier: ViewModifier {
     let allowsAlbum: Bool
-
     @State private var containerWidth: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
             .environment(\.songRowColumns, columns)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
-            } action: { width in
-                containerWidth = width
-            }
+            .environment(\.songRowContainerWidth, containerWidth > 0 ? containerWidth : nil)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
     }
 
     private var columns: SongRowColumns {
@@ -2265,7 +2264,7 @@ private struct SongRowColumnsContainerModifier: ViewModifier {
         #else
         return SongRowColumnsPolicy.columns(
             containerWidth: containerWidth,
-            allowsAlbum: allowsAlbum
+            allowsAlbum: allowsAlbum && SongRowPreferences.shared.showsAlbumName
         )
         #endif
     }
@@ -2273,10 +2272,7 @@ private struct SongRowColumnsContainerModifier: ViewModifier {
 
 private extension View {
     @ViewBuilder
-    func songRowContextMenu<MenuItems: View>(
-        isEnabled: Bool,
-        @ViewBuilder menuItems: () -> MenuItems
-    ) -> some View {
+    func songRowContextMenu<MenuItems: View>(isEnabled: Bool, @ViewBuilder menuItems: () -> MenuItems) -> some View {
         if isEnabled {
             contextMenu {
                 menuItems()

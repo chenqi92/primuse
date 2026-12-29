@@ -436,6 +436,121 @@ final class SongRowPreferencesTests: XCTestCase {
         standard.set(flipped.rawValue, forKey: key)
         await eventually { shared.actionButtonAxis == flipped }
     }
+
+    func testAlbumAndMoreButtonRowOptionsPersistReloadAndApply() async throws {
+        let defaults = try makeDefaults()
+        let preferences = SongRowPreferences(defaults: defaults)
+        XCTAssertTrue(preferences.showsAlbumName)
+        XCTAssertTrue(preferences.showsActionButton)
+        XCTAssertNil(defaults.object(forKey: SongRowPreferences.showsAlbumNameKey))
+        XCTAssertNil(defaults.object(forKey: SongRowPreferences.showsActionButtonKey))
+
+        preferences.showsAlbumName = false
+        XCTAssertFalse(SongRowPreferences(defaults: defaults).showsAlbumName)
+        XCTAssertTrue(SongRowPreferences(defaults: defaults).showsActionButton)
+
+        preferences.showsActionButton = false
+        XCTAssertFalse(SongRowPreferences(defaults: defaults).showsActionButton)
+
+        defaults.set(true, forKey: SongRowPreferences.showsAlbumNameKey)
+        defaults.set(true, forKey: SongRowPreferences.showsActionButtonKey)
+        await eventually { preferences.showsAlbumName && preferences.showsActionButton }
+
+        defaults.removeObject(forKey: SongRowPreferences.showsAlbumNameKey)
+        defaults.removeObject(forKey: SongRowPreferences.showsActionButtonKey)
+        await eventually { preferences.showsAlbumName && preferences.showsActionButton }
+    }
+
+    func testAlbumAndMoreButtonDisplayRulesRespectBothCallerAndPreference() {
+        XCTAssertTrue(SongRowPreferences.showsAlbumName(callerShowsAlbum: true, preference: true))
+        XCTAssertFalse(SongRowPreferences.showsAlbumName(callerShowsAlbum: true, preference: false))
+        XCTAssertFalse(SongRowPreferences.showsAlbumName(callerShowsAlbum: false, preference: true))
+
+        XCTAssertTrue(SongRowPreferences.showsTrailingActionButton(callerShowsActions: true, preference: true))
+        XCTAssertFalse(SongRowPreferences.showsTrailingActionButton(callerShowsActions: true, preference: false))
+        XCTAssertFalse(SongRowPreferences.showsTrailingActionButton(callerShowsActions: false, preference: true))
+
+        // 关闭行尾 ⋯ 总开关后，即使开启歌单行 ⋯ 也不再显示。
+        XCTAssertTrue(SongRowPreferences.showsPlaylistActionButton(
+            preference: true, showsRowActionButton: true, isSelecting: false, isReordering: false
+        ))
+        XCTAssertFalse(SongRowPreferences.showsPlaylistActionButton(
+            preference: true, showsRowActionButton: false, isSelecting: false, isReordering: false
+        ))
+
+        let shared = SongRowPreferences.shared
+        let standard = UserDefaults.standard
+        let storedAlbum = standard.object(forKey: SongRowPreferences.showsAlbumNameKey)
+        let storedMore = standard.object(forKey: SongRowPreferences.showsActionButtonKey)
+        let storedPlaylistMore = standard.object(forKey: SongRowPreferences.playlistActionButtonKey)
+        let savedAlbum = shared.showsAlbumName
+        let savedMore = shared.showsActionButton
+        let savedPlaylistMore = shared.showsActionButtonInPlaylists
+        defer {
+            shared.showsAlbumName = savedAlbum
+            shared.showsActionButton = savedMore
+            shared.showsActionButtonInPlaylists = savedPlaylistMore
+            if storedAlbum == nil { standard.removeObject(forKey: SongRowPreferences.showsAlbumNameKey) }
+            if storedMore == nil { standard.removeObject(forKey: SongRowPreferences.showsActionButtonKey) }
+            if storedPlaylistMore == nil { standard.removeObject(forKey: SongRowPreferences.playlistActionButtonKey) }
+        }
+
+        shared.showsAlbumName = false
+        shared.showsActionButton = false
+        shared.showsActionButtonInPlaylists = true
+        XCTAssertFalse(SongRowPreferences.showsAlbumName(callerShowsAlbum: true))
+        XCTAssertFalse(SongRowPreferences.showsTrailingActionButton(callerShowsActions: true))
+        XCTAssertFalse(SongRowPreferences.showsPlaylistActionButton())
+    }
+
+    func testPlaylistHeaderCommentsVisibilityHidesBothDescriptionAndReviewSection() {
+        XCTAssertTrue(PlaylistHeaderCommentsVisibility.showsDescription(text: "Night drive", hidesHeaderComments: false))
+        XCTAssertFalse(PlaylistHeaderCommentsVisibility.showsDescription(text: "", hidesHeaderComments: false))
+        XCTAssertFalse(PlaylistHeaderCommentsVisibility.showsDescription(text: "Night drive", hidesHeaderComments: true))
+
+        XCTAssertTrue(PlaylistHeaderCommentsVisibility.showsReviewSection(
+            hidesHeaderComments: false, reviewsGloballyEnabled: true
+        ))
+        XCTAssertFalse(PlaylistHeaderCommentsVisibility.showsReviewSection(
+            hidesHeaderComments: true, reviewsGloballyEnabled: true
+        ))
+        XCTAssertFalse(PlaylistHeaderCommentsVisibility.showsReviewSection(
+            hidesHeaderComments: false, reviewsGloballyEnabled: false
+        ))
+        XCTAssertFalse(PlaylistHeaderCommentsVisibility.showsReviewSection(
+            hidesHeaderComments: true, reviewsGloballyEnabled: false
+        ))
+    }
+
+    func testSongRowOfflineCheckmarkIsSlightlySmallerWithoutAffectingOtherStatesOrSpace() {
+        XCTAssertEqual(OfflineAudioStatusBadge.checkmarkFont(compact: false), .callout)
+        XCTAssertEqual(OfflineAudioStatusBadge.checkmarkFont(compact: true), .footnote)
+
+        func badgeSize(state: OfflineAudioCacheState, reservesSpace: Bool = false, compact: Bool) -> CGSize {
+            let snapshot = OfflineAudioCacheSnapshot(state: state, progress: nil, byteCount: nil, errorMessage: nil)
+            return UIHostingController(
+                rootView: OfflineAudioStatusBadge(snapshot: snapshot, reservesSpace: reservesSpace, compactCheckmark: compact)
+            )
+            .sizeThatFits(in: CGSize(width: 200, height: 200))
+        }
+
+        for state in [OfflineAudioCacheState.pinned, .cached] {
+            let regular = badgeSize(state: state, compact: false)
+            let compact = badgeSize(state: state, compact: true)
+            XCTAssertLessThan(compact.width, regular.width)
+            XCTAssertLessThan(compact.height, regular.height)
+            XCTAssertGreaterThan(compact.width, 10)
+            XCTAssertGreaterThan(compact.height, 10)
+        }
+
+        let regularFailed = badgeSize(state: .failed, compact: false)
+        let compactFailed = badgeSize(state: .failed, compact: true)
+        XCTAssertEqual(compactFailed.width, regularFailed.width, accuracy: 0.5)
+        XCTAssertEqual(compactFailed.height, regularFailed.height, accuracy: 0.5)
+
+        let reservedCompact = badgeSize(state: .pinned, reservesSpace: true, compact: true)
+        XCTAssertEqual(reservedCompact.width, 20, accuracy: 0.5)
+    }
 }
 
 /// 几台设备共用的 iCloud 键值存储。

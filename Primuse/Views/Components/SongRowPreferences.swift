@@ -190,6 +190,7 @@ extension SongRowPreferences {
         #if os(iOS)
         showsPlaylistActionButton(
             preference: shared.showsActionButtonInPlaylists,
+            showsRowActionButton: shared.showsActionButton,
             isSelecting: isSelecting,
             isReordering: isReordering
         )
@@ -199,8 +200,39 @@ extension SongRowPreferences {
     }
 
     /// 设置里打开、而且不在多选或调整顺序时才放:那两种状态下点行是勾选、拖动,⋯ 只会挡手。
-    nonisolated static func showsPlaylistActionButton(preference: Bool, isSelecting: Bool, isReordering: Bool) -> Bool {
-        preference && !isSelecting && !isReordering
+    nonisolated static func showsPlaylistActionButton(
+        preference: Bool,
+        showsRowActionButton: Bool = true,
+        isSelecting: Bool,
+        isReordering: Bool
+    ) -> Bool {
+        preference && showsRowActionButton && !isSelecting && !isReordering
+    }
+
+    /// 歌曲行是否显示专辑名（兼顾调用方与 iOS 歌曲行显示设置；Mac 不读该设置）。
+    static func showsAlbumName(callerShowsAlbum: Bool) -> Bool {
+        #if os(iOS)
+        showsAlbumName(callerShowsAlbum: callerShowsAlbum, preference: shared.showsAlbumName)
+        #else
+        callerShowsAlbum
+        #endif
+    }
+
+    nonisolated static func showsAlbumName(callerShowsAlbum: Bool, preference: Bool) -> Bool {
+        callerShowsAlbum && preference
+    }
+
+    /// 歌曲行尾部是否显示 ⋯ 按钮（兼顾调用方与 iOS 歌曲行显示设置；Mac 不显示行尾 ⋯）。
+    static func showsTrailingActionButton(callerShowsActions: Bool) -> Bool {
+        #if os(iOS)
+        showsTrailingActionButton(callerShowsActions: callerShowsActions, preference: shared.showsActionButton)
+        #else
+        false
+        #endif
+    }
+
+    nonisolated static func showsTrailingActionButton(callerShowsActions: Bool, preference: Bool) -> Bool {
+        callerShowsActions && preference
     }
 
     /// 这一份单曲菜单里给哪几项可选操作。只有 iPhone、iPad 上整行尾部的 ⋯ 按设置收起;
@@ -337,5 +369,20 @@ struct SongRowActionMenuLabel: View {
         #else
         false
         #endif
+    }
+}
+
+/// iOS 歌单详情「隐藏简介与评论」的可见性规则：开启时同时收起歌单简介与评分/评论区；
+/// 未开启时保留全局评论开关语义，Mac 不受该开关影响。
+enum PlaylistHeaderCommentsVisibility {
+    nonisolated static func showsDescription(text: String, hidesHeaderComments: Bool) -> Bool {
+        !hidesHeaderComments && !text.isEmpty
+    }
+
+    nonisolated static func showsReviewSection(
+        hidesHeaderComments: Bool,
+        reviewsGloballyEnabled: Bool
+    ) -> Bool {
+        reviewsGloballyEnabled && !hidesHeaderComments
     }
 }

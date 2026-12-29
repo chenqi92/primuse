@@ -27,6 +27,7 @@ struct PlaylistDetailView: View {
     @AppStorage(PlaylistDetailDisplayPreferences.recordRackKey) private var usesRecordRack = false
     @AppStorage(PlaylistDetailDisplayPreferences.compactHeaderKey) private var prefersCompactHeader = false
     @AppStorage(PlaylistDetailDisplayPreferences.hidesHeaderCommentsKey) private var hidesHeaderComments = false
+    @AppStorage(LibraryReviewPreferences.enabledKey) private var reviewsEnabled = false
     #elseif os(macOS)
     @Environment(\.locale) private var locale
     @State private var tableLayout = MacSongTableLayout(scope: .playlist)
@@ -804,9 +805,7 @@ struct PlaylistDetailView: View {
                     if !isFinding {
                         playlistHeader(topInset: topInset)
                             .libraryDetailMatchedHeader()
-
-                        playlistReviewSection
-                            .pmLayoutSwitchFade()
+                        if showsPlaylistReviewSection { playlistReviewSection.pmLayoutSwitchFade() }
                     }
 
                     playlistListSections
@@ -817,13 +816,10 @@ struct PlaylistDetailView: View {
             VStack(spacing: 20) {
                 playlistHeader()
                     .libraryDetailMatchedHeader()
-
-                playlistReviewSection
+                if showsPlaylistReviewSection { playlistReviewSection }
             }
         } content: {
-            VStack(spacing: 20) {
-                playlistListSections
-            }
+            VStack(spacing: 20) { playlistListSections }
         }
         #if os(iOS)
         // 整页底色跟随封面(#425)也在这一层里,见 `PlaylistCoverTintModifier`。
@@ -1095,12 +1091,16 @@ struct PlaylistDetailView: View {
         }
     }
 
+    private var showsPlaylistReviewSection: Bool {
+        #if os(iOS)
+        PlaylistHeaderCommentsVisibility.showsReviewSection(hidesHeaderComments: hidesHeaderComments, reviewsGloballyEnabled: reviewsEnabled)
+        #else
+        true
+        #endif
+    }
+
     private var playlistReviewSection: some View {
-        LibraryReviewSection(
-            subject: .playlist(playlist.id),
-            compact: true
-        )
-        .padding(.horizontal)
+        LibraryReviewSection(subject: .playlist(playlist.id), compact: true).padding(.horizontal)
     }
 
     /// 头部之下的提示与曲目表。单栏时它们与头部排在同一列里，两栏时单独成右栏。
@@ -1176,15 +1176,14 @@ struct PlaylistDetailView: View {
     private var playlistDescription: some View {
         let text = (currentPlaylist ?? playlist).descriptionText
         #if os(iOS)
-        let showsDescription = !hidesHeaderComments && !text.isEmpty
+        let showsDescription = PlaylistHeaderCommentsVisibility.showsDescription(text: text, hidesHeaderComments: hidesHeaderComments)
         #else
         let showsDescription = !text.isEmpty
         #endif
         if showsDescription {
             Button { descriptionExpanded.toggle() } label: {
                 Text(verbatim: text)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
                     .lineLimit(descriptionExpanded ? nil : 3)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
