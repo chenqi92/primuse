@@ -89,3 +89,29 @@ struct PodcastReliabilityTests {
         #expect(PodcastShowSettings.skipChoices.contains(300))
     }
 }
+
+extension PodcastReliabilityTests {
+    @Test func invalidXMLControlsDoNotTruncateTheExportedList() throws {
+        let shows = [
+            PodcastShow(id: "first", feedURL: oldURL, title: "A\u{1}&B\nC", subscribedAt: baseDate),
+            PodcastShow(id: "next", feedURL: newURL, title: "Next", subscribedAt: baseDate)
+        ]
+        let entries = try PodcastOPML.parse(PodcastOPML.export(shows, title: "Favorites\u{0}"))
+        #expect(entries.map(\.title) == ["A&B\nC", "Next"])
+    }
+
+    @Test func mixedOutlineImportSkipsWebBookmarksAndRecoversMissingTitles() throws {
+        let opml = """
+        <opml version="2.0"><body><outline text="Saved">
+          <outline type="link" url="https://example.org/article" text="Site"/>
+          <outline type="rss" xmlUrl=" " url="https://a.example.org/feed"/>
+          <outline type="atom" url="https://b.example.org/feed" title=" " text="Second"/>
+          <outline xmlUrl="http://a.example.org/feed/" text="First"/>
+          <outline xmlUrl="https://a.example.org/feed" title="Later"/>
+        </outline></body></opml>
+        """
+        let entries = try PodcastOPML.parse(Data(opml.utf8))
+        #expect(entries.map(\.feedURL.absoluteString) == ["https://a.example.org/feed", "https://b.example.org/feed"])
+        #expect(entries.map(\.title) == ["First", "Second"])
+    }
+}

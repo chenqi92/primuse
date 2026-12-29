@@ -51,8 +51,18 @@ public enum PodcastOPML {
             }
         }
         guard delegate.sawOPML || !delegate.entries.isEmpty else { throw Failure.notOPML }
-        var seen = Set<String>()
-        return delegate.entries.filter { seen.insert(PodcastFeedURL.identityKey(for: $0.feedURL)).inserted }
+        var positions: [String: Int] = [:]
+        var entries: [Entry] = []
+        for entry in delegate.entries {
+            let key = PodcastFeedURL.identityKey(for: entry.feedURL)
+            if let index = positions[key] {
+                if entries[index].title == nil { entries[index].title = entry.title }
+            } else {
+                positions[key] = entries.count
+                entries.append(entry)
+            }
+        }
+        return entries
     }
 
     public static func export(_ shows: [PodcastShow], title: String = "Primuse Podcasts", now: Date = Date()) -> Data {
@@ -83,16 +93,32 @@ public enum PodcastOPML {
     }
 
     static func escape(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
+        var encoded = ""
+        encoded.reserveCapacity(value.utf8.count)
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "&": encoded += "&amp;"
+            case "<": encoded += "&lt;"
+            case ">": encoded += "&gt;"
+            case "\"": encoded += "&quot;"
+            case "\t": encoded += "&#9;"
+            case "\n": encoded += "&#10;"
+            case "\r": encoded += "&#13;"
+            default:
+                guard scalar.value >= 0x20, scalar.value != 0xFFFE, scalar.value != 0xFFFF else { continue }
+                encoded.unicodeScalars.append(scalar)
+            }
+        }
+        return encoded
     }
 
     private final class OPMLDelegate: NSObject, XMLParserDelegate {
         var entries: [Entry] = []
         var sawOPML = false
+        private static let feedTypes: Set<String> = [
+            "rss", "atom", "feed", "podcast", "pie", "rdf", "xml",
+            "application/rss+xml", "application/atom+xml", "application/rdf+xml", "application/xml", "text/xml"
+        ]
 
         func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                     qualifiedName qName: String?, attributes: [String: String] = [:]) {
@@ -101,9 +127,16 @@ public enum PodcastOPML {
                 sawOPML = true
             case "outline":
                 let lowered = Dictionary(attributes.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
-                guard let raw = lowered["xmlurl"] ?? lowered["url"], let url = PodcastFeedURL.normalized(raw) else { return }
-                let title = (lowered["title"] ?? lowered["text"])?.trimmingCharacters(in: .whitespacesAndNewlines)
-                entries.append(Entry(title: title?.isEmpty == false ? title : nil, feedURL: url))
+                func field(_ name: String) -> String? {
+                    guard let value = lowered[name]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !value.isEmpty else { return nil }
+                    return value
+                }
+                let type = field("type")?.prefix { $0 != ";" }.trimmingCharacters(in: .whitespaces).lowercased()
+                let acceptsLegacyURL = type.map(Self.feedTypes.contains) ?? true
+                guard let raw = field("xmlurl") ?? (acceptsLegacyURL ? field("url") : nil),
+                      let url = PodcastFeedURL.normalized(raw) else { return }
+                entries.append(Entry(title: field("title") ?? field("text"), feedURL: url))
             default:
                 break
             }
