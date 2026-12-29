@@ -54,6 +54,65 @@ final class ProgressiveOpusStreamingTests: XCTestCase {
         return (try Data(contentsOf: tempURL), totalFrames)
     }
 
+    func testLocalOpusCancelledAsSoonAsItOpensProducesNoAudio() async throws {
+        let directory = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("superseded.opus")
+        try Self.encodedOggOpus(seconds: 1).bytes.write(to: file)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
+        let stream = NativeAudioDecoder().decode(
+            from: file, outputFormat: format, dsdMode: .pcm, onResolveSourceLength: nil,
+            onLocalDecoderOpened: { close in close() }
+        )
+        do {
+            for try await _ in stream { XCTFail("A superseded track delivered audio") }
+            XCTFail("Closing before the first read should cancel decoding")
+        } catch is CancellationError {}
+    }
+
+    func testLocalOpusSwitchDuringDirectReadAndResamplingKeepsNextTrackIntact() async throws {
+        let directory = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (opus, frames) = try Self.encodedOggOpus(seconds: 4)
+        let file = directory.appendingPathComponent("playing.opus")
+        try opus.write(to: file)
+        let probe = try SFBAudioEngine.AudioDecoder(url: file)
+        try probe.open()
+        let direct = probe.processingFormat
+        try probe.close()
+        let resampled = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
+        let decoder = NativeAudioDecoder()
+        for format in [direct, resampled] {
+            let (handlers, opened) = AsyncStream<@Sendable () -> Void>.makeStream()
+            var track = decoder.decode(
+                from: file, outputFormat: format, dsdMode: .pcm, onResolveSourceLength: nil,
+                onLocalDecoderOpened: { close in
+                    opened.yield(close)
+                    opened.finish()
+                }
+            ).makeAsyncIterator()
+            let first = try await track.next()
+            XCTAssertGreaterThan(try XCTUnwrap(first).frameLength, 0)
+            var callbacks = handlers.makeAsyncIterator()
+            let handler = await callbacks.next()
+            let close = try XCTUnwrap(handler)
+            close()
+
+            // Drain queued buffers so a producer waiting on backpressure resumes after close.
+            do {
+                while try await track.next() != nil {}
+                XCTFail("Switching tracks should cancel the old decoder")
+            } catch is CancellationError {}
+
+            var next = decoder.decode(from: file, outputFormat: direct).makeAsyncIterator()
+            let nextBuffer = try await next.next()
+            var decoded = Int(try XCTUnwrap(nextBuffer).frameLength)
+            close()
+            while let buffer = try await next.next() { decoded += Int(buffer.frameLength) }
+            XCTAssertEqual(decoded, frames, accuracy: 64)
+        }
+    }
+
     func testProgressiveOpusStartsBeforeTranscodeEndsAndMatchesExactDuration() async throws {
         let (opus, expected48kFrames) = try Self.encodedOggOpus(seconds: 12, bitRateKbps: 160)
         let headLength = min(opus.count - 4_096, max(48 * 1_024, opus.count / 2))
