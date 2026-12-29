@@ -1,6 +1,6 @@
 # file-size 的棘轮基线：文件	行数。超过上限的文件只许变短；由 python3 -I scripts/gate/gate.py --update-baseline 生成。
 Primuse/App/AppServices.swift	3115
-Primuse/App/CarPlaySceneDelegate.swift	2826
+Primuse/App/CarPlaySceneDelegate.swift	2773
 Primuse/App/PlayMediaIntentHandler.swift	1543
 Primuse/App/PrimuseApp.swift	3477
 Primuse/Services/AI/MusicIntelligenceService.swift	4897

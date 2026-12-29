@@ -83,6 +83,9 @@ final class CarPlaySceneDelegate: UIResponder {
     var podcastChangesObserver: NSObjectProtocol?
     var smartPlaylistChangesObserver: NSObjectProtocol?
     var radioControlLayoutObserver: NSObjectProtocol?
+    var sessionConfiguration: CPSessionConfiguration?
+    var limitedUserInterfaces: CPLimitableUserInterface = []
+    var keyboardSearchCoordinator: CarPlayKeyboardSearchCoordinator?
 
     var layout: CarPlayLayoutConfiguration { CarPlaySettingsStore.shared.configuration }
     func isConnected(generation: Int) -> Bool { interfaceController != nil && connectionGeneration == generation }
@@ -111,6 +114,11 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
             self.connectionGeneration &+= 1
             let generation = self.connectionGeneration
             interfaceController.delegate = self
+            self.keyboardSearchCoordinator?.invalidateAll()
+            self.keyboardSearchCoordinator = nil
+            let sessionConfiguration = CPSessionConfiguration(delegate: self)
+            self.sessionConfiguration = sessionConfiguration
+            self.limitedUserInterfaces = sessionConfiguration.limitedUserInterfaces
             self.restoreCarPlayNowPlayingIfNeeded(generation: generation)
             CarPlayFolderLibrary.shared.acquire(self.folderLibraryOwner)
             CarPlayEditorCatalog.shared.acquire(self.folderLibraryOwner)
@@ -205,6 +213,10 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
             interfaceController.delegate = nil
             self.interfaceController = nil
             self.connectionGeneration &+= 1
+            self.sessionConfiguration = nil
+            self.limitedUserInterfaces = []
+            self.keyboardSearchCoordinator?.invalidateAll()
+            self.keyboardSearchCoordinator = nil
             CarPlayFolderLibrary.shared.release(self.folderLibraryOwner)
             CarPlayEditorCatalog.shared.release(self.folderLibraryOwner)
             self.homeTemplate = nil
@@ -266,6 +278,7 @@ extension CarPlaySceneDelegate: CPInterfaceControllerDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.handleFolderTemplateDisappeared(aTemplate)
+            self.handleSearchTemplateDisappeared(aTemplate)
             guard aTemplate === CPNowPlayingTemplate.shared else { return }
             let remainsInStack = self.interfaceController?.templates.contains { $0 === CPNowPlayingTemplate.shared } ?? false
             guard !remainsInStack else { return }
@@ -373,77 +386,6 @@ extension CarPlaySceneDelegate {
         staleRootTemplates = Set(templates.values.map(ObjectIdentifier.init))
         tabBarTemplate.updateTemplates(next.compactMap { templates[$0.id] })
         if let selectedID, let selected = templates[selectedID] { tabBarTemplate.select(selected) }
-    }
-
-    private func pushSearchTemplate() {
-        let template = CPListTemplate(title: String(localized: "recent_searches"), sections: searchSections())
-        template.userInfo = "carplay.search"
-        safePush(template, label: "Search")
-    }
-
-    private func searchSections() -> [CPListSection] {
-        let recentQueries = UserDefaults.standard
-            .stringArray(forKey: CloudKVSKey.recentSearches) ?? []
-        let items = recentQueries.prefix(12).map { query -> CPListItem in
-            let item = CPListItem(
-                text: query,
-                detailText: nil,
-                image: CarPlayTemplateImages.placeholder("magnifyingglass", artwork: false)
-            )
-            item.handler = { [weak self] _, completion in
-                Task { @MainActor in
-                    self?.pushSearchResults(for: query)
-                    completion()
-                }
-            }
-            return item
-        }
-
-        let sectionItems: [CPListItem]
-        if items.isEmpty {
-            let empty = CPListItem(
-                text: String(localized: "recent_searches"),
-                detailText: String(localized: "carplay_search_no_results"),
-                image: CarPlayTemplateImages.placeholder("iphone", artwork: false)
-            )
-            empty.isEnabled = false
-            sectionItems = [empty]
-        } else {
-            sectionItems = items
-        }
-
-        return [CPListSection(items: sectionItems)]
-    }
-
-    private func pushSearchResults(for query: String) {
-        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let template = CPListTemplate(title: query, sections: [])
-        // 先推一页空表再在后台搜:大曲库第一次搜要几秒,这期间说「搜索中」,搜完是空的才说没有结果。
-        template.emptyViewTitleVariants = [
-            normalized.isEmpty
-                ? String(localized: "carplay_search_no_results")
-                : String(localized: "searching"),
-        ]
-        safePush(template, label: "SearchResults")
-        guard !normalized.isEmpty else { return }
-        let generation = connectionGeneration
-        Task { @MainActor [weak self, weak template] in
-            guard let self else { return }
-            let matches = await CarPlaySearchMatches.songs(matching: normalized, in: AppServices.shared.musicLibrary)
-            guard self.connectionGeneration == generation,
-                  self.interfaceController != nil,
-                  let template else { return }
-            template.emptyViewTitleVariants = [String(localized: "carplay_search_no_results")]
-            let items = matches.prefix(CPListTemplate.maximumItemCount).enumerated().map { index, song -> CPListItem in
-                self.songItem(
-                    song,
-                    ordinal: index + 1,
-                    queueProvider: { (matches, index) },
-                    loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: index)
-                )
-            }
-            template.updateSections([CPListSection(items: items)])
-        }
     }
 
     /// Serializes navigation and makes room before the five-level framework
@@ -1824,22 +1766,27 @@ extension CarPlaySceneDelegate {
 // MARK: - Item factory + playback
 
 extension CarPlaySceneDelegate {
+    func songRowItem(_ song: Song, title: String, loadsArtwork: Bool) -> CPListItem {
+        let cached = loadsArtwork
+            ? initialArtwork(.song(song), pixelSize: Int(CarPlayTemplateImages.listSide * artworkScale))
+            : nil
+        let item = CPListItem(
+            text: title,
+            detailText: AppServices.shared.musicLibrary.artistDisplayName(for: song)
+                ?? song.albumTitle,
+            image: cached ?? CarPlayTemplateImages.placeholder("music.note")
+        )
+        if loadsArtwork { loadArtwork(for: song, into: item, skipInitialLoad: cached != nil) }
+        return item
+    }
+
     func songItem(
         _ song: Song,
         ordinal: Int,
         queueProvider: @escaping () -> ([Song], Int),
         loadsArtwork: Bool = true
     ) -> CPListItem {
-        let cached = loadsArtwork
-            ? initialArtwork(.song(song), pixelSize: Int(CarPlayTemplateImages.listSide * artworkScale))
-            : nil
-        let item = CPListItem(
-            text: "\(ordinal.formatted()). \(song.title)",
-            detailText: AppServices.shared.musicLibrary.artistDisplayName(for: song)
-                ?? song.albumTitle,
-            image: cached ?? CarPlayTemplateImages.placeholder("music.note")
-        )
-        if loadsArtwork { loadArtwork(for: song, into: item, skipInitialLoad: cached != nil) }
+        let item = songRowItem(song, title: "\(ordinal.formatted()). \(song.title)", loadsArtwork: loadsArtwork)
         item.handler = { [weak self] _, completion in
             // queueProvider 不访问 @MainActor(只读捕获的 Sendable 值), 在外层调用;
             // 只把 Sendable 结果带进 hop, 避免把非 @Sendable 的 queueProvider 捕获进 Task。

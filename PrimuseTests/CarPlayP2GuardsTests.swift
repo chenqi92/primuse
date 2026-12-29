@@ -1,3 +1,4 @@
+@preconcurrency import CarPlay
 import Foundation
 import PrimuseKit
 import XCTest
@@ -359,5 +360,154 @@ final class CarPlayP2GuardsTests: XCTestCase {
         XCTAssertNotEqual(delegate.nowPlayingPresentationRequestID, priorID)
         XCTAssertNotNil(delegate.nowPlayingPresentationTask)
         delegate.nowPlayingPresentationTask?.cancel()
+    }
+
+    // MARK: - CarPlay keyboard search
+
+    func testKeyboardSearchGatingRequiresIOS27AndUnrestrictedKeyboard() {
+        XCTAssertFalse(CarPlaySearchPresentationPolicy.shouldUseKeyboardSearch(
+            supportsAudioSearchTemplate: false,
+            limitedUserInterfaces: []
+        ))
+        XCTAssertFalse(CarPlaySearchPresentationPolicy.shouldUseKeyboardSearch(
+            supportsAudioSearchTemplate: false,
+            limitedUserInterfaces: .keyboard
+        ))
+        XCTAssertTrue(CarPlaySearchPresentationPolicy.shouldUseKeyboardSearch(
+            supportsAudioSearchTemplate: true,
+            limitedUserInterfaces: []
+        ))
+        XCTAssertTrue(CarPlaySearchPresentationPolicy.shouldUseKeyboardSearch(
+            supportsAudioSearchTemplate: true,
+            limitedUserInterfaces: .lists
+        ))
+        XCTAssertFalse(CarPlaySearchPresentationPolicy.shouldUseKeyboardSearch(
+            supportsAudioSearchTemplate: true,
+            limitedUserInterfaces: .keyboard
+        ))
+        XCTAssertFalse(CarPlaySearchPresentationPolicy.shouldUseKeyboardSearch(
+            supportsAudioSearchTemplate: true,
+            limitedUserInterfaces: [.keyboard, .lists]
+        ))
+    }
+
+    func testSessionConfigurationUpdatesKeyboardRestrictionAndIgnoresStaleConfig() {
+        let delegate = CarPlaySceneDelegate()
+        let activeConfig = CPSessionConfiguration(delegate: delegate)
+        let staleConfig = CPSessionConfiguration(delegate: delegate)
+        delegate.sessionConfiguration = activeConfig
+        delegate.limitedUserInterfaces = []
+
+        XCTAssertTrue(delegate.shouldUseKeyboardSearch(supportsAudioSearchTemplate: true))
+
+        delegate.sessionConfiguration(activeConfig, limitedUserInterfacesChanged: .keyboard)
+        XCTAssertFalse(delegate.shouldUseKeyboardSearch(supportsAudioSearchTemplate: true))
+
+        // Stale configuration callback must not overwrite current restriction state.
+        delegate.sessionConfiguration(staleConfig, limitedUserInterfacesChanged: [])
+        XCTAssertFalse(delegate.shouldUseKeyboardSearch(supportsAudioSearchTemplate: true))
+
+        delegate.sessionConfiguration(activeConfig, limitedUserInterfacesChanged: .lists)
+        XCTAssertTrue(delegate.shouldUseKeyboardSearch(supportsAudioSearchTemplate: true))
+    }
+
+    func testKeyboardSearchEmptyQueryShowsRecentsAndSelectingRecentDispatchesQuery() throws {
+        var selectedRecents: [String] = []
+        let coordinator = CarPlayKeyboardSearchCoordinator(
+            isConnected: { $0 == 1 },
+            recentQueries: { ["  Jazz ", "", "Jazz", "Rock", "Classical"] },
+            searchEntries: { _ in XCTFail("Empty query must not scan the catalog"); return [] },
+            maximumItemCount: { 2 },
+            debounceDuration: .zero,
+            onSelectEntry: { _, _ in XCTFail("Recent selection must not trigger song playback") },
+            onSelectRecentQuery: { selectedRecents.append($0) }
+        )
+        let template = coordinator.makeSearchTemplate(generation: 1)
+        var results = [[CPListItem]]()
+        coordinator.searchTemplate(template, updatedSearchText: "   ") { results.append($0) }
+        XCTAssertEqual(results.map { $0.compactMap(\.text) }, [["Jazz", "Rock"]])
+        let selected = try XCTUnwrap(results.first?.last)
+        var completions = 0
+        coordinator.searchTemplate(template, selectedResult: selected) { completions += 1 }
+        XCTAssertEqual(completions, 1)
+        XCTAssertEqual(selectedRecents, ["Rock"])
+    }
+
+    func testKeyboardSearchFreshestQueryWinsAndPlaysExactDisplayedSong() async throws {
+        let slowStarted = expectation(description: "First query starts")
+        let slowReturned = expectation(description: "First query returns late")
+        var resumeFirst: CheckedContinuation<Void, Never>?
+        let fresh = ["A", "B"].map {
+            Song(id: $0, title: "Same title", artistName: $0, fileFormat: .flac, filePath: "/\($0)", sourceID: "test")
+        }
+        var played: [String] = []
+        let coordinator = CarPlayKeyboardSearchCoordinator(
+            isConnected: { $0 == 7 },
+            recentQueries: { ["Jazz"] },
+            searchEntries: { query in
+                if query == "slow" {
+                    await withCheckedContinuation { resumeFirst = $0; slowStarted.fulfill() }
+                    slowReturned.fulfill()
+                    return []
+                }
+                return fresh
+            },
+            maximumItemCount: { 10 },
+            debounceDuration: .zero,
+            onSelectEntry: { entries, index in played.append(entries[index].id) },
+            onSelectRecentQuery: { _ in XCTFail("Stale selection") }
+        )
+        let template = coordinator.makeSearchTemplate(generation: 7)
+        var stale: CPListItem?
+        coordinator.searchTemplate(template, updatedSearchText: "") { stale = $0.first }
+        var events = [[CPListItem]]()
+        coordinator.searchTemplate(template, updatedSearchText: "slow") { events.append($0) }
+        await fulfillment(of: [slowStarted], timeout: 5)
+        let freshDone = expectation(description: "Second query completes")
+        coordinator.searchTemplate(template, updatedSearchText: "fresh") {
+            events.append($0)
+            freshDone.fulfill()
+        }
+        await fulfillment(of: [freshDone], timeout: 5)
+        resumeFirst?.resume()
+        await fulfillment(of: [slowReturned], timeout: 5)
+        XCTAssertEqual(events.map(\.count), [0, 2])
+        let selected = try XCTUnwrap(events.last?.last)
+        var completions = 0
+        coordinator.searchTemplate(template, selectedResult: try XCTUnwrap(stale)) { completions += 1 }
+        coordinator.searchTemplate(template, selectedResult: selected) { completions += 1 }
+        XCTAssertEqual(played, ["B"])
+        XCTAssertEqual(completions, 2)
+    }
+
+    func testKeyboardSearchPopAndDisconnectEachFlushPendingCallbackExactlyOnce() async {
+        let coordinator = CarPlayKeyboardSearchCoordinator(
+            isConnected: { $0 == 4 }, recentQueries: { [] },
+            searchEntries: { _ in XCTFail("Cancelled before lookup"); return [] },
+            onSelectEntry: { _, _ in XCTFail("Disconnected") },
+            onSelectRecentQuery: { _ in XCTFail("Disconnected") }
+        )
+        let first = coordinator.makeSearchTemplate(generation: 4)
+        let second = coordinator.makeSearchTemplate(generation: 4)
+        var events: [String] = []
+        coordinator.searchTemplate(first, updatedSearchText: "one") {
+            XCTAssertTrue($0.isEmpty)
+            events.append("one")
+        }
+        coordinator.searchTemplate(second, updatedSearchText: "two") {
+            XCTAssertTrue($0.isEmpty)
+            events.append("two")
+        }
+        coordinator.unregister(second)
+        XCTAssertEqual(events, ["two"])
+        XCTAssertEqual(coordinator.activeSessionCount, 1)
+        coordinator.invalidateAll()
+        XCTAssertEqual(coordinator.activeSessionCount, 0)
+        coordinator.searchTemplate(first, updatedSearchText: "late") {
+            XCTAssertTrue($0.isEmpty)
+            events.append("late")
+        }
+        await Task.yield()
+        XCTAssertEqual(events, ["two", "one", "late"])
     }
 }
