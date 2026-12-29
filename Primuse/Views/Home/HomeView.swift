@@ -744,16 +744,6 @@ private extension HomeFilterBarLabelStyle {
 }
 #endif
 
-/// 自带横向手势的电台大卡按屏幕坐标登记范围，起手时才读取，避免滚动触发重画。
-@MainActor
-final class HomeFaceSwipeExclusion {
-    var frame: CGRect?
-}
-
-extension EnvironmentValues {
-    @Entry var homeFaceSwipeExclusion: HomeFaceSwipeExclusion? = nil
-}
-
 #if os(iOS)
 /// 横向翻页与纵向滚动同时识别，内部的横向内容由它自己的手势接管。
 private struct HomeFaceSwipeContainer<Content: View>: View {
@@ -977,205 +967,6 @@ struct HomeRadioStationsPage: View {
             .minimalNavigationDetail()
             #endif
     }
-}
-
-/// 首页电台面顶上那张大卡。单独成视图:左右切台只重画这张卡,不让整个首页跟着重算;
-/// 播放状态也只在这里观察。台名只排一行、下面那行说明始终占一行,
-/// 有的台带格式码率、有的台名长,卡片高度都不变,切台时下面的电台墙不跟着上下跳。
-private struct HomeRadioSpotlightCard: View {
-    @Binding var selectedStationID: String?
-    let stations: [RadioStation]
-    let usesPadMetrics: Bool
-    let onToggle: (RadioStation) -> Void
-
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(\.pmHeightClass) private var heightClass
-    @AppStorage(HomeRadioWallPreferences.showsStreamInfoKey) private var showsStreamInfo = true
-    @Environment(\.homeFaceSwipeExclusion) private var swipeExclusion
-
-    private var selectedStation: RadioStation? {
-        if let selectedStationID,
-           let selected = stations.first(where: { $0.id == selectedStationID }) {
-            return selected
-        }
-        if let current = player.currentRadioStation,
-           stations.contains(where: { $0.id == current.id }) {
-            return current
-        }
-        return stations.first
-    }
-
-    var body: some View {
-        if let station = selectedStation {
-            card(station)
-        }
-    }
-
-    private func select(relativeTo station: RadioStation, offset: Int) {
-        guard stations.count > 1,
-              let index = stations.firstIndex(where: { $0.id == station.id }) else { return }
-        selectedStationID = stations[(index + offset + stations.count) % stations.count].id
-    }
-
-    private func card(_ station: RadioStation) -> some View {
-        let isCurrent = player.currentRadioStation?.id == station.id
-        let isPlaying = isCurrent && (player.isPlaying || player.isLoading)
-        let streamInfo = showsStreamInfo ? station.streamInfoSummary : nil
-        let subtitle = isCurrent ? (player.radioMetadataTitle ?? streamInfo) : streamInfo
-
-        return VStack(alignment: .leading, spacing: heightClass.value(14, compact: 10)) {
-            HStack(spacing: 20) {
-                RadioStationArtworkView(
-                    station: station,
-                    size: usesPadMetrics ? 126 : heightClass.value(106, compact: 76),
-                    cornerRadius: 20
-                )
-                .shadow(color: .black.opacity(0.2), radius: 10, y: 5)
-                .transaction { transaction in
-                    transaction.animation = nil
-                    transaction.disablesAnimations = true
-                }
-
-                // 卡片按有说明那一行时的高度排(下面那份看不见的只用来撑高),切台时下面的电台墙不跟着
-                // 上下跳(#320);没有说明的台收起这一行,多出来的高度分到上下两头,台名和按键之间
-                // 不再空出一大截(#336)。
-                ZStack(alignment: .leading) {
-                    textColumn(station, subtitle: subtitle ?? " ", isPlaying: isPlaying)
-                        .hidden()
-                        .accessibilityHidden(true)
-                    // 只取自己的高度居中摆,不跟着撑满:撑满时 Spacer 又会把按键推到底、空出那一截。
-                    textColumn(station, subtitle: subtitle, isPlaying: isPlaying)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .foregroundStyle(.white)
-        .padding(heightClass.value(18, compact: 14))
-        // 左边多留一点,封面不贴着卡片左缘,和右边「1 / 29」外侧的空白看着匀(#336)。
-        .padding(.leading, 6)
-        .frame(
-            maxWidth: .infinity,
-            minHeight: heightClass.value(142, compact: 110),
-            alignment: .leading
-        )
-        .background {
-            backdrop
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 22))
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24).onEnded { value in
-                guard abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
-                select(relativeTo: station, offset: value.translation.width < 0 ? 1 : -1)
-            }
-        )
-        // 在这张卡上左右划是切台,不是划回「全部」。
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { frame in
-            swipeExclusion?.frame = frame
-        }
-        .pmAnimation(.contentAppear, value: station.id)
-    }
-
-    private func textColumn(_ station: RadioStation, subtitle: String?, isPlaying: Bool) -> some View {
-        let currentIndex = stations.firstIndex(where: { $0.id == station.id }) ?? 0
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                // 只有真在播才亮红点 LIVE。无条件亮着的话，没播放时
-                // 卡片也在说"正在直播"，跟底部播放条自相矛盾。
-                if isPlaying {
-                    Circle()
-                        .fill(.red)
-                        .frame(width: 7, height: 7)
-                    Text("live_badge")
-                        .font(.caption2.weight(.bold))
-                        .tracking(0.8)
-                } else {
-                    Image(systemName: "radio")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text("radio_title")
-                        .font(.caption2.weight(.bold))
-                        .tracking(0.8)
-                }
-                Spacer()
-                Text("\(currentIndex + 1) / \(stations.count)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.72))
-            }
-
-            Text(station.name)
-                .font(.title3.weight(.bold))
-                .lineLimit(1)
-
-            if let subtitle {
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.76))
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 2)
-
-            HStack(spacing: 10) {
-                Button {
-                    select(relativeTo: station, offset: -1)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-                .background(.white.opacity(0.14), in: Circle())
-                .disabled(stations.count < 2)
-                .accessibilityLabel("radio_previous_station")
-
-                Button {
-                    onToggle(station)
-                } label: {
-                    Image(systemName: isPlaying ? "stop.fill" : "play.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .frame(width: 38, height: 38)
-                        .contentTransition(.symbolEffect(.replace))
-                        .pmAnimation(.control, value: isPlaying)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(ListeningSpace.radio.backdropTint)
-                .background(.white, in: Circle())
-                .accessibilityLabel(isPlaying ? "radio_stop" : "play")
-
-                Button {
-                    select(relativeTo: station, offset: 1)
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-                .background(.white.opacity(0.14), in: Circle())
-                .disabled(stations.count < 2)
-                .accessibilityLabel("radio_next_station")
-            }
-        }
-    }
-
-    /// 电台这一面跟电台的颜色(颜色和图标里电台那一项),不跟 App 主题色:
-    /// 主题跟随封面时,这张卡不该随正在放的歌变色(#313)。
-    private var backdrop: some View {
-        ZStack {
-            ListeningSpace.radio.backdropTint
-            LinearGradient(
-                colors: [ListeningSpace.radio.glyphTileTint.opacity(0.76), .clear],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            Color.black.opacity(0.08)
-        }
-    }
-}
-
-enum HomeRadioWallPreferences {
-    /// 电台卡片名字下面那行格式与码率要不要显示(首页电台墙与上面那张大卡)。
-    /// 正在播的那张照旧显示节目标题。
-    static let showsStreamInfoKey = "primuse.home.radioShowsStreamInfo"
 }
 
 /// 首页电台态的「我的电台」墙，全部电台都在这里。
@@ -1483,6 +1274,7 @@ struct HomeView: View {
     /// 折叠屏上根视图写入的窗口尺寸(与尺寸等级同一次更新);其它设备为 nil。
     @Environment(\.pmWindowCanvasSize) private var windowCanvasSize
     @State private var selectedHomeRadioID: String?
+    @State private var homeRadioTraversalResetToken = 0
     @State private var pendingInsecureHomeStation: RadioStation?
     /// 顶上筛选胶囊选中的那一类,空串是「全部」。记在本机:听书的人退出再进来仍停在有声,
     /// 电台、播客同理。不进 iCloud 同步的首页布局 —— 各台设备各听各的。
@@ -1856,7 +1648,7 @@ struct HomeView: View {
             #endif
             .modifier(HomeLibraryDestinationsModifier(
                 pendingInsecureHomeStation: $pendingInsecureHomeStation,
-                onAllowInsecureRadio: performHomeRadioToggle
+                onAllowInsecureRadio: performHomeRadioPlay
             ))
         }
         .mediaZoomNamespace(homeZoomNamespace)
@@ -3076,7 +2868,9 @@ struct HomeView: View {
                     selectedStationID: $selectedHomeRadioID,
                     stations: stations,
                     usesPadMetrics: usesPadMetrics,
-                    onToggle: toggleHomeRadio
+                    traversalResetToken: homeRadioTraversalResetToken,
+                    onToggle: toggleHomeRadio,
+                    onPlay: playHomeRadio
                 )
                 .padding(.horizontal, 16)
 
@@ -3085,6 +2879,7 @@ struct HomeView: View {
                     totalStationCount: radioStationsStore.stations.count,
                     cardSurface: homeCardSurface,
                     onSelect: { station in
+                        homeRadioTraversalResetToken &+= 1
                         selectedHomeRadioID = station.id
                         toggleHomeRadio(station)
                     },
@@ -3092,6 +2887,12 @@ struct HomeView: View {
                 )
                 .equatable()
             }
+        }
+        .onChange(of: radioFolderScope) { _, _ in
+            homeRadioTraversalResetToken &+= 1
+        }
+        .onChange(of: radioActiveTags) { _, _ in
+            homeRadioTraversalResetToken &+= 1
         }
         .onChange(of: player.currentRadioStation?.id) { _, stationID in
             guard let stationID,
@@ -3138,25 +2939,23 @@ struct HomeView: View {
     }
 
     private func toggleHomeRadio(_ station: RadioStation) {
-        if let url = station.url,
-           TrustedHTTPTransport.requiresPlainSocket(for: url),
-           let trustTarget = TrustedHTTPTransport.trustTarget(for: url),
-           !SSLTrustStore.allowsInsecureHTTPHostSync(domain: trustTarget) {
+        if RadioStationPlaybackAction.isActive(station, player: player) {
+            player.pause()
+            return
+        }
+        playHomeRadio(station)
+    }
+
+    private func playHomeRadio(_ station: RadioStation) {
+        if RadioStationPlaybackAction.requiresInsecureApproval(station) {
             pendingInsecureHomeStation = station
             return
         }
-        performHomeRadioToggle(station)
+        performHomeRadioPlay(station)
     }
 
-    private func performHomeRadioToggle(_ station: RadioStation) {
-        if player.currentRadioStation?.id == station.id,
-           player.isPlaying || player.isLoading {
-            player.pause()
-        } else {
-            SiriMediaInteractionDonor.donate(station: station)
-            let stations = visibleHomeRadioStations
-            Task { await player.play(station: station, within: stations) }
-        }
+    private func performHomeRadioPlay(_ station: RadioStation) {
+        RadioStationPlaybackAction.play(station, player: player, within: visibleHomeRadioStations)
     }
 
     /// Coalesce `searchRevision` storms (scan batches) into a single

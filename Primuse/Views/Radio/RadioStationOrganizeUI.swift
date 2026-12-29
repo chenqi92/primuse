@@ -138,6 +138,103 @@ struct RadioStationFilterBar: View {
     }
 }
 
+/// 电台页的文件夹与标签筛选条：支持上下文菜单与不区分大小写的文件夹匹配，
+/// 放在纵向滚动容器或列表页眉里随内容一起滚走。
+struct RadioStationsOrganizeBar<FolderMenu: View, TagMenu: View>: View {
+    let folders: [RadioStationFolderSummary]
+    let tags: [RadioStationTagSummary]
+    let totalStationCount: Int
+    let ungroupedStationCount: Int
+    @Binding var folderScope: RadioStationFilter.FolderScope
+    @Binding var activeTags: Set<String>
+    @ViewBuilder let folderActions: (String) -> FolderMenu
+    @ViewBuilder let tagActions: (String) -> TagMenu
+
+    var body: some View {
+        if !folders.isEmpty || !tags.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if !folders.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 8) {
+                            RadioFilterChip(
+                                title: String(localized: "radio_folder_all"),
+                                systemImage: "square.grid.2x2",
+                                count: totalStationCount,
+                                isSelected: isScopeSelected(.all)
+                            ) { folderScope = .all }
+
+                            if ungroupedStationCount > 0 {
+                                RadioFilterChip(
+                                    title: String(localized: "radio_folder_ungrouped"),
+                                    systemImage: "tray",
+                                    count: ungroupedStationCount,
+                                    isSelected: isScopeSelected(.ungrouped)
+                                ) { folderScope = .ungrouped }
+                            }
+
+                            ForEach(folders) { folder in
+                                RadioFilterChip(
+                                    title: folder.name,
+                                    systemImage: "folder",
+                                    count: folder.stationCount,
+                                    isSelected: isScopeSelected(.folder(folder.name))
+                                ) {
+                                    folderScope = isScopeSelected(.folder(folder.name))
+                                        ? .all
+                                        : .folder(folder.name)
+                                }
+                                .contextMenu { folderActions(folder.name) }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .pmPinnedRowStopsAtVerticalBar()
+                }
+
+                if !tags.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 8) {
+                            ForEach(tags) { tag in
+                                RadioFilterChip(
+                                    title: tag.name,
+                                    systemImage: "tag",
+                                    count: tag.stationCount,
+                                    isSelected: activeTags.contains(tag.name),
+                                    tint: RadioTagPalette.color(for: tag.name)
+                                ) {
+                                    if activeTags.contains(tag.name) {
+                                        activeTags.remove(tag.name)
+                                    } else {
+                                        activeTags.insert(tag.name)
+                                    }
+                                }
+                                .contextMenu { tagActions(tag.name) }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .pmPinnedRowStopsAtVerticalBar()
+                }
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 4)
+        }
+    }
+
+    private func isScopeSelected(_ scope: RadioStationFilter.FolderScope) -> Bool {
+        switch (folderScope, scope) {
+        case (.all, .all), (.ungrouped, .ungrouped):
+            return true
+        case (.folder(let lhs), .folder(let rhs)):
+            return RadioStationOrganization.isSameName(lhs, rhs)
+        default:
+            return false
+        }
+    }
+}
+
 /// 筛选条上的一颗胶囊。选中态用 tint 填充，未选中态是一层淡底。
 struct RadioFilterChip: View {
     let title: String

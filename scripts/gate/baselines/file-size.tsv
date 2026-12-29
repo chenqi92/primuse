@@ -73,7 +73,7 @@ Primuse/Views/Home/HomeForYouSection.swift	1021
 Primuse/Views/Home/HomeHeroRecommendations.swift	1087
 Primuse/Views/Home/HomeListeningSpaces.swift	1279
 Primuse/Views/Home/HomeStartListeningSection.swift	1559
-Primuse/Views/Home/HomeView.swift	5191
+Primuse/Views/Home/HomeView.swift	4990
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2174
 Primuse/Views/Library/AlbumDetailView.swift	1499
 Primuse/Views/Library/AlbumGridView.swift	1091
@@ -111,7 +111,7 @@ Primuse/Views/NowPlaying/ScrapeFieldReviewView.swift	1133
 Primuse/Views/NowPlaying/SpokenWordPlayerComponents.swift	3668
 Primuse/Views/Podcast/PodcastComponents.swift	1355
 Primuse/Views/Podcast/PodcastLibraryView.swift	1844
-Primuse/Views/Radio/RadioStationsView.swift	2153
+Primuse/Views/Radio/RadioStationsView.swift	2134
 Primuse/Views/Radio/RadioSubscriptionsView.swift	1136
 Primuse/Views/Search/SearchView.swift	5312
 Primuse/Views/Settings/AISettingsView.swift	2568

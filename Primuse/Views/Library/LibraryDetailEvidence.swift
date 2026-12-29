@@ -194,9 +194,17 @@ struct LibraryDetailEvidenceHost: View {
     }
 
     var body: some View {
+        if set == "radio" {
+            RadioHomeEvidenceHost()
+        } else {
+            libraryFrames
+        }
+    }
+
+    private var libraryFrames: some View {
         let album = library.catalogAlbums().first { albumNeedle.isEmpty || $0.title.lowercased().contains(albumNeedle) }
         let artist = library.catalogArtists().first { artistNeedle.isEmpty || $0.name.lowercased().contains(artistNeedle) }
-        GeometryReader { geometry in
+        return GeometryReader { geometry in
             if let album, let artist, let morphPage, morphViewports.count > 1 {
                 // 同一个页面、同一个框，只换尺寸：页面自己的视图身份不变，和真机开合、转屏一样。
                 let widest = morphViewports.map(\.size.width).max() ?? 1
@@ -422,6 +430,47 @@ extension EnvironmentValues {
 #endif
 
 #if DEBUG && os(iOS)
+/// 用独立电台清单和播放会话检查首页切台与管理页滚动，不把测试电台写入本机收藏。
+private struct RadioHomeEvidenceHost: View {
+    @State private var model = HomeView.Model()
+    @State private var fixture = SongLocationEvidenceFixture()
+    private static let stations: RadioStationsStore = {
+        let port = UInt16(ProcessInfo.processInfo.environment["PRIMUSE_RADIO_TEST_PORT"] ?? "") ?? 1
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("radio-home-test.json")
+        let store = RadioStationsStore(storeURL: url)
+        for index in 1...42 {
+            store.upsertFromRemote(RadioStation(
+                id: "test-radio-\(index)", name: "Station \(index)",
+                streamURL: "http://127.0.0.1:\(port)/\(index).mp3",
+                sortOrder: index, folderName: index <= 30 ? "East" : "West",
+                tagNames: index <= 30 ? ["Pop"] : ["Talk"]
+            ))
+        }
+        for (rank, index) in [3, 5, 2].enumerated() {
+            store.markPlayed("test-radio-\(index)", at: Date(timeIntervalSince1970: Double(100 - rank)))
+        }
+        return store
+    }()
+
+    var body: some View {
+        HomeView(model: model, openLibrarySongs: {})
+            .environment(model)
+            .environment(fixture.library)
+            .environment(fixture.sources)
+            .environment(fixture.player)
+            .environment(Self.stations)
+            .onChange(of: fixture.player.currentRadioStation?.id) { _, id in
+                if let id { Self.stations.markPlayed(id) }
+            }
+            .safeAreaInset(edge: .bottom) {
+                let player = fixture.player
+                Text(verbatim: player.currentRadioStation?.id ?? "-")
+                    .accessibilityIdentifier("radioFixture.transport")
+                    .accessibilityValue(Text(verbatim: player.isPlaying ? "playing" : "idle"))
+            }
+    }
+}
+
 @MainActor
 private final class SongLocationEvidenceFixture {
     static var showsContentTags: Bool {

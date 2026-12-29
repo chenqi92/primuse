@@ -85,4 +85,79 @@ struct HomeSpotlightSelectionTests {
         #expect(legacy.order == .recent)
         #expect(legacy.pinnedIDs == ["x", "y"])
     }
+
+    private func station(_ id: String, _ name: String, played: TimeInterval? = nil) -> RadioStation {
+        RadioStation(
+            id: id,
+            name: name,
+            streamURL: "https://example.com/\(id).mp3",
+            lastPlayedAt: played.map(Date.init(timeIntervalSince1970:))
+        )
+    }
+
+    @Test("首页电台大卡顺序不截断到 12，筛选取交集并在无命中时退回可见列表")
+    func radioSpotlightOrderPreservesAllAndFallsBack() {
+        let many = (1...15).map { station("s\($0)", String(format: "Station %02d", $0)) }
+        #expect(HomeRadioSpotlightOrder(stations: many, selection: .init(order: .custom)).stationIDs == many.map(\.id))
+        let reversedIDs = many.reversed().map(\.id)
+        #expect(HomeRadioSpotlightOrder(stations: many, selection: .init(order: .custom, pinnedIDs: reversedIDs)).stationIDs == reversedIDs)
+
+        let filtered = [station("a", "Charlie"), station("d", "Delta")]
+        #expect(HomeRadioSpotlightOrder(stations: filtered, selection: .init(order: .custom, pinnedIDs: ["c", "d", "b"])).stationIDs == ["d"])
+        #expect(HomeRadioSpotlightOrder(stations: filtered, selection: .init(order: .name, pinnedIDs: ["b", "c"])).stationIDs == ["a", "d"])
+        #expect(HomeRadioSpotlightOrder(stations: [], selection: .init()).stationIDs.isEmpty)
+    }
+
+    @Test("仅更新 lastPlayedAt 不触发重排，可沿最近顺序连续切过 3 台以上并回绕；结构变化时触发刷新")
+    func radioSpotlightOrderStableAcrossRecentPlayAndRefreshesOnChanges() {
+        let initial = [
+            station("a", "Alpha", played: 400),
+            station("b", "Bravo", played: 300),
+            station("c", "Charlie", played: 200),
+            station("d", "Delta", played: 100),
+        ]
+        let selection = HomeSpotlightSelection(order: .recent)
+        let order = HomeRadioSpotlightOrder(stations: initial, selection: selection)
+        #expect(order.stationIDs == ["a", "b", "c", "d"])
+
+        var stations = initial
+        var selectedID: String? = "a"
+        var visited: [String] = []
+        for (stepIndex, offset) in [1, 1, 1, 1, -1, -1].enumerated() {
+            let nextID = order.steppedID(selectedID: selectedID, playingID: selectedID, offset: offset)!
+            visited.append(nextID)
+            selectedID = nextID
+            var updated = stations
+            if let idx = updated.firstIndex(where: { $0.id == nextID }) {
+                updated[idx].lastPlayedAt = Date(timeIntervalSince1970: Double(500 + stepIndex * 10))
+            }
+            #expect(!HomeRadioSpotlightOrder.needsRefresh(from: stations, to: updated))
+            stations = updated
+        }
+        #expect(visited == ["b", "c", "d", "a", "d", "c"])
+
+        var renamed = stations
+        renamed[0].name = "Zulu"
+        #expect(HomeRadioSpotlightOrder.needsRefresh(from: stations, to: renamed))
+        #expect(HomeRadioSpotlightOrder.needsRefresh(from: stations, to: Array(stations.dropLast())))
+        #expect(HomeRadioSpotlightOrder.needsRefresh(from: stations, to: Array(stations.reversed())))
+        #expect(HomeRadioSpotlightOrder(stations: stations, selection: .init(order: .name)).stationIDs == ["a", "b", "c", "d"])
+    }
+
+    @Test("电台墙选中挑选之外的台时，大卡从首项展示并正常上下切台回绕")
+    func radioSpotlightOrderHandlesOutOfPickWallSelection() {
+        let stations = [
+            station("a", "Alpha"),
+            station("b", "Bravo"),
+            station("c", "Charlie"),
+            station("d", "Delta"),
+        ]
+        let order = HomeRadioSpotlightOrder(stations: stations, selection: .init(order: .custom, pinnedIDs: ["d", "b", "c"]))
+        #expect(order.displayedID(selectedID: "a", playingID: "a") == "d")
+        #expect(order.steppedID(selectedID: "a", playingID: "a", offset: 1) == "b")
+        #expect(order.steppedID(selectedID: "a", playingID: "a", offset: -1) == "c")
+
+        let single = HomeRadioSpotlightOrder(stations: stations, selection: .init(order: .custom, pinnedIDs: ["b"]))
+        #expect(single.steppedID(selectedID: "a", playingID: "a", offset: 1) == nil)
+    }
 }

@@ -30,13 +30,18 @@ enum RadioStationPlaybackAction {
         player.currentRadioStation?.id == station.id && (player.isPlaying || player.isLoading)
     }
 
+    /// 直接起播这个台（不触发暂停），覆盖可能尚在解析中的前一次切台请求。已确认过（或不需要确认）明文 HTTP 时调用。
+    static func play(_ station: RadioStation, player: AudioPlayerService, within stations: [RadioStation]) {
+        SiriMediaInteractionDonor.donate(station: station)
+        Task { await player.play(station: station, within: stations) }
+    }
+
     /// 正在播这个台就停，否则起播。已确认过（或不需要确认）明文 HTTP 时调用。
     static func toggle(_ station: RadioStation, player: AudioPlayerService, within stations: [RadioStation]) {
         if isActive(station, player: player) {
             player.pause()
         } else {
-            SiriMediaInteractionDonor.donate(station: station)
-            Task { await player.play(station: station, within: stations) }
+            play(station, player: player, within: stations)
         }
     }
 }
@@ -472,6 +477,265 @@ struct RadioAddStationCard: View {
             #else
             RadioStationEditorView(station: nil)
             #endif
+        }
+    }
+}
+
+// MARK: - 首页电台大卡
+
+/// 自带横向手势的电台大卡按屏幕坐标登记范围，起手时才读取，避免滚动触发重画。
+@MainActor
+final class HomeFaceSwipeExclusion {
+    var frame: CGRect?
+}
+
+extension EnvironmentValues {
+    @Entry var homeFaceSwipeExclusion: HomeFaceSwipeExclusion? = nil
+}
+
+enum HomeRadioWallPreferences {
+    /// 电台卡片名字下面那行格式与码率要不要显示（首页电台墙与上面那张大卡）。
+    /// 正在播的那张照旧显示节目标题。
+    static let showsStreamInfoKey = "primuse.home.radioShowsStreamInfo"
+}
+
+/// 首页电台面顶上那张大卡。按 `HomeSpotlightSelection.radioStorageKey` 的挑选与顺序展示并切换
+/// （无命中挑选时退回当前可见列表，不截断到 12）。遍历顺序只在初次显示或挑选/列表结构变化时重算，
+/// 不随播放元数据和 `lastPlayedAt` 刷新重排。
+struct HomeRadioSpotlightCard: View {
+    @Binding var selectedStationID: String?
+    let stations: [RadioStation]
+    let usesPadMetrics: Bool
+    let traversalResetToken: Int
+    let onToggle: (RadioStation) -> Void
+    let onPlay: (RadioStation) -> Void
+
+    @AppStorage(HomeSpotlightSelection.radioStorageKey) private var spotlightRawValue = ""
+    @State private var order = HomeRadioSpotlightOrder()
+
+    var body: some View {
+        let resolvedOrder = order.stationIDs.isEmpty ? makeOrder(for: stations) : order
+        HomeRadioSpotlightContent(
+            selectedStationID: $selectedStationID,
+            order: resolvedOrder,
+            stations: stations,
+            usesPadMetrics: usesPadMetrics,
+            onToggle: onToggle,
+            onPlay: onPlay
+        )
+        .onAppear {
+            if order.stationIDs.isEmpty { order = resolvedOrder }
+        }
+        .onChange(of: spotlightRawValue) { _, _ in
+            order = makeOrder(for: stations)
+        }
+        .onChange(of: stations) { oldStations, newStations in
+            if HomeRadioSpotlightOrder.needsRefresh(from: oldStations, to: newStations) {
+                order = makeOrder(for: newStations)
+            }
+        }
+        .onChange(of: traversalResetToken) { _, _ in
+            order = makeOrder(for: stations)
+        }
+    }
+
+    private func makeOrder(for stations: [RadioStation]) -> HomeRadioSpotlightOrder {
+        HomeRadioSpotlightOrder(
+            stations: stations,
+            selection: HomeSpotlightSelection.decode(spotlightRawValue)
+        )
+    }
+}
+
+/// 实际观察播放状态与元数据的大卡内容：切台或节目标题刷新时只重绘这一层，
+/// 不重复解码首页挑选配置或重排电台列表。
+private struct HomeRadioSpotlightContent: View {
+    @Binding var selectedStationID: String?
+    let order: HomeRadioSpotlightOrder
+    let stations: [RadioStation]
+    let usesPadMetrics: Bool
+    let onToggle: (RadioStation) -> Void
+    let onPlay: (RadioStation) -> Void
+
+    @Environment(AudioPlayerService.self) private var player
+    @Environment(\.pmHeightClass) private var heightClass
+    @AppStorage(HomeRadioWallPreferences.showsStreamInfoKey) private var showsStreamInfo = true
+    @Environment(\.homeFaceSwipeExclusion) private var swipeExclusion
+
+    var body: some View {
+        let stationID = order.displayedID(
+            selectedID: selectedStationID,
+            playingID: player.currentRadioStation?.id
+        )
+        if let station = stationID.flatMap({ id in stations.first(where: { $0.id == id }) }) ?? stations.first {
+            card(station)
+        }
+    }
+
+    private func preview(offset: Int) {
+        guard let targetID = order.steppedID(
+            selectedID: selectedStationID,
+            playingID: player.currentRadioStation?.id,
+            offset: offset
+        ) else { return }
+        selectedStationID = targetID
+    }
+
+    private func step(offset: Int) {
+        guard let targetID = order.steppedID(
+            selectedID: selectedStationID,
+            playingID: player.currentRadioStation?.id,
+            offset: offset
+        ),
+              let target = stations.first(where: { $0.id == targetID }) else { return }
+        selectedStationID = target.id
+        onPlay(target)
+    }
+
+    private func card(_ station: RadioStation) -> some View {
+        let isCurrent = player.currentRadioStation?.id == station.id
+        let isPlaying = isCurrent && (player.isPlaying || player.isLoading)
+        let streamInfo = showsStreamInfo ? station.streamInfoSummary : nil
+        let subtitle = isCurrent ? (player.radioMetadataTitle ?? streamInfo) : streamInfo
+
+        return VStack(alignment: .leading, spacing: heightClass.value(14, compact: 10)) {
+            HStack(spacing: 20) {
+                RadioStationArtworkView(
+                    station: station,
+                    size: usesPadMetrics ? 126 : heightClass.value(106, compact: 76),
+                    cornerRadius: 20
+                )
+                .shadow(color: .black.opacity(0.2), radius: 10, y: 5)
+                .transaction { transaction in
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
+
+                // 卡片按有说明那一行时的高度排，切台时下面的电台墙不跟着上下跳；
+                // 没有说明的台收起这一行，让台名和按键之间保持紧凑。
+                ZStack(alignment: .leading) {
+                    textColumn(station, subtitle: subtitle ?? " ", isPlaying: isPlaying)
+                        .hidden()
+                        .accessibilityHidden(true)
+                    textColumn(station, subtitle: subtitle, isPlaying: isPlaying)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(heightClass.value(18, compact: 14))
+        .padding(.leading, 6)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: heightClass.value(142, compact: 110),
+            alignment: .leading
+        )
+        .background {
+            backdrop
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 22))
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24).onEnded { value in
+                guard abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
+                preview(offset: value.translation.width < 0 ? 1 : -1)
+            }
+        )
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { frame in
+            swipeExclusion?.frame = frame
+        }
+        .pmAnimation(.contentAppear, value: station.id)
+    }
+
+    private func textColumn(_ station: RadioStation, subtitle: String?, isPlaying: Bool) -> some View {
+        let currentIndex = order.stationIDs.firstIndex(of: station.id) ?? 0
+        let totalCount = order.stationIDs.count
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                if isPlaying {
+                    Circle()
+                        .fill(.red)
+                        .frame(width: 7, height: 7)
+                    Text("live_badge")
+                        .font(.caption2.weight(.bold))
+                        .tracking(0.8)
+                } else {
+                    Image(systemName: "radio")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("radio_title")
+                        .font(.caption2.weight(.bold))
+                        .tracking(0.8)
+                }
+                Spacer()
+                Text("\(currentIndex + 1) / \(totalCount)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.72))
+            }
+
+            Text(station.name)
+                .font(.title3.weight(.bold))
+                .lineLimit(1)
+
+            if let subtitle {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.76))
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 2)
+
+            HStack(spacing: 10) {
+                Button {
+                    step(offset: -1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .background(.white.opacity(0.14), in: Circle())
+                .disabled(totalCount < 2)
+                .accessibilityLabel("radio_previous_station")
+
+                Button {
+                    onToggle(station)
+                } label: {
+                    Image(systemName: isPlaying ? "stop.fill" : "play.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .frame(width: 38, height: 38)
+                        .contentTransition(.symbolEffect(.replace))
+                        .pmAnimation(.control, value: isPlaying)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(ListeningSpace.radio.backdropTint)
+                .background(.white, in: Circle())
+                .accessibilityLabel(isPlaying ? "radio_stop" : "play")
+
+                Button {
+                    step(offset: 1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .background(.white.opacity(0.14), in: Circle())
+                .disabled(totalCount < 2)
+                .accessibilityLabel("radio_next_station")
+            }
+        }
+    }
+
+    private var backdrop: some View {
+        ZStack {
+            ListeningSpace.radio.backdropTint
+            LinearGradient(
+                colors: [ListeningSpace.radio.glyphTileTint.opacity(0.76), .clear],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Color.black.opacity(0.08)
         }
     }
 }

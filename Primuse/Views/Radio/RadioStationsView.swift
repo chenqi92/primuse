@@ -122,12 +122,8 @@ struct RadioStationsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            subscriptionBar
-            organizeBar
-            content
-        }
-        .navigationTitle(navigationTitleText)
+        content
+            .navigationTitle(navigationTitleText)
         #if os(iOS)
         .libraryPageFind(text: $searchText, prompt: "radio_search_placeholder")
         #else
@@ -299,24 +295,59 @@ struct RadioStationsView: View {
     @ViewBuilder
     private var content: some View {
         if store.stations.isEmpty {
-            ContentUnavailableView {
-                Label("radio_empty_title", systemImage: "radio")
-            } description: {
-                Text("radio_empty_description")
+            emptyScrollState {
+                ContentUnavailableView {
+                    Label("radio_empty_title", systemImage: "radio")
+                } description: {
+                    Text("radio_empty_description")
+                }
             }
         } else if visibleStations.isEmpty {
-            ContentUnavailableView {
-                Label("radio_filter_empty_title", systemImage: "line.3.horizontal.decrease.circle")
-            } description: {
-                Text("radio_filter_empty_description")
-            } actions: {
-                Button("radio_filter_clear") { clearFilters() }
+            emptyScrollState {
+                ContentUnavailableView {
+                    Label("radio_filter_empty_title", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    Text("radio_filter_empty_description")
+                } actions: {
+                    Button("radio_filter_clear") { clearFilters() }
+                }
             }
         } else if isManaging {
             manageList
         } else {
             stationGrid
         }
+    }
+
+    private var hasScrollableHeader: Bool {
+        !RadioSubscriptionsStore.shared.subscriptions.isEmpty
+            || !folders.isEmpty
+            || !tags.isEmpty
+    }
+
+    @ViewBuilder
+    private var scrollableHeader: some View {
+        if hasScrollableHeader {
+            VStack(alignment: .leading, spacing: 0) {
+                subscriptionBar
+                organizeBar
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func emptyScrollState<Empty: View>(@ViewBuilder empty: () -> Empty) -> some View {
+        let emptyView = empty()
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                scrollableHeader
+                emptyView
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+            }
+        }
+        .pmExtendsUnderVerticalBar()
     }
 
     // MARK: - 清单订阅状态
@@ -339,80 +370,18 @@ struct RadioStationsView: View {
 
     // MARK: - 文件夹与标签筛选条
 
-    /// 固定在电台列表上方、不随列表滚动;iPhone Duo 竖栏时两排胶囊停在竖栏前(列表本身铺过去)。
-    @ViewBuilder
+    /// 随电台内容一起纵向滚走，回到顶部时重新出现；iPhone Duo 竖栏时停在竖栏前。
     private var organizeBar: some View {
-        let folderChips = folders
-        let tagChips = tags
-        if !folderChips.isEmpty || !tagChips.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                if !folderChips.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 8) {
-                            RadioFilterChip(
-                                title: String(localized: "radio_folder_all"),
-                                systemImage: "square.grid.2x2",
-                                count: store.stations.count,
-                                isSelected: isScopeSelected(.all)
-                            ) { folderScope = .all }
-
-                            let ungrouped = store.ungroupedStationCount
-                            if ungrouped > 0 {
-                                RadioFilterChip(
-                                    title: String(localized: "radio_folder_ungrouped"),
-                                    systemImage: "tray",
-                                    count: ungrouped,
-                                    isSelected: isScopeSelected(.ungrouped)
-                                ) { folderScope = .ungrouped }
-                            }
-
-                            ForEach(folderChips) { folder in
-                                RadioFilterChip(
-                                    title: folder.name,
-                                    systemImage: "folder",
-                                    count: folder.stationCount,
-                                    isSelected: isScopeSelected(.folder(folder.name))
-                                ) {
-                                    folderScope = isScopeSelected(.folder(folder.name))
-                                        ? .all
-                                        : .folder(folder.name)
-                                }
-                                .contextMenu { folderChipActions(folder.name) }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                    }
-                    .pmPinnedRowStopsAtVerticalBar()
-                }
-
-                if !tagChips.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 8) {
-                            ForEach(tagChips) { tag in
-                                RadioFilterChip(
-                                    title: tag.name,
-                                    systemImage: "tag",
-                                    count: tag.stationCount,
-                                    isSelected: activeTags.contains(tag.name),
-                                    tint: RadioTagPalette.color(for: tag.name)
-                                ) {
-                                    if activeTags.contains(tag.name) {
-                                        activeTags.remove(tag.name)
-                                    } else {
-                                        activeTags.insert(tag.name)
-                                    }
-                                }
-                                .contextMenu { tagChipActions(tag.name) }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                    }
-                    .pmPinnedRowStopsAtVerticalBar()
-                }
-            }
-            .padding(.top, 8)
-            .padding(.bottom, 4)
-        }
+        RadioStationsOrganizeBar(
+            folders: folders,
+            tags: tags,
+            totalStationCount: store.stations.count,
+            ungroupedStationCount: store.ungroupedStationCount,
+            folderScope: $folderScope,
+            activeTags: $activeTags,
+            folderActions: folderChipActions,
+            tagActions: tagChipActions
+        )
     }
 
     @ViewBuilder
@@ -435,17 +404,6 @@ struct RadioStationsView: View {
         }
         Button("radio_tag_delete", systemImage: "trash", role: .destructive) {
             tagToDelete = name
-        }
-    }
-
-    private func isScopeSelected(_ scope: RadioStationFilter.FolderScope) -> Bool {
-        switch (folderScope, scope) {
-        case (.all, .all), (.ungrouped, .ungrouped):
-            return true
-        case (.folder(let lhs), .folder(let rhs)):
-            return RadioStationOrganization.isSameName(lhs, rhs)
-        default:
-            return false
         }
     }
 
@@ -953,49 +911,55 @@ struct RadioStationsView: View {
         let priorities = store.priorityByID
         let total = store.stations.count
         return ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                // 「正在播」只在有台在播时出现；「最近收听」在搜索/筛选时让位给结果清单。
-                RadioNowPlayingCard { station in detailStation = station }
+            VStack(alignment: .leading, spacing: 0) {
+                scrollableHeader
 
-                if !filter.isNarrowed {
-                    RadioRecentStationsSection(
-                        horizontalInset: 16,
-                        onPlay: { toggle($0) },
-                        onDetails: { detailStation = $0 }
-                    )
-                    // 横排贴着屏幕边滑，内容自己留 16pt 边距。
-                    .padding(.horizontal, -16)
-                }
+                VStack(alignment: .leading, spacing: 20) {
+                    // 「正在播」只在有台在播时出现；「最近收听」在搜索/筛选时让位给结果清单。
+                    RadioNowPlayingCard { station in detailStation = station }
 
-                LazyVGrid(
-                    columns: columns,
-                    alignment: .leading,
-                    spacing: layoutMode == .cover ? 14 : 16,
-                    pinnedViews: [.sectionHeaders]
-                ) {
-                    if showsFolderSections {
-                        // 分段只在没筛选时出现，这时可见的就是全部电台，直接用存储里分好的。
-                        ForEach(store.folderGroups) { group in
-                            Section {
-                                ForEach(group.stations) { station in
-                                    stationItem(
-                                        station,
-                                        priority: priorities[station.id] ?? 1,
-                                        total: total
-                                    )
+                    if !filter.isNarrowed {
+                        RadioRecentStationsSection(
+                            horizontalInset: 16,
+                            onPlay: { toggle($0) },
+                            onDetails: { detailStation = $0 }
+                        )
+                        // 横排贴着屏幕边滑，内容自己留 16pt 边距。
+                        .padding(.horizontal, -16)
+                    }
+
+                    LazyVGrid(
+                        columns: columns,
+                        alignment: .leading,
+                        spacing: layoutMode == .cover ? 14 : 16,
+                        pinnedViews: [.sectionHeaders]
+                    ) {
+                        if showsFolderSections {
+                            // 分段只在没筛选时出现，这时可见的就是全部电台，直接用存储里分好的。
+                            ForEach(store.folderGroups) { group in
+                                Section {
+                                    ForEach(group.stations) { station in
+                                        stationItem(
+                                            station,
+                                            priority: priorities[station.id] ?? 1,
+                                            total: total
+                                        )
+                                    }
+                                } header: {
+                                    folderSectionHeader(group)
                                 }
-                            } header: {
-                                folderSectionHeader(group)
                             }
-                        }
-                    } else {
-                        ForEach(visibleStations) { station in
-                            stationItem(station, priority: priorities[station.id] ?? 1, total: total)
+                        } else {
+                            ForEach(visibleStations) { station in
+                                stationItem(station, priority: priorities[station.id] ?? 1, total: total)
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, hasScrollableHeader ? 12 : 16)
+                .padding(.bottom, 16)
             }
-            .padding(16)
         }
         // iPhone Duo 竖栏：电台卡片带「⋯」，和上面的筛选条一样停在竖栏左侧；最近播放的横滑一排铺到屏幕右缘。
         .pmExtendsUnderVerticalBar()
@@ -1142,37 +1106,54 @@ struct RadioStationsView: View {
     /// 贴标签是用户自己的整理，对镜像同样成立。
     private var manageList: some View {
         List(selection: $selection) {
-            Section {
-                ForEach(visibleStations) { station in
-                    manageRow(station: station)
-                        .tag(station.id)
-                        .deleteDisabled(station.isServerMirror)
+            if hasScrollableHeader {
+                Section {
+                    manageRows
+                } header: {
+                    scrollableHeader
+                        .textCase(nil)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+                } footer: {
+                    Text("radio_manage_footer")
                 }
-                .onMove(perform: moveVisible)
-                .onDelete { offsets in
-                    switch RadioOrganizeSelectionPolicy.swipeDeletePlan(
-                        offsets: offsets,
-                        visibleStations: visibleStations
-                    ) {
-                    case .none:
-                        break
-                    case .deleteImmediately(let ids):
-                        store.remove(ids: ids)
-                        selection.subtract(ids)
-                    case .confirmSubscribed(let station):
-                        subscribedStationToDelete = station
-                    case .confirmBatch(let stations):
-                        pendingBatchDelete = RadioBatchDeleteConfirmation(stations: stations)
-                    }
+            } else {
+                Section {
+                    manageRows
+                } footer: {
+                    Text("radio_manage_footer")
                 }
-            } footer: {
-                Text("radio_manage_footer")
             }
         }
         #if os(iOS)
         .listStyle(.insetGrouped)
         .environment(\.editMode, .constant(.active))
         #endif
+    }
+
+    @ViewBuilder
+    private var manageRows: some View {
+        ForEach(visibleStations) { station in
+            manageRow(station: station)
+                .tag(station.id)
+                .deleteDisabled(station.isServerMirror)
+        }
+        .onMove(perform: moveVisible)
+        .onDelete { offsets in
+            switch RadioOrganizeSelectionPolicy.swipeDeletePlan(
+                offsets: offsets,
+                visibleStations: visibleStations
+            ) {
+            case .none:
+                break
+            case .deleteImmediately(let ids):
+                store.remove(ids: ids)
+                selection.subtract(ids)
+            case .confirmSubscribed(let station):
+                subscribedStationToDelete = station
+            case .confirmBatch(let stations):
+                pendingBatchDelete = RadioBatchDeleteConfirmation(stations: stations)
+            }
+        }
     }
 
     /// 在当前可见的子集里拖动排序。筛选状态下不能直接把可见下标喂给全局顺序 ——

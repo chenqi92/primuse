@@ -1,5 +1,82 @@
 import XCTest
 
+@MainActor
+final class RadioHomeUITests: XCTestCase {
+    private func launchRadio(layout: String = "cover", managing: Bool = false) throws -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
+        app.launchEnvironment["PRIMUSE_VISUAL_EVIDENCE"] = "libraryDetail"
+        app.launchEnvironment["PRIMUSE_EVIDENCE_SET"] = "radio"
+        if managing { app.launchEnvironment["PRIMUSE_DEBUG_EDIT"] = "radio" }
+        app.launchEnvironment["PRIMUSE_RADIO_TEST_PORT"] = ProcessInfo.processInfo.environment["PRIMUSE_RADIO_TEST_PORT"]
+        app.launchEnvironment["PRIMUSE_NO_NOTIFICATION_PROMPT"] = "1"
+        let picks = #"{"order":"recent","pinnedIDs":["test-radio-3","test-radio-5","test-radio-2"]}"#
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-primuse.hasSeenOnboarding", "YES", "-primuse.iCloudSyncEnabled", "NO",
+            "-primuse.launch.consecutiveAborts", "0", "-primuse.launch.safeModeLatched", "NO",
+            "-primuse.launch.backgroundLaunchRepairDone", "NO", "-radio.layoutMode", layout,
+            "-primuse.home.filter", "radio", "-primuse.home.showRadio", "YES",
+            "-primuse.home.radioSpotlight.v1", String(decoding: try JSONEncoder().encode(picks), as: UTF8.self)
+        ]
+        addTeardownBlock { @MainActor in
+            if app.state != .notRunning { app.terminate() }
+        }
+        app.launch()
+        XCTAssertTrue(app.buttons["下一个电台"].waitForExistence(timeout: 30))
+        return app
+    }
+
+    func testArrowsStartSelectedStationsAndWrapAfterRecencyChanges() throws {
+        let app = try launchRadio()
+        let transport = app.staticTexts["radioFixture.transport"]
+        let checkPlayback = app.launchEnvironment["PRIMUSE_RADIO_TEST_PORT"] != nil
+        for (direction, number) in [("下", 5), ("下", 2), ("下", 3), ("上", 2)] {
+            app.buttons["\(direction)一个电台"].tap()
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                transport.label == "test-radio-\(number)" && (!checkPlayback || transport.value as? String == "playing")
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
+            print("Radio after \(direction) → \(transport.label), \(transport.value as? String ?? "")")
+        }
+        if checkPlayback {
+            app.buttons["停止"].firstMatch.tap()
+            let stopped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'idle'"), object: transport)
+            XCTAssertEqual(XCTWaiter.wait(for: [stopped], timeout: 5), .completed)
+        }
+    }
+
+    func testRadioFiltersScrollWithContentAndAllowClearingEmptyIntersection() throws {
+        for (layout, managing) in [("cover", false), ("list", false), ("list", true)] {
+            let app = try launchRadio(layout: layout, managing: managing)
+            app.buttons["管理 · 42"].firstMatch.tap()
+            if managing { XCTAssertTrue(app.buttons["完成"].firstMatch.waitForExistence(timeout: 8)) }
+            let east = app.buttons["East, 30"].firstMatch
+            let talk = app.buttons["Talk, 12"].firstMatch
+            XCTAssertTrue(east.waitForExistence(timeout: 10))
+            XCTAssertTrue(talk.isHittable)
+            print("Radio filters \(layout) managing=\(managing) height=\(talk.frame.maxY - east.frame.minY)")
+            XCTAssertLessThan(talk.frame.maxY - east.frame.minY, app.frame.height / 5)
+            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+            let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.2)
+            XCTAssertFalse(east.exists && east.isHittable)
+            XCTAssertFalse(talk.exists && talk.isHittable)
+            upper.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .fast, thenHoldForDuration: 0)
+            XCTAssertTrue(east.waitForExistence(timeout: 5))
+            XCTAssertTrue(east.isHittable)
+            east.tap()
+            talk.tap()
+            let clear = app.buttons["清除筛选"]
+            XCTAssertTrue(clear.waitForExistence(timeout: 5))
+            clear.tap()
+            XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+            XCTAssertFalse(east.isSelected)
+            app.terminate()
+        }
+    }
+}
+
 /// 极简导航「音乐」分类横滑翻页：起手落在卡片、歌曲行上也要能翻（取证页 `sectionSwipe` 是 4000 首带流派的假曲库）。
 @MainActor
 final class LibrarySectionSwipeUITests: XCTestCase {
