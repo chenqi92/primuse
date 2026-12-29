@@ -215,7 +215,8 @@ extension AudioPlayerService {
     }
 
     func probeImportedRadioStations(_ stations: [RadioStation]) async {
-        for station in stations {
+        // 导入后的可达性抽查只记日志，避免为整份清单逐台发起网络请求。
+        for station in stations.prefix(12) {
             guard !Task.isCancelled else { return }
             guard let url = station.url, !RadioTransportRoutingPolicy.isRadioTunesStream(url),
                   !RadioImportParser.isPlaylistWrapper(station.streamURL) else { continue }

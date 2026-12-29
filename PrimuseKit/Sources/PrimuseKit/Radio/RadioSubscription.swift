@@ -201,9 +201,9 @@ public struct RadioSubscriptionRefreshSummary: Codable, Hashable, Sendable {
     public var invalid: Int
     /// 因为安全阀暂时没有移除、等用户确认的电台数。
     public var held: Int
-    /// 清单超过上限，只处理了前 `maximumEntries` 条。
+    /// 历史兼容字段：早期版本曾截断超长清单，现已放开，新摘要恒为 `false`。
     public var truncated: Bool
-    /// 清单里唯一有效条目的总数(截断前)。
+    /// 清单里唯一有效条目的总数。
     public var totalEntries: Int
 
     public init(
@@ -270,10 +270,6 @@ public enum RadioSubscriptionMergeError: Error, Equatable, Sendable {
 /// 把一份清单合并进电台库。纯函数：输入清单候选和全部电台(含墓碑)，
 /// 输出要写回的电台，不碰 store 也不做 I/O。
 public enum RadioSubscriptionMergePolicy {
-    /// 一份订阅最多同步这么多条。超过的只处理前面这些，并且这一轮不做任何移除 ——
-    /// 没看到的不等于被删了。
-    public static let maximumEntries = 1_000
-
     /// 安全阀：一次要移除的电台至少这么多、且超过这份订阅现有电台的一半时，
     /// 先扣下来等用户确认。
     public static let heldRemovalMinimumCount = 5
@@ -314,7 +310,9 @@ public enum RadioSubscriptionMergePolicy {
 
         // 规则 1：同一判重键只取第一条，一条有效的都没有就算失败。
         var entries: [Entry] = []
+        entries.reserveCapacity(candidates.count)
         var listKeys = Set<String>()
+        listKeys.reserveCapacity(candidates.count)
         for candidate in candidates {
             guard candidate.status != .invalid,
                   let url = RadioStationValidation.normalizedURLString(candidate.urlString),
@@ -336,13 +334,9 @@ public enum RadioSubscriptionMergePolicy {
         summary.totalEntries = entries.count
         guard !entries.isEmpty else { throw RadioSubscriptionMergeError.emptyList }
 
-        // 规则 2：超过上限只处理前面的，并且这一轮不移除。孤儿按**完整**清单判定，
-        // 截断掉的尾巴里的电台不会被误认成下架。
-        summary.truncated = entries.count > maximumEntries
-        let processed = Array(entries.prefix(maximumEntries))
-
         let subscriptionID = subscription.id
         var working: [String: RadioStation] = [:]
+        working.reserveCapacity(stations.count)
         for station in stations where working[station.id] == nil {
             working[station.id] = station
         }
@@ -360,6 +354,7 @@ public enum RadioSubscriptionMergePolicy {
         // 同一个键有多条时，排除标记优先(用户的意愿)，其次活的，最后墓碑。
         let own = stations.filter { belongs($0, to: subscriptionID) }
         var ownByKey: [String: RadioStation] = [:]
+        ownByKey.reserveCapacity(own.count)
         for station in own {
             guard let key = station.subscriptionEntryKey else { continue }
             if let existing = ownByKey[key], rank(existing) <= rank(station) { continue }
@@ -386,7 +381,7 @@ public enum RadioSubscriptionMergePolicy {
         var unmatched: [Entry] = []
 
         // 规则 3：按 (subscriptionID, entryKey) 匹配。
-        for entry in processed {
+        for entry in entries {
             guard let station = ownByKey[entry.key] else {
                 unmatched.append(entry)
                 continue
@@ -480,7 +475,7 @@ public enum RadioSubscriptionMergePolicy {
         unmatched.removeAll { claimedEntryKeys.contains($0.key) }
 
         // 规则 4 / 7：剩下的新条目逐个新建；首次订阅时用户没勾的建排除标记。
-        var nextSortOrder = RadioStationOrdering.appendedRank(after: stations)
+        var nextSortOrder = unmatched.isEmpty ? nil : RadioStationOrdering.appendedRank(after: stations)
         for entry in unmatched {
             if foreignExcludedKeys.contains(entry.key) {
                 summary.skippedExcluded += 1
@@ -538,30 +533,28 @@ public enum RadioSubscriptionMergePolicy {
         // 规则 6：清单下架的活电台。孤儿里的排除标记原样留着 —— 无害，
         // 也防止那一条哪天回到清单时被复活。
         var held: [String] = []
-        if !summary.truncated {
-            let delisted = orphans.filter { !$0.isDeleted }
-            let exceedsSafetyValve = delisted.count >= heldRemovalMinimumCount
-                && delisted.count * 2 > liveOwnCount
-            if exceedsSafetyValve && !confirmsHeldRemovals {
-                held = delisted.map(\.id).sorted()
-                summary.held = held.count
-            } else {
-                for station in delisted {
-                    var next = station
-                    if RadioSubscriptionFieldOwnership.isUserOrganized(station) {
-                        // 用户整理过：脱离订阅，变成用户自己的电台。
-                        next.subscriptionID = nil
-                        next.subscriptionEntryKey = nil
-                        summary.kept += 1
-                    } else {
-                        // 普通墓碑，保留订阅字段 —— 这一条哪天回到清单还能原样复活。
-                        next.isDeleted = true
-                        next.deletedAt = now
-                        summary.removed += 1
-                    }
-                    next.modifiedAt = now
-                    record(next)
+        let delisted = orphans.filter { !$0.isDeleted }
+        let exceedsSafetyValve = delisted.count >= heldRemovalMinimumCount
+            && delisted.count * 2 > liveOwnCount
+        if exceedsSafetyValve && !confirmsHeldRemovals {
+            held = delisted.map(\.id).sorted()
+            summary.held = held.count
+        } else {
+            for station in delisted {
+                var next = station
+                if RadioSubscriptionFieldOwnership.isUserOrganized(station) {
+                    // 用户整理过：脱离订阅，变成用户自己的电台。
+                    next.subscriptionID = nil
+                    next.subscriptionEntryKey = nil
+                    summary.kept += 1
+                } else {
+                    // 普通墓碑，保留订阅字段 —— 这一条哪天回到清单还能原样复活。
+                    next.isDeleted = true
+                    next.deletedAt = now
+                    summary.removed += 1
                 }
+                next.modifiedAt = now
+                record(next)
             }
         }
 

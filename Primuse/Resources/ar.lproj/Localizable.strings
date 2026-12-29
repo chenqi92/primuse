@@ -4925,7 +4925,6 @@
 "radio_subscription_toggle" = "الاشتراك في هذه القائمة";
 "radio_subscription_toggle_footer" = "تبقى متزامنة عند تغيّر القائمة: تُضاف المحطات الجديدة، وتُحدَّث المحطات التي تغيّر اسمها أو عنوانها، وتُزال المحطات التي خرجت من القائمة. لا تتأثر مجلداتك ووسومك والشعارات التي اخترتها.";
 "radio_subscription_unchecked_note" = "المحطات التي تتركها دون تحديد لن تُضاف لاحقًا أيضًا.";
-"radio_subscription_too_large %lld %lld" = "تحتوي هذه القائمة على %1$lld محطة، وهذا يتجاوز حد الاشتراك البالغ %2$lld. يمكن استيرادها مرة واحدة فقط.";
 "radio_subscription_already_subscribed" = "مشترك بالفعل";
 "radio_subscription_manage" = "إدارة الاشتراك";
 "radio_subscription_in_library" = "موجودة في المكتبة";
@@ -4941,7 +4940,6 @@
 "radio_subscription_result_removed %lld" = "أُزيل %lld";
 "radio_subscription_result_kept %lld" = "أُبقي %lld (نظّمتها بنفسك)";
 "radio_subscription_result_unchanged" = "لا تغييرات";
-"radio_subscription_result_truncated %lld" = "تتم مزامنة أول %lld محطة فقط من هذه القائمة.";
 "radio_subscription_count %lld" = "%lld اشتراك";
 "radio_subscription_needs_attention" = "تحتاج إلى انتباه";
 "radio_subscription_station_count %lld" = "%lld محطة";

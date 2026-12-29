@@ -85,17 +85,15 @@ extension RadioBatchImportModel {
             .flatMap { RadioSubscriptionsStore.shared.subscription(id: $0) }
     }
 
-    /// 清单里唯一有效条目的数量,订阅上限按它算。
-    var uniqueValidEntryCount: Int {
-        Set(candidates.compactMap { $0.status == .invalid ? nil : RadioImportParser.streamIdentityKey($0.urlString) }).count
+    var showsSubscriptionCard: Bool {
+        subscriptionListURL != nil && candidates.contains {
+            $0.status != .invalid && RadioImportParser.streamIdentityKey($0.urlString) != nil
+        }
     }
-
-    var showsSubscriptionCard: Bool { subscriptionListURL != nil && uniqueValidEntryCount > 0 }
 
     /// 这一次是「订阅并添加」而不是一次性导入。
     var isSubscribing: Bool {
         subscribesToList && showsSubscriptionCard && existingSubscription == nil
-            && uniqueValidEntryCount <= RadioSubscriptionMergePolicy.maximumEntries
     }
 
     /// 订阅时一个都不勾也可以:以后清单新增的照样会加进来。
@@ -226,7 +224,14 @@ extension RadioBatchImportModel {
             let decoded = try await Task.detached(priority: .userInitiated) { try Self.readDecodedPlaylistText(from: url) }.value
             guard !Task.isCancelled else { return }
             guard let text = decoded else { errorMessage = String(localized: "radio_batch_file_unreadable"); return }
-            loadImportText(text, existing: existing)
+            guard !routeOtherMedia(text) else { return }
+            if RadioImportParser.containsPlaylistLinks(text) {
+                loadPlaylistLinks(text, existing: existing)
+            } else {
+                let parsed = await Self.parse(text, existing: existing)
+                guard !Task.isCancelled else { return }
+                applyCandidates(parsed)
+            }
             if candidates.isEmpty && !isFetchingPlaylist && !showsPlaylistImport && !showsPodcastImport {
                 errorMessage = String(localized: "radio_batch_file_no_entries")
             }
@@ -266,6 +271,10 @@ extension RadioBatchImportModel {
             reparse(text, existing: existing)
             return
         }
+        loadPlaylistLinks(text, existing: existing)
+    }
+
+    private func loadPlaylistLinks(_ text: String, existing: [RadioStation]) {
         playlistURLString = RadioImportParser.playlistURL(in: text) ?? text
         entry = .url
         candidates = []
@@ -290,6 +299,14 @@ extension RadioBatchImportModel {
         }
     }
 
+    private static func parse(
+        _ text: String, existing: [RadioStation], baseURL: URL? = nil
+    ) async -> [RadioImportCandidate] {
+        await Task.detached(priority: .userInitiated) {
+            RadioImportParser.parse(text, existing: existing, baseURL: baseURL)
+        }.value
+    }
+
     func fetchPlaylist(existing: [RadioStation]) {
         guard !isFetchingPlaylist else { return }
         let address = playlistURLString
@@ -304,23 +321,23 @@ extension RadioBatchImportModel {
                     let document = try await RadioPlaylistDownloader.fetchDocument(url)
                     if self.routeOtherMedia(document.text, sourceURL: document.url) { return }
                     result = .init(
-                        candidates: RadioImportParser.parse(document.text, existing: existing, baseURL: document.url),
+                        candidates: await Self.parse(document.text, existing: existing, baseURL: document.url),
                         subscriptionURL: MediaImportText.isHLS(document.text) ? nil : document.url.absoluteString
                     )
                 } else if RadioImportParser.containsPlaylistLinks(address) {
                     result = try await RadioPlaylistDownloader.importCandidates(address, existing: existing)
                 } else if RadioImportParser.detectSource(address) != .plainText || MediaImportText.lines(address).count > 1 {
-                    result = .init(candidates: RadioImportParser.parse(address, existing: existing), subscriptionURL: nil)
+                    result = .init(candidates: await Self.parse(address, existing: existing), subscriptionURL: nil)
                 } else {
                     let inputURL = MediaImportText.singleURL(in: address).map(MediaImportText.rawContentURL)?.absoluteString ?? address
                     let document = try await RadioPlaylistDownloader.fetchDocument(inputURL)
                     if self.routeOtherMedia(document.text, sourceURL: document.url) { return }
                     result = .init(
-                        candidates: RadioImportParser.parse(document.text, existing: existing, baseURL: document.url),
+                        candidates: await Self.parse(document.text, existing: existing, baseURL: document.url),
                         subscriptionURL: MediaImportText.isHLS(document.text) ? nil : document.url.absoluteString
                     )
                 }
-                guard self.entry == .url, self.playlistURLString == address else { return }
+                guard !Task.isCancelled, self.entry == .url, self.playlistURLString == address else { return }
                 self.applyCandidates(result.candidates)
                 self.fetchedPlaylistURL = result.subscriptionURL
                 self.subscribesToList = false
@@ -365,7 +382,7 @@ extension RadioBatchImportModel {
         if case .folder(let name) = destination, !result.addedStationIDs.isEmpty {
             store.setFolder(name, forStationIDs: result.addedStationIDs)
         }
-        let added = result.addedStationIDs.compactMap { store.station(id: $0) }
+        let added = store.stations(withIDs: result.addedStationIDs)
         for name in Set(added.compactMap(\.folderName)) {
             store.createFolder(name)
         }
@@ -377,20 +394,21 @@ extension RadioBatchImportModel {
         isAdding = true
         defer { isAdding = false }
 
-        let chosen = candidates.filter { selection.contains($0.id) }
-        guard !chosen.isEmpty else { return nil }
-
-        var added: [RadioStation] = []
-        for candidate in chosen {
-            let station = RadioStation(
-                name: candidate.name, streamURL: candidate.urlString,
-                streamFormat: URL(string: candidate.urlString).map { RadioStreamFormat.inferred(from: $0) } ?? .automatic,
-                homepageURL: candidate.homepageURLString, remoteLogoURL: candidate.logoURLString,
+        var nextRank = RadioStationOrdering.appendedRank(after: store.allStations)
+        let added = candidates.compactMap { candidate -> RadioStation? in
+            guard selection.contains(candidate.id), candidate.status != .invalid,
+                  RadioStationValidation.isValid(name: candidate.name, urlString: candidate.urlString),
+                  let url = RadioStationValidation.normalizedURLString(candidate.urlString) else { return nil }
+            defer { nextRank = nextRank.map { RadioStationOrdering.rank(after: $0) } }
+            return RadioStation(
+                name: RadioStationValidation.normalizedName(candidate.name), streamURL: url,
+                streamFormat: URL(string: url).map { RadioStreamFormat.inferred(from: $0) } ?? .automatic,
+                sortOrder: nextRank, homepageURL: candidate.homepageURLString, remoteLogoURL: candidate.logoURLString,
                 remoteLogoSource: candidate.logoSource, folderName: folderName(for: candidate)
             )
-            store.upsert(station)
-            added.append(station)
         }
+        guard !added.isEmpty else { return nil }
+        store.applyStationChanges(added)
         // 清单分组也记进文件夹清单,这样即使用户随后把里面的台都移走,文件夹本身还在。
         for name in Set(added.compactMap(\.folderName)) { store.createFolder(name) }
         return added

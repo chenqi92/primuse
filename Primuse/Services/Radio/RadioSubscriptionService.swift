@@ -112,7 +112,7 @@ extension RadioSubscriptionService {
             heldRemovalStationIDs: plan.heldRemovalStationIDs,
             now: now
         )
-        stationsStore.applySubscriptionChanges(plan.changes)
+        stationsStore.applyStationChanges(plan.changes)
         discoverLogos(for: plan.addedStationIDs)
         plog("📻 Radio subscription \(Self.logLabel(subscription)) created: \(Self.logSummary(plan.summary))")
         return RadioSubscriptionSubscribeResult(
@@ -166,17 +166,21 @@ extension RadioSubscriptionService {
         do {
             let document = try await RadioPlaylistDownloader.fetchDocument(subscription.listURL)
             try Task.checkCancellation()
+            let candidates = await Task.detached(priority: .utility) {
+                RadioImportParser.parse(document.text, existing: [], baseURL: document.url)
+            }.value
+            try Task.checkCancellation()
             // 下载期间订阅可能被取消、或者改了设置 —— 一律以现在的定义为准。
             guard let current = subscriptions.subscription(id: id) else { return .cancelled }
             let now = Date()
             let plan = try RadioSubscriptionMergePolicy.merge(
                 subscription: current,
-                candidates: RadioImportParser.parse(document.text, existing: [], baseURL: document.url),
+                candidates: candidates,
                 stations: stationsStore.allStations,
                 confirmsHeldRemovals: confirmingHeldRemovals,
                 now: now
             )
-            stationsStore.applySubscriptionChanges(plan.changes)
+            stationsStore.applyStationChanges(plan.changes)
             discoverLogos(for: plan.addedStationIDs)
             subscriptions.update(id: id, touchesDefinition: false) { $0.lastRefreshedAt = now }
             subscriptions.updateStatus(id: id) { status in
@@ -296,7 +300,7 @@ extension RadioSubscriptionService {
             return await refresh(id: id, confirmingHeldRemovals: true)
         }
         let held = subscriptions.status(for: id).heldRemovalStationIDs
-        stationsStore.applySubscriptionChanges(RadioSubscriptionMergePolicy.releasing(
+        stationsStore.applyStationChanges(RadioSubscriptionMergePolicy.releasing(
             stationIDs: held,
             fromSubscription: id,
             stations: stationsStore.allStations
@@ -336,7 +340,7 @@ extension RadioSubscriptionService {
     // MARK: - 内部
 
     private func discoverLogos(for stationIDs: [String]) {
-        let stations = stationIDs.compactMap { stationsStore.station(id: $0) }
+        let stations = stationsStore.stations(withIDs: stationIDs)
         guard !stations.isEmpty else { return }
         RadioLogoDiscoveryService.shared.discoverIfNeeded(for: stations)
     }
@@ -350,6 +354,5 @@ extension RadioSubscriptionService {
         "+\(summary.added) ~\(summary.updated) -\(summary.removed) kept \(summary.kept)"
             + " held \(summary.held) excluded \(summary.skippedExcluded)"
             + " inLibrary \(summary.skippedAlreadyInLibrary) of \(summary.totalEntries)"
-            + (summary.truncated ? " (truncated)" : "")
     }
 }

@@ -5020,7 +5020,6 @@
 "radio_subscription_toggle" = "このリストを購読";
 "radio_subscription_toggle_footer" = "リストが更新されると自動で同期します。追加された局は加わり、名前やアドレスの変更は反映され、掲載終了した局は取り除かれます。あなたのフォルダ、タグ、自分で選んだロゴはそのままです。";
 "radio_subscription_unchecked_note" = "チェックを外した局は、今後も追加されません。";
-"radio_subscription_too_large %lld %lld" = "このリストには %1$lld 局あり、購読の上限 %2$lld を超えているため、1 回だけ読み込むことしかできません。";
 "radio_subscription_already_subscribed" = "購読済み";
 "radio_subscription_manage" = "購読を管理";
 "radio_subscription_in_library" = "ライブラリにあり";
@@ -5036,7 +5035,6 @@
 "radio_subscription_result_removed %lld" = "削除 %lld";
 "radio_subscription_result_kept %lld" = "保持 %lld（整理済み）";
 "radio_subscription_result_unchanged" = "変更なし";
-"radio_subscription_result_truncated %lld" = "このリストは先頭の %lld 局だけを同期します。";
 "radio_subscription_count %lld" = "購読 %lld 件";
 "radio_subscription_needs_attention" = "確認が必要";
 "radio_subscription_station_count %lld" = "%lld 局";

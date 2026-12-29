@@ -5112,7 +5112,6 @@
 "radio_subscription_toggle" = "订阅这份清单";
 "radio_subscription_toggle_footer" = "清单更新时自动同步：新增的会加进来，改名、换地址会跟着改，下架的会移除。你设的文件夹、标签和自己选的台标不受影响。";
 "radio_subscription_unchecked_note" = "没有勾选的电台以后也不会加进来。";
-"radio_subscription_too_large %lld %lld" = "这份清单有 %1$lld 个电台，超过订阅上限 %2$lld，只能一次性导入。";
 "radio_subscription_already_subscribed" = "已订阅";
 "radio_subscription_manage" = "管理订阅";
 "radio_subscription_in_library" = "已在电台库";
@@ -5128,7 +5127,6 @@
 "radio_subscription_result_removed %lld" = "移除 %lld";
 "radio_subscription_result_kept %lld" = "保留 %lld（你整理过的）";
 "radio_subscription_result_unchanged" = "没有变化";
-"radio_subscription_result_truncated %lld" = "这份清单只同步前 %lld 个电台。";
 "radio_subscription_count %lld" = "%lld 份订阅";
 "radio_subscription_needs_attention" = "需要处理";
 "radio_subscription_station_count %lld" = "%lld 个电台";

@@ -83,6 +83,105 @@ final class RadioBatchImportModelTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
     }
 
+    func testLargeFileOverOneThousandEntriesLoadsAndSelectsLastItem() async throws {
+        let count = 1_250
+        var lines = ["#EXTM3U"]
+        lines.reserveCapacity(count * 2 + 1)
+        for index in 0..<count {
+            lines.append("#EXTINF:-1,Station \(index)")
+            lines.append("https://stream.example.com/station-\(index).mp3")
+        }
+        let file = try write(lines.joined(separator: "\n"), to: "large.m3u")
+        let model = RadioBatchImportModel()
+
+        await model.loadFile(at: file, existing: [])
+
+        XCTAssertEqual(model.candidates.count, count)
+        XCTAssertEqual(model.selection.count, count)
+        XCTAssertEqual(model.candidates.last?.name, "Station \(count - 1)")
+        let last = try XCTUnwrap(model.candidates.last)
+        XCTAssertTrue(model.selection.contains(last.id))
+        XCTAssertNil(model.errorMessage)
+
+        let url = folder.appendingPathComponent("radio-library.json")
+        let store = RadioStationsStore(storeURL: url)
+        let added = try XCTUnwrap(model.commitSelection(store: store))
+        XCTAssertEqual(added.count, count)
+        let lastID = try XCTUnwrap(added.last?.id)
+        let restored = RadioStationsStore(storeURL: url)
+        XCTAssertEqual(restored.stations.count, count)
+        XCTAssertEqual(restored.station(id: lastID)?.name, last.name)
+        XCTAssertEqual(restored.stations(withIDs: added.map(\.id)).map(\.id), added.map(\.id))
+    }
+
+    func testOneTimeImportHonorsExplicitlySelectedDuplicate() throws {
+        let model = RadioBatchImportModel()
+        let stream = "https://stream.example.com/one"
+        let store = RadioStationsStore(storeURL: folder.appendingPathComponent("stations.json"))
+        store.add(RadioStation(name: "Original", streamURL: stream))
+        model.reparse("#EXTM3U\n#EXTINF:-1,Copy\n" + stream, existing: store.stations)
+        let duplicate = try XCTUnwrap(model.candidates.first)
+        XCTAssertTrue(model.selection.isEmpty)
+        model.toggle(duplicate)
+        let added = try XCTUnwrap(model.commitSelection(store: store))
+        XCTAssertEqual(added.map(\.name), ["Copy"])
+        XCTAssertEqual(store.stations.count, 2)
+    }
+
+    func testLargeURLPlaylistOverOneThousandEntriesAllowsSubscribing() {
+        let count = 1_250
+        var candidates = (0..<count).map { index in
+            RadioImportCandidate(
+                name: "Station \(index)",
+                urlString: "https://stream.example.com/s\(index).mp3",
+                status: .playable,
+                logoURLString: nil,
+                homepageURLString: nil,
+                logoSource: nil,
+                groupTitle: nil
+            )
+        }
+        let duplicate = RadioImportCandidate(
+            name: "Station 0 Duplicate",
+            urlString: "https://stream.example.com/s0.mp3",
+            status: .duplicate,
+            logoURLString: nil,
+            homepageURLString: nil,
+            logoSource: nil,
+            groupTitle: nil
+        )
+        let invalid = RadioImportCandidate(
+            name: "Broken",
+            urlString: "ftp://invalid.example.com/stream",
+            status: .invalid,
+            logoURLString: nil,
+            homepageURLString: nil,
+            logoSource: nil,
+            groupTitle: nil
+        )
+        candidates.append(duplicate)
+        candidates.append(invalid)
+
+        let model = RadioBatchImportModel()
+        model.entry = .url
+        model.fetchedPlaylistURL = "https://lists.example.com/large-\(UUID().uuidString).m3u"
+        model.applyCandidates(candidates)
+        model.subscribesToList = true
+        model.syncSelectionForSubscriptionToggle(true)
+
+        XCTAssertTrue(model.showsSubscriptionCard)
+        XCTAssertTrue(model.isSubscribing)
+        XCTAssertTrue(model.canAdd)
+        XCTAssertEqual(model.selection.count, count)
+        XCTAssertTrue(model.selection.contains(candidates[count - 1].id))
+        XCTAssertTrue(model.isSelectable(candidates[count - 1]))
+        XCTAssertFalse(model.isSelectable(duplicate))
+        XCTAssertFalse(model.isSelectable(invalid))
+
+        model.selection = []
+        XCTAssertTrue(model.canAdd)
+    }
+
     private func write(_ text: String, to name: String) throws -> URL {
         let url = folder.appendingPathComponent(name)
         try Data(text.utf8).write(to: url)

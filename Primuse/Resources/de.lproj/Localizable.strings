@@ -5019,7 +5019,6 @@
 "radio_subscription_toggle" = "Diese Liste abonnieren";
 "radio_subscription_toggle_footer" = "Bleibt bei Änderungen der Liste synchron: Neue Sender kommen hinzu, umbenannte oder umgezogene Sender werden angepasst, gestrichene Sender verschwinden. Deine Ordner, Schlagwörter und selbst gewählten Logos bleiben unberührt.";
 "radio_subscription_unchecked_note" = "Sender ohne Häkchen werden auch später nicht hinzugefügt.";
-"radio_subscription_too_large %lld %lld" = "Diese Liste enthält %1$lld Sender und überschreitet damit das Abo-Limit von %2$lld. Sie kann nur einmalig importiert werden.";
 "radio_subscription_already_subscribed" = "Bereits abonniert";
 "radio_subscription_manage" = "Abo verwalten";
 "radio_subscription_in_library" = "In der Mediathek";
@@ -5035,7 +5034,6 @@
 "radio_subscription_result_removed %lld" = "%lld entfernt";
 "radio_subscription_result_kept %lld" = "%lld behalten (von dir organisiert)";
 "radio_subscription_result_unchanged" = "Keine Änderungen";
-"radio_subscription_result_truncated %lld" = "Von dieser Liste werden nur die ersten %lld Sender synchronisiert.";
 "radio_subscription_count %lld" = "%lld Abos";
 "radio_subscription_needs_attention" = "Handlung nötig";
 "radio_subscription_station_count %lld" = "%lld Sender";

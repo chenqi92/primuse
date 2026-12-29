@@ -293,7 +293,6 @@ struct RadioBatchAddView: View {
         @Bindable var model = model
         return RadioSubscriptionOfferCard(
             existingSubscription: model.existingSubscription,
-            entryCount: model.uniqueValidEntryCount,
             isOn: $model.subscribesToList,
             onManage: { model.showingManagedSubscription = true }
         )

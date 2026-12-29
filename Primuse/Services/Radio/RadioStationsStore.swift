@@ -148,6 +148,12 @@ extension RadioStationsStore {
         allStations.first { $0.id == id && !$0.isDeleted }
     }
 
+    func stations(withIDs ids: [String]) -> [RadioStation] {
+        guard !ids.isEmpty else { return [] }
+        let visible = stations, ranks = priorityByID
+        return ids.compactMap { id in ranks[id].map { visible[$0 - 1] } }
+    }
+
     func add(_ station: RadioStation) {
         upsert(station)
     }
@@ -768,24 +774,17 @@ extension RadioStationsStore {
         clearCloudPending(applied.map(\.id))
     }
 
-    // MARK: - 清单订阅
-    //
-    // 这几个方法只是数据操作，三个 target 都能编；刷新与界面只在 iOS / macOS 上有。
+    // MARK: - 批量变更与清单订阅
 
-    /// 这份订阅里还活着的电台，按优先级顺序。
     func stations(inSubscription subscriptionID: String) -> [RadioStation] {
         stations.filter { $0.isSubscribed && $0.subscriptionID == subscriptionID }
     }
 
-    /// 写回一轮订阅合并(或取消订阅)的结果：每个值都是那个电台的最终状态。
-    /// 整批只落一次盘、只发一次通知 —— 与 `reconcileServerStations` 同理，
-    /// 一份几百条的清单不该触发几百次写盘和同步入队。
-    func applySubscriptionChanges(_ changes: [RadioStation]) {
+    /// 批量导入和订阅合并都只落一次盘、发一次变更通知。
+    func applyStationChanges(_ changes: [RadioStation]) {
         guard !changes.isEmpty else { return }
-        var indexByID: [String: Int] = [:]
-        for (index, station) in allStations.enumerated() where indexByID[station.id] == nil {
-            indexByID[station.id] = index
-        }
+        var stations = allStations
+        var indexByID = Dictionary(stations.enumerated().lazy.map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         var changedIDs: [String] = []
         var appeared: [RadioStation] = []
         var removedIDs: [String] = []
@@ -800,24 +799,24 @@ extension RadioStationsStore {
                 }
             }
             if let index = indexByID[change.id] {
-                let previous = allStations[index]
-                // 台标地址换了，缓存里那张旧图得作废 —— 缓存按电台 id 寻址，
-                // 不作废的话界面会继续显示旧台标。
+                let previous = stations[index]
+                // 台标缓存按电台 id 寻址，地址变更时要作废旧图。
                 if previous.remoteLogoURL != change.remoteLogoURL {
                     staleRemoteLogoIDs.append(change.id)
                 }
                 if previous.isDeleted, !change.isDeleted { appeared.append(change) }
                 if !previous.isDeleted, change.isDeleted { removedIDs.append(change.id) }
-                allStations[index] = change
+                stations[index] = change
             } else {
-                indexByID[change.id] = allStations.count
-                allStations.append(change)
+                indexByID[change.id] = stations.count
+                stations.append(change)
                 if !change.isDeleted { appeared.append(change) }
             }
             changedIDs.append(change.id)
         }
         guard !changedIDs.isEmpty else { return }
 
+        allStations = stations
         persist()
         materializeLogos(for: appeared)
         if !staleRemoteLogoIDs.isEmpty {
@@ -859,7 +858,7 @@ extension RadioStationsStore {
 
     /// 取消订阅：`keepStations` 为真时电台变成用户自己的，否则连同电台一起移除。
     func unsubscribe(subscriptionID: String, keepStations: Bool) {
-        applySubscriptionChanges(RadioSubscriptionMergePolicy.unsubscribing(
+        applyStationChanges(RadioSubscriptionMergePolicy.unsubscribing(
             subscriptionID: subscriptionID,
             keepStations: keepStations,
             stations: allStations

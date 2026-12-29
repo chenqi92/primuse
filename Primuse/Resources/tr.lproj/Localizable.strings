@@ -4925,7 +4925,6 @@
 "radio_subscription_toggle" = "Bu listeye abone ol";
 "radio_subscription_toggle_footer" = "Liste değiştiğinde eşitlenir: yeni istasyonlar eklenir, adı veya adresi değişenler güncellenir, listeden çıkarılanlar silinir. Klasörleriniz, etiketleriniz ve kendi seçtiğiniz logolar hiç değişmez.";
 "radio_subscription_unchecked_note" = "İşaretini kaldırdığınız istasyonlar daha sonra da eklenmez.";
-"radio_subscription_too_large %lld %lld" = "Bu listede %1$lld istasyon var; bu, %2$lld olan abonelik sınırını aşıyor. Liste yalnızca bir kez içe aktarılabilir.";
 "radio_subscription_already_subscribed" = "Zaten abonesiniz";
 "radio_subscription_manage" = "Aboneliği yönet";
 "radio_subscription_in_library" = "Arşivde var";
@@ -4941,7 +4940,6 @@
 "radio_subscription_result_removed %lld" = "%lld kaldırıldı";
 "radio_subscription_result_kept %lld" = "%lld korundu (siz düzenlediniz)";
 "radio_subscription_result_unchanged" = "Değişiklik yok";
-"radio_subscription_result_truncated %lld" = "Bu listenin yalnızca ilk %lld istasyonu eşitlenir.";
 "radio_subscription_count %lld" = "%lld abonelik";
 "radio_subscription_needs_attention" = "İlgilenmeniz gerekiyor";
 "radio_subscription_station_count %lld" = "%lld istasyon";

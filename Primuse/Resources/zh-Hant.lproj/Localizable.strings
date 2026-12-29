@@ -4996,7 +4996,6 @@
 "radio_subscription_toggle" = "訂閱這份清單";
 "radio_subscription_toggle_footer" = "清單更新時自動同步：新增的會加進來，改名、換位址會跟著改，下架的會移除。你設定的資料夾、標籤和自己選的台標不受影響。";
 "radio_subscription_unchecked_note" = "沒有勾選的電台以後也不會加進來。";
-"radio_subscription_too_large %lld %lld" = "這份清單有 %1$lld 個電台，超過訂閱上限 %2$lld，只能一次性匯入。";
 "radio_subscription_already_subscribed" = "已訂閱";
 "radio_subscription_manage" = "管理訂閱";
 "radio_subscription_in_library" = "已在電台庫";
@@ -5012,7 +5011,6 @@
 "radio_subscription_result_removed %lld" = "移除 %lld";
 "radio_subscription_result_kept %lld" = "保留 %lld（你整理過的）";
 "radio_subscription_result_unchanged" = "沒有變化";
-"radio_subscription_result_truncated %lld" = "這份清單只同步前 %lld 個電台。";
 "radio_subscription_count %lld" = "%lld 份訂閱";
 "radio_subscription_needs_attention" = "需要處理";
 "radio_subscription_station_count %lld" = "%lld 個電台";

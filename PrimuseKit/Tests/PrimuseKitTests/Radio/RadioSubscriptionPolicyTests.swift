@@ -48,10 +48,16 @@ struct RadioSubscriptionPolicyTests {
     /// 模拟 store 落盘：按 id 覆盖或追加。
     private func applying(_ plan: RadioSubscriptionRefreshPlan, to stations: [RadioStation]) -> [RadioStation] {
         var result = stations
+        var indexByID: [String: Int] = [:]
+        indexByID.reserveCapacity(result.count + plan.changes.count)
+        for (index, station) in result.enumerated() where indexByID[station.id] == nil {
+            indexByID[station.id] = index
+        }
         for change in plan.changes {
-            if let index = result.firstIndex(where: { $0.id == change.id }) {
+            if let index = indexByID[change.id] {
                 result[index] = change
             } else {
+                indexByID[change.id] = result.count
                 result.append(change)
             }
         }
@@ -591,19 +597,100 @@ struct RadioSubscriptionPolicyTests {
         #expect(few.summary.held == 0)
     }
 
-    @Test("A truncated list processes the first 1000 entries and removes nothing")
-    func truncatedListRemovesNothing() throws {
+    @Test("Lists over 1000 entries merge completely, handle tail additions, and write nothing on repeat refresh")
+    func largeListMergesAllEntriesTailAdditionAndRepeatRefresh() throws {
         let sub = subscription()
-        let stations = applying(try merge(sub, [entry("Old", "https://old.example/live")], [], at: t1), to: [])
-        let huge = (0..<1_001).map { entry("S\($0)", "https://h.example/\($0)") }
-        let plan = try merge(sub, huge, stations, at: t2)
-        #expect(plan.summary.truncated)
-        #expect(plan.summary.totalEntries == 1_001)
-        #expect(plan.summary.added == RadioSubscriptionMergePolicy.maximumEntries)
-        #expect(plan.summary.removed == 0)
-        let noneRemoved = plan.changes.allSatisfy { !$0.isDeleted }
-        #expect(noneRemoved)
-        #expect(find(stationID(sub, "https://old.example/live"), in: plan.changes) == nil)
+        let initialCount = 2_500
+        let initial = (0..<initialCount).map { entry("S\($0)", "https://h.example/\($0)") }
+
+        let first = try merge(sub, initial, [], at: t1)
+        #expect(!first.summary.truncated)
+        #expect(first.summary.totalEntries == initialCount)
+        #expect(first.summary.added == initialCount)
+        #expect(first.changes.count == initialCount)
+        #expect(first.addedStationIDs.count == initialCount)
+
+        let entry1001ID = stationID(sub, "https://h.example/1000")
+        let lastID = stationID(sub, "https://h.example/\(initialCount - 1)")
+        #expect(find(entry1001ID, in: first.changes)?.name == "S1000")
+        #expect(find(lastID, in: first.changes)?.name == "S\(initialCount - 1)")
+        #expect(first.addedStationIDs.last == lastID)
+
+        let stations = applying(first, to: [])
+
+        // 相同超长清单重复刷新不产生写入。
+        let repeated = try merge(sub, initial, stations, at: t2)
+        #expect(repeated.changes.isEmpty)
+        #expect(!repeated.summary.hasChanges)
+        #expect(!repeated.summary.truncated)
+        #expect(repeated.summary.unchanged == initialCount)
+        #expect(repeated.summary.totalEntries == initialCount)
+
+        // 末尾新增一条电台时，只写入这条新电台。
+        let tailURL = "https://h.example/\(initialCount)"
+        let withTail = initial + [entry("S\(initialCount)", tailURL)]
+        let tailPlan = try merge(sub, withTail, stations, at: t3)
+        let tailID = stationID(sub, tailURL)
+        #expect(!tailPlan.summary.truncated)
+        #expect(tailPlan.summary.totalEntries == initialCount + 1)
+        #expect(tailPlan.summary.added == 1)
+        #expect(tailPlan.summary.unchanged == initialCount)
+        #expect(tailPlan.changes.count == 1)
+        #expect(tailPlan.addedStationIDs == [tailID])
+        #expect(tailPlan.changes.first?.id == tailID)
+        #expect(tailPlan.changes.first?.name == "S\(initialCount)")
+
+        let afterTail = try merge(sub, withTail, applying(tailPlan, to: stations), at: t3)
+        #expect(afterTail.changes.isEmpty)
+        #expect(afterTail.summary.unchanged == initialCount + 1)
+    }
+
+    @Test("Lists over 1000 entries delist missing stations, keep organized ones, and still enforce the safety valve")
+    func largeListDelistingAndSafetyValve() throws {
+        let sub = subscription()
+        let all = (0..<1_200).map { entry("S\($0)", "https://h.example/\($0)") }
+        var stations = applying(try merge(sub, all, [], at: t1), to: [])
+
+        let organizedID = stationID(sub, "https://h.example/1198")
+        let organizedIndex = try #require(stations.firstIndex { $0.id == organizedID })
+        stations[organizedIndex].tagNames = ["Keep"]
+
+        // 少量下架(含首项与尾项)：普通项变墓碑，用户整理过的脱离订阅保留。
+        let trimmed = Array(all[1..<1_198])
+        let smallRemoval = try merge(sub, trimmed, stations, at: t2)
+        #expect(!smallRemoval.summary.truncated)
+        #expect(smallRemoval.summary.removed == 2)
+        #expect(smallRemoval.summary.kept == 1)
+        #expect(smallRemoval.summary.held == 0)
+        #expect(smallRemoval.summary.unchanged == 1_197)
+
+        let removedTail = try #require(find(stationID(sub, "https://h.example/1199"), in: smallRemoval.changes))
+        #expect(removedTail.isDeleted)
+        #expect(removedTail.subscriptionID == sub.id)
+        let keptOrganized = try #require(find(organizedID, in: smallRemoval.changes))
+        #expect(!keptOrganized.isDeleted)
+        #expect(keptOrganized.subscriptionID == nil)
+        #expect(keptOrganized.tagNames == ["Keep"])
+
+        stations = applying(smallRemoval, to: stations)
+
+        // 超过一半下架时安全阀仍拦截，确认后再执行移除。
+        let survivors = Array(trimmed.prefix(100))
+        let held = try merge(sub, survivors, stations, at: t3)
+        #expect(!held.summary.truncated)
+        #expect(held.changes.isEmpty)
+        #expect(held.summary.held == 1_097)
+        #expect(held.summary.removed == 0)
+        #expect(held.heldRemovalStationIDs.count == 1_097)
+        #expect(held.heldRemovalStationIDs.contains(stationID(sub, "https://h.example/1197")))
+
+        let confirmed = try merge(sub, survivors, stations, confirms: true, at: t3)
+        #expect(!confirmed.summary.truncated)
+        #expect(confirmed.summary.removed == 1_097)
+        #expect(confirmed.summary.held == 0)
+        #expect(confirmed.heldRemovalStationIDs.isEmpty)
+        #expect(confirmed.changes.count == 1_097)
+        #expect(confirmed.changes.allSatisfy { $0.isDeleted })
     }
 
     @Test("A list without a single usable entry fails and changes nothing")

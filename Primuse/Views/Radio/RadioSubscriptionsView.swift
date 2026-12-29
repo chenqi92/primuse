@@ -43,16 +43,9 @@ enum RadioSubscriptionText {
         if summary.kept > 0 {
             parts.append(String(format: String(localized: "radio_subscription_result_kept %lld"), summary.kept))
         }
-        var text = parts.isEmpty
+        return parts.isEmpty
             ? String(localized: "radio_subscription_result_unchanged")
             : parts.joined(separator: " · ")
-        if summary.truncated {
-            text += "\n" + String(
-                format: String(localized: "radio_subscription_result_truncated %lld"),
-                RadioSubscriptionMergePolicy.maximumEntries
-            )
-        }
-        return text
     }
 
     /// 电台页顶部那一行：「2 份订阅 · 3 小时前更新」，有问题时换成提醒。
@@ -125,14 +118,8 @@ struct RadioSubscriptionStatusRow: View {
 struct RadioSubscriptionOfferCard: View {
     /// 这个地址已经订阅过了。
     let existingSubscription: RadioSubscription?
-    /// 清单里唯一有效条目的数量。
-    let entryCount: Int
     @Binding var isOn: Bool
     let onManage: @MainActor () -> Void
-
-    private var exceedsLimit: Bool {
-        entryCount > RadioSubscriptionMergePolicy.maximumEntries
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -150,20 +137,6 @@ struct RadioSubscriptionOfferCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-            } else if exceedsLimit {
-                Toggle(isOn: .constant(false)) {
-                    Label("radio_subscription_toggle", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .disabled(true)
-                Text(String(
-                    format: String(localized: "radio_subscription_too_large %lld %lld"),
-                    entryCount,
-                    RadioSubscriptionMergePolicy.maximumEntries
-                ))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             } else {
                 Toggle(isOn: $isOn) {
                     Label("radio_subscription_toggle", systemImage: "arrow.triangle.2.circlepath")
@@ -460,16 +433,8 @@ struct RadioSubscriptionAddView: View {
             .flatMap { RadioSubscriptionsStore.shared.subscription(id: $0) }
     }
 
-    /// 清单里唯一有效条目的数量，订阅上限按它算。
-    private var uniqueValidEntryCount: Int {
-        Set(candidates.compactMap { candidate in
-            candidate.status == .invalid ? nil : RadioImportParser.streamIdentityKey(candidate.urlString)
-        }).count
-    }
-
-    private var exceedsLimit: Bool {
-        uniqueValidEntryCount > RadioSubscriptionMergePolicy.maximumEntries
-    }
+    @State private var uniqueValidEntryCount = 0
+    @State private var libraryKeys: Set<String> = []
 
     private var hasManifestGroups: Bool {
         candidates.contains { $0.groupTitle != nil }
@@ -479,7 +444,6 @@ struct RadioSubscriptionAddView: View {
         fetchedURL != nil
             && existingSubscription == nil
             && uniqueValidEntryCount > 0
-            && !exceedsLimit
             && !isFetching
     }
 
@@ -629,16 +593,6 @@ struct RadioSubscriptionAddView: View {
                     .foregroundStyle(.secondary)
                 Button("radio_subscription_manage") { onOpenSubscription(existing.id) }
             }
-        } else if exceedsLimit {
-            Section {
-                Text(String(
-                    format: String(localized: "radio_subscription_too_large %lld %lld"),
-                    uniqueValidEntryCount,
-                    RadioSubscriptionMergePolicy.maximumEntries
-                ))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
         } else {
             if hasManifestGroups {
                 Section {
@@ -647,9 +601,6 @@ struct RadioSubscriptionAddView: View {
             }
 
             Section {
-                let libraryKeys = Set(stationsStore.stations.compactMap {
-                    RadioImportParser.streamIdentityKey($0.streamURL)
-                })
                 ForEach(candidates) { candidate in
                     candidateRow(candidate, libraryKeys: libraryKeys)
                 }
@@ -750,12 +701,23 @@ struct RadioSubscriptionAddView: View {
             defer { isFetching = false }
             do {
                 let document = try await RadioPlaylistDownloader.fetchDocument(address)
-                let parsed = RadioImportParser.parse(document.text, existing: stationsStore.stations, baseURL: document.url)
+                let existing = stationsStore.stations
+                let (parsed, count, keys) = await Task.detached(priority: .userInitiated) {
+                    let parsed = RadioImportParser.parse(document.text, existing: existing, baseURL: document.url)
+                    let count = Set(parsed.compactMap { candidate in
+                        candidate.status == .invalid ? nil : RadioImportParser.streamIdentityKey(candidate.urlString)
+                    }).count
+                    let keys = Set(existing.compactMap { RadioImportParser.streamIdentityKey($0.streamURL) })
+                    return (parsed, count, keys)
+                }.value
+                guard !Task.isCancelled, address == trimmedURL else { return }
                 guard !parsed.isEmpty else {
                     clearResults()
                     errorMessage = String(localized: "radio_batch_file_no_entries")
                     return
                 }
+                uniqueValidEntryCount = count
+                libraryKeys = keys
                 candidates = parsed
                 selection = Set(parsed.filter(\.isPlayable).map(\.id))
                 // 清单自带分组时默认按它建文件夹，这是几百条的清单最省事的整理方式。
@@ -775,6 +737,8 @@ struct RadioSubscriptionAddView: View {
     }
 
     private func clearResults() {
+        uniqueValidEntryCount = 0
+        libraryKeys = []
         fetchedURL = nil
         candidates = []
         selection = []
@@ -811,7 +775,7 @@ struct RadioSubscriptionAddView: View {
             errorMessage = String(localized: "radio_subscription_error_empty")
             return
         }
-        let added = result.addedStationIDs.compactMap { stationsStore.station(id: $0) }
+        let added = stationsStore.stations(withIDs: result.addedStationIDs)
         for name in Set(added.compactMap(\.folderName)) {
             stationsStore.createFolder(name)
         }

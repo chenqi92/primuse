@@ -4925,7 +4925,6 @@
 "radio_subscription_toggle" = "Suscribirse a esta lista";
 "radio_subscription_toggle_footer" = "Se mantiene sincronizada cuando la lista cambia: las estaciones nuevas se agregan, las que cambian de nombre o dirección se actualizan y las que salen de la lista se eliminan. Tus carpetas, etiquetas y logotipos elegidos no se tocan.";
 "radio_subscription_unchecked_note" = "Las estaciones que dejes sin marcar tampoco se agregarán después.";
-"radio_subscription_too_large %lld %lld" = "Esta lista tiene %1$lld estaciones, más que el límite de suscripción de %2$lld. Solo puede importarse una vez.";
 "radio_subscription_already_subscribed" = "Ya suscrito";
 "radio_subscription_manage" = "Administrar suscripción";
 "radio_subscription_in_library" = "Ya en la biblioteca";
@@ -4941,7 +4940,6 @@
 "radio_subscription_result_removed %lld" = "%lld eliminadas";
 "radio_subscription_result_kept %lld" = "%lld conservadas (las organizaste tú)";
 "radio_subscription_result_unchanged" = "Sin cambios";
-"radio_subscription_result_truncated %lld" = "Solo se sincronizan las primeras %lld estaciones de esta lista.";
 "radio_subscription_count %lld" = "%lld suscripciones";
 "radio_subscription_needs_attention" = "Requiere atención";
 "radio_subscription_station_count %lld" = "%lld estaciones";

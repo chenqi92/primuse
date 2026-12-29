@@ -4925,7 +4925,6 @@
 "radio_subscription_toggle" = "इस सूची की सदस्यता लें";
 "radio_subscription_toggle_footer" = "सूची बदलने पर सिंक रहती है: नए स्टेशन जुड़ते हैं, नाम या पता बदलने वाले स्टेशन साथ बदलते हैं और सूची से हटे स्टेशन हट जाते हैं। आपके फ़ोल्डर, टैग और आपके चुने लोगो कभी नहीं बदलते।";
 "radio_subscription_unchecked_note" = "जिन स्टेशनों को आप अनचेक छोड़ते हैं, वे बाद में भी नहीं जुड़ेंगे।";
-"radio_subscription_too_large %lld %lld" = "इस सूची में %1$lld स्टेशन हैं, जो %2$lld की सदस्यता सीमा से ज़्यादा है। इसे केवल एक बार आयात किया जा सकता है।";
 "radio_subscription_already_subscribed" = "पहले से सदस्य";
 "radio_subscription_manage" = "सदस्यता प्रबंधित करें";
 "radio_subscription_in_library" = "लाइब्रेरी में है";
@@ -4941,7 +4940,6 @@
 "radio_subscription_result_removed %lld" = "%lld हटाए गए";
 "radio_subscription_result_kept %lld" = "%lld रखे गए (आपने व्यवस्थित किए)";
 "radio_subscription_result_unchanged" = "कोई बदलाव नहीं";
-"radio_subscription_result_truncated %lld" = "इस सूची के केवल पहले %lld स्टेशन सिंक होते हैं।";
 "radio_subscription_count %lld" = "%lld सदस्यताएँ";
 "radio_subscription_needs_attention" = "ध्यान देने की ज़रूरत";
 "radio_subscription_station_count %lld" = "%lld स्टेशन";

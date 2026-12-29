@@ -4925,7 +4925,6 @@
 "radio_subscription_toggle" = "สมัครรับรายการนี้";
 "radio_subscription_toggle_footer" = "ซิงค์ตามเมื่อรายการเปลี่ยน: สถานีใหม่จะถูกเพิ่ม สถานีที่เปลี่ยนชื่อหรือที่อยู่จะเปลี่ยนตาม และสถานีที่ถูกถอดออกจากรายการจะถูกลบ โฟลเดอร์ แท็ก และโลโก้ที่คุณเลือกเองจะไม่ถูกแตะต้อง";
 "radio_subscription_unchecked_note" = "สถานีที่คุณไม่ได้เลือกจะไม่ถูกเพิ่มในภายหลังด้วย";
-"radio_subscription_too_large %lld %lld" = "รายการนี้มี %1$lld สถานี เกินขีดจำกัดการสมัครรับที่ %2$lld จึงนำเข้าได้เพียงครั้งเดียว";
 "radio_subscription_already_subscribed" = "สมัครรับแล้ว";
 "radio_subscription_manage" = "จัดการการสมัครรับ";
 "radio_subscription_in_library" = "อยู่ในคลังแล้ว";
@@ -4941,7 +4940,6 @@
 "radio_subscription_result_removed %lld" = "ลบ %lld";
 "radio_subscription_result_kept %lld" = "เก็บไว้ %lld (คุณจัดระเบียบไว้)";
 "radio_subscription_result_unchanged" = "ไม่มีการเปลี่ยนแปลง";
-"radio_subscription_result_truncated %lld" = "ซิงค์เฉพาะ %lld สถานีแรกของรายการนี้";
 "radio_subscription_count %lld" = "การสมัครรับ %lld รายการ";
 "radio_subscription_needs_attention" = "ต้องดำเนินการ";
 "radio_subscription_station_count %lld" = "%lld สถานี";

@@ -4925,7 +4925,6 @@
 "radio_subscription_toggle" = "Подписаться на этот список";
 "radio_subscription_toggle_footer" = "Синхронизируется при изменении списка: новые станции добавляются, переименованные или переехавшие обновляются, исключённые из списка убираются. Ваши папки, теги и выбранные вами логотипы не затрагиваются.";
 "radio_subscription_unchecked_note" = "Станции, с которых вы сняли отметку, не будут добавлены и позже.";
-"radio_subscription_too_large %lld %lld" = "В этом списке станций: %1$lld — больше лимита подписки в %2$lld. Его можно только импортировать один раз.";
 "radio_subscription_already_subscribed" = "Вы уже подписаны";
 "radio_subscription_manage" = "Управлять подпиской";
 "radio_subscription_in_library" = "Уже в медиатеке";
@@ -4941,7 +4940,6 @@
 "radio_subscription_result_removed %lld" = "Удалено: %lld";
 "radio_subscription_result_kept %lld" = "Сохранено: %lld (вы их упорядочили)";
 "radio_subscription_result_unchanged" = "Без изменений";
-"radio_subscription_result_truncated %lld" = "Синхронизируются только первые станции этого списка: %lld.";
 "radio_subscription_count %lld" = "Подписок: %lld";
 "radio_subscription_needs_attention" = "Требует внимания";
 "radio_subscription_station_count %lld" = "Станций: %lld";
