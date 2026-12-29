@@ -754,6 +754,7 @@
 "scrape_review_previous" = "上一个候选";
 "scrape_review_next" = "下一个候选";
 "scrape_field_rules" = "刮削规则";
+"scrape_review_candidate_list" = "以列表显示刮削结果";
 "tv_scrape_album_rules_format" = "按刮削规则更新这张专辑的 %d 首歌。";
 "scrape_rule_fill" = "仅补缺失";
 "scrape_rule_overwrite" = "覆盖";

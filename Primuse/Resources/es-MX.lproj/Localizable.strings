@@ -2691,6 +2691,7 @@
 "scrape_review_previous" = "Opción anterior";
 "scrape_review_next" = "Opción siguiente";
 "scrape_field_rules" = "Reglas de búsqueda de metadatos";
+"scrape_review_candidate_list" = "Mostrar resultados en una lista";
 "tv_scrape_album_rules_format" = "Aplicar tus reglas de búsqueda de metadatos a las %d canciones de este álbum.";
 "scrape_rule_fill" = "Completar faltantes";
 "scrape_rule_overwrite" = "Sobrescribir";

@@ -2691,6 +2691,7 @@
 "scrape_review_previous" = "पिछला विकल्प";
 "scrape_review_next" = "अगला विकल्प";
 "scrape_field_rules" = "मेटाडेटा खोज के नियम";
+"scrape_review_candidate_list" = "नतीजे सूची में दिखाएँ";
 "tv_scrape_album_rules_format" = "इस एल्बम के %d गानों पर अपने स्क्रैपिंग नियम लागू करें।";
 "scrape_rule_fill" = "खाली फ़ील्ड भरें";
 "scrape_rule_overwrite" = "बदलें";

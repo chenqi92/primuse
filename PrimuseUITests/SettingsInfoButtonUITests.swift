@@ -65,6 +65,56 @@ final class SettingsInfoButtonUITests: XCTestCase {
         }
     }
 
+    func testCandidateListPreservesSelectionAcrossLayoutsAndSavesAlbum() {
+        continueAfterFailure = false
+        let app = settingsApp("scraping.fieldRules")
+        app.launchEnvironment.removeValue(forKey: "PRIMUSE_OPEN_SETTINGS")
+        app.launchEnvironment["PRIMUSE_VISUAL_EVIDENCE"] = "scrapeFieldReview"
+        app.launchArguments += ["-singleSongScrapeParts", "7"]
+        addTeardownBlock { @MainActor in
+            app.terminate()
+            let normal = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
+            normal.launch()
+            let home = normal.tabBars.buttons.element(boundBy: 0)
+            if home.waitForExistence(timeout: 12) { home.tap() }
+            XCTAssertTrue(normal.buttons["home.spaceFilter.music"].waitForExistence(timeout: 20))
+        }
+        func setListMode(_ enabled: Bool) {
+            app.buttons["scrape.review.options"].tap()
+            let row = app.switches["scrape.options.candidateList"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            let control = row.switches.firstMatch.exists ? row.switches.firstMatch : row
+            if (control.value as? String == "1") != enabled { control.tap() }
+            XCTAssertEqual(control.value as? String, enabled ? "1" : "0")
+            app.buttons["scrape.options.backToResults"].tap()
+        }
+        app.launch()
+        let open = app.buttons["scrape.fixture.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 35))
+        open.tap()
+        let position = app.staticTexts["scrape.review.album.position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 10))
+        XCTAssertEqual(position.label, "2 / 3")
+        setListMode(true)
+        let harbor = app.buttons["scrape.review.candidate.quay|1"]
+        XCTAssertTrue(harbor.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["scrape.review.candidate.quay|0"].isSelected)
+        harbor.tap()
+        XCTAssertTrue(harbor.isSelected)
+        attach(app, "scrape-candidate-list")
+        let album = app.switches["scrape.review.apply.album"].firstMatch
+        XCTAssertTrue(album.waitForExistence(timeout: 5))
+        album.tap()
+        XCTAssertFalse(harbor.isSelected)
+        album.tap()
+        XCTAssertTrue(harbor.isSelected)
+        setListMode(false)
+        XCTAssertTrue(waitForLabel(position, "3 / 3"))
+        app.buttons["scrape.review.save"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.staticTexts["scrape.fixture.saved"].label, "Harbor Edition")
+    }
+
     func testFieldReviewSwipesPreviewsProtectsEditsAndSavesSelectedAlbum() {
         continueAfterFailure = false
         let app = settingsApp("scraping.fieldRules")
@@ -105,11 +155,19 @@ final class SettingsInfoButtonUITests: XCTestCase {
         XCTAssertTrue(harbor.isHittable)
 
         let lyricsRow = app.descendants(matching: .any).matching(identifier: "scrape.review.lyrics").firstMatch
-        if !lyricsRow.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        if lyricsRow.frame.maxY > app.frame.maxY - 30 { app.scrollViews.firstMatch.swipeUp() }
+        func turnLyricsPage(forward: Bool) {
+            let card = lyricsRow.frame.intersection(app.frame)
+            let left = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: app.frame.width * 0.13, dy: card.midY))
+            let right = left.withOffset(CGVector(dx: app.frame.width * 0.74, dy: 0))
+            (forward ? right : left).press(forDuration: 0.08, thenDragTo: forward ? left : right,
+                                          withVelocity: .default, thenHoldForDuration: 0.12)
+        }
         let lyricsPosition = app.staticTexts["scrape.review.lyrics.position"]
         XCTAssertEqual(lyricsPosition.label, "2 / 3")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "逐字")).firstMatch.exists)
-        lyricsRow.swipeLeft()
+        turnLyricsPage(forward: true)
         XCTAssertTrue(waitForLabel(lyricsPosition, "3 / 3"))
         attach(app, "scrape-field-lyrics-carousel")
         let preview = app.buttons["scrape.review.lyrics.preview"].firstMatch
@@ -118,9 +176,9 @@ final class SettingsInfoButtonUITests: XCTestCase {
         attach(app, "scrape-field-lyrics-preview")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "纯文本")).firstMatch.exists)
         app.buttons["完成"].firstMatch.tap()
-        lyricsRow.swipeRight()
+        turnLyricsPage(forward: false)
         XCTAssertTrue(waitForLabel(lyricsPosition, "2 / 3"))
-        lyricsRow.swipeRight()
+        turnLyricsPage(forward: false)
         XCTAssertTrue(waitForLabel(lyricsPosition, "1 / 3"))
         save.tap()
         let progress = app.descendants(matching: .any)["scrape.writeback.card"]
@@ -149,6 +207,7 @@ final class SettingsInfoButtonUITests: XCTestCase {
         let rules = app.buttons["scraping.fieldRules"]
         XCTAssertTrue(rules.waitForExistence(timeout: 30))
         rules.tap()
+        XCTAssertTrue(app.switches["scraping.rule.candidateList"].firstMatch.waitForExistence(timeout: 8))
         let year = app.buttons["scraping.rule.year"]
         XCTAssertTrue(year.waitForExistence(timeout: 8))
         year.tap()

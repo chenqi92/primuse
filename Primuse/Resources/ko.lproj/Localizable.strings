@@ -1025,6 +1025,7 @@
 "scrape_review_previous" = "이전 후보";
 "scrape_review_next" = "다음 후보";
 "scrape_field_rules" = "메타데이터 수집 규칙";
+"scrape_review_candidate_list" = "결과를 목록으로 표시";
 "tv_scrape_album_rules_format" = "이 앨범의 노래 %d곡에 수집 규칙을 적용합니다.";
 "scrape_rule_fill" = "빈 필드 채우기";
 "scrape_rule_overwrite" = "덮어쓰기";

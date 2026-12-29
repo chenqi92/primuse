@@ -1,6 +1,10 @@
 import Foundation
 import PrimuseKit
 
+enum ScrapeReviewLayout {
+    static let candidateListDefaultsKey = "scrapeReviewCandidateList"
+}
+
 struct ScrapeReviewCover: Sendable {
     var data: Data?
     var url: String?
@@ -119,13 +123,76 @@ struct ScrapeReviewSession: Sendable {
     let artist: String?
 }
 
+struct ScrapeReviewCandidateItem: Identifiable, Sendable {
+    var candidate: ScrapeReviewCandidate
+    var optionIDs: [ScrapeField: String] = [:]
+    var cover: ScrapeReviewCover?
+    private var detailedFields = Set<ScrapeField>()
+
+    init(candidate: ScrapeReviewCandidate) { self.candidate = candidate }
+
+    var id: String { candidate.id }
+    var sourceName: String { candidate.config.displayName }
+    var title: String { candidate.item.title }
+
+    var durationText: String? {
+        guard let ms = candidate.item.durationMs, ms > 0 else { return nil }
+        let seconds = ms / 1000
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    var metadataSubtitle: String? {
+        let item = candidate.item
+        return ScrapeReviewContext(artist: item.artist, album: item.album, year: item.year).subtitle(for: .title)
+    }
+
+    mutating func record(_ option: ScrapeReviewOption, for field: ScrapeField) {
+        guard let origin = option.candidate else { return }
+        if origin.hasDetail && !candidate.hasDetail { candidate = origin }
+        if optionIDs[field] == nil || (origin.hasDetail && !detailedFields.contains(field)) {
+            optionIDs[field] = option.id
+            if origin.hasDetail { detailedFields.insert(field) }
+            if case .cover(let value) = option.value { cover = value }
+        } else if field == .cover, optionIDs[field] == option.id, case .cover(let value) = option.value, value.data != nil {
+            cover = value
+        }
+    }
+
+    mutating func merge(_ other: Self) {
+        if other.candidate.hasDetail && !candidate.hasDetail { candidate = other.candidate }
+        for (field, id) in other.optionIDs {
+            if optionIDs[field] == nil || (other.detailedFields.contains(field) && !detailedFields.contains(field)) {
+                optionIDs[field] = id
+                if field == .cover { cover = other.cover }
+            } else if field == .cover, optionIDs[field] == id, other.cover?.data != nil {
+                cover = other.cover
+            }
+        }
+        detailedFields.formUnion(other.detailedFields)
+    }
+}
+
 struct ScrapeReviewCatalog: Sendable {
     var options: [ScrapeField: [ScrapeReviewOption]] = [:]
     var recommended: [ScrapeField: String] = [:]
     var session: ScrapeReviewSession?
+    fileprivate private(set) var candidateOrder: [String] = []
+    fileprivate private(set) var candidates: [String: ScrapeReviewCandidateItem] = [:]
+
+    // 同一字段的值会去重，先记下每条候选实际提供的值，避免同名歌曲丢失关联。
+    private mutating func record(_ option: ScrapeReviewOption, for field: ScrapeField) {
+        guard let origin = option.candidate else { return }
+        if candidates[origin.id] == nil { candidateOrder.append(origin.id) }
+        candidates[origin.id, default: .init(candidate: origin)].record(option, for: field)
+    }
 
     /// 已经有同一个值时不重复列；新来的这份带着更全的出处（副标题、拉过详情的候选）就补上。
     mutating func add(_ option: ScrapeReviewOption, for field: ScrapeField) {
+        record(option, for: field)
+        mergeOption(option, for: field)
+    }
+
+    private mutating func mergeOption(_ option: ScrapeReviewOption, for field: ScrapeField) {
         guard let index = options[field]?.firstIndex(where: { $0.id == option.id }) else {
             options[field, default: []].append(option)
             return
@@ -153,6 +220,7 @@ struct ScrapeReviewCatalog: Sendable {
         let choice = ScrapeReviewOption(id: url, source: config.displayName, value: .cover(.init(data: data, url: url, config: config)),
                                         context: context, candidate: candidate)
         if let index = options[.cover]?.firstIndex(where: { $0.id == url }), data != nil {
+            record(choice, for: .cover)
             var upgraded = choice
             upgraded.context = choice.context ?? options[.cover]?[index].context
             upgraded.candidate = choice.candidate ?? options[.cover]?[index].candidate
@@ -170,7 +238,16 @@ struct ScrapeReviewCatalog: Sendable {
     /// 并进补拉回来的选项：只加新值、补全已有选项的出处，不动推荐项，也不清掉已有的选项。
     mutating func merge(_ other: ScrapeReviewCatalog) {
         for field in ScrapeField.reviewOrder {
-            for option in other.options[field] ?? [] { add(option, for: field) }
+            for option in other.options[field] ?? [] { mergeOption(option, for: field) }
+        }
+        for id in other.candidateOrder {
+            guard let item = other.candidates[id] else { continue }
+            if candidates[id] == nil {
+                candidateOrder.append(id)
+                candidates[id] = item
+            } else {
+                candidates[id]?.merge(item)
+            }
         }
     }
 
@@ -256,6 +333,9 @@ struct ScrapeReviewDraft: Sendable {
     private(set) var fields: [ScrapeField]
     private(set) var selected: [ScrapeField: String]
     private var initial: [ScrapeField: String]
+    private(set) var activeCandidateID: String?
+    private var candidateFields = Set<ScrapeField>()
+    private var manualOverrides = Set<ScrapeField>()
     private let requested: Set<ScrapeField>
     /// 刮削规则允许预选的字段，默认勾选只在这些字段里出。
     private let preselectable: Set<ScrapeField>
@@ -289,7 +369,8 @@ struct ScrapeReviewDraft: Sendable {
         guard let session = snapshot.session, catalog.session?.id == session.id else { return }
         catalog.absorb(snapshot)
         fields = ScrapeField.reviewOrder.filter { requested.contains($0) && catalog.options[$0]?.isEmpty == false }
-        for field in fields where !isEdited(field) {
+        if let id = activeCandidateID { applyAvailableFields(id, limitingTo: Set(fields)) }
+        for field in fields where !isEdited(field) && !candidateFields.contains(field) && !manualOverrides.contains(field) {
             let pick = Self.defaultPick(for: field, song: original, catalog: catalog, preselectable: preselectable)
             selected[field] = pick
             initial[field] = pick
@@ -319,6 +400,59 @@ struct ScrapeReviewDraft: Sendable {
     mutating func select(_ id: String?, for field: ScrapeField) {
         guard fields.contains(field), id == nil || choices(for: field).contains(where: { $0.id == id }) else { return }
         selected[field] = id
+        if activeCandidateID != nil { manualOverrides.insert(field) }
+    }
+
+    var candidateItems: [ScrapeReviewCandidateItem] {
+        catalog.candidateOrder.compactMap { candidateItem(id: $0) }
+    }
+
+    func candidateItem(id: String) -> ScrapeReviewCandidateItem? {
+        guard let item = catalog.candidates[id], !requested.isDisjoint(with: item.optionIDs.keys) else { return nil }
+        return item
+    }
+
+    mutating func applyCandidate(_ id: String) {
+        guard candidateItem(id: id) != nil else { return }
+        activeCandidateID = id
+        manualOverrides.removeAll()
+        candidateFields.removeAll()
+        applyAvailableFields(id, limitingTo: requested)
+    }
+
+    private mutating func applyAvailableFields(_ id: String, limitingTo supplied: Set<ScrapeField>) {
+        guard let item = candidateItem(id: id) else { return }
+        for field in fields where supplied.contains(field) && !manualOverrides.contains(field) {
+            guard let value = item.optionIDs[field] else { continue }
+            if field == .cover, original.isCueTrack, selected[.cover] == nil { continue }
+            selected[field] = field.text(in: original.scrapeFields) == value ? nil : value
+            candidateFields.insert(field)
+        }
+    }
+
+    func matchingCandidateID() -> String? {
+        func matches(_ item: ScrapeReviewCandidateItem) -> Bool {
+            var selectedValue = false
+            for (field, value) in item.optionIDs where requested.contains(field) {
+                if field == .cover, original.isCueTrack, selected[.cover] == nil { continue }
+                let expected = field.text(in: original.scrapeFields) == value ? nil : value
+                guard selected[field] == expected else { return false }
+                if expected != nil { selectedValue = true }
+            }
+            return selectedValue || item.id == activeCandidateID
+        }
+        if let id = activeCandidateID, let item = candidateItem(id: id), matches(item) { return id }
+        return catalog.candidateOrder.first { id in
+            guard let item = candidateItem(id: id) else { return false }
+            return matches(item)
+        }
+    }
+
+    func defaultOption(for field: ScrapeField, preferringCandidate id: String?) -> ScrapeReviewOption? {
+        let available = choices(for: field)
+        if let id, let optionID = candidateItem(id: id)?.optionIDs[field],
+           let match = available.first(where: { $0.id == optionID }) { return match }
+        return available.first
     }
 
     /// 这次结果页要不要这个字段（勾了这部分、CUE 分轨没被拦下）。
@@ -329,13 +463,27 @@ struct ScrapeReviewDraft: Sendable {
         guard catalog.session?.id == session.id else { return }
         catalog.merge(more)
         fields = ScrapeField.reviewOrder.filter { requested.contains($0) && catalog.options[$0]?.isEmpty == false }
+        if let id = activeCandidateID, let item = more.candidates[id] {
+            applyAvailableFields(id, limitingTo: Set(item.optionIDs.keys))
+        }
     }
 
     /// 选中了、但只拿到搜索行字段的候选，还没补拉过详情。
     var selectedCandidatesWithoutDetail: [ScrapeReviewCandidate] {
         var seen: Set<String> = []
-        return ScrapeField.reviewOrder.compactMap { choice(for: $0)?.candidate }
-            .filter { !$0.hasDetail && seen.insert($0.id).inserted }
+        var pending: [ScrapeReviewCandidate] = []
+        if let id = activeCandidateID, let item = candidateItem(id: id), !item.candidate.hasDetail {
+            pending.append(item.candidate)
+            seen.insert(id)
+        }
+        for field in ScrapeField.reviewOrder {
+            if let id = activeCandidateID, !manualOverrides.contains(field),
+               let value = catalog.candidates[id]?.optionIDs[field], value == selected[field] { continue }
+            guard let origin = choice(for: field)?.candidate, !origin.hasDetail,
+                  catalog.candidates[origin.id]?.candidate.hasDetail != true, seen.insert(origin.id).inserted else { continue }
+            pending.append(origin)
+        }
+        return pending
     }
 
     /// 按所选的信息找歌词用的歌名、歌手、专辑：选了别的候选的值就用它，没选就是这首歌现在的。

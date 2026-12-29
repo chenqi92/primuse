@@ -1026,6 +1026,7 @@
 "scrape_review_previous" = "前の候補";
 "scrape_review_next" = "次の候補";
 "scrape_field_rules" = "メタデータ取得ルール";
+"scrape_review_candidate_list" = "検索結果をリストで表示";
 "tv_scrape_album_rules_format" = "このアルバムの %d 曲に取得ルールを適用します。";
 "scrape_rule_fill" = "空欄のみ補完";
 "scrape_rule_overwrite" = "上書き";

@@ -1025,6 +1025,7 @@
 "scrape_review_previous" = "Vorherige Option";
 "scrape_review_next" = "Nächste Option";
 "scrape_field_rules" = "Regeln für den Metadatenabruf";
+"scrape_review_candidate_list" = "Ergebnisse als Liste anzeigen";
 "tv_scrape_album_rules_format" = "Die Abrufregeln auf die %d Titel dieses Albums anwenden.";
 "scrape_rule_fill" = "Fehlende Werte ergänzen";
 "scrape_rule_overwrite" = "Überschreiben";

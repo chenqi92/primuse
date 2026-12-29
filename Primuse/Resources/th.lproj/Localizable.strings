@@ -2691,6 +2691,7 @@
 "scrape_review_previous" = "ตัวเลือกก่อนหน้า";
 "scrape_review_next" = "ตัวเลือกถัดไป";
 "scrape_field_rules" = "กฎการดึงข้อมูลเมตา";
+"scrape_review_candidate_list" = "แสดงผลลัพธ์เป็นรายการ";
 "tv_scrape_album_rules_format" = "ใช้กฎการดึงข้อมูลกับเพลง %d เพลงในอัลบั้มนี้";
 "scrape_rule_fill" = "เติมเฉพาะช่องว่าง";
 "scrape_rule_overwrite" = "เขียนทับ";

@@ -1,78 +1,5 @@
 import SwiftUI
-import ImageIO
 import PrimuseKit
-
-/// 刮削候选封面的原图缓存。每个刮削页一份;退到后台时所有还开着的那几份一起清空、压低上限
-/// (`DecodedImageCacheBudget`),回到前台恢复。
-final class ScrapeReviewImageCache: @unchecked Sendable {
-    let storage = NSCache<NSString, NSData>()
-
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static let live = NSHashTable<ScrapeReviewImageCache>.weakObjects()
-    nonisolated(unsafe) private static var currentLimit = DecodedImageCacheBudget.foregroundLimit(for: .scrapeReview)
-
-    init() {
-        // 在锁里登记并设上限:与 `applyBudgetToAll` 互斥,不会拿到旧上限后被它漏掉。
-        Self.lock.withLock {
-            Self.live.add(self)
-            storage.totalCostLimit = Self.currentLimit
-        }
-    }
-
-    static func applyBudgetToAll(_ limit: Int, purge: Bool) {
-        lock.withLock {
-            currentLimit = limit
-            for cache in live.allObjects {
-                if purge { cache.storage.removeAllObjects() }
-                cache.storage.totalCostLimit = limit
-            }
-        }
-    }
-}
-
-actor ScrapeReviewImages {
-    private let cache = ScrapeReviewImageCache()
-    private var inFlight: [String: Task<Data, Error>] = [:]
-
-    init() {}
-
-    func data(for cover: ScrapeReviewCover) async throws -> Data {
-        if let data = cover.data { return data }
-        guard let key = cover.url else { throw ScraperError.notFound }
-        if let data = cache.storage.object(forKey: key as NSString) { return data as Data }
-        if let task = inFlight[key] { return try await task.value }
-        let task = Task { try await cover.load() }
-        inFlight[key] = task
-        defer { inFlight[key] = nil }
-        let data = try await task.value
-        cache.storage.setObject(data as NSData, forKey: key as NSString, cost: data.count)
-        return data
-    }
-
-    func thumbnail(for cover: ScrapeReviewCover) async throws -> CGImage {
-        try await preview(for: cover).image
-    }
-
-    /// 缩略图加原图的像素尺寸和字节数（选封面时看得出哪张更清楚）。
-    func preview(for cover: ScrapeReviewCover) async throws -> (image: CGImage, pixelSize: CGSize?, byteCount: Int) {
-        let data = try await data(for: cover)
-        try Task.checkCancellation()
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 620
-              ] as CFDictionary) else { throw ScraperError.notFound }
-        var pixelSize: CGSize?
-        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-           let width = properties[kCGImagePropertyPixelWidth] as? Int,
-           let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 {
-            let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
-            pixelSize = orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
-        }
-        return (image, pixelSize, data.count)
-    }
-}
 
 struct ScrapeFieldReviewView<OriginalCover: View>: View {
     @Binding var draft: ScrapeReviewDraft
@@ -89,6 +16,16 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
     @State private var loadingCandidateID: String?
     @State private var searchedLyrics: Set<String> = []
     @State private var refreshingLyrics = false
+    #if !os(tvOS)
+    @AppStorage(ScrapeReviewLayout.candidateListDefaultsKey) private var usesCandidateList = false
+    #endif
+
+    private struct DetailFetchKey: Equatable {
+        let selected: [ScrapeField: String]
+        let candidateID: String?
+        let sessionID: UUID?
+    }
+
     #if os(macOS)
     /// 方向键翻的是最近点过的那一项。
     @State private var activeField: ScrapeField?
@@ -105,20 +42,23 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
 
     var body: some View {
         let currentContext = ScrapeReviewContext(song: draft.original)
-        VStack(alignment: .leading, spacing: fieldSpacing) {
-            ForEach(draft.fields, id: \.self) { field in
-                #if os(tvOS)
-                ScrapeReviewFieldRow(field: field, options: draft.choices(for: field), selected: selection(for: field),
-                    originalText: field.text(in: draft.original.scrapeFields), originalLyrics: originalLyrics,
-                    currentContext: currentContext, busyNote: busyNote(for: field),
-                    images: images, showLyrics: { fullLyrics = $0 }, originalCover: originalCover)
-                #else
-                ScrapeReviewFieldPicker(field: field, options: draft.choices(for: field), selected: selection(for: field),
-                    originalText: field.text(in: draft.original.scrapeFields), originalLyrics: originalLyrics,
-                    currentContext: currentContext, busyNote: busyNote(for: field),
-                    images: images, showLyrics: { fullLyrics = $0 }, originalCover: originalCover)
-                #endif
+        Group {
+            #if !os(tvOS)
+            if usesCandidateList {
+                ScrapeReviewCandidateListView(
+                    draft: draft, originalLyrics: originalLyrics, currentContext: currentContext,
+                    activeCandidateID: draft.activeCandidateID, loadingCandidateID: loadingCandidateID,
+                    busyNote: busyNote(for:), images: images,
+                    onSelectCandidate: { draft.applyCandidate($0.id) },
+                    onSelectOption: { draft.select($0, for: $1) },
+                    showLyrics: { fullLyrics = $0 }, originalCover: originalCover
+                )
+            } else {
+                fieldPickers(currentContext)
             }
+            #else
+            fieldPickers(currentContext)
+            #endif
         }
         #if os(macOS)
         .focusable()
@@ -127,7 +67,9 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
         .onKeyPress(phases: [.down, .repeat]) { press in stepActiveField(press) }
         #endif
         .task(id: draft.original.id) { await loadOriginalLyrics() }
-        .task(id: draft.selected) { await fetchSelectedDetails() }
+        .task(id: DetailFetchKey(selected: draft.selected, candidateID: draft.activeCandidateID, sessionID: draft.catalog.session?.id)) {
+            await fetchSelectedDetails()
+        }
         .task(id: lyricsLookupKey) { await refreshLyricsForSelection() }
         .sheet(isPresented: Binding(get: { fullLyrics != nil }, set: { if !$0 { fullLyrics = nil } })) {
             #if os(macOS)
@@ -150,6 +92,24 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
             .onExitCommand { fullLyrics = nil }
             #endif
             #endif
+        }
+    }
+
+    private func fieldPickers(_ currentContext: ScrapeReviewContext) -> some View {
+        VStack(alignment: .leading, spacing: fieldSpacing) {
+            ForEach(draft.fields, id: \.self) { field in
+                #if os(tvOS)
+                ScrapeReviewFieldRow(field: field, options: draft.choices(for: field), selected: selection(for: field),
+                    originalText: field.text(in: draft.original.scrapeFields), originalLyrics: originalLyrics,
+                    currentContext: currentContext, busyNote: busyNote(for: field),
+                    images: images, showLyrics: { fullLyrics = $0 }, originalCover: originalCover)
+                #else
+                ScrapeReviewFieldPicker(field: field, options: draft.choices(for: field), selected: selection(for: field),
+                    originalText: field.text(in: draft.original.scrapeFields), originalLyrics: originalLyrics,
+                    currentContext: currentContext, busyNote: busyNote(for: field),
+                    images: images, showLyrics: { fullLyrics = $0 }, originalCover: originalCover)
+                #endif
+            }
         }
     }
 
@@ -252,6 +212,7 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
     #if os(macOS)
     /// 左右方向键翻最近点过的那一项的候选，没点过时翻第一项。
     private func stepActiveField(_ press: KeyPress) -> KeyPress.Result {
+        guard !usesCandidateList else { return .ignored }
         let delta: Int = switch press.key { case .leftArrow: -1; case .rightArrow: 1; default: 0 }
         guard delta != 0, let field = activeField ?? draft.fields.first else { return .ignored }
         let ids: [String?] = [nil] + draft.choices(for: field).map { Optional($0.id) }
@@ -268,7 +229,7 @@ private enum ReviewPage: Hashable { case current, option(String) }
 
 /// 选项下面那行副标题：候选有出处就显示它属于哪一首；「当前」显示资料库里这首歌自己的，时长对着看。
 /// 从文件里读出来的「本地」结果没有出处，不显示。
-private func scrapeReviewSubtitle(_ option: ScrapeReviewOption?, field: ScrapeField,
+func scrapeReviewSubtitle(_ option: ScrapeReviewOption?, field: ScrapeField,
                                   current: ScrapeReviewContext) -> String? {
     guard let option else { return current.subtitle(for: field) }
     return option.context?.subtitle(for: field)
@@ -386,7 +347,7 @@ private struct ScrapeReviewFieldRow<OriginalCover: View>: View {
 #endif
 
 /// 封面原图的尺寸和字节数。
-private struct ScrapeReviewCoverMeta: Equatable {
+struct ScrapeReviewCoverMeta: Equatable {
     var pixelSize: CGSize?
     var byteCount: Int
 
@@ -400,11 +361,12 @@ private struct ScrapeReviewCoverMeta: Equatable {
     }
 }
 
-private struct ScrapeReviewCoverImage: View {
+struct ScrapeReviewCoverImage: View {
     let cover: ScrapeReviewCover
     let images: ScrapeReviewImages
     /// 铺满方框（封面轮播）还是完整显示（电视）。
     var fills = false
+    var allowsRetry = true
     /// 读到原图时报出它的尺寸和字节数（封面流卡片上显示「宽×高 · 大小」）。
     var onLoaded: ((ScrapeReviewCoverMeta) -> Void)? = nil
     @State private var image: CGImage?
@@ -417,7 +379,8 @@ private struct ScrapeReviewCoverImage: View {
                 Image(decorative: image, scale: 1).resizable()
                     .aspectRatio(contentMode: fills ? .fill : .fit)
             }
-            else if failed { Button("retry") { attempt += 1 } }
+            else if failed && allowsRetry { Button("retry") { attempt += 1 } }
+            else if failed { Image(systemName: "music.note").foregroundStyle(.secondary) }
             else { ProgressView() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -434,7 +397,7 @@ private struct ScrapeReviewCoverImage: View {
     }
 }
 
-private struct ScrapeReviewLyricLines: View {
+struct ScrapeReviewLyricLines: View {
     let lyrics: ScrapeReviewLyrics
     let expanded: Bool
     /// 收起时露出几行。
@@ -493,6 +456,8 @@ struct ScrapeSourceBadge: View {
     }
 
     let kind: Kind
+
+    init(kind: Kind) { self.kind = kind }
 
     init(option: ScrapeReviewOption?) {
         if let option {

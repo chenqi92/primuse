@@ -128,6 +128,106 @@ final class ScrapeReviewStreamingTests: XCTestCase {
         XCTAssertTrue(partials.isFinished)
         XCTAssertFalse(shown.counts.contains(5), "Nothing is shown after the search finished")
     }
+
+    func testCandidateGroupingUsesActualIdentityAndAppliesWithoutDiscardingUnrelatedFields() throws {
+        let alt = ScraperSourceConfig(id: "apple-alt", type: .itunes, isEnabled: true, priority: 1)
+        let settings = ScraperSettings(sources: [apple, alt])
+        let session = ScrapeReviewSession(manager: ScraperManager(), settings: settings, title: "Copper Sky", artist: "North Quay")
+        let candA = ScrapeReviewCandidate(
+            config: apple,
+            item: .init(externalId: "1", source: .itunes, title: "Copper Sky", artist: "North Quay", album: "Harbor Sessions", durationMs: 180_000),
+            hasDetail: false
+        )
+        let candB = ScrapeReviewCandidate(
+            config: alt,
+            item: .init(externalId: "2", source: .itunes, title: "Copper Sky", artist: "North Quay", album: "Quay Anthology", durationMs: 182_000),
+            hasDetail: false
+        )
+        let candC = ScrapeReviewCandidate(
+            config: apple,
+            item: .init(externalId: "3", source: .itunes, title: "Copper Sky (Live)", artist: "North Quay", album: "Paper Roads", durationMs: 195_000),
+            hasDetail: false
+        )
+        let coverA = "https://art.example/a.png"
+        let coverB = "https://art.example/b.png"
+        let pngA = Data([0x89, 0x50, 0x4E, 0x47, 0x01])
+        let pngB = Data([0x89, 0x50, 0x4E, 0x47, 0x02])
+
+        var catalog = ScrapeReviewCatalog()
+        catalog.session = session
+        catalog.addText("Copper Sky", field: .title, source: apple.displayName, candidate: candA)
+        catalog.addText("Harbor Sessions", field: .album, source: apple.displayName, candidate: candA)
+        catalog.addText("2016", field: .year, source: apple.displayName, candidate: candA)
+        catalog.addCover(coverA, config: apple, data: pngA, candidate: candA)
+        catalog.recommended[.album] = "Harbor Sessions"
+        catalog.recommended[.year] = "2016"
+
+        // Second candidate shares identical title (deduplicated in catalog.options[.title]) but has distinct identity.
+        catalog.addText("Copper Sky", field: .title, source: alt.displayName, candidate: candB)
+        catalog.addText("Quay Anthology", field: .album, source: alt.displayName, candidate: candB)
+        catalog.addText("2018", field: .year, source: alt.displayName, candidate: candB)
+
+        // Third candidate from same source as A with different externalId and an original-matching album.
+        catalog.addText("Copper Sky (Live)", field: .title, source: apple.displayName, candidate: candC)
+        catalog.addText("Paper Roads", field: .album, source: apple.displayName, candidate: candC)
+
+        // Non-candidate options: local genre + lyrics.
+        catalog.addText("Folk", field: .genre, source: nil)
+        catalog.recommended[.genre] = "Folk"
+        let lyricLines = LyricsContentParser.parseText("[00:01.00]Copper sky\n[00:04.00]Over the quay")
+        catalog.addLyrics(lyricLines, source: "Lyrics Server", raw: "[00:01.00]Copper sky\n[00:04.00]Over the quay")
+        let lyricsID = try XCTUnwrap(catalog.options[.lyrics]?.first?.id)
+        catalog.recommended[.lyrics] = lyricsID
+
+        let request = settings.reviewFields(for: song, parts: .all)
+        var merged = ScrapeReviewCatalog()
+        merged.session = session
+        merged.absorb(catalog)
+        var draft = ScrapeReviewDraft(song: song, catalog: merged, request: request, defaults: request)
+
+        XCTAssertEqual(draft.candidateItems.map(\.id), ["apple|1", "apple-alt|2", "apple|3"])
+        XCTAssertEqual(draft.candidateItem(id: candB.id)?.optionIDs[.title], "Copper Sky")
+        XCTAssertEqual(draft.matchingCandidateID(), candA.id)
+        XCTAssertFalse(draft.isEdited, "Inspecting candidates never makes unsolicited edits")
+
+        // Selecting candB applies its album/year without discarding cover, non-candidate genre, or lyrics.
+        draft.applyCandidate(candB.id)
+        XCTAssertEqual(draft.selected[.album], "Quay Anthology")
+        XCTAssertEqual(draft.selected[.year], "2018")
+        XCTAssertEqual(draft.selected[.cover], coverA)
+        XCTAssertEqual(draft.selected[.genre], "Folk")
+        XCTAssertEqual(draft.selected[.lyrics], lyricsID)
+        XCTAssertEqual(draft.matchingCandidateID(), candB.id)
+
+        // Simulate user manually clearing year while detail for candB arrives with cover + genre + upgraded year.
+        draft.select(nil, for: .year)
+        catalog.recommended[.year] = "2021"
+        catalog.recommended[.album] = "Harbor Sessions"
+        draft.absorb(catalog)
+        XCTAssertNil(draft.selected[.year])
+        XCTAssertEqual(draft.selected[.album], "Quay Anthology")
+        var candBDetail = candB
+        candBDetail.hasDetail = true
+        var more = ScrapeReviewCatalog()
+        more.addText("2019", field: .year, source: alt.displayName, candidate: candBDetail)
+        more.addText("Chamber Folk", field: .genre, source: alt.displayName, candidate: candBDetail)
+        more.addCover(coverB, config: alt, data: pngB, candidate: candBDetail)
+        draft.merge(more, from: session)
+
+        XCTAssertEqual(draft.selected[.cover], coverB)
+        XCTAssertEqual(draft.selected[.genre], "Chamber Folk")
+        XCTAssertNil(draft.selected[.year], "Manual override must not be overwritten by late detail")
+        XCTAssertEqual(draft.selected[.lyrics], lyricsID)
+        XCTAssertEqual(draft.candidateItem(id: candB.id)?.candidate.hasDetail, true)
+
+        // Selecting candC applies its title and resets album to nil because candC's album matches song.albumTitle.
+        draft.applyCandidate(candC.id)
+        XCTAssertEqual(draft.selected[.title], "Copper Sky (Live)")
+        XCTAssertNil(draft.selected[.album])
+        XCTAssertEqual(draft.selected[.lyrics], lyricsID)
+        XCTAssertEqual(draft.defaultOption(for: .cover, preferringCandidate: candA.id)?.id, coverA)
+        XCTAssertEqual(draft.defaultOption(for: .lyrics, preferringCandidate: candC.id)?.id, lyricsID)
+    }
 }
 
 @MainActor

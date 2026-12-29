@@ -2691,6 +2691,7 @@
 "scrape_review_previous" = "الخيار السابق";
 "scrape_review_next" = "الخيار التالي";
 "scrape_field_rules" = "قواعد جلب البيانات";
+"scrape_review_candidate_list" = "عرض النتائج في قائمة";
 "tv_scrape_album_rules_format" = "تطبيق قواعد جلب البيانات على %d من أغاني هذا الألبوم.";
 "scrape_rule_fill" = "ملء القيم المفقودة";
 "scrape_rule_overwrite" = "استبدال";

@@ -378,6 +378,7 @@
 "scrape_review_previous" = "Önceki seçenek";
 "scrape_review_next" = "Sonraki seçenek";
 "scrape_field_rules" = "Üst veri toplama kuralları";
+"scrape_review_candidate_list" = "Sonuçları liste olarak göster";
 "tv_scrape_album_rules_format" = "Bu albümdeki %d şarkıya veri alma kurallarınızı uygulayın.";
 "scrape_rule_fill" = "Eksikleri doldur";
 "scrape_rule_overwrite" = "Üzerine yaz";

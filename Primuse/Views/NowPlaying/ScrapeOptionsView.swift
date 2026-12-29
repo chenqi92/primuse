@@ -190,6 +190,7 @@ struct ScrapeOptionsView: View {
     @State private var errorMessage: String?
     @State private var blocker: ScrapeEntryBlocker?
     @State private var showsRules = false
+    @AppStorage(ScrapeReviewLayout.candidateListDefaultsKey) private var usesCandidateList = false
     /// 结果页这份草稿是按哪几项、每个来源几条搜的；回选项页改了再回来就按新设置重搜。
     @State private var draftScope: ScrapeSearchScope?
     /// 这次搜索边搜边出的结果：第一份有内容的已经摆出来（`streamingDraft`），之后的并进去。
@@ -482,6 +483,8 @@ struct ScrapeOptionsView: View {
                 Toggle("scrape_metadata_toggle", isOn: contentPreferences.binding(for: .metadata))
                 Toggle("scrape_cover_toggle", isOn: contentPreferences.binding(for: .cover))
                 Toggle("scrape_lyrics_toggle", isOn: contentPreferences.binding(for: .lyrics))
+                Toggle("scrape_review_candidate_list", isOn: $usesCandidateList)
+                    .accessibilityIdentifier("scrape.options.candidateList")
             }
             Section {
                 // 开不了的入口照样能点：看得出不可用，点了说明原因。
@@ -498,7 +501,7 @@ struct ScrapeOptionsView: View {
 
     /// 回结果页。刮的内容或每个来源的条数改过、结果页也还没挑过时，按新设置重搜；挑过的不动它。
     private func returnToResults() {
-        if draftScope != currentScope, draft?.isEdited != true, manualBlocker == nil {
+        if let draftScope, draftScope != currentScope, draft?.isEdited != true, manualBlocker == nil {
             plog("ScrapeOptions: scope changed on the options page, searching again")
             startSearch()
         } else {
@@ -846,7 +849,13 @@ struct ScrapeFieldReviewTestHost: View {
             catalog.add(.init(id: id, source: id, value: .cover(.init(data: data))), for: .cover)
         }
         catalog.recommended[.cover] = "Amber"
-        for album in ["Studio Edition", "Harbor Edition"] { catalog.addText(album, field: .album, source: "Quay Archive") }
+        let source = ScraperSourceConfig(id: "quay", type: .itunes, isEnabled: true, priority: 0)
+        for (index, album) in ["Studio Edition", "Harbor Edition"].enumerated() {
+            let item = ScraperSearchItem(externalId: String(index), source: source.type, title: song.title,
+                                         artist: song.artistName, album: album, durationMs: 184_000 + index * 2000)
+            catalog.addText(album, field: .album, source: "Quay Archive", context: ScrapeReviewContext(item),
+                            candidate: ScrapeReviewCandidate(config: source, item: item, hasDetail: true))
+        }
         catalog.recommended[.album] = "Studio Edition"
         for raw in ["[00:01]<00:01>Paper <00:02>lanterns\n[00:03]<00:03>Trace <00:04>the quay",
                     "Cobalt windows\nRest above the tide\nA folded map\nA quiet stair\nAnd one last light"] {

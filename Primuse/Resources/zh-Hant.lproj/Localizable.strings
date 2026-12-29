@@ -732,6 +732,7 @@
 "scrape_review_previous" = "上一個候選";
 "scrape_review_next" = "下一個候選";
 "scrape_field_rules" = "刮削規則";
+"scrape_review_candidate_list" = "以列表顯示刮削結果";
 "tv_scrape_album_rules_format" = "依擷取規則更新這張專輯的 %d 首歌。";
 "scrape_rule_fill" = "僅補缺漏";
 "scrape_rule_overwrite" = "覆寫";

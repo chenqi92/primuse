@@ -378,6 +378,7 @@
 "scrape_review_previous" = "Попередній варіант";
 "scrape_review_next" = "Наступний варіант";
 "scrape_field_rules" = "Правила пошуку метаданих";
+"scrape_review_candidate_list" = "Показувати результати списком";
 "tv_scrape_album_rules_format" = "Застосувати правила пошуку метаданих до композицій цього альбому (%d).";
 "scrape_rule_fill" = "Заповнювати порожні поля";
 "scrape_rule_overwrite" = "Замінювати";

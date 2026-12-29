@@ -2691,6 +2691,7 @@
 "scrape_review_previous" = "Poprzednia opcja";
 "scrape_review_next" = "Następna opcja";
 "scrape_field_rules" = "Reguły pobierania metadanych";
+"scrape_review_candidate_list" = "Pokazuj wyniki jako listę";
 "tv_scrape_album_rules_format" = "Zastosuj reguły pobierania do utworów na tym albumie (%d).";
 "scrape_rule_fill" = "Uzupełnij braki";
 "scrape_rule_overwrite" = "Nadpisz";

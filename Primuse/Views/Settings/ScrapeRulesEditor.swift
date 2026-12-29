@@ -4,6 +4,9 @@ import PrimuseKit
 struct ScrapeRulesEditor: View {
     @Bindable var settings: ScraperSettingsStore
     @Environment(\.dismiss) private var dismiss
+    #if !os(tvOS)
+    @AppStorage(ScrapeReviewLayout.candidateListDefaultsKey) private var usesCandidateList = false
+    #endif
     #if os(macOS)
     @State private var macEditingField: ScrapeField?
     #endif
@@ -26,6 +29,10 @@ struct ScrapeRulesEditor: View {
                             Text("scrape_review_rules_scope_footer")
                         }
                     }
+                    #if !os(tvOS)
+                    Toggle("scrape_review_candidate_list", isOn: $usesCandidateList)
+                        .accessibilityIdentifier("scraping.rule.candidateList")
+                    #endif
                 }
                 Section {
                     ForEach(ScrapeField.allCases, id: \.self) { field in
@@ -122,6 +129,10 @@ struct ScrapeRulesEditor: View {
                         ) {
                             MacSTToggle(isOn: $settings.onlyFillMissingFields)
                         }
+                        MacSTRow(String(localized: "scrape_review_candidate_list")) {
+                            MacSTToggle(isOn: $usesCandidateList)
+                        }
+                        .accessibilityIdentifier("scraping.rule.candidateList")
                     }
 
                     MacSTGroup {

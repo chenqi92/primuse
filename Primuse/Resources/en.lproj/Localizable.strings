@@ -754,6 +754,7 @@
 "scrape_review_previous" = "Previous option";
 "scrape_review_next" = "Next option";
 "scrape_field_rules" = "Scraping Rules";
+"scrape_review_candidate_list" = "Show results as a list";
 "tv_scrape_album_rules_format" = "Apply your scraping rules to the %d songs on this album.";
 "scrape_rule_fill" = "Fill missing";
 "scrape_rule_overwrite" = "Overwrite";
