@@ -7,6 +7,12 @@ import Foundation
 /// way: cancelling, a failed sign-in or leaving before choosing folders (or,
 /// for Google Drive, files) leaves no source behind.
 public enum SourceCreationPersistencePolicy {
+    /// Host discovery only resolves a route. New network sources must also
+    /// authenticate, either in the form or in their interactive sign-in flow.
+    public static func requiresConnectionCheck(for type: MusicSourceType, isEditing: Bool) -> Bool {
+        !isEditing && type.requiresHost
+    }
+
     public enum CancellationDisposition: Equatable, Sendable {
         case discardUncommittedDraft
         case preservePersistedSource

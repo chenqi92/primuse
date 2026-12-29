@@ -119,7 +119,7 @@ final class SourceAddressFormTests: XCTestCase {
 
 @MainActor
 final class MediaServerSourceCreationTransactionTests: XCTestCase {
-    func testPreflightPolicyAppliesOnlyToNewJellyfinAndEmbySources() {
+    func testOnlyJellyfinAndEmbyUseImmediateMediaServerScanAfterPreflight() {
         let preflightTypes: Set<MusicSourceType> = [.jellyfin, .emby]
         for sourceType in MusicSourceType.allCases {
             XCTAssertEqual(
@@ -138,16 +138,174 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
         }
     }
 
-    func testWrongAddressShowsNetworkFailureWithoutPersistence() async {
-        let transaction = MediaServerSourceCreationTransaction { _, _ in
-            throw URLError(.cannotConnectToHost)
+    func testNewNetworkSourcesCheckLoginWithoutBlockingOfflineEdits() {
+        let checked: Set<MusicSourceType> = [
+            .synology, .synologyAudioStation, .qnap, .smb, .webdav, .openList, .ftp, .sftp, .s3, .nfs,
+            .jellyfin, .emby, .plex, .navidrome, .subsonic, .airsonic, .gonic, .zspace,
+            .fnMusic, .daoliyu, .songloft, .audiobookshelf, .tingReader
+        ]
+        let actual = MusicSourceType.catalogCases.filter {
+            SourceCreationPersistencePolicy.requiresConnectionCheck(for: $0, isEditing: false)
         }
+        XCTAssertEqual(Set(actual), checked)
+        for type in MusicSourceType.allCases {
+            XCTAssertFalse(SourceCreationPersistencePolicy.requiresConnectionCheck(for: type, isEditing: true))
+        }
+    }
+
+    func testManualConnectionCheckNeverCommitsOrOffersAnOfflineOverride() async {
+        let transaction = MediaServerSourceCreationTransaction()
+        for accepted in [false, true] {
+            transaction.submit(
+                source: makeSource(type: .navidrome), secret: "fixture",
+                validate: { _, _ in if !accepted { throw SourceError.authenticationFailed } },
+                testOnly: true, persistUnverified: { _ in XCTFail() },
+                persistCredential: { _, _ in XCTFail(); return false }, removeCredential: { _ in XCTFail(); return false },
+                persistSource: { _ in XCTFail() }, onCommit: { _ in XCTFail() }
+            )
+            await waitUntil { !transaction.isRunning }
+            if accepted {
+                XCTAssertEqual(transaction.testResult, .connected)
+            } else if case .failed(let reason) = transaction.testResult {
+                XCTAssertEqual(reason.kind, .authentication)
+            } else {
+                XCTFail("Show the rejection beside the credentials")
+            }
+            XCTAssertNil(transaction.failure)
+            XCTAssertFalse(transaction.canSaveAnyway)
+            XCTAssertFalse(transaction.didCommit)
+            transaction.invalidateTest()
+            XCTAssertNil(transaction.testResult)
+        }
+    }
+
+    func testNavidromeRejectsDraftCredentialsBeforePersistence() async throws {
+        var source = makeSource(type: .navidrome)
+        source.useSsl = true
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RejectedSubsonicLogin.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let draft = SourceDraftCredentials(
+            source: source, password: "wrong", sshKey: "", accessCode: "",
+            headers: [.init(name: "X-Draft-Test", value: "fixture")]
+        )
+        let manager = SourceManager(sourcesProvider: { [] }, connectorFactory: { target in
+            SubsonicSource(
+                sourceID: target.id, sourceType: target.type, host: target.host ?? "", port: target.port,
+                useSsl: target.useSsl, basePath: nil, username: target.username ?? "", password: draft.secret,
+                session: session
+            )
+        })
+        let transaction = MediaServerSourceCreationTransaction()
+        transaction.submit(
+            source: source, secret: draft.secret, headers: draft.headers,
+            validate: { source, _ in try await draft.validate(source, using: manager, allowsOpenListOTP: false) },
+            persistUnverified: { _ in XCTFail("No confirmation") },
+            persistCredential: { _, _ in XCTFail("Rejected password must stay in the form"); return false },
+            removeCredential: { _ in XCTFail(); return false },
+            persistSource: { _ in XCTFail() }, onCommit: { _ in XCTFail() }
+        )
+        await waitUntil { !transaction.isRunning }
+        XCTAssertEqual(transaction.failure?.kind, .authentication)
+        XCTAssertTrue(transaction.canSaveAnyway)
+        XCTAssertFalse(SourceCustomHeaderStore.shared.registeredSourceIDs.contains(source.id))
+        transaction.cancel()
+        XCTAssertFalse(transaction.canSaveAnyway)
+    }
+
+    func testRejectedLoginRequiresExplicitConfirmationAndNeverStartsAScan() async throws {
+        let transaction = MediaServerSourceCreationTransaction()
+        var savedSecrets: [String] = []
+        var savedIDs: [String] = []
+        let source = makeSource(type: .navidrome)
+        transaction.submit(
+            source: source, secret: " draft ",
+            validate: { _, _ in throw SourceError.authenticationFailed },
+            persistUnverified: { savedIDs.append($0.id) },
+            persistCredential: { _, secret in savedSecrets.append(secret); return true },
+            removeCredential: { _ in true },
+            persistSource: { _ in XCTFail("Unverified source must not start the normal scan flow") },
+            onCommit: { _ in }
+        )
+        await waitUntil { !transaction.isRunning }
+        let failure = try XCTUnwrap(transaction.failure)
+        XCTAssertTrue(transaction.canSaveAnyway)
+        XCTAssertTrue(savedSecrets.isEmpty)
+        XCTAssertTrue(savedIDs.isEmpty)
+        transaction.saveAnyway(after: UUID())
+        XCTAssertTrue(savedSecrets.isEmpty)
+        transaction.saveAnyway(after: failure.id)
+        transaction.saveAnyway(after: failure.id)
+        XCTAssertEqual(savedSecrets, [" draft "])
+        XCTAssertEqual(savedIDs, [source.id])
+        XCTAssertFalse(transaction.canSaveAnyway)
+    }
+
+    func testEditingAfterRejectionInvalidatesConfirmationAndChecksNewPassword() async throws {
+        let transaction = MediaServerSourceCreationTransaction()
+        var written: [String] = []
+        func submit(_ secret: String) {
+            transaction.submit(
+                source: makeSource(type: .webdav), secret: secret,
+                validate: { _, secret in
+                    if secret != "correct" { throw SourceError.authenticationFailed }
+                },
+                persistUnverified: { _ in XCTFail("An old confirmation cannot save a new draft") },
+                persistCredential: { _, secret in written.append(secret); return true },
+                removeCredential: { _ in true }, persistSource: { _ in }, onCommit: { _ in }
+            )
+        }
+        submit("incorrect")
+        await waitUntil { !transaction.isRunning }
+        let rejected = try XCTUnwrap(transaction.failure)
+        transaction.clearFailure()
+        transaction.saveAnyway(after: rejected.id)
+        submit("correct")
+        await waitUntil { !transaction.isRunning }
+        XCTAssertEqual(written, ["correct"])
+        XCTAssertTrue(transaction.didCommit)
+    }
+
+    func testFailedCredentialWriteAfterOfflineConfirmationCannotBeOverridden() async throws {
+        let transaction = MediaServerSourceCreationTransaction()
+        var rolledBack = false
+        transaction.submit(
+            source: makeSource(type: .sftp), secret: "draft",
+            validate: { _, _ in throw URLError(.timedOut) },
+            persistUnverified: { _ in XCTFail("Credentials failed") },
+            persistCredential: { _, _ in false }, removeCredential: { _ in rolledBack = true; return true },
+            persistSource: { _ in XCTFail() }, onCommit: { _ in XCTFail() }
+        )
+        await waitUntil { !transaction.isRunning }
+        transaction.saveAnyway(after: try XCTUnwrap(transaction.failure).id)
+        XCTAssertEqual(transaction.failure?.kind, .credentialPersistence)
+        XCTAssertTrue(rolledBack)
+        XCTAssertFalse(transaction.canSaveAnyway)
+    }
+
+    func testDraftOnlyUsesCredentialsForSelectedMethod() {
+        var source = makeSource(type: .sftp)
+        func draft() -> SourceDraftCredentials {
+            .init(source: source, password: " pass ", sshKey: " key ", accessCode: "stale", headers: [])
+        }
+        XCTAssertEqual(draft().secret, " pass ")
+        XCTAssertNil(draft().accessCode)
+        source.authType = .sshKey
+        XCTAssertEqual(draft().secret, "key")
+        source.authType = .none
+        XCTAssertEqual(draft().secret, "")
+    }
+
+    func testWrongAddressShowsNetworkFailureWithoutPersistence() async {
+        let transaction = MediaServerSourceCreationTransaction()
         var credentialWrites = 0
         var sourceWrites = 0
 
         transaction.submit(
             source: makeSource(),
             secret: "wrong-secret",
+            validate: { _, _ in throw URLError(.cannotConnectToHost) },
             persistCredential: { _, _ in credentialWrites += 1; return true },
             removeCredential: { _ in true },
             persistSource: { _ in sourceWrites += 1 },
@@ -167,15 +325,14 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
             makeSource(username: "missing-account"),
             makeSource(username: "qa-user")
         ] {
-            let transaction = MediaServerSourceCreationTransaction { _, _ in
-                throw SourceError.authenticationFailed
-            }
+            let transaction = MediaServerSourceCreationTransaction()
             var credentialWrites = 0
             var sourceWrites = 0
 
             transaction.submit(
                 source: source,
                 secret: "wrong-secret",
+                validate: { _, _ in throw SourceError.authenticationFailed },
                 persistCredential: { _, _ in credentialWrites += 1; return true },
                 removeCredential: { _ in true },
                 persistSource: { _ in sourceWrites += 1 },
@@ -192,7 +349,8 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
     func testSuccessfulAuthenticationCommitsCredentialSourceAndScanOnce() async {
         for sourceType in [MusicSourceType.jellyfin, .emby] {
             let preflights = MediaServerPreflightCounter()
-            let transaction = MediaServerSourceCreationTransaction { _, _ in
+            let transaction = MediaServerSourceCreationTransaction()
+            let validate: MediaServerSourceCreationTransaction.Preflight = { _, _ in
                 await preflights.increment()
             }
             var credentials: [String: String] = [:]
@@ -203,6 +361,7 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
             transaction.submit(
                 source: source,
                 secret: "correct-secret",
+                validate: validate,
                 persistCredential: { credentials[$0] = $1; return true },
                 removeCredential: { credentials[$0] = nil; return true },
                 persistSource: {
@@ -214,6 +373,7 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
             transaction.submit(
                 source: source,
                 secret: "correct-secret",
+                validate: validate,
                 persistCredential: { _, _ in XCTFail("duplicate credential write"); return true },
                 removeCredential: { _ in true },
                 persistSource: { _ in XCTFail("duplicate source write") },
@@ -232,15 +392,14 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
 
     func testTimeoutLeavesFormFailedAndDoesNotPersist() async {
         let gate = MediaServerPreflightGate()
-        let transaction = MediaServerSourceCreationTransaction(timeout: 0.05) { _, _ in
-            await gate.wait()
-        }
+        let transaction = MediaServerSourceCreationTransaction(timeout: 0.05)
         var credentialWrites = 0
         var sourceWrites = 0
 
         transaction.submit(
             source: makeSource(),
             secret: "secret",
+            validate: { _, _ in await gate.wait() },
             persistCredential: { _, _ in credentialWrites += 1; return true },
             removeCredential: { _ in true },
             persistSource: { _ in sourceWrites += 1 },
@@ -256,15 +415,14 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
 
     func testCancelBeforeLatePreflightCompletionNeverCommits() async {
         let gate = MediaServerPreflightGate()
-        let transaction = MediaServerSourceCreationTransaction(timeout: 5) { _, _ in
-            await gate.wait()
-        }
+        let transaction = MediaServerSourceCreationTransaction(timeout: 5)
         var credentialWrites = 0
         var sourceWrites = 0
 
         transaction.submit(
             source: makeSource(),
             secret: "secret",
+            validate: { _, _ in await gate.wait() },
             persistCredential: { _, _ in credentialWrites += 1; return true },
             removeCredential: { _ in true },
             persistSource: { _ in sourceWrites += 1 },
@@ -283,13 +441,14 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
     }
 
     func testCredentialPersistenceFailureRollsBackAndDoesNotPersistSource() async {
-        let transaction = MediaServerSourceCreationTransaction { _, _ in }
+        let transaction = MediaServerSourceCreationTransaction()
         var credentialRemovals = 0
         var sourceWrites = 0
 
         transaction.submit(
             source: makeSource(type: .emby),
             secret: "secret",
+            validate: { _, _ in },
             persistCredential: { _, _ in false },
             removeCredential: { _ in credentialRemovals += 1; return true },
             persistSource: { _ in sourceWrites += 1 },
@@ -304,13 +463,14 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
     }
 
     func testSourcePersistenceFailureRollsBackCredential() async {
-        let transaction = MediaServerSourceCreationTransaction { _, _ in }
+        let transaction = MediaServerSourceCreationTransaction()
         var credentials: [String: String] = [:]
         let source = makeSource()
 
         transaction.submit(
             source: source,
             secret: "secret",
+            validate: { _, _ in },
             persistCredential: { credentials[$0] = $1; return true },
             removeCredential: { credentials[$0] = nil; return true },
             persistSource: { _ in throw MediaServerCreationTestError.persistence },
@@ -324,11 +484,12 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
     }
 
     func testCredentialRollbackFailureIsReported() async {
-        let transaction = MediaServerSourceCreationTransaction { _, _ in }
+        let transaction = MediaServerSourceCreationTransaction()
 
         transaction.submit(
             source: makeSource(type: .emby),
             secret: "secret",
+            validate: { _, _ in },
             persistCredential: { _, _ in true },
             removeCredential: { _ in false },
             persistSource: { _ in throw MediaServerCreationTestError.persistence },
@@ -344,7 +505,7 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
         for sourceType in [MusicSourceType.jellyfin, .emby] {
             let requests = MediaServerRequestRecorder()
 
-            try await MediaServerSourceCreationPreflight.validate(
+            try await validateMediaServer(
                 source: makeSource(type: sourceType),
                 secret: "correct-secret",
                 requestDataLoader: { request in
@@ -367,7 +528,7 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
     func testRealMediaServerLoginPreflightMapsHTTP401ToAuthenticationFailure() async {
         for sourceType in [MusicSourceType.jellyfin, .emby] {
             do {
-                try await MediaServerSourceCreationPreflight.validate(
+                try await validateMediaServer(
                     source: makeSource(type: sourceType),
                     secret: "wrong-secret",
                     requestDataLoader: { request in
@@ -392,7 +553,7 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
     func testRealMediaServerPreflightPropagatesNetworkFailure() async {
         for sourceType in [MusicSourceType.jellyfin, .emby] {
             do {
-                try await MediaServerSourceCreationPreflight.validate(
+                try await validateMediaServer(
                     source: makeSource(type: sourceType),
                     secret: "secret",
                     requestDataLoader: { _ in throw URLError(.cannotConnectToHost) }
@@ -404,6 +565,16 @@ final class MediaServerSourceCreationTransactionTests: XCTestCase {
                 XCTFail("Unexpected error: \(error)")
             }
         }
+    }
+
+    private func validateMediaServer(
+        source: MusicSource,
+        secret: String,
+        requestDataLoader: @escaping MediaServerSource.RequestDataLoader
+    ) async throws {
+        var draft = SourceDraftCredentials(source: source, password: secret, sshKey: "", accessCode: "", headers: [])
+        draft.mediaServerLoader = requestDataLoader
+        try await draft.validate(source, using: AppServices.shared.sourceManager, allowsOpenListOTP: false)
     }
 
     private func makeSource(
@@ -468,6 +639,25 @@ final class JellyfinUserCreationErrorTests: XCTestCase {
             }
         }
     }
+}
+
+private final class RejectedSubsonicLogin: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Draft-Test"), "fixture")
+        do {
+            let (body, response) = try makeResponse(for: request, status: 200, json:
+                #"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":40,"message":"Rejected"}}}"#
+            )
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+    override func stopLoading() {}
 }
 
 private func makeResponse(

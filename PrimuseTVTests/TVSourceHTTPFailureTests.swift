@@ -5,6 +5,44 @@ import XCTest
 @testable import PrimuseTV
 
 final class TVSourceHTTPFailureTests: XCTestCase {
+    func testCreationSeparatesAuthenticationOTPAndTransportFailures() async {
+        struct RejectingLister: TVDirectoryLister {
+            let error: any Error
+            func list(_ path: String) async throws -> [TVDirEntry] { throw error }
+        }
+        let cases: [(any Error, TVSourceDraftLogin.Result)] = [
+            (SourceError.authenticationFailed, .failed(PMString("ext.tv.test.authFailed"))),
+            (HTTPResponseFailure(statusCode: 401), .failed(PMString("ext.tv.test.authFailed"))),
+            (StreamResolveError.needs2FA, .needsTwoFactor),
+            (URLError(.timedOut), .failed(PMString("ext.tv.source.error.unreachable"))),
+            (CancellationError(), .cancelled)
+        ]
+        for (error, expected) in cases {
+            let result = await TVSourceDraftLogin.check(lister: RejectingLister(error: error))
+            XCTAssertEqual(result, expected)
+        }
+        let emptyServer = TVTimingOutLister(folders: [:], slowPaths: [], timeouts: 0)
+        let result = await TVSourceDraftLogin.check(lister: emptyServer)
+        XCTAssertEqual(result, .connected)
+        let paths = await emptyServer.listed
+        XCTAssertEqual(paths, ["/"])
+    }
+
+    func testDraftResultCannotAuthorizeChangedAddressOrSecret() {
+        var source = MusicSource(id: "draft", name: "Music", type: .synology, host: "nas.invalid",
+                                 username: "tester", authType: .password)
+        func login(_ password: String) -> TVSourceDraftLogin {
+            TVSourceDraftLogin(source: source, password: password, accessCode: "")
+        }
+        let original = login("password")
+        source.modifiedAt = .now
+        source.deviceId = "verified"
+        XCTAssertEqual(original, login("password"))
+        XCTAssertNotEqual(original, login(" password "))
+        source.host = "other.invalid"
+        XCTAssertNotEqual(original, login("password"))
+    }
+
     func testTokenRefreshHonorsSharedCooldownWithoutReplay() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [TVTokenQuotaProtocol.self]

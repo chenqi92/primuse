@@ -43,7 +43,8 @@ actor OpenListSource: MusicSourceConnector {
         username: String,
         password: String,
         alternateTLSValidationHostname: String? = nil,
-        sessionConfiguration: URLSessionConfiguration = .ephemeral
+        sessionConfiguration: URLSessionConfiguration = .ephemeral,
+        isDraft: Bool = false
     ) {
         self.sourceID = sourceID
         let endpoint = NetworkEndpointIdentity(scheme: useSsl ? "https" : "http", host: host, port: port)
@@ -76,7 +77,7 @@ actor OpenListSource: MusicSourceConnector {
             baseURL: OpenListAPIProtocol.serverBaseURL(host: host, port: port, useSSL: useSsl, basePath: basePath),
             username: username,
             password: password,
-            hooks: OpenListSessionStore.hooks(sourceID: sourceID, username: username),
+            hooks: isDraft ? OpenListSessionHooks() : OpenListSessionStore.hooks(sourceID: sourceID, username: username),
             transport: OpenListRequestTransport(data: { request in
                 try await TrustedHTTPTransport.data(
                     for: request, session: apiSession, maxBytes: OpenListAPIProtocol.maximumResponseBytes
@@ -88,7 +89,7 @@ actor OpenListSource: MusicSourceConnector {
 
     /// 由已保存的源与钥匙串里的密码构造(地址、反代前缀、证书主机名都取当前线路投影后的值)。
     /// 电视端的账号可能来自凭据包,由 `username` 覆盖源记录里的。
-    init(source: MusicSource, password: String, username: String? = nil) {
+    init(source: MusicSource, password: String, username: String? = nil, isDraft: Bool = false) {
         self.init(
             sourceID: source.id,
             host: source.host ?? "",
@@ -97,7 +98,7 @@ actor OpenListSource: MusicSourceConnector {
             basePath: source.basePath,
             username: username.flatMap { $0.isEmpty ? nil : $0 } ?? source.username ?? "",
             password: password,
-            alternateTLSValidationHostname: source.alternateTLSValidationHostname
+            alternateTLSValidationHostname: source.alternateTLSValidationHostname, isDraft: isDraft
         )
     }
 

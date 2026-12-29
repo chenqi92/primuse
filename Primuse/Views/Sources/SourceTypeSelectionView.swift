@@ -15,6 +15,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     let submitIntent: AddSourceSubmitIntent
     let restoredDraft: AddSourceDraftRestoration.Pending?
     let initialPalveniPrefill: PalveniConnectSourcePrefill?
+    var onOfflineSave: (() -> Void)?
     let onAdd: (MusicSource) throws -> Void
     let onConnectionStart: (MusicSource) -> Void
     let onConnectionFinish: (MusicSource) -> Void
@@ -79,6 +80,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     /// Apple Music 没有表单可填 —— 点它就是请求授权, 通过之后直接建源并同步。
     @State private var isAuthorizingAppleMusic = false
     @State private var showAppleMusicAuthorizationAlert = false
+    @State private var synologyLogin: SynologyCreationStage?
     @State var connectionSource: MusicSource?
     @State var connectionCommitIsDeferred = false
     @State var connectionWasCommitted = false
@@ -264,7 +266,15 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     @ViewBuilder
     private func addFlowStep(for target: AddSourceTarget) -> some View {
         if let connectionSource {
-            if connectionCommitIsDeferred {
+            if let synologyLogin {
+                if submitIntent == .continueToConnection {
+                    connectionContent(connectionSource, nil, nil)
+                        .environment(\.synologyCreationStage, synologyLogin)
+                } else {
+                    ConnectionFlowView(source: connectionSource, selectedDirectories: .constant([]), onAuthenticated: {})
+                        .environment(\.synologyCreationStage, synologyLogin)
+                }
+            } else if connectionCommitIsDeferred {
                 connectionContent(
                     connectionSource,
                     deferredSelectedDirectories,
@@ -282,7 +292,8 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
                 AddSourceView(
                     sourceType: type,
                     submitIntent: submitIntent,
-                    onValidatedMediaServerSave: addValidatedMediaServerSource,
+                    onSynologyLogin: startSynologyLogin,
+                    onCreate: createSource,
                     restoredDraft: activeRestoredDraft
                 ) { source in
                     addSourceAndAdvance(source)
@@ -292,14 +303,16 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
                     sourceType: device.sourceType,
                     prefillDevice: device,
                     submitIntent: submitIntent,
-                    onValidatedMediaServerSave: addValidatedMediaServerSource
+                    onSynologyLogin: startSynologyLogin,
+                    onCreate: createSource
                 ) { source in addSourceAndAdvance(source) }
             case .palveniConnect(let prefill):
                 AddSourceView(
                     sourceType: prefill.sourceType,
                     prefillPalveniConnect: prefill,
                     submitIntent: submitIntent,
-                    onValidatedMediaServerSave: addValidatedMediaServerSource
+                    onSynologyLogin: startSynologyLogin,
+                    onCreate: createSource
                 ) { source in addSourceAndAdvance(source) }
             }
         }
@@ -318,23 +331,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
 
     private func addSourceAndAdvance(_ source: MusicSource) {
         do {
-            let continuesToConnection = submitIntent == .continueToConnection
-                && source.type.continuesToConnectionAfterCreation
-            let defersCommit = continuesToConnection
-                && SourceCreationPersistencePolicy
-                    .defersUntilValidatedDirectorySelection(for: source.type)
-
-            if !defersCommit {
-                try onAdd(source)
-            }
-            if continuesToConnection {
-                connectionCommitIsDeferred = defersCommit
-                connectionWasCommitted = !defersCommit
-                onConnectionStart(source)
-                connectionSource = source
-            } else {
-                dismiss()
-            }
+            try createSource(source, verified: true)
         } catch {
             plog("⛔ Source persistence failed — \(error.localizedDescription)")
             localImportAlert = LocalSourceImportSupport.ImportAlert(
@@ -345,15 +342,62 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         }
     }
 
-    private func addValidatedMediaServerSource(_ source: MusicSource) throws {
-        guard MediaServerSourceCreationPolicy.requiresPreflight(
-            for: source.type,
-            isEditing: false
-        ) else {
-            throw MediaServerSourceCreationError.missingPersistenceHandler
+    private func startSynologyLogin(_ source: MusicSource, password: String, gateway: PreparedFnConnectGatewaySave?) {
+        connectionWasCommitted = false
+        connectionCommitIsDeferred = true
+        synologyLogin = SynologyCreationStage(password: password, gatewayCredential: gateway?.credential) { secret, remember, deviceID, verified in
+            guard connectionSource?.id == source.id, !connectionWasCommitted else { return false }
+            var updated = source
+            updated.rememberDevice = remember
+            updated.deviceId = remember ? deviceID : nil
+            let manager = AppServices.shared.sourceManager
+            let draft = SourceDraftCredentials(source: updated, password: secret, sshKey: "", accessCode: "", headers: [])
+            guard draft.persist(for: updated, gateway: gateway, manager: manager) else {
+                _ = draft.rollback(for: updated, gateway: gateway, manager: manager)
+                return false
+            }
+            do {
+                if verified { try onAdd(updated) } else { try saveOffline(updated) }
+            } catch {
+                _ = draft.rollback(for: updated, gateway: gateway, manager: manager)
+                return false
+            }
+            connectionWasCommitted = true
+            if verified && submitIntent == .continueToConnection { onConnectionStart(updated) }
+            return true
         }
-        try onAdd(source)
-        dismiss()
+        connectionSource = source
+    }
+
+    private func saveOffline(_ source: MusicSource) throws {
+        // 宿主的 onAdd 可能立即用刚被拒绝的密码再扫一次。
+        try sourceStore.addDurably(source)
+        onOfflineSave?()
+    }
+
+    private func createSource(_ source: MusicSource, verified: Bool) throws {
+        guard verified else {
+            try saveOffline(source)
+            dismiss()
+            return
+        }
+        let continuesToConnection = submitIntent == .continueToConnection
+            && source.type.continuesToConnectionAfterCreation
+        let defersCommit = continuesToConnection
+            && SourceCreationPersistencePolicy
+                .defersUntilValidatedDirectorySelection(for: source.type)
+
+        if !defersCommit {
+            try onAdd(source)
+        }
+        if continuesToConnection {
+            connectionCommitIsDeferred = defersCommit
+            connectionWasCommitted = !defersCommit
+            onConnectionStart(source)
+            connectionSource = source
+        } else {
+            dismiss()
+        }
     }
 
     private var deferredSelectedDirectories: Binding<[String]> {
@@ -398,13 +442,15 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     private func finishConnectionFlowIfNeeded() {
         guard let source = connectionSource else { return }
         connectionSource = nil
+        let wasSynologyLogin = synologyLogin != nil
+        synologyLogin = nil
         let discardsDraft = connectionCommitIsDeferred
             && SourceCreationPersistencePolicy.cancellationDisposition(
                 wasPersistedBeforeFlow: false,
                 wasCommittedDuringFlow: connectionWasCommitted
             ) == .discardUncommittedDraft
         if discardsDraft {
-            discardDraftCredentials(source)
+            if !wasSynologyLogin { discardDraftCredentials(source) }
             onConnectionCancel(source)
         } else {
             onConnectionFinish(source)
@@ -475,4 +521,15 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
 
 extension MusicSourceType: @retroactive Identifiable {
     public var id: String { rawValue }
+}
+
+/// 群晖登录可能需要交互式验证码。在登录页确认能访问共享目录或 Audio Station 后才持久化。
+struct SynologyCreationStage {
+    let password: String
+    let gatewayCredential: FnConnectGatewayCredential?
+    let commit: @MainActor (String, Bool, String?, Bool) -> Bool
+}
+
+extension EnvironmentValues {
+    @Entry var synologyCreationStage: SynologyCreationStage? = nil
 }

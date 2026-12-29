@@ -59,14 +59,14 @@ public actor FnMusicServiceClient {
     /// 被服务端拒绝过的 token：下次取 token 前先让会话仓库作废它。
     private var rejectedToken: String?
 
-    public init(source: MusicSource, credential: SourceCredential?) {
+    public init(source: MusicSource, credential: SourceCredential?, sessionStore: SourceLoginSessionStore = .shared) {
         let credential = credential ?? SourceCredential()
         self.sourceID = source.id
         self.username = credential.username ?? source.username ?? ""
         self.password = credential.password
         self.accessCode = credential.extra[FnMusicAPIProtocol.fnConnectAccessCodeCredentialKey]
         self.usesFNConnect = source.effectiveFnMusicConnectionMode == .fnConnect
-        self.sessionStore = .shared
+        self.sessionStore = sessionStore
         self.sessionAccount = Self.sessionAccount(
             sourceID: source.id, username: username, password: password, accessCode: accessCode
         )

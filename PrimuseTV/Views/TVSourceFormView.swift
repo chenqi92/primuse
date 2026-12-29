@@ -219,7 +219,14 @@ struct TVSourceFormView: View {
     @State private var cloudAuthRequest: CloudAuthRequest?
     @State private var newSourceID = UUID().uuidString
     @State private var otpDraft: MusicSource?
-    @State private var verifiedDraftIdentity: String?
+    @State private var verifiedDraftIdentity: TVSourceDraftLogin?
+    @State private var loginWarning: LoginWarning?
+    @State private var savingAfterCheck = false
+    @State private var saveAfterOTP = false
+    private struct LoginWarning {
+        let draft: TVSourceDraftLogin
+        let message: String
+    }
     @State private var verifiedDraftDeviceID: String?
     @State private var testResult: String?
     @State private var testing = false
@@ -383,7 +390,7 @@ struct TVSourceFormView: View {
     private var canTestConnection: Bool { type.requiresHost && canSave }
     /// 探测跑着的时候不让再按一次:第二轮会把上一轮刚定下来的端点丢掉。
     private var canSubmitNow: Bool {
-        canSave && !addressProbe.isProbing && !isResolvingInfiniCloud && !pan115Auth.isExchanging && !aliyun.isExchanging
+        canSave && !testing && !addressProbe.isProbing && !isResolvingInfiniCloud && !pan115Auth.isExchanging && !aliyun.isExchanging
     }
     /// 取出来放在这里,免得按钮的 label 里出现三层嵌套三元 —— 那种表达式在
     /// Apple 端的类型检查里是超时常客。
@@ -437,7 +444,7 @@ struct TVSourceFormView: View {
             HStack(alignment: .top, spacing: 90) {
                 ScrollView(.vertical, showsIndicators: false) {
                     leftFields
-                        .disabled(isResolvingInfiniCloud || pan115Auth.isExchanging || aliyun.isExchanging)
+                        .disabled(testing || isResolvingInfiniCloud || pan115Auth.isExchanging || aliyun.isExchanging)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .padding(.horizontal, 14)
                         .padding(.top, 12)
@@ -455,7 +462,7 @@ struct TVSourceFormView: View {
         .onAppear(perform: prefill)
         .onDisappear {
             cancelAddressProbe()
-            if aliyun.usesToken { cloudSaveTask?.cancel() }
+            if aliyun.usesToken || type == .drime { cloudSaveTask?.cancel() }
         }
         #if DEBUG
         // 截图用：TV_PLEX_SIGNIN=1 打开就进 Plex 登录页（真连 plex.tv 拿代码），=servers 显示演示服务器清单。
@@ -478,6 +485,11 @@ struct TVSourceFormView: View {
         // "连到哪里"的那几项,展开高级选项不该清空失败清单。
         .onChange(of: addressProbeSignature) { _, _ in
             cancelAddressProbe()
+        }
+        .onChange(of: [username, password, cloudAPIToken, fnConnectAccessCode, pathText, s3Region, effectiveAuthType.rawValue]) {
+            testResult = nil
+            verifiedDraftIdentity = nil
+            verifiedDraftDeviceID = nil
         }
         .onChange(of: synologyConnectionMode) { _, newValue in
             guard !supportsAdaptiveConnections,
@@ -522,7 +534,12 @@ struct TVSourceFormView: View {
                 pendingPlexSelection = selection
             }
         }
-        .tvFullScreenCover(item: $otpDraft) { source in
+        .tvFullScreenCover(item: $otpDraft, onDismiss: {
+            defer { saveAfterOTP = false }
+            guard saveAfterOTP, let current = draftSource(), current.deviceId != nil,
+                  verifiedDraftIdentity == draftAuthenticationIdentity(current) else { return }
+            commitSave()
+        }) { source in
             TVOTPEntryView(source: store.map(source), verify: { code in
                 await verifyDraft(source, code: code)
             }).environment(store)
@@ -543,6 +560,17 @@ struct TVSourceFormView: View {
             Button(PMString("source_address_probe_save_anyway")) { saveWithoutProbing() }
         } message: {
             Text(verbatim: addressSaveWarning ?? "")
+        }
+        .alert(String(localized: "connection_failed"), isPresented: Binding(
+            get: { loginWarning != nil }, set: { if !$0 { loginWarning = nil } }
+        ), presenting: loginWarning) { warning in
+            Button(String(localized: "edit_connection_info"), role: .cancel) {}
+            Button(PMString("source_address_probe_save_anyway")) {
+                guard let current = draftSource(), draftAuthenticationIdentity(current) == warning.draft else { return }
+                commitSave(verified: false)
+            }
+        } message: { warning in
+            Text(verbatim: warning.message)
         }
         .alert(PMString("ext.tv.sources.saveFailed"), isPresented: $saveFailed) {
             Button(PMString("ext.tv.sources.ok"), role: .cancel) {}
@@ -906,7 +934,7 @@ struct TVSourceFormView: View {
             HStack(spacing: 14) {
                 TVFocusButton(radius: 14, scale: 1.04, lift: 0, action: runTest) { f in
                     Group {
-                        if testing { ProgressView().tint(TVColor.brand) }
+                        if testing && !savingAfterCheck { ProgressView().tint(TVColor.brand) }
                         else { Text(PMString("ext.tv.sources.testConnection")) }
                     }
                         .tvFont(.meta, weight: .medium).foregroundStyle(TVColor.text)
@@ -918,7 +946,7 @@ struct TVSourceFormView: View {
                     // 探测期间按钮会变成不可用,焦点会被系统挪走 —— 所以进行中的
                     // 指示必须留在按钮自己身上,和「测试连接」一个样子。
                     Group {
-                        if addressProbe.isProbing || pan115Auth.isExchanging || aliyun.isExchanging { ProgressView().tint(TVColor.brand) }
+                        if savingAfterCheck || addressProbe.isProbing || pan115Auth.isExchanging || aliyun.isExchanging { ProgressView().tint(TVColor.brand) }
                         else { Text(saveButtonTitle) }
                     }
                         .tvFont(.meta, weight: .bold)
@@ -1119,6 +1147,10 @@ struct TVSourceFormView: View {
         addressSubmitTask?.cancel()
         addressSubmitTask = nil
         addressSaveWarning = nil
+        loginWarning = nil
+        testing = false
+        savingAfterCheck = false
+        testResult = nil
         addressProbe.invalidate()
         resolvedSelection = nil
     }
@@ -1167,9 +1199,6 @@ struct TVSourceFormView: View {
 
     private func runTest() { beginAddressResolution(for: .test) }
 
-    /// 提交分三步:识别 →(需要时)探测 → 把结果写回旧表单那组 `@State`,再走
-    /// 原来的 `draftSource()` / `commitSave()`。凭据、云盘授权、S3 映射都在那条
-    /// 路径里,一个字没动。
     private func beginAddressResolution(for intent: AddressResolutionIntent) {
         guard supportsAdaptiveConnections, type.requiresHost else {
             perform(intent)
@@ -1236,16 +1265,49 @@ struct TVSourceFormView: View {
     }
 
     private func perform(_ intent: AddressResolutionIntent) {
-        switch intent {
-        case .save: commitSave()
-        case .test: startConnectionTest()
+        guard SourceCreationPersistencePolicy.requiresConnectionCheck(for: type, isEditing: editing != nil)
+                || (editing == nil && type == .drime) else {
+            if intent == .save { commitSave() } else { startConnectionTest() }
+            return
+        }
+        guard canSubmitNow, let source = draftSource() else { return }
+        let draft = draftAuthenticationIdentity(source)
+        if intent == .save, verifiedDraftIdentity == draft, verifiedDraftDeviceID != nil {
+            commitSave()
+            return
+        }
+        testing = true
+        savingAfterCheck = intent == .save
+        testResult = nil
+        addressSubmitTask = Task { @MainActor in
+            let result = await draft.check()
+            guard !Task.isCancelled else { return }
+            testing = false
+            savingAfterCheck = false
+            guard let current = draftSource(), draftAuthenticationIdentity(current) == draft else { return }
+            switch result {
+            case .connected:
+                testResult = PMString("ext.tv.test.connectedPrefix") + (source.host ?? source.name)
+                if intent == .save { commitSave() }
+            case .needsTwoFactor:
+                saveAfterOTP = intent == .save
+                otpDraft = current
+            case .failed(let message):
+                testResult = message
+                if intent == .save { loginWarning = LoginWarning(draft: draft, message: message) }
+            case .cancelled: break
+            }
         }
     }
 
     private func saveWithoutProbing() {
         guard canSubmitNow, addressProbe.phase == .unresolved else { return }
         applyAddressPlan(addressReading, selected: addressProbe.selectedCandidates)
-        commitSave()
+        if editing == nil && addressProbe.selectedCandidates.isEmpty && !hasUsablePalveniConnectRoute {
+            commitSave(verified: false)
+        } else {
+            perform(.save)
+        }
     }
 
     private func applyAddressPlan(
@@ -1318,10 +1380,8 @@ struct TVSourceFormView: View {
         }
     }
 
-    private func draftAuthenticationIdentity(_ source: MusicSource) -> String {
-        var source = source
-        source.deviceId = nil
-        return MusicSourceSecurityScopeFingerprint.make(for: source, revisionIdentity: password)
+    private func draftAuthenticationIdentity(_ source: MusicSource) -> TVSourceDraftLogin {
+        TVSourceDraftLogin(source: source, password: type == .drime ? cloudAPIToken : password, accessCode: fnConnectAccessCode)
     }
 
     private func verifyDraft(_ source: MusicSource, code: String) async -> String? {
@@ -1418,18 +1478,18 @@ struct TVSourceFormView: View {
                     : (trimmedPath.isEmpty ? nil : trimmedPath)
             }
         }
+        src.plexServerIdentifier = type == .plex ? plexServerIdentifier : nil
         if verifiedDraftIdentity == draftAuthenticationIdentity(src) {
             src.deviceId = verifiedDraftDeviceID
         }
-        src.plexServerIdentifier = type == .plex ? plexServerIdentifier : nil
         src.modifiedAt = Date()
         return src
     }
 
-    private func commitSave() {
+    private func commitSave(verified: Bool = true) {
         guard let src = draftSource() else { return }
         if usesCloudAuthorization {
-            saveCloudDrive(src)
+            saveCloudDrive(src, verified: verified)
             return
         }
 
@@ -1453,11 +1513,11 @@ struct TVSourceFormView: View {
            !TVCredentialStore.savePlexAccountToken(plexAccountToken, sourceID: src.id) {
             plog("⚠️ TV Plex account token could not be stored source=\(src.id.prefix(8))…")
         }
-        onSaved(store.source(id: src.id) ?? src, editing == nil)
+        if verified { onSaved(store.source(id: src.id) ?? src, editing == nil) }
         dismiss()
     }
 
-    private func saveCloudDrive(_ src: MusicSource) {
+    private func saveCloudDrive(_ src: MusicSource, verified: Bool) {
         cloudSaveTask = Task { @MainActor in
             if type == .aliyunDrive, editing == nil, aliyun.usesToken {
                 if await TVAliyunLogin.connect(sourceID: src.id, clientID: cloudClientID, secret: cloudClientSecret, state: $aliyun) {
@@ -1498,8 +1558,9 @@ struct TVSourceFormView: View {
                 clientID: cloudClientID,
                 clientSecret: cloudClientSecret
             )
+            guard !Task.isCancelled else { return }
             guard usesCloudDeviceAuth else {
-                commitCloudDrive(src)
+                commitCloudDrive(src, verified: verified)
                 return
             }
             guard let client else {
@@ -1516,7 +1577,7 @@ struct TVSourceFormView: View {
     ///   不在这里改:整盘旧源照旧按文件夹扫;改成已选文件的旧源在扫描页上改成「扫描 /」,
     ///   在那之前列目录会提示重新选择,不会只列出一部分。
     private func commitCloudDrive(
-        _ src: MusicSource,
+        _ src: MusicSource, verified: Bool = true,
         googleDriveAccessMode: GoogleDrivePickerPolicy.AccessMode? = nil
     ) {
         var prepared = src
@@ -1539,7 +1600,7 @@ struct TVSourceFormView: View {
             return
         }
         applyICloudSyncChoice(afterSave: true)
-        onSaved(store.source(id: prepared.id) ?? prepared, editing == nil)
+        if verified { onSaved(store.source(id: prepared.id) ?? prepared, editing == nil) }
         dismiss()
     }
 }
@@ -1582,98 +1643,6 @@ struct TVFormField: View {
 // iOS / macOS 那一份在 `Primuse/Views/Sources/SourceAddressForm.swift`,不在
 // PrimuseTV target 里,所以这里另有一份:判断与归位全部走 PrimuseKit 的
 // `SourceAddressFormPolicy`,电视端只负责状态、探测编排和把结构化结果翻成人话。
-
-/// 协议三态。「自动」不是一个取值,而是"不要写死" —— 交给候选规划去逐个试,
-/// 这正是旧表单做不到的事:那里的 SSL 开关永远有一个确定答案。
-enum TVSourceAddressTransportChoice: String, CaseIterable, Identifiable {
-    case automatic
-    case cleartext
-    case secure
-
-    var id: String { rawValue }
-
-    var manualUseSsl: Bool? {
-        switch self {
-        case .automatic: return nil
-        case .cleartext: return false
-        case .secure: return true
-        }
-    }
-
-    static func choice(forUseSsl useSsl: Bool?) -> TVSourceAddressTransportChoice {
-        guard let useSsl else { return .automatic }
-        return useSsl ? .secure : .cleartext
-    }
-}
-
-/// 表单里的一行地址。地址串本身是主输入,端口与协议是它的高级选项。
-struct TVSourceAddressRow: Identifiable, Equatable {
-    let id: UUID
-    var savedRoute: SourceConnectionCandidateKind?
-    var address: String = ""
-    /// 空字符串 = 自动。**绝不预填真实端口**:预填出来的值会在用户填了域名之后
-    /// 继续生效,把 `https://emby.example.com` 连成 `:8096`。
-    var portText: String = ""
-    var transport: TVSourceAddressTransportChoice = .automatic
-    var showsAdvancedOptions = false
-    var treatDotlessTokenAsHostname = false
-
-    var manualPort: Int? {
-        let trimmed = portText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Int(trimmed), (1...65_535).contains(value) else { return nil }
-        return value
-    }
-
-    /// 端口框里写了东西却不是个能用的端口。留空是合法的(自动),写错不是。
-    var hasInvalidManualPort: Bool {
-        portText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            && manualPort == nil
-    }
-
-    var draft: SourceAddressFormPolicy.AddressDraft {
-        SourceAddressFormPolicy.AddressDraft(
-            address: address,
-            manualPort: manualPort,
-            manualUseSsl: transport.manualUseSsl,
-            treatDotlessTokenAsHostname: treatDotlessTokenAsHostname,
-            savedRoute: savedRoute
-        )
-    }
-
-    mutating func selectTransport(_ choice: TVSourceAddressTransportChoice, sourceType: MusicSourceType) {
-        var updated = draft
-        updated.selectTransport(choice.manualUseSsl, sourceType: sourceType)
-        address = updated.address
-        transport = choice
-    }
-
-    mutating func editAddress(_ value: String, sourceType: MusicSourceType) {
-        var updated = draft
-        updated.editAddress(value, sourceType: sourceType)
-        address = updated.address
-        transport = .choice(forUseSsl: updated.manualUseSsl)
-    }
-
-    /// 从一个已存的端点/标识回显。高级选项留在「自动」—— 端口与协议已经写进
-    /// 地址串里了,再在下面重复一遍会让用户以为有两个地方要改。
-    init(draft: SourceAddressFormPolicy.AddressDraft) {
-        if case let .alternative(routeID) = draft.savedRoute {
-            id = routeID
-        } else {
-            id = UUID()
-        }
-        savedRoute = draft.savedRoute
-        address = draft.address
-        portText = draft.manualPort.map(String.init) ?? ""
-        transport = .choice(forUseSsl: draft.manualUseSsl)
-        treatDotlessTokenAsHostname = draft.treatDotlessTokenAsHostname
-    }
-
-    init(address: String = "", id: UUID = UUID()) {
-        self.id = id
-        self.address = address
-    }
-}
 
 /// 提交时把候选端口真的试一遍。界面只关心三件事:在不在跑、每条试了什么、
 /// 选中的那条到底认没认出是这个服务。

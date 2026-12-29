@@ -4297,11 +4297,15 @@ extension SourceManager {
         let routeOwner: UUID?
     }
 
-    private func routedConnector(for source: MusicSource) -> RoutedConnectorBuild {
+    func draftConnector(for source: MusicSource, credentials: SourceDraftCredentials) -> any MusicSourceConnector {
+        routedConnector(for: source, draft: credentials).connector
+    }
+
+    private func routedConnector(for source: MusicSource, draft: SourceDraftCredentials? = nil) -> RoutedConnectorBuild {
         guard source.type.supportsAdaptiveConnections,
               source.usesConnectionRoutes else {
             return RoutedConnectorBuild(
-                connector: directConnector(for: source),
+                connector: directConnector(for: source, draft: draft),
                 routeOwner: nil
             )
         }
@@ -4314,7 +4318,7 @@ extension SourceManager {
             )
         }
 
-        let routedCandidates = configuredCandidates.map { routedConnectorCandidate(for: source, candidate: $0) }
+        let routedCandidates = configuredCandidates.map { routedConnectorCandidate(for: source, candidate: $0, draft: draft) }
         // 只剩隧道一条时也要经路由器:它的连接器要等拿到端口才建得出来。
         guard routedCandidates.count > 1 || routedCandidates[0].resolve != nil else {
             return RoutedConnectorBuild(
@@ -4422,8 +4426,12 @@ extension SourceManager {
         return RoutedConnectorBuild(connector: connector, routeOwner: routeOwner)
     }
 
-    func directConnector(for source: MusicSource) -> any MusicSourceConnector {
+    func directConnector(for source: MusicSource, draft: SourceDraftCredentials? = nil) -> any MusicSourceConnector {
         if let connectorFactory { return connectorFactory(source) }
+        func protectedConnector(_ build: (String) -> any MusicSourceConnector) -> any MusicSourceConnector {
+            if let draft { return build(draft.secret) }
+            return credentialProtectedConnector(for: source, build: build)
+        }
         let connector: any MusicSourceConnector
         switch source.type {
         case .synology:
@@ -4448,13 +4456,11 @@ extension SourceManager {
             #if os(macOS)
             connector = AppleMusicLibrarySource(sourceID: source.id)
             #else
-            // appleMusicLibrary is filtered out of the iOS source picker; if
-            // a CloudKit-synced source row of this type ever lands on iOS we
-            // surface a stub that errors gracefully instead of crashing.
+            // iOS 不提供此入口，但仍可能收到 CloudKit 同步的 Mac 媒体库。
             connector = UnsupportedSourceConnector(sourceID: source.id, sourceType: .appleMusicLibrary)
             #endif
         case .smb:
-            connector = credentialProtectedConnector(for: source) { password in
+            connector = protectedConnector { password in
                 SMBSource(
                     sourceID: source.id,
                     host: source.host ?? "",
@@ -4465,7 +4471,7 @@ extension SourceManager {
                 )
             }
         case .webdav, .infiniCloud:
-            connector = credentialProtectedConnector(for: source) { password in
+            connector = protectedConnector { password in
                 WebDAVSource(
                     sourceID: source.id,
                     host: source.host ?? "",
@@ -4478,9 +4484,9 @@ extension SourceManager {
                 )
             }
         case .openList:
-            connector = credentialProtectedConnector(for: source) { OpenListSource(source: source, password: $0) }
+            connector = protectedConnector { OpenListSource(source: source, password: $0, isDraft: draft != nil) }
         case .ftp:
-            connector = credentialProtectedConnector(for: source) { password in
+            connector = protectedConnector { password in
                 FTPSource(
                     sourceID: source.id,
                     host: source.host ?? "",
@@ -4493,7 +4499,7 @@ extension SourceManager {
                 )
             }
         case .sftp:
-            connector = credentialProtectedConnector(for: source) { secret in
+            connector = protectedConnector { secret in
                 SFTPSource(
                     sourceID: source.id,
                     host: source.host ?? "",
@@ -4515,7 +4521,7 @@ extension SourceManager {
         case .upnp:
             connector = UPnPSource(sourceID: source.id)
         case .jellyfin, .emby, .plex:
-            connector = credentialProtectedConnector(for: source) { secret in
+            connector = protectedConnector { secret in
                 MediaServerSource(
                     sourceID: source.id,
                     kind: MediaServerSource.Kind(sourceType: source.type)!,
@@ -4524,14 +4530,15 @@ extension SourceManager {
                     useSsl: source.useSsl,
                     basePath: source.basePath,
                     username: source.username ?? "",
-                    secret: secret,
-                    authType: source.authType,
+                    secret: secret, authType: source.authType,
                     alternateTLSValidationHostname: source.alternateTLSValidationHostname,
-                    excludedLibraryIDs: Set(source.excludedServerLibraryIDs)
+                    excludedLibraryIDs: Set(source.excludedServerLibraryIDs),
+                    requestDataLoader: draft?.mediaServerLoader,
+                    sessionStore: draft == nil ? .shared : SourceLoginSessionStore()
                 )
             }
         case .subsonic, .navidrome, .airsonic, .gonic, .zspace:
-            connector = credentialProtectedConnector(for: source) { password in
+            connector = protectedConnector { password in
                 SubsonicSource(
                     sourceID: source.id,
                     sourceType: source.type,
@@ -4546,7 +4553,7 @@ extension SourceManager {
                 )
             }
         case .qnap:
-            connector = credentialProtectedConnector(for: source) { password in
+            connector = protectedConnector { password in
                 QnapSource(
                     sourceID: source.id,
                     host: source.host ?? "",
@@ -4558,7 +4565,7 @@ extension SourceManager {
                 )
             }
         case .ugreen:
-            connector = credentialProtectedConnector(for: source) { password in
+            connector = protectedConnector { password in
                 UgreenSource(
                     sourceID: source.id,
                     host: source.host ?? "",
@@ -4570,15 +4577,13 @@ extension SourceManager {
                 )
             }
         case .fnos:
-            // Historical fnOS records represented an unpublished generic NAS
-            // file API. Keep them fail-closed instead of silently changing
-            // their meaning to the new Feiniu Music catalogue.
+            // 历史 fnOS 文件源不能改作飞牛音乐曲库。
             connector = UnsupportedSourceConnector(sourceID: source.id, sourceType: .fnos)
         case .fnMusic:
-            connector = credentialProtectedConnector(for: source) { password -> any MusicSourceConnector in
-                let accessCode = KeychainService.getPassword(
-                    for: FnMusicAPIProtocol.fnConnectAccessCodeAccount(sourceID: source.id)
-                )
+            connector = protectedConnector { password -> any MusicSourceConnector in
+                let accessCode = if let draft { draft.accessCode } else {
+                    KeychainService.getPassword(for: FnMusicAPIProtocol.fnConnectAccessCodeAccount(sourceID: source.id))
+                }
                 return FnMusicSource(
                     sourceID: source.id,
                     host: source.host ?? "",
@@ -4588,67 +4593,67 @@ extension SourceManager {
                     connectionMode: source.effectiveFnMusicConnectionMode,
                     accessCode: accessCode,
                     username: source.username ?? "",
-                    password: password,
-                    alternateTLSValidationHostname: source.alternateTLSValidationHostname
+                    password: password, alternateTLSValidationHostname: source.alternateTLSValidationHostname,
+                    sessionStore: draft == nil ? .shared : SourceLoginSessionStore()
                 )
             }
         case .daoliyu:
-            connector = credentialProtectedConnector(for: source) { password in
+            connector = protectedConnector { password in
                 DaoLiYuSource(
                     sourceID: source.id,
-                    host: source.host ?? "",
-                    port: source.port,
+                    host: source.host ?? "", port: source.port,
                     useSSL: source.useSsl,
                     basePath: source.basePath,
                     username: source.username ?? "",
                     password: password,
-                    alternateTLSValidationHostname: source.alternateTLSValidationHostname
+                    alternateTLSValidationHostname: source.alternateTLSValidationHostname,
+                    sessionPersistence: draft == nil ? .localKeychain : .none
                 )
             }
         case .audiobookshelf:
-            connector = credentialProtectedConnector(for: source) { secret in
+            connector = protectedConnector { secret in
                 AudiobookshelfSource(
                     sourceID: source.id,
-                    host: source.host ?? "",
-                    port: source.port,
+                    host: source.host ?? "", port: source.port,
                     useSSL: source.useSsl,
                     basePath: source.basePath,
                     username: source.username ?? "",
                     secret: secret,
                     authType: source.authType,
                     alternateTLSValidationHostname: source.alternateTLSValidationHostname,
-                    excludedLibraryIDs: Set(source.excludedServerLibraryIDs)
+                    excludedLibraryIDs: Set(source.excludedServerLibraryIDs),
+                    sessionPersistence: draft == nil ? .localKeychain : .none
                 )
             }
         case .tingReader:
-            connector = credentialProtectedConnector(for: source) { password in
+            connector = protectedConnector { password in
                 TingReaderSource(
                     sourceID: source.id,
-                    host: source.host ?? "",
-                    port: source.port,
+                    host: source.host ?? "", port: source.port,
                     useSSL: source.useSsl,
                     basePath: source.basePath,
                     username: source.username ?? "",
                     password: password,
                     alternateTLSValidationHostname: source.alternateTLSValidationHostname,
-                    excludedLibraryIDs: Set(source.excludedServerLibraryIDs)
+                    excludedLibraryIDs: Set(source.excludedServerLibraryIDs),
+                    sessionPersistence: draft == nil ? .localKeychain : .none
                 )
             }
         case .songloft:
-            connector = credentialProtectedConnector(for: source) { password in
+            connector = protectedConnector { password in
                 SongloftSource(
                     sourceID: source.id,
-                    host: source.host ?? "",
-                    port: source.port,
+                    host: source.host ?? "", port: source.port,
                     useSSL: source.useSsl,
                     basePath: source.basePath,
                     username: source.username ?? "",
                     password: password,
-                    alternateTLSValidationHostname: source.alternateTLSValidationHostname
+                    alternateTLSValidationHostname: source.alternateTLSValidationHostname,
+                    sessionPersistence: draft == nil ? .localKeychain : .none
                 )
             }
         case .synologyAudioStation:
-            connector = credentialProtectedConnector(for: source) { password in
+            connector = protectedConnector { password in
                 SynologyAudioStationSource(
                     source: source,
                     password: password,
@@ -4676,10 +4681,8 @@ extension SourceManager {
         case .pcloud:
             connector = PCloudSource(sourceID: source.id)
         case .s3:
-            // S3 uses host=endpoint, basePath=bucket, and extraConfig holds
-            // {"region":..., "dirs":[...]} — read region S3-aware so the dir
-            // list sharing the slot doesn't break the lookup.
-            connector = credentialProtectedConnector(for: source) { secretKey in
+            // region 与所选目录共用 extraConfig。
+            connector = protectedConnector { secretKey in
                 S3Source(
                     sourceID: source.id,
                     endpoint: source.host ?? "s3.amazonaws.com",
@@ -4692,10 +4695,7 @@ extension SourceManager {
                     alternateTLSValidationHostname: source.alternateTLSValidationHostname
                 )
             }
-        case .appleMusic:
-            // Apple Music 在系统侧 ApplicationMusicPlayer 播放, 不需要 connector
-            // 扫文件 / 解析。给个 unsupported 占位让 switch 完整, 实际 scan
-            // 走 AppleMusicLibraryService, play 由 AudioPlayerService 路由。
+        case .appleMusic: // 系统侧播放，扫描走 AppleMusicLibraryService。
             connector = UnsupportedSourceConnector(sourceID: source.id, sourceType: .appleMusic)
         }
 

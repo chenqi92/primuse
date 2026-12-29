@@ -26,6 +26,7 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
         username: String,
         password: String,
         alternateTLSValidationHostname: String? = nil,
+        sessionPersistence: SourceLoginSessionStore.Persistence = .localKeychain,
         transport: DaoLiYuRequestTransport? = nil,
         sessionConfiguration: URLSessionConfiguration = .ephemeral
     ) {
@@ -73,7 +74,7 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
                 mediaData: { try await TrustedHTTPTransport.mediaData(for: $0, session: mediaSession) },
                 download: { try await TrustedHTTPTransport.mediaDownload(for: $0, session: mediaSession) }
             ),
-            sessionPersistence: transport == nil ? .localKeychain : .none
+            sessionPersistence: transport == nil ? sessionPersistence : .none
         )
         let root = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         self.audioCacheDirectory = root

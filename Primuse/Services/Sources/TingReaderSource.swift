@@ -42,6 +42,7 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
         password: String,
         alternateTLSValidationHostname: String? = nil,
         excludedLibraryIDs: Set<String> = [],
+        sessionPersistence: SourceLoginSessionStore.Persistence = .localKeychain,
         transport: TingReaderRequestTransport? = nil,
         sessionConfiguration: URLSessionConfiguration = .ephemeral
     ) {
@@ -99,7 +100,7 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
                     return try await TrustedHTTPTransport.download(for: request, session: apiSession)
                 }
             ),
-            sessionPersistence: transport == nil ? .localKeychain : .none
+            sessionPersistence: transport == nil ? sessionPersistence : .none
         )
         let root = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         self.audioCacheDirectory = root

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PrimuseKit
+import SMBKit
 
 enum MediaServerSourceCreationPolicy {
     static func requiresPreflight(
@@ -33,7 +34,7 @@ struct MediaServerSourceCreationFailure: Identifiable, Equatable, Sendable {
     let title: String
     let message: String
 
-    static func connection(_ error: any Error) -> Self {
+    static func connection(_ error: any Error, authType: SourceAuthType = .password) -> Self {
         if let gatewayError = error as? FnConnectGatewayError {
             return Self(
                 kind: .authentication,
@@ -41,19 +42,21 @@ struct MediaServerSourceCreationFailure: Identifiable, Equatable, Sendable {
                 message: gatewayError.localizedDescription
             )
         }
-        if let sourceError = error as? SourceError {
-            switch sourceError {
-            case .authenticationFailed:
-                return localized(
-                    kind: .authentication,
-                    title: "source_diag_advice_auth_title",
-                    message: "source_diag_advice_auth_message",
-                    suggestion: "source_diag_advice_auth_suggestion"
-                )
-            case .timeout:
-                return timeoutFailure()
-            case .pathNotFound, .fileNotFound, .connectionFailed, .credentialUnavailable:
-                break
+        if let terminal = error as? SourceConnectionTerminalError {
+            return Self(kind: .authentication, title: String(localized: "source_auth_failed_title"), message: terminal.message)
+        }
+        switch error {
+        case SourceError.authenticationFailed, SMBError.authenticationFailed,
+             AudiobookshelfServiceError.authenticationFailed, DaoLiYuServiceError.authenticationFailed,
+             TingReaderServiceError.authenticationFailed, SongloftServiceError.authenticationFailed,
+             FnMusicServiceError.authenticationFailed, OpenListServiceError.authenticationFailed:
+            return authenticationFailure(authType)
+        case SourceError.timeout, SMBError.timeout, FTPClientError.timedOut:
+            return timeoutFailure()
+        default:
+            if (error as? FTPClientError)?.isAuthenticationFailure == true
+                || SourceFailureClassifier.kind(for: error) == .authFailed {
+                return authenticationFailure(authType)
             }
         }
 
@@ -61,12 +64,7 @@ struct MediaServerSourceCreationFailure: Identifiable, Equatable, Sendable {
         if nsError.domain == NSURLErrorDomain {
             switch nsError.code {
             case NSURLErrorUserAuthenticationRequired, NSURLErrorUserCancelledAuthentication:
-                return localized(
-                    kind: .authentication,
-                    title: "source_diag_advice_auth_title",
-                    message: "source_diag_advice_auth_message",
-                    suggestion: "source_diag_advice_auth_suggestion"
-                )
+                return authenticationFailure(authType)
             case NSURLErrorTimedOut:
                 return timeoutFailure()
             case NSURLErrorNotConnectedToInternet,
@@ -125,6 +123,12 @@ struct MediaServerSourceCreationFailure: Identifiable, Equatable, Sendable {
         )
     }
 
+    private static func authenticationFailure(_ authType: SourceAuthType) -> Self {
+        Self(kind: .authentication, title: String(localized: "source_auth_failed_title"),
+             message: authType == .password ? String(localized: "auth_username_password_invalid")
+                : String(localized: "source_diag_advice_auth_message"))
+    }
+
     private static func timeoutFailure() -> Self {
         localized(
             kind: .timeout,
@@ -150,73 +154,92 @@ struct MediaServerSourceCreationFailure: Identifiable, Equatable, Sendable {
     }
 }
 
-enum MediaServerSourceCreationPreflight {
-    static func validate(
-        source: MusicSource,
-        secret: String,
-        requestDataLoader: MediaServerSource.RequestDataLoader? = nil
-    ) async throws {
-        let kind: MediaServerSource.Kind
-        switch source.type {
-        case .jellyfin:
-            kind = .jellyfin
-        case .emby:
-            kind = .emby
-        default:
-            throw SourceError.connectionFailed("Unsupported creation preflight")
-        }
+struct SourceDraftCredentials: Sendable {
+    let secret: String
+    let accessCode: String?
+    let headers: [SourceCustomHeader]
+    var mediaServerLoader: MediaServerSource.RequestDataLoader?
 
-        let connector = MediaServerSource(
-            sourceID: source.id,
-            kind: kind,
-            host: source.host ?? "",
-            port: source.port,
-            useSsl: source.useSsl,
-            basePath: source.basePath,
-            username: source.username ?? "",
-            secret: secret,
-            authType: source.authType,
-            alternateTLSValidationHostname: source.alternateTLSValidationHostname,
-            requestDataLoader: requestDataLoader
-        )
+    init(source: MusicSource, password: String, sshKey: String, accessCode: String, headers: [SourceCustomHeader]) {
+        switch source.authType {
+        case .none: secret = ""
+        case .sshKey: secret = sshKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        default: secret = password
+        }
+        self.accessCode = source.type == .fnMusic && source.effectiveFnMusicConnectionMode == .fnConnect
+            && !accessCode.isEmpty ? accessCode : nil
+        self.headers = source.type.isSubsonicFamily ? headers : []
+    }
+
+    @MainActor
+    func validate(_ source: MusicSource, using manager: SourceManager, allowsOpenListOTP: Bool) async throws {
+        let connector = manager.draftConnector(for: source, credentials: self)
         do {
-            try await connector.connect()
-            await connector.disconnect()
+            try await SourceAuthAlert.$suppressesAlerts.withValue(true) {
+                try await connector.connect()
+            }
         } catch {
             await connector.disconnect()
+            // OpenList 的验证码在选目录时输入。该流程会一直等到选完目录才真正添加。
+            if allowsOpenListOTP, source.type == .openList, OpenListSessionStore.needsOneTimeCode(sourceID: source.id) {
+                return
+            }
             throw error
         }
+        await connector.disconnect()
     }
 }
 
 @MainActor
 @Observable
 final class MediaServerSourceCreationTransaction {
-    typealias Preflight = @Sendable (MusicSource, String) async throws -> Void
-
     private let timeout: TimeInterval
-    private let preflight: Preflight
     private var task: Task<Void, Never>?
     private var generation: UInt64 = 0
+    @ObservationIgnored private var pendingSave: (@MainActor () -> Void)?
 
     private(set) var isRunning = false
+    private(set) var isTesting = false
+    private(set) var testResult: ConnectionResult?
     private(set) var didCommit = false
     private(set) var failure: MediaServerSourceCreationFailure?
 
-    init(timeout: TimeInterval = 15, preflight: Preflight? = nil) {
+    init(timeout: TimeInterval = 15) {
         self.timeout = timeout
-        self.preflight = preflight ?? { source, secret in
-            try await MediaServerSourceCreationPreflight.validate(
-                source: source,
-                secret: secret
-            )
-        }
+    }
+}
+
+extension MediaServerSourceCreationTransaction {
+    typealias Preflight = @Sendable (MusicSource, String) async throws -> Void
+
+    enum ConnectionResult: Equatable {
+        case connected
+        case failed(MediaServerSourceCreationFailure)
+    }
+
+    func invalidateTest() { testResult = nil }
+
+    func addressTestFailed() {
+        testResult = .failed(.connection(URLError(.cannotConnectToHost)))
+    }
+
+    var canSaveAnyway: Bool { failure != nil && pendingSave != nil }
+
+    func saveAnyway(after failureID: UUID) {
+        guard failure?.id == failureID, let save = pendingSave, !isRunning, !didCommit else { return }
+        clearFailure()
+        save()
     }
 
     func submit(
         source: MusicSource,
         secret: String,
         gatewayCredential: FnConnectGatewayCredential? = nil,
+        headers: [SourceCustomHeader] = [],
+        validate: @escaping Preflight,
+        testOnly: Bool = false,
+        confirmedOffline: Bool = false,
+        persistUnverified: (@MainActor (MusicSource) throws -> Void)? = nil,
         persistCredential: @escaping @MainActor (String, String) -> Bool,
         removeCredential: @escaping @MainActor (String) -> Bool,
         persistSource: @escaping @MainActor (MusicSource) throws -> Void,
@@ -227,59 +250,68 @@ final class MediaServerSourceCreationTransaction {
         generation &+= 1
         let requestGeneration = generation
         let timeout = timeout
-        let preflight = preflight
-        failure = nil
-        isRunning = true
+        clearFailure()
+        invalidateTest()
 
+        let commit: @MainActor (@MainActor (MusicSource) throws -> Void) -> Void = { [weak self] persist in
+            guard let self, self.generation == requestGeneration, !self.didCommit else { return }
+            self.isRunning = true
+            defer { self.isRunning = false }
+            guard persistCredential(source.id, secret) else {
+                self.failure = .credentialPersistence(rollbackSucceeded: removeCredential(source.id))
+                return
+            }
+            do {
+                try persist(source)
+            } catch {
+                self.failure = .sourcePersistence(error, rollbackSucceeded: removeCredential(source.id))
+                return
+            }
+            self.didCommit = true
+            onCommit(source)
+        }
+        if confirmedOffline, !testOnly, let persistUnverified {
+            commit(persistUnverified)
+            return
+        }
+
+        isRunning = true
+        isTesting = testOnly
         task = Task { @MainActor [weak self] in
             do {
                 try await FnConnectGatewayContext.$overrideCredential.withValue(gatewayCredential) {
                     try await FnConnectGatewayContext.$sourceID.withValue(source.id) {
+                        // 超时后连接器可能仍在退出，不能让迟到的清理覆盖已保存的请求头。
+                        if !headers.isEmpty { SourceCustomHeaders.register(source: source, headers: headers) }
+                        defer {
+                            if !headers.isEmpty { SourceCustomHeaderStore.shared.unregister(sourceID: source.id) }
+                        }
                         try await AsyncOperationTimeout.run(seconds: timeout) {
-                            try await preflight(source, secret)
+                            try await validate(source, secret)
                         }
                     }
+                }
+                guard let self, self.generation == requestGeneration, !Task.isCancelled else { return }
+                self.task = nil
+                self.isTesting = false
+                if testOnly {
+                    self.isRunning = false
+                    self.testResult = .connected
+                } else {
+                    commit(persistSource)
                 }
             } catch {
                 guard let self, self.generation == requestGeneration else { return }
                 self.task = nil
+                self.isTesting = false
                 self.isRunning = false
                 guard !OperationCancellationPolicy.isCancellation(error) else { return }
-                self.failure = .connection(error)
-                return
+                let reason = MediaServerSourceCreationFailure.connection(error, authType: source.authType)
+                self.testResult = .failed(reason)
+                guard !testOnly else { return }
+                if let persistUnverified { self.pendingSave = { commit(persistUnverified) } }
+                self.failure = reason
             }
-
-            guard let self,
-                  self.generation == requestGeneration,
-                  !Task.isCancelled else { return }
-
-            guard persistCredential(source.id, secret) else {
-                let rollbackSucceeded = removeCredential(source.id)
-                self.task = nil
-                self.isRunning = false
-                self.failure = .credentialPersistence(
-                    rollbackSucceeded: rollbackSucceeded
-                )
-                return
-            }
-
-            do {
-                try persistSource(source)
-            } catch {
-                let rollbackSucceeded = removeCredential(source.id)
-                self.task = nil
-                self.isRunning = false
-                self.failure = .sourcePersistence(
-                    error,
-                    rollbackSucceeded: rollbackSucceeded
-                )
-                return
-            }
-
-            self.task = nil
-            self.isRunning = false
-            self.didCommit = true
-            onCommit(source)
         }
     }
 
@@ -287,11 +319,14 @@ final class MediaServerSourceCreationTransaction {
         generation &+= 1
         task?.cancel()
         task = nil
+        isTesting = false
         isRunning = false
-        failure = nil
+        invalidateTest()
+        clearFailure()
     }
 
     func clearFailure() {
+        pendingSave = nil
         failure = nil
     }
 }

@@ -21,6 +21,7 @@ struct ConnectionFlowView: View {
     var requestsPassword = false
     var initialPassword: String?
     var onAuthenticated: (() -> Void)?
+    @Environment(\.synologyCreationStage) private var creation
     @Environment(\.dismiss) private var dismiss
     @Environment(\.pmHeightClass) private var heightClass
 
@@ -73,7 +74,7 @@ struct ConnectionFlowView: View {
                 rememberDevice = source.rememberDevice
                 step = .password
             } else {
-                startConnection(overridePassword: initialPassword)
+                startConnection(overridePassword: creation?.password ?? initialPassword)
             }
         }
         .onDisappear {
@@ -510,6 +511,7 @@ struct ConnectionFlowView: View {
                 .prominentLabelOnAccent()
                 .controlSize(.large)
                 .disabled(passwordInput.isEmpty)
+                saveUnverifiedButton
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 28)
@@ -521,6 +523,43 @@ struct ConnectionFlowView: View {
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { passwordFocused = true }
         }
+    }
+
+    @ViewBuilder
+    private var saveUnverifiedButton: some View {
+        if let creation, !passwordInput.isEmpty {
+            Button("source_address_probe_save_anyway") {
+                if creation.commit(passwordInput, rememberDevice, nil, false) {
+                    dismiss()
+                } else {
+                    errorMessage = String(localized: "credential_save_failed_message")
+                }
+            }
+        }
+    }
+
+    private func finishLogin(password: String, candidate: String?, deviceID: String?) async -> Bool {
+        func failed() -> Bool {
+            pendingPasswordCandidate = nil
+            errorMessage = String(localized: "synology_password_update_save_failed")
+            pmWithAnimation(.pageSwitch) { step = .password }
+            return false
+        }
+        if let creation {
+            guard creation.commit(password, rememberDevice, deviceID, true) else { return failed() }
+        } else if let validated = NetworkCredentialPolicy.validatedReplacement(
+            candidate: candidate, loginSucceeded: true, browserReady: true
+        ) {
+            guard onPasswordWillChange?() != false else { return failed() }
+            guard KeychainService.setPassword(validated, for: source.id) else {
+                onPasswordSaveUncertain?()
+                return failed()
+            }
+            guard await onPasswordSaved?() != false else { return failed() }
+        }
+        pendingPasswordCandidate = nil
+        passwordInput = ""
+        return !Task.isCancelled
     }
 
     private func submitPassword() {
@@ -549,15 +588,14 @@ struct ConnectionFlowView: View {
                     // Credential recovery must not silently retry the old
                     // saved password after a network or certificate failure.
                     let candidate = passwordInput.isEmpty ? initialPassword : passwordInput
-                    startConnection(overridePassword: requestsPassword ? candidate : nil)
+                    startConnection(overridePassword: requestsPassword || creation != nil ? candidate : nil)
                 } label: {
                     Label("retry", systemImage: "arrow.clockwise").fontWeight(.medium)
                 }
                 .buttonStyle(.borderedProminent)
                 .prominentLabelOnAccent()
 
-                // 地址填错了光重试没用。给一条回编辑表单的路,省得关掉整个流程
-                // 再去列表里找这个源。
+                saveUnverifiedButton
                 SourceConnectionEditAddressButton(
                     report: failureReport,
                     onEditAddress: onEditAddress
@@ -631,20 +669,16 @@ struct ConnectionFlowView: View {
         candidate: SourceConnectionCandidate? = nil,
         attemptedKinds: Set<SourceConnectionCandidateKind> = []
     ) async {
-        if source.type == .synologyAudioStation {
-            await connectAudioStation(
-                otpCode: otpCode,
-                overridePassword: overridePassword,
-                candidate: candidate,
-                attemptedKinds: attemptedKinds
-            )
-        } else {
-            await connectSynology(
-                otpCode: otpCode,
-                overridePassword: overridePassword,
-                candidate: candidate,
-                attemptedKinds: attemptedKinds
-            )
+        await FnConnectGatewayContext.$overrideCredential.withValue(creation?.gatewayCredential) {
+            await FnConnectGatewayContext.$sourceID.withValue(source.id) {
+                if source.type == .synologyAudioStation {
+                    await connectAudioStation(otpCode: otpCode, overridePassword: overridePassword,
+                                              candidate: candidate, attemptedKinds: attemptedKinds)
+                } else {
+                    await connectSynology(otpCode: otpCode, overridePassword: overridePassword,
+                                          candidate: candidate, attemptedKinds: attemptedKinds)
+                }
+            }
         }
     }
 
@@ -767,40 +801,7 @@ struct ConnectionFlowView: View {
                 let shares = try await api.listSharedFolders()
                 guard !Task.isCancelled else { return }
 
-                if let validatedPassword = NetworkCredentialPolicy.validatedReplacement(
-                    candidate: overridePassword,
-                    loginSucceeded: true,
-                    browserReady: true
-                ) {
-                    guard onPasswordWillChange?() != false else {
-                        pendingPasswordCandidate = nil
-                        errorMessage = String(localized: "synology_password_update_save_failed")
-                        pmWithAnimation(.pageSwitch) { step = .password }
-                        return
-                    }
-                    guard KeychainService.setPassword(validatedPassword, for: source.id) else {
-                        onPasswordSaveUncertain?()
-                        plog("⚠️ Synology credential replacement could not be conclusively persisted; prepared scope remains blocked source=\(source.id.prefix(8))…")
-                        pendingPasswordCandidate = nil
-                        errorMessage = String(localized: "synology_password_update_save_failed")
-                        pmWithAnimation(.pageSwitch) { step = .password }
-                        return
-                    }
-
-                    // SourceManager connectors may still hold the rejected
-                    // credential. Refresh only after the validated replacement
-                    // has been persisted successfully.
-                    guard await onPasswordSaved?() != false else {
-                        pendingPasswordCandidate = nil
-                        errorMessage = String(localized: "synology_password_update_save_failed")
-                        pmWithAnimation(.pageSwitch) { step = .password }
-                        return
-                    }
-                    plog("✅ Synology credential replacement persisted after login and browse validation source=\(source.id.prefix(8))…")
-                    pendingPasswordCandidate = nil
-                    passwordInput = ""
-                }
-
+                guard await finishLogin(password: password, candidate: overridePassword, deviceID: result.deviceId) else { return }
                 onDeviceTrustSaved?(rememberDevice, result.deviceId)
                 rootItems = shares
                 onSessionReady?(api)
@@ -1074,36 +1075,7 @@ struct ConnectionFlowView: View {
         await connector.disconnect()
         guard !Task.isCancelled else { return }
 
-        if let validatedPassword = NetworkCredentialPolicy.validatedReplacement(
-            candidate: overridePassword,
-            loginSucceeded: true,
-            browserReady: true
-        ) {
-            guard onPasswordWillChange?() != false else {
-                pendingPasswordCandidate = nil
-                errorMessage = String(localized: "synology_password_update_save_failed")
-                pmWithAnimation(.pageSwitch) { step = .password }
-                return
-            }
-            guard KeychainService.setPassword(validatedPassword, for: source.id) else {
-                onPasswordSaveUncertain?()
-                plog("⚠️ Audio Station credential replacement could not be conclusively persisted; prepared scope remains blocked source=\(source.id.prefix(8))…")
-                pendingPasswordCandidate = nil
-                errorMessage = String(localized: "synology_password_update_save_failed")
-                pmWithAnimation(.pageSwitch) { step = .password }
-                return
-            }
-            guard await onPasswordSaved?() != false else {
-                pendingPasswordCandidate = nil
-                errorMessage = String(localized: "synology_password_update_save_failed")
-                pmWithAnimation(.pageSwitch) { step = .password }
-                return
-            }
-            plog("✅ Audio Station credential replacement persisted after sign-in validation source=\(source.id.prefix(8))…")
-            pendingPasswordCandidate = nil
-            passwordInput = ""
-        }
-
+        guard await finishLogin(password: password, candidate: overridePassword, deviceID: deviceID) else { return }
         onDeviceTrustSaved?(rememberDevice, deviceID)
         if let candidate {
             await SourceConnectionRuntime.shared.record(candidate.kind, for: source.id)

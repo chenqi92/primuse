@@ -159,6 +159,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
         authType: SourceAuthType,
         alternateTLSValidationHostname: String? = nil,
         excludedLibraryIDs: Set<String> = [],
+        sessionPersistence: SourceLoginSessionStore.Persistence = .localKeychain,
         transport: AudiobookshelfRequestTransport? = nil,
         catalogPaging: AudiobookshelfCatalogPaging.Configuration = .standard
     ) {
@@ -206,7 +207,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
                 download: { try await TrustedHTTPTransport.download(for: $0, session: session) },
                 restartPatience: AudiobookshelfRequestTransport.usualRestart
             ),
-            sessionPersistence: transport == nil ? .localKeychain : .none
+            sessionPersistence: transport == nil ? sessionPersistence : .none
         )
         let root = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         self.audioCacheDirectory = root

@@ -73,6 +73,7 @@ extension SourceTypeSelectionView where ConnectionContent == SourceCreationDefau
     /// 网盘一样直达连接页，选完目录落库后在这里开扫（这两个宿主自己只给 Jellyfin 开扫）。
     init(
         submitIntent: AddSourceSubmitIntent = .save,
+        onOfflineSave: (() -> Void)? = nil,
         onAdd: @escaping (MusicSource) throws -> Void
     ) {
         self.init(
@@ -90,5 +91,6 @@ extension SourceTypeSelectionView where ConnectionContent == SourceCreationDefau
                 SourceCreationDefaultConnectionContent(source: source, selectedDirectories: stagedDirectories)
             }
         )
+        self.onOfflineSave = onOfflineSave
     }
 }

@@ -17,29 +17,12 @@ private enum FnConnectGatewayAccountMode: String, Hashable {
     case custom
 }
 
-struct PreparedFnConnectGatewaySave {
-    let binding: FnConnectGatewayBinding
-    let credential: FnConnectGatewayCredential?
-}
-
-private struct PendingFnConnectGatewayTwoFactor: Identifiable {
-    let id: UUID
-    let challenge: FnConnectTwoFactorChallenge
-    let gateway: FnConnectGatewayAddress
-    let credential: FnConnectGatewayCredential
-    let scope: FnConnectGatewayScope
-    let reading: SourceAddressFormPolicy.FormReading
-    let probing: Set<UUID>
-    let submittedSignature: String
-}
-
 enum AddSourceSubmitIntent {
     case save
     case continueToConnection
 }
 
 // MARK: - Add / Edit Source View
-// Simple form — just fill info and save. Connecting & browsing happens from SourcesView.
 
 struct AddSourceView: View {
     @Environment(\.dismiss) private var dismiss
@@ -50,7 +33,8 @@ struct AddSourceView: View {
     var prefillDevice: DiscoveredDevice?
     var prefillPalveniConnect: PalveniConnectSourcePrefill? = nil
     var submitIntent: AddSourceSubmitIntent = .save
-    var onValidatedMediaServerSave: ((MusicSource) throws -> Void)? = nil
+    var onSynologyLogin: ((MusicSource, String, PreparedFnConnectGatewaySave?) -> Void)? = nil
+    var onCreate: ((MusicSource, Bool) throws -> Void)? = nil
     var restoredDraft: AddSourceDraftRestoration.Pending? = nil
     var onSave: (MusicSource) -> Void
 
@@ -135,12 +119,6 @@ struct AddSourceView: View {
     @FocusState private var focusedField: SourceFormField?
 
     private var isEditing: Bool { editingSource != nil }
-    private var requiresAuthenticatedMediaServerPreflight: Bool {
-        MediaServerSourceCreationPolicy.requiresPreflight(
-            for: sourceType,
-            isEditing: isEditing
-        )
-    }
     private var continuesToConnectionAfterSave: Bool {
         !isEditing
             && submitIntent == .continueToConnection
@@ -331,6 +309,7 @@ struct AddSourceView: View {
                 #endif
             }
         }
+        .transportTrustAlerts()
         // 自适应连接的表单里协议跟着地址走;下面两条仅服务于旧单地址表单。
         .onChange(of: useSsl) { oldValue, newValue in
             guard !supportsAdaptiveConnections else { return }
@@ -345,7 +324,11 @@ struct AddSourceView: View {
         // "连到哪里"的那几项,展开高级选项不该清空失败清单。
         .onChange(of: addressProbeSignature) { _, _ in
             cancelAddressProbe()
+            mediaServerCreationTransaction.invalidateTest()
         }
+        .onChange(of: connectionTestFields) { mediaServerCreationTransaction.invalidateTest() }
+        .onChange(of: customHeaders.rows) { mediaServerCreationTransaction.invalidateTest() }
+        .onChange(of: palveniConnectBinding) { mediaServerCreationTransaction.invalidateTest() }
         .onChange(of: detectedFnConnectGatewayID) { _, newFNID in
             refreshFnConnectGatewayCandidate(for: newFNID, preserveUserEdits: false)
         }
@@ -387,18 +370,27 @@ struct AddSourceView: View {
         }) { if let s = editingSource { CloudDriveConnectionView.reauthorizationSheet(for: s) } }
         .alert(
             mediaServerCreationTransaction.failure?.title ?? String(localized: "connection_failed"),
-            isPresented: Binding(
-                get: { mediaServerCreationTransaction.failure != nil },
-                set: { isPresented in
-                    if !isPresented { mediaServerCreationTransaction.clearFailure() }
+            isPresented: Binding(get: { mediaServerCreationTransaction.failure != nil }, set: { _ in }),
+            presenting: mediaServerCreationTransaction.failure
+        ) { failure in
+            if mediaServerCreationTransaction.canSaveAnyway {
+                let reenter = failure.kind == .authentication && authType == .password
+                let editTitle: LocalizedStringKey = reenter ? "source_auth_failed_re_enter" : "edit_connection_info"
+                Button(editTitle, role: .cancel) {
+                    mediaServerCreationTransaction.clearFailure()
+                    if failure.kind == .authentication {
+                        focusedField = authType == .sshKey ? .sshKey : .password
+                    }
                 }
-            )
-        ) {
-            Button("ok", role: .cancel) {
-                mediaServerCreationTransaction.clearFailure()
+                #if os(macOS)
+                .keyboardShortcut(.defaultAction)
+                #endif
+                Button("source_address_probe_save_anyway") { mediaServerCreationTransaction.saveAnyway(after: failure.id) }
+            } else {
+                Button("ok", role: .cancel) { mediaServerCreationTransaction.clearFailure() }
             }
-        } message: {
-            Text(mediaServerCreationTransaction.failure?.message ?? "")
+        } message: { failure in
+            Text(verbatim: failure.message)
         }
         .alert(String(localized: "connection_failed"), isPresented: Binding(
             get: { infiniCloudError != nil },
@@ -448,9 +440,7 @@ struct AddSourceView: View {
         .onDisappear {
             cancelAddressProbe()
             plexSignIn.cancel()
-            if requiresAuthenticatedMediaServerPreflight {
-                mediaServerCreationTransaction.cancel()
-            }
+            mediaServerCreationTransaction.cancel()
             #if os(iOS)
             // 表单是真的关掉了(保存、取消、下滑关闭、换成选目录那一步)。
             // 进程被结束不会走到这里, 草稿正是留给那种情况的。
@@ -464,6 +454,27 @@ struct AddSourceView: View {
             persistDraftIfNeeded()
         }
         #endif
+    }
+
+    private var needsPortHint: Bool {
+        zip(addressRows, addressReading.rows).contains { row, reading in
+            guard row.manualPort == nil else { return false }
+            if case .endpoint(let endpoint) = reading { return endpoint.input.explicitPort == nil }
+            return row.address.isEmpty
+        }
+    }
+
+    private var showsBoundRouteFirst: Bool { prefillPalveniConnect != nil || editingSource?.usablePalveniConnectBinding != nil }
+
+    @ViewBuilder private var palveniConnectionSection: some View {
+        if supportsAdaptiveConnections, PalveniConnectSourceBindingSection.isOffered(for: sourceType) {
+            PalveniConnectSourceBindingSection(binding: $palveniConnectBinding, sourceType: sourceType)
+        }
+    }
+
+    private var connectionTestFields: [String] {
+        [username, password, sshKey, fnConnectAccessCode, authType.rawValue, basePath, shareName, exportPath,
+         ftpEncryption.rawValue, ftpDataConnectionMode.rawValue, nfsVersion.rawValue]
     }
 
     private var addressProbeSignature: String {
@@ -560,9 +571,11 @@ struct AddSourceView: View {
                     Button("cancel") { cancelAndDismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(submitButtonTitle) { submit() }
-                        .disabled(isSubmitDisabled)
-                        .fontWeight(.semibold)
+                    if mediaServerCreationTransaction.isRunning && !mediaServerCreationTransaction.isTesting {
+                        ProgressView().accessibilityLabel(Text("connecting_title"))
+                    } else {
+                        Button(submitButtonTitle) { submit() }.disabled(isSubmitDisabled).fontWeight(.semibold)
+                    }
                 }
             }
             .onAppear { initializeFields() }
@@ -585,7 +598,7 @@ struct AddSourceView: View {
             }
 
             HStack(spacing: 8) {
-                if isResolvingInfiniCloud || isAuthenticatingGateway { ProgressView().controlSize(.small) }
+                if isResolvingInfiniCloud || isAuthenticatingGateway || mediaServerCreationTransaction.isRunning { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("cancel") { cancelAndDismiss() }
                     .buttonStyle(.plain)
@@ -703,7 +716,7 @@ struct AddSourceView: View {
             }
         }
 
-        macTypeSpecificSections
+        if !sourceType.isSubsonicFamily { macTypeSpecificSections }
 
         if let gateway = detectedFnConnectGateway {
             macFnConnectGatewaySection(gateway)
@@ -788,8 +801,12 @@ struct AddSourceView: View {
                 if isEditing && authType != .none {
                     macInfoRow("password_edit_hint")
                 }
+                connectionTestRow
             }
         }
+
+        if sourceType.isSubsonicFamily { macTypeSpecificSections }
+        if !showsBoundRouteFirst { palveniConnectionSection }
 
         if showsContentTypeSection {
             macSection(contentType.showsLibraryRows ? "server_libraries_section" : nil) {
@@ -940,11 +957,9 @@ struct AddSourceView: View {
             if let note = unconfirmedServiceNote {
                 macInfoText(note)
             }
-            macInfoRow("source_address_section_footer")
+            if needsPortHint { macInfoRow("source_address_section_footer") }
         }
-        if PalveniConnectSourceBindingSection.isOffered(for: sourceType) {
-            PalveniConnectSourceBindingSection(binding: $palveniConnectBinding, sourceType: sourceType)
-        }
+        if showsBoundRouteFirst { palveniConnectionSection }
     }
 
     @ViewBuilder
@@ -1198,7 +1213,7 @@ struct AddSourceView: View {
             }
         }
 
-        typeSpecificSection
+        if !sourceType.isSubsonicFamily { typeSpecificSection }
 
         if let gateway = detectedFnConnectGateway {
             iOSFnConnectGatewaySection(gateway)
@@ -1220,12 +1235,15 @@ struct AddSourceView: View {
                     .pickerStyle(.segmented)
                 }
                 if authType != .apiKey && authType != .none {
-                    TextField("username", text: $username)
-                        .focused($focusedField, equals: .username)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .submitLabel(.next)
-                        .onSubmit { focusedField = .password }
+                    HStack(spacing: 10) {
+                        Image(systemName: "person").foregroundStyle(.secondary).frame(width: 22).accessibilityHidden(true)
+                        TextField("username", text: $username)
+                            .focused($focusedField, equals: .username)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .submitLabel(.next)
+                            .onSubmit { focusedField = authType == .sshKey ? .sshKey : .password }
+                    }
                 }
                 if authType == .none {
                     Text("anonymous_login_hint").font(.caption).foregroundStyle(.secondary)
@@ -1244,10 +1262,14 @@ struct AddSourceView: View {
                         }
                     }
                 } else {
-                    RevealableSecureField(title: authType == .apiKey ? "api_key" : "password", text: $password)
-                        .focused($focusedField, equals: .password)
-                        .submitLabel(.done)
-                        .onSubmit { focusedField = nil }
+                    HStack(spacing: 10) {
+                        Image(systemName: authType == .apiKey ? "key" : "lock")
+                            .foregroundStyle(.secondary).frame(width: 22).accessibilityHidden(true)
+                        RevealableSecureField(title: authType == .apiKey ? "api_key" : "password", text: $password)
+                            .focused($focusedField, equals: .password)
+                            .submitLabel(.done)
+                            .onSubmit { focusedField = nil }
+                    }
                 }
                 if sourceType == .audiobookshelf {
                     Text("audiobookshelf_credentials_hint")
@@ -1280,8 +1302,12 @@ struct AddSourceView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                connectionTestRow
             }
         }
+
+        if sourceType.isSubsonicFamily { typeSpecificSection }
+        if !showsBoundRouteFirst { palveniConnectionSection }
 
         if showsContentTypeSection {
             SourceContentTypeSection(model: contentType)
@@ -1326,6 +1352,7 @@ struct AddSourceView: View {
     @ViewBuilder
     private var adaptiveConnectionFormSections: some View {
         let reading = addressReading
+        let showRoutePicker = addressRows.count > 1 || selectedAddressRowID != nil || palveniConnectBinding?.isUsable == true
         ForEach($addressRows) { $row in
             Section {
                 SourceAddressRowView(
@@ -1336,6 +1363,7 @@ struct AddSourceView: View {
                     canRemove: addressRows.count > 1,
                     onRemove: { removeAddressRow(row.id) }
                 )
+                if !showRoutePicker { addressActionRows }
             } header: {
                 // 分成两个分支而不是三元:`Text(条件 ? "a" : "b")` 会被推断成
                 // `Text(String)`,那个初始化器不做本地化。
@@ -1344,21 +1372,21 @@ struct AddSourceView: View {
                 } else {
                     Text("source_address_alternate_section")
                 }
+            } footer: {
+                if !showRoutePicker && needsPortHint { Text("source_address_section_footer") }
             }
         }
 
-        Section {
-            if addressRows.count > 1 || selectedAddressRowID != nil || palveniConnectBinding?.isUsable == true {
+        if showRoutePicker {
+            Section {
                 routePicker(reading)
+                addressActionRows
+            } footer: {
+                if needsPortHint { Text("source_address_section_footer") }
             }
-            addressActionRows
-        } footer: {
-            Text("source_address_section_footer")
         }
 
-        if PalveniConnectSourceBindingSection.isOffered(for: sourceType) {
-            PalveniConnectSourceBindingSection(binding: $palveniConnectBinding, sourceType: sourceType)
-        }
+        if showsBoundRouteFirst { palveniConnectionSection }
     }
 
     @ViewBuilder
@@ -1398,7 +1426,7 @@ struct AddSourceView: View {
 
     @ViewBuilder
     private var addressActionRows: some View {
-        Button("source_address_add_alternate") { addAddressRow() }
+        Button { addAddressRow() } label: { Label("source_address_add_alternate", systemImage: "plus.circle") }
         if addressProbe.isProbing {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
@@ -1844,6 +1872,21 @@ struct AddSourceView: View {
 
     // MARK: - 地址行
 
+    private var offersConnectionTest: Bool {
+        !isEditing && sourceType.requiresHost && !sourceType.usesSynologyConnectionMode && detectedFnConnectGateway == nil
+    }
+
+    @ViewBuilder private var connectionTestRow: some View {
+        if offersConnectionTest {
+            SourceConnectionTestRow(
+                result: mediaServerCreationTransaction.testResult,
+                isChecking: addressProbe.isProbing || mediaServerCreationTransaction.isRunning,
+                action: { submit(testOnly: true) }
+            )
+            .disabled(isSubmitDisabled)
+        }
+    }
+
     private var isSubmitDisabled: Bool {
         canSave == false
             || mediaServerCreationTransaction.isRunning
@@ -1979,10 +2022,10 @@ struct AddSourceView: View {
 
     // MARK: - 提交
 
-    /// 提交分三步:识别 → (需要时)探测 → 把结果写回旧表单那组 @State,再走原来的
-    /// `saveSource()`。凭据事务、媒体服务器预检、S3 字段映射都在那里,一个字没动。
-    private func submit() {
-        guard !isSubmitDisabled else { return }
+    private func submit(testOnly: Bool = false) {
+        guard !isSubmitDisabled, !testOnly || offersConnectionTest else { return }
+        focusedField = nil
+        mediaServerCreationTransaction.invalidateTest()
         if sourceType == .infiniCloud,
            InfiniCloudAPIClient.needsDiscovery(
                source: editingSource, username: username, hasNewPassword: !password.isEmpty
@@ -1992,7 +2035,7 @@ struct AddSourceView: View {
         }
         guard supportsAdaptiveConnections, sourceType.requiresHost else {
             autoAssignNameIfNeeded(preferred: host)
-            saveSource()
+            saveSource(testOnly: testOnly)
             return
         }
 
@@ -2046,11 +2089,12 @@ struct AddSourceView: View {
         guard probing.isEmpty == false else {
             // 编辑已有源且地址没动过:已存的端口与协议本来就是明确的,原样留着。
             applyAddressPlan(reading, selected: [:])
-            saveSource()
+            saveSource(testOnly: testOnly)
             return
         }
 
         runAddressProbeAndSave(
+            testOnly: testOnly,
             reading: reading,
             probing: probing,
             submittedSignature: submittedSignature,
@@ -2151,6 +2195,7 @@ struct AddSourceView: View {
     }
 
     private func runAddressProbeAndSave(
+        testOnly: Bool = false,
         reading: SourceAddressFormPolicy.FormReading,
         probing: Set<UUID>,
         submittedSignature: String,
@@ -2175,6 +2220,7 @@ struct AddSourceView: View {
                 rowIDs: addressRows.map(\.id), selected: outcome.selected, failedAttempts: addressProbe.attempts,
                 hasUsablePalveniConnect: hasUsablePalveniConnectRoute
             ) {
+                if testOnly { mediaServerCreationTransaction.addressTestFailed(); return }
                 addressSaveWarning = warning
                 return
             }
@@ -2183,7 +2229,7 @@ struct AddSourceView: View {
                     + "unresolved=\(outcome.unresolvedRowIDs.count)"
             )
             applyAddressPlan(reading, selected: outcome.selected)
-            saveSource()
+            saveSource(testOnly: testOnly)
         }
     }
 
@@ -2208,7 +2254,7 @@ struct AddSourceView: View {
         plog("🔎 Source address saved without a full probe verdict resolved=\(selected.count)")
         cancelAddressProbe()
         applyAddressPlan(reading, selected: selected)
-        saveSource()
+        saveSource(confirmedOffline: !isEditing && selected.isEmpty && !hasUsablePalveniConnectRoute)
     }
 
     private func applyAddressPlan(
@@ -2348,7 +2394,8 @@ struct AddSourceView: View {
         }
     }
 
-    private func saveSource() {
+    private func saveSource(confirmedOffline: Bool = false, testOnly: Bool = false) {
+        guard !testOnly || offersConnectionTest else { return }
         // 关掉 iCloud 同步要赶在下面写密码之前:关着的源改的密码只存这台设备。
         if let editingSource, showsICloudSyncToggle, !syncsViaICloud {
             AppServices.shared.sourcesStore.setSyncsViaICloud(false, for: editingSource.id)
@@ -2473,76 +2520,47 @@ struct AddSourceView: View {
             supportsAdaptiveConnections ? palveniConnectBinding : nil, original: editingSource
         )
 
-        // Validate against the edited address and account before replacing the
-        // stored password. The shared flow also handles DSM two-step sign-in.
-        if sourceType.usesSynologyConnectionMode, isEditing, !password.isEmpty {
+        if sourceType.usesSynologyConnectionMode, !password.isEmpty, !confirmedOffline {
+            if !isEditing, let onSynologyLogin {
+                onSynologyLogin(source, password, gatewayPayload)
+                return
+            }
             validatedCredentialSource = nil
             credentialValidationSource = source
             return
         }
 
-        if requiresAuthenticatedMediaServerPreflight {
+        if SourceCreationPersistencePolicy.requiresConnectionCheck(for: sourceType, isEditing: isEditing),
+           confirmedOffline || !sourceType.usesSynologyConnectionMode {
+            let source = source
+            let draft = SourceDraftCredentials(source: source, password: password, sshKey: sshKey,
+                                               accessCode: fnConnectAccessCode, headers: customHeaders.headers)
+            let manager = sourceManager, continues = continuesToConnectionAfterSave
             mediaServerCreationTransaction.submit(
-                source: source,
-                secret: password,
-                gatewayCredential: gatewayPayload?.credential,
-                persistCredential: { sourceID, secret in
-                    guard (try? sourceManager.credentialsWillChange(for: sourceID)) != nil else {
-                        return false
-                    }
-                    let persisted: Bool
-                    if secret.isEmpty {
-                        persisted = KeychainService.deletePassword(for: sourceID)
-                    } else {
-                        persisted = KeychainService.setPassword(secret, for: sourceID)
-                    }
-                    guard persisted,
-                          Self.persistFnConnectGatewayCredential(gatewayPayload, sourceID: sourceID) else {
-                        // Bool cannot distinguish an unchanged failure from a
-                        // durable target write followed by cleanup failure.
-                        // Keep the prepared scope blocked in either case.
-                        sourceManager.credentialsChangeOutcomeUncertain(for: sourceID)
-                        return false
-                    }
-                    do {
-                        try sourceManager.credentialsDidChange(for: sourceID)
-                        return true
-                    } catch {
-                        sourceManager.credentialsChangeOutcomeUncertain(for: sourceID)
-                        return false
-                    }
+                source: source, secret: draft.secret, gatewayCredential: gatewayPayload?.credential,
+                headers: draft.headers, validate: { source, _ in try await draft.validate(source, using: manager, allowsOpenListOTP: continues && !testOnly) },
+                testOnly: testOnly, confirmedOffline: confirmedOffline,
+                persistUnverified: { source in
+                    guard let onCreate else { throw MediaServerSourceCreationError.missingPersistenceHandler }
+                    try onCreate(source, false)
                 },
-                removeCredential: { sourceID in
-                    // Rollback is itself a credential mutation. If the failed
-                    // write left a prepared transition active, commit that
-                    // transition after deletion instead of trusting old bytes.
-                    _ = try? sourceManager.credentialsWillChange(for: sourceID)
-                    let dedicatedDeleted = FnConnectGatewayCredentialStore.deleteDedicatedCredential(sourceID: sourceID)
-                    guard KeychainService.deletePassword(for: sourceID), dedicatedDeleted else {
-                        sourceManager.credentialsChangeOutcomeUncertain(for: sourceID)
-                        return false
-                    }
-                    do {
-                        try sourceManager.credentialsDidChange(for: sourceID)
-                        return true
-                    } catch {
-                        sourceManager.credentialsChangeOutcomeUncertain(for: sourceID)
-                        return false
-                    }
+                persistCredential: { _, _ in
+                    draft.persist(for: source, gateway: gatewayPayload, manager: manager)
                 },
+                removeCredential: { _ in draft.rollback(for: source, gateway: gatewayPayload, manager: manager) },
                 persistSource: { source in
-                    guard let onValidatedMediaServerSave else {
-                        throw MediaServerSourceCreationError.missingPersistenceHandler
-                    }
-                    try onValidatedMediaServerSave(source)
+                    if let onCreate { try onCreate(source, true) } else { onSave(source) }
                 },
-                onCommit: { _ in
-                    dismiss()
+                onCommit: { saved in
+                    contentType.apply(sourceID: saved.id)
+                    if saved.type == .plex { savePlexAccountToken(for: saved) }
+                    if !continues { dismiss() }
                 }
             )
             return
         }
 
+        guard !testOnly else { return }
         // Save credentials
         var preparedCredentialChange = false
         func prepareCredentialChange() -> Bool {
@@ -2691,15 +2709,7 @@ struct AddSourceView: View {
             }
         }
 
-        // 账号 token 只用来日后重新查服务器的地址，连接器不读它，所以不走凭据变更那一套；
-        // 写不进去也不拦保存，只是这个源以后跟不上服务器换地址。
-        if sourceType == .plex, !plexAccountToken.isEmpty,
-           !KeychainService.setPassword(
-               plexAccountToken,
-               for: PlexAccountAPI.accountTokenKeychainAccount(sourceID: source.id)
-           ) {
-            plog("⚠️ Plex account token could not be stored source=\(source.id.prefix(8))…")
-        }
+        if sourceType == .plex { savePlexAccountToken(for: source) }
 
         #if os(macOS)
         if sourceType == .local, !localEditDraft.pickedURLs.isEmpty {
@@ -2723,11 +2733,21 @@ struct AddSourceView: View {
         completeSave(source)
     }
 
+    private func savePlexAccountToken(for source: MusicSource) {
+        // 账号 token 只用来日后重新查服务器的地址，连接器不读它，所以不走凭据变更那一套；
+        // 写不进去也不拦保存，只是这个源以后跟不上服务器换地址。
+        if !plexAccountToken.isEmpty,
+           !KeychainService.setPassword(
+               plexAccountToken,
+               for: PlexAccountAPI.accountTokenKeychainAccount(sourceID: source.id)
+           ) {
+            plog("⚠️ Plex account token could not be stored source=\(source.id.prefix(8))…")
+        }
+    }
+
     private func cancelAndDismiss() {
         cancelAddressProbe()
-        if requiresAuthenticatedMediaServerPreflight {
-            mediaServerCreationTransaction.cancel()
-        }
+        mediaServerCreationTransaction.cancel()
         dismiss()
     }
 
@@ -2796,122 +2816,64 @@ enum ServerLibrariesLoadState: Equatable {
     case idle, loading, loaded, failed
 }
 
-// MARK: - FN Connect Gateway 2FA Sheet
-
-private struct FnConnectGatewayTwoFactorSheet: View {
-    let challenge: FnConnectTwoFactorChallenge
-    let onSuccess: (FnConnectGatewayPersistedSession) -> Void
-    let onCancel: () -> Void
-
-    @State private var code = ""
-    @State private var trustDevice = true
-    @State private var isVerifying = false
-    @State private var errorMessage: String?
-    @FocusState private var isCodeFocused: Bool
-
-    private var trimmedCode: String {
-        code.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+private struct SourceConnectionTestRow: View {
+    let result: MediaServerSourceCreationTransaction.ConnectionResult?
+    let isChecking: Bool
+    let action: () -> Void
 
     var body: some View {
-        #if os(iOS)
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("fnconnect_gateway_2fa_code", text: $code)
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
-                        .focused($isCodeFocused)
-                        .submitLabel(.done)
-                        .onSubmit { verify() }
-                    Toggle("remember_device", isOn: $trustDevice)
-                } header: {
-                    Text(verbatim: "\(challenge.username) · \(challenge.fnID)")
+        Button(action: action) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    title.fixedSize()
+                    Spacer(minLength: 0)
+                    status.fixedSize()
                 }
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
+                VStack(alignment: .leading, spacing: 6) {
+                    title
+                    status
                 }
             }
-            .disabled(isVerifying)
-            .navigationTitle(String(localized: "fnconnect_gateway_2fa_title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("cancel") { onCancel() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isVerifying {
-                        ProgressView()
-                    } else {
-                        Button("fnconnect_gateway_2fa_verify") { verify() }
-                            .disabled(trimmedCode.isEmpty)
-                            .fontWeight(.semibold)
-                    }
-                }
-            }
-            .onAppear { isCodeFocused = true }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .interactiveDismissDisabled(isVerifying)
-        #else
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("fnconnect_gateway_2fa_title")
-                    .font(.headline)
-                Text(verbatim: "\(challenge.username) · \(challenge.fnID)")
-                    .font(.caption)
-                    .foregroundStyle(PMColor.textFaint)
-            }
-            TextField("fnconnect_gateway_2fa_code", text: $code)
-                .textFieldStyle(.roundedBorder)
-                .focused($isCodeFocused)
-                .onSubmit { verify() }
-            Toggle("remember_device", isOn: $trustDevice)
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-            HStack {
-                if isVerifying { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("cancel") { onCancel() }
-                    .keyboardShortcut(.cancelAction)
-                Button("fnconnect_gateway_2fa_verify") { verify() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(trimmedCode.isEmpty || isVerifying)
-            }
-        }
-        .padding(20)
-        .frame(width: 340)
-        .disabled(isVerifying)
-        .onAppear { isCodeFocused = true }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("source.testConnection")
+        #if os(macOS)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 42)
+        .overlay(alignment: .top) { Rectangle().fill(PMColor.divider).frame(height: 0.5) }
         #endif
     }
 
-    private func verify() {
-        let otp = trimmedCode
-        guard !otp.isEmpty, !isVerifying else { return }
-        isVerifying = true
-        errorMessage = nil
-        Task { @MainActor in
-            do {
-                let session = try await FnConnectGatewaySessionStore.shared.verifyTwoFactor(
-                    challenge: challenge,
-                    code: otp,
-                    trustDevice: trustDevice
-                )
-                isVerifying = false
-                onSuccess(session)
-            } catch {
-                isVerifying = false
-                if !OperationCancellationPolicy.isCancellation(error) {
-                    errorMessage = error.localizedDescription
-                }
+    private var title: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "network").frame(width: 22).accessibilityHidden(true)
+            Text("test_connection")
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if isChecking {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("connecting_title")
             }
+            .foregroundStyle(.secondary)
+            .font(.subheadline)
+        } else if case .connected = result {
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Text("ai_connection_success")
+            }
+            .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+        } else if case let .failed(reason) = result {
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                Text(verbatim: reason.title)
+            }
+            .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+            .accessibilityHint(Text(verbatim: reason.message))
         }
     }
 }

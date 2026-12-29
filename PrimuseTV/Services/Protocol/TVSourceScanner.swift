@@ -222,6 +222,7 @@ actor TVSynologyLister: TVDirectoryLister {
         }
         didLogin = false
         if result.needs2FA { throw StreamResolveError.needs2FA }
+        if let error = result.underlyingError { throw error }
         throw StreamResolveError.authFailed
     }
 }
@@ -585,10 +586,7 @@ enum TVNFSPathPolicy {
 /// (`MediaServerSource` / `SubsonicSource`)早就编进了 tvOS target,
 /// 这里只负责按来源配置把它们建出来,列举与扫描两处共用。
 enum TVServerCatalogConnectorFactory {
-    static func make(
-        source: MusicSource,
-        credential: SourceCredential?
-    ) -> (any SongScanningConnector)? {
+    static func make(source: MusicSource, credential: SourceCredential?, isDraft: Bool = false) -> (any SongScanningConnector)? {
         let username = credential?.username ?? source.username ?? ""
         let secret = credential?.password ?? ""
         switch source.type {
@@ -597,21 +595,18 @@ enum TVServerCatalogConnectorFactory {
             return MediaServerSource(
                 sourceID: source.id,
                 kind: kind,
-                host: source.host ?? "",
-                port: source.port,
+                host: source.host ?? "", port: source.port,
                 useSsl: source.useSsl,
                 basePath: source.basePath,
-                username: username,
-                secret: secret,
-                authType: source.authType,
+                username: username, secret: secret, authType: source.authType,
                 alternateTLSValidationHostname: source.alternateTLSValidationHostname,
-                excludedLibraryIDs: Set(source.excludedServerLibraryIDs)
+                excludedLibraryIDs: Set(source.excludedServerLibraryIDs),
+                sessionStore: isDraft ? SourceLoginSessionStore() : .shared
             )
         case .subsonic, .navidrome, .airsonic, .gonic, .zspace:
             return SubsonicSource(
                 sourceID: source.id, sourceType: source.type,
-                host: source.host ?? "",
-                port: source.port,
+                host: source.host ?? "", port: source.port,
                 useSsl: source.useSsl,
                 basePath: source.basePath,
                 username: username,
@@ -624,8 +619,7 @@ enum TVServerCatalogConnectorFactory {
             // 扫描仍走更早接通的 `TVSongloftLister`;这里造连接器是为了取歌单与收藏。
             return SongloftSource(
                 sourceID: source.id,
-                host: source.host ?? "",
-                port: source.port,
+                host: source.host ?? "", port: source.port,
                 useSSL: source.useSsl,
                 basePath: source.basePath,
                 username: username,
@@ -642,8 +636,10 @@ enum TVServerCatalogConnectorFactory {
 actor TVServerCatalogLister: TVDirectoryLister {
     private let source: MusicSource
     private let credential: SourceCredential?
+    private let isDraft: Bool
 
-    init(source: MusicSource, credential: SourceCredential?) {
+    init(source: MusicSource, credential: SourceCredential?, isDraft: Bool) {
+        self.isDraft = isDraft
         self.source = source
         self.credential = credential
     }
@@ -651,12 +647,11 @@ actor TVServerCatalogLister: TVDirectoryLister {
     func list(_ path: String) async throws -> [TVDirEntry] {
         guard path == "/" else { return [] }
         guard let connector = TVServerCatalogConnectorFactory.make(
-            source: source,
-            credential: credential
+            source: source, credential: credential, isDraft: isDraft
         ) else {
             throw TVScanError.unsupported
         }
-        try await connector.connect()
+        do { try await connector.connect() } catch { await connector.disconnect(); throw error }
         await connector.disconnect()
         return []
     }
@@ -1001,7 +996,10 @@ final class TVSourceScanner {
         Song, SidecarDirectoryIndex<TVDirEntry>, TVMetadataReaderPool
     ) async -> TVMetadataEnrichmentResult
     /// 整库型来源(Subsonic 系、Jellyfin 等)的连接器从这里造;测试换成假的服务器。
-    @ObservationIgnored var makeServerCatalogConnector = TVServerCatalogConnectorFactory.make
+    @ObservationIgnored var makeServerCatalogConnector = { (source: MusicSource, credential: SourceCredential?) in
+        TVServerCatalogConnectorFactory.make(source: source, credential: credential)
+    }
+    @ObservationIgnored var isTestingDraft = false
     @ObservationIgnored private var metadataScheduler: MetadataReadScheduler<Int, TVMetadataEnrichmentResult>?
     /// 读标签阶段每 100 首打一行耗时拆分(见 `logScanReadWindow`)。
     @ObservationIgnored private var scanReadWindow = TVScanReadStatistics()
@@ -1168,6 +1166,7 @@ extension TVSourceScanner {
         source: MusicSource,
         credential: SourceCredential?
     ) -> TVDirectoryLister? {
+        let persistence: SourceLoginSessionStore.Persistence = isTestingDraft ? .none : .localKeychain
         switch source.type {
         case .local where TVLocalTransferSource.isOwned(source): return TVLocalDirectoryLister()
         case .smb: return TVSMBLister(source: source, credential: credential)
@@ -1199,11 +1198,11 @@ extension TVSourceScanner {
         case .webdav, .infiniCloud:
             return TVWebDAVDirectoryLister(source: source, credential: credential)
         case .openList: // 与 iPhone、Mac 同一个连接器:登录、令牌、翻页与文件夹密码三端同码。
-            return TVConnectorLister(connector: OpenListSource(source: source, password: credential?.password ?? "", username: credential?.username))
+            return TVConnectorLister(connector: OpenListSource(source: source, password: credential?.password ?? "", username: credential?.username, isDraft: isTestingDraft))
         case .ftp:
             return TVFTPLister(source: source, credential: credential)
         case .jellyfin, .emby, .plex, .subsonic, .navidrome, .airsonic, .gonic, .zspace:
-            return TVServerCatalogLister(source: source, credential: credential)
+            return TVServerCatalogLister(source: source, credential: credential, isDraft: isTestingDraft)
         case .nfs:
             return TVNFSLister(source: source)
         case .s3:
@@ -1213,13 +1212,13 @@ extension TVSourceScanner {
         case .fnMusic:
             return TVFnMusicLister(client: fnMusicClient(source: source, credential: credential))
         case .daoliyu:
-            return TVDaoLiYuLister(client: DaoLiYuServiceClient(source: source, credential: credential))
+            return TVDaoLiYuLister(client: DaoLiYuServiceClient(source: source, credential: credential, sessionPersistence: persistence))
         case .audiobookshelf:
-            return TVAudiobookshelfLister(client: AudiobookshelfServiceClient(source: source, credential: credential))
+            return TVAudiobookshelfLister(client: AudiobookshelfServiceClient(source: source, credential: credential, sessionPersistence: persistence))
         case .tingReader:
-            return TVTingReaderLister(client: TingReaderServiceClient(source: source, credential: credential))
+            return TVTingReaderLister(client: TingReaderServiceClient(source: source, credential: credential, sessionPersistence: persistence))
         case .songloft:
-            return TVSongloftLister(client: SongloftServiceClient(source: source, credential: credential))
+            return TVSongloftLister(client: SongloftServiceClient(source: source, credential: credential, sessionPersistence: persistence))
         case .synologyAudioStation:
             return TVSynologyAudioStationLister(
                 client: SynologyAudioStationClient(
@@ -2583,7 +2582,7 @@ extension TVSourceScanner {
         if let stale = fnMusicClients.removeValue(forKey: source.id) {
             Task { await stale.client.invalidateSession() }
         }
-        let client = FnMusicServiceClient(source: source, credential: credential)
+        let client = FnMusicServiceClient(source: source, credential: credential, sessionStore: isTestingDraft ? SourceLoginSessionStore() : .shared)
         fnMusicClients[source.id] = FnMusicClientCacheEntry(
             configuration: configuration,
             client: client

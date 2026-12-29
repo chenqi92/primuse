@@ -68,7 +68,8 @@ actor FnMusicSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
         password: String,
         alternateTLSValidationHostname: String? = nil,
         session: URLSession? = nil,
-        loginTimeout: TimeInterval = FnMusicSource.connectionTimeout
+        loginTimeout: TimeInterval = FnMusicSource.connectionTimeout,
+        sessionStore: SourceLoginSessionStore = .shared
     ) {
         self.sourceID = sourceID
         self.username = username
@@ -83,7 +84,7 @@ actor FnMusicSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
             connectionMode: connectionMode,
             accessCode: accessCode,
             alternateTLSValidationHostname: alternateTLSValidationHostname,
-            session: session
+            session: session, sessionStore: sessionStore
         )
 
         let root = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)

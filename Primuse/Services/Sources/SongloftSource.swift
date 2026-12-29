@@ -16,6 +16,7 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
 
     init(sourceID: String, host: String, port: Int?, useSSL: Bool, basePath: String?,
          username: String, password: String, alternateTLSValidationHostname: String? = nil,
+         sessionPersistence: SourceLoginSessionStore.Persistence = .localKeychain,
          transport: SongloftRequestTransport? = nil) {
         self.sourceID = sourceID
         let configuration = URLSessionConfiguration.ephemeral
@@ -38,7 +39,7 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
                 data: { try await TrustedHTTPTransport.data(for: $0, session: session) },
                 download: { try await TrustedHTTPTransport.download(for: $0, session: session) }
             ),
-            sessionPersistence: transport == nil ? .localKeychain : .none
+            sessionPersistence: transport == nil ? sessionPersistence : .none
         )
         audioCacheDirectory = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
             .appendingPathComponent("primuse_audio_cache", isDirectory: true)

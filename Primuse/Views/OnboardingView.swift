@@ -728,7 +728,7 @@ private struct OnboardingAddSourceCoverModifier: ViewModifier {
     }
 
     private var addSourceContent: some View {
-        SourceTypeSelectionView { source in
+        SourceTypeSelectionView(onOfflineSave: finishAddingSource) { source in
             if OnboardingSourceCreationPolicy.requiresDurablePersistence(for: source) {
                 try AppServices.shared.sourcesStore.addDurably(source)
             } else {
@@ -743,8 +743,12 @@ private struct OnboardingAddSourceCoverModifier: ViewModifier {
                     scraperService: AppServices.shared.scraperService
                 )
             }
-            presentAddSource = false
-            finish()
+            finishAddingSource()
         }
+    }
+
+    private func finishAddingSource() {
+        presentAddSource = false
+        finish()
     }
 }

@@ -34,9 +34,10 @@ extension SourceManager {
     func routedConnectorCandidate(
         for source: MusicSource,
         candidate: SourceConnectionCandidate,
+        draft: SourceDraftCredentials? = nil,
         ports: any PalveniConnectDiagnosticEndpointOpening = PalveniConnectEndpointPool.shared
     ) -> RoutedConnectorCandidate {
-        let placeholder = directConnector(for: source.applyingConnectionCandidate(candidate))
+        let placeholder = directConnector(for: source.applyingConnectionCandidate(candidate), draft: draft)
         guard candidate.kind == .palveniConnect, let binding = source.usablePalveniConnectBinding else {
             let unavailableResolve: (@Sendable () async throws -> any MusicSourceConnector)? =
                 candidate.kind == .palveniConnect
@@ -58,7 +59,7 @@ extension SourceManager {
                 let resolved = try await source.routedSource(for: candidate, palveniConnectPorts: ports)
                 await tracker.record(resolved.port.flatMap(UInt16.init(exactly:)))
                 guard let self else { throw CancellationError() }
-                return await self.directConnector(for: resolved)
+                return await self.directConnector(for: resolved, draft: draft)
             },
             needsRefresh: {
                 let active = await ports.activeLoopbackPort(for: binding)
