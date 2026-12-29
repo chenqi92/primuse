@@ -19,13 +19,14 @@ struct VinylMetalDiscView: View {
     var diameter: CGFloat
     var isSpinning: Bool
     var isPausedForSwitch = false
-    var spinPeriod: Double = 3.8
+    var spinPeriod: Double = 20
     var bassProvider: (@MainActor () -> CGFloat)? = nil
     var fallbackBass: CGFloat = 0
     var specularShiftDegrees: Double = 0
     var specularShiftBox: VinylSpecularShiftBox? = nil
     var coverImage: CGImage? = nil
     var coverCacheKey: String = ""
+    var rotatesCover = true
     var reduceMotion = false
     var stagePriority: VinylMetalStagePriority = .playerDeck
 
@@ -56,6 +57,7 @@ struct VinylMetalDiscView: View {
             specularShiftBox: specularShiftBox,
             coverImage: coverImage,
             coverCacheKey: coverCacheKey,
+            rotatesCover: rotatesCover,
             reduceMotion: reduceMotion,
             stagePriority: stagePriority
         )
@@ -131,6 +133,7 @@ private struct VinylMetalRepresentable: NSViewRepresentable {
     var specularShiftBox: VinylSpecularShiftBox?
     var coverImage: CGImage?
     var coverCacheKey: String
+    var rotatesCover: Bool
     var reduceMotion: Bool
     var stagePriority: VinylMetalStagePriority
 
@@ -149,7 +152,7 @@ private struct VinylMetalRepresentable: NSViewRepresentable {
             colorA: colorA, colorB: colorB, wantsSpin: wantsSpin, spinPeriod: spinPeriod,
             bassProvider: bassProvider, fallbackBass: fallbackBass,
             specularShift: specularShiftRadians, specularShiftBox: specularShiftBox,
-            cover: coverImage, coverKey: coverCacheKey,
+            cover: coverImage, coverKey: coverCacheKey, rotatesCover: rotatesCover,
             framesPerSecond: context.environment.immersiveVinylFramesPerSecond,
             reduceMotion: reduceMotion, stagePriority: stagePriority
         )
@@ -216,6 +219,7 @@ private struct VinylMetalRepresentable: UIViewRepresentable {
     var specularShiftBox: VinylSpecularShiftBox?
     var coverImage: CGImage?
     var coverCacheKey: String
+    var rotatesCover: Bool
     var reduceMotion: Bool
     var stagePriority: VinylMetalStagePriority
 
@@ -234,7 +238,7 @@ private struct VinylMetalRepresentable: UIViewRepresentable {
             colorA: colorA, colorB: colorB, wantsSpin: wantsSpin, spinPeriod: spinPeriod,
             bassProvider: bassProvider, fallbackBass: fallbackBass,
             specularShift: specularShiftRadians, specularShiftBox: specularShiftBox,
-            cover: coverImage, coverKey: coverCacheKey,
+            cover: coverImage, coverKey: coverCacheKey, rotatesCover: rotatesCover,
             framesPerSecond: context.environment.immersiveVinylFramesPerSecond,
             reduceMotion: reduceMotion, stagePriority: stagePriority
         )
@@ -405,11 +409,12 @@ final class VinylMetalCoordinator {
     private var colorA = SIMD3<Float>(0.49, 0.30, 0.85)
     private var colorB = SIMD3<Float>(0.32, 0.50, 0.92)
     private var wantsSpin = false
-    private var spinPeriod: Float = 3.8
+    private var spinPeriod: Float = 20
     private var bassProvider: (@MainActor () -> CGFloat)?
     private var fallbackBass: Float = 0
     private var specularShift: Float = 0
     private weak var specularShiftBox: VinylSpecularShiftBox?
+    private var rotatesCover = true
     private var reduceMotion = false
     private var stagePriority: VinylMetalStagePriority = .playerDeck
 
@@ -631,6 +636,7 @@ final class VinylMetalCoordinator {
         specularShiftBox: VinylSpecularShiftBox?,
         cover: CGImage?,
         coverKey: String,
+        rotatesCover: Bool,
         framesPerSecond: Int?,
         reduceMotion: Bool,
         stagePriority: VinylMetalStagePriority
@@ -642,6 +648,7 @@ final class VinylMetalCoordinator {
             || seedChanged
             || (self.colorA != colorA)
             || (self.colorB != colorB)
+            || (self.rotatesCover != rotatesCover)
         self.modeIndex = modeIndex
         self.seedPhase = seedPhase
         self.colorA = colorA
@@ -651,6 +658,7 @@ final class VinylMetalCoordinator {
         self.fallbackBass = fallbackBass
         self.specularShift = specularShift
         self.specularShiftBox = specularShiftBox
+        self.rotatesCover = rotatesCover
         self.reduceMotion = reduceMotion
         self.stagePriority = stagePriority
         if self.framesPerSecond != framesPerSecond {
@@ -660,7 +668,7 @@ final class VinylMetalCoordinator {
 
         if switchedToLiquid || seedChanged {
             liquidSim.reseed()
-            let omega = (.pi * 2.0) / Double(max(1.2, spinPeriod))
+            let omega = max((.pi * 2.0) / Double(max(1.2, spinPeriod)), 0.85)
             let sensor = VinylMotionSensor.shared
             liquidFrame = liquidSim.step(
                 dt: 1.0 / 120.0,
@@ -772,10 +780,10 @@ final class VinylMetalCoordinator {
         if spinVelocity > 0.001 {
             rotationRadians = (rotationRadians + dt * omega * spinVelocity)
                 .truncatingRemainder(dividingBy: .pi * 200.0)
-            fluidTime += dt * (0.45 + 0.55 * spinVelocity)
+            fluidTime += dt * (0.30 + 0.42 * spinVelocity)
         } else if (modeIndex == 5 && sloshResidue > 0.008) || (!usesTurntableTint && sensor.isMotionAwake) {
             spinVelocity = 0
-            fluidTime += dt * (0.35 + 0.45 * max(sloshResidue, 0.35))
+            fluidTime += dt * (0.24 + 0.32 * max(sloshResidue, 0.35))
         } else if !wantsSpin {
             spinVelocity = 0
             sloshResidue = 0
@@ -791,7 +799,7 @@ final class VinylMetalCoordinator {
             liquidFrame = liquidSim.step(
                 dt: dt,
                 spinVelocity: spinVelocity,
-                spinOmega: omega,
+                spinOmega: max(omega, 0.85),
                 rawBass: rawBass,
                 gravityScreen: sensor.gravityScreen,
                 gravityZ: sensor.gravityZ,
@@ -826,7 +834,7 @@ final class VinylMetalCoordinator {
 
         let uniforms = VinylUniforms(
             params0: SIMD4<Float>(rot, t, vel, liveSpecShift),
-            params1: SIMD4<Float>(Float(modeIndex), phaseRad, liveBass, coverTexture == nil ? 0 : 1),
+            params1: SIMD4<Float>(Float(modeIndex), phaseRad, liveBass, VinylPressingStyle.coverUniformFlag(hasCover: coverTexture != nil, rotatesCover: rotatesCover)),
             rotAndLight: SIMD4<Float>(cosf(rot), sinf(rot), cosf(baseLight), sinf(baseLight)),
             colorA: SIMD4<Float>(cA, 1),
             colorB: SIMD4<Float>(cB, 1),

@@ -206,9 +206,9 @@ extension VinylMetalSharedAssets {
         return saturate(mix(turntableCollar(dir), base, smoothstep(0.347 - aa, 0.347 + aa, r)));
     }
 
-    float3 turntableSurface(int mode, float r, float2 dir, float3 tint, float t, float bass, float aa) {
+    float3 turntableSurface(int mode, float r, float2 dir, float2 local, float3 tint, float t, float bass, float aa) {
         float3 base;
-        if (mode == 7) base = moonPearlSurface(r, dir, tint, aa);
+        if (mode == 7) base = moonPearlSurface(r, local / max(r, 0.0001), tint, aa);
         else if (mode == 8) base = tidalSurface(r, dir, tint, t, bass, aa);
         else base = eclipseSurface(r, dir, tint, t, aa);
 

@@ -9466,6 +9466,7 @@
 "vinyl_pressing_liquid" = "Flüssigkern";
 "vinyl_pressing_picture" = "Picture Disc";
 "vinyl_pressing_classic" = "Klassisches Schwarz";
+"vinyl_cover_rotates" = "Cover mitdrehen";
 "duo_era_evolution" = "Grammophon-Epoche";
 "duo_era_antique" = "Antikes Trichtergrammophon";
 "duo_era_vintage" = "Retro-Kofferplattenspieler";

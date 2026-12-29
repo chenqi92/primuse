@@ -11,6 +11,8 @@ import UIKit
 struct TurntablePressingPreferences: DynamicProperty {
     @AppStorage(VinylPressingStyle.storageKey) private var sharedValue = ""
     @AppStorage(VinylPressingStyle.turntableStorageKey) private var selection = ""
+    @AppStorage(VinylPressingStyle.turntableCoverRotatesKey)
+    var rotatesCover = VinylPressingStyle.turntableCoverRotatesByDefault
     @AppStorage(VinylPressingStyle.moonPearl.tintStorageKey) private var pearl = ""
     @AppStorage(VinylPressingStyle.tidalWave.tintStorageKey) private var tide = ""
     @AppStorage(VinylPressingStyle.solarEclipse.tintStorageKey) private var eclipse = ""
@@ -89,6 +91,8 @@ struct VinylPressingStyleSettingsRow: View {
                 TurntableTintControls(hex: tint, defaultHex: base).id(pressing.style)
             }
         }
+        Toggle("vinyl_cover_rotates", isOn: pressing.$rotatesCover)
+            .accessibilityIdentifier("playerTurntableCoverRotatesToggle")
     }
 }
 
@@ -276,6 +280,7 @@ struct NowPlayingTurntableDeckView: View {
                     specularShiftDegrees: 0,
                     coverImage: cover?.image,
                     coverCacheKey: cover?.key ?? "",
+                    rotatesCover: pressing.rotatesCover,
                     reduceMotion: reduceMotion,
                     stagePriority: .playerDeck
                 )
@@ -810,6 +815,7 @@ struct NowPlayingTurntablePreviewCard<Cover: View>: View {
                 fallbackBass: isPlaying ? 0.30 : 0,
                 coverImage: artwork?.image,
                 coverCacheKey: artwork?.key ?? "",
+                rotatesCover: pressing.rotatesCover,
                 reduceMotion: reduceMotion,
                 stagePriority: .settingsPreview
             )

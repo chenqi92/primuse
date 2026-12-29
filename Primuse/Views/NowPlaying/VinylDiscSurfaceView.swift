@@ -680,6 +680,7 @@ extension VinylMetalSharedAssets {
         float ca = u.rotAndLight.x;
         float sa = u.rotAndLight.y;
         float2 pRot = float2(p.x * ca + p.y * sa, -p.x * sa + p.y * ca);
+        float2 pCover = (u.params1.w > 1.5) ? pRot : p;
         float2 dirP = p / max(r, 0.0001);
 
         bool isPicture = (mode == 6) && hasCover;
@@ -689,7 +690,7 @@ extension VinylMetalSharedAssets {
         if (r <= labelR && !isPicture) {
             #ifdef PRIMUSE_TURNTABLE
             if (mode >= 7) {
-                float2 labelUV = 0.5 + pRot * (0.5 / labelR);
+                float2 labelUV = 0.5 + pCover * (0.5 / labelR);
                 float3 inset = hasCover ? coverTex.sample(smp, labelUV).rgb
                                         : mix(colA * 0.12 + 0.06, colA * 0.50 + 0.14, 0.5 - p.y);
                 float collar = smoothstep(labelR - 1.6 * aa, labelR, r);
@@ -703,7 +704,7 @@ extension VinylMetalSharedAssets {
                 float cAlpha = saturate(collar * 0.85) * discMask;
                 return float4(collarTint * cAlpha, cAlpha);
             }
-            float2 labelUV = 0.5 + pRot * (0.5 / labelR);
+            float2 labelUV = 0.5 + pCover * (0.5 / labelR);
             float3 artRGB = coverTex.sample(smp, labelUV).rgb;
             float paperShade = 0.94 + 0.09 * dot(-dirP, float2(0.557, 0.830));
             float sd = (r - 0.275) * 140.0;
@@ -723,7 +724,7 @@ extension VinylMetalSharedAssets {
         if (mode >= 7) {
             float3 surface = mode >= 10
                 ? pressedSurface(mode, r, dirP, pRot, colA, colB, time, aa, materialTex)
-                : turntableSurface(mode, r, dirP, colA, time, bass, aa);
+                : turntableSurface(mode, r, dirP, pRot, colA, time, bass, aa);
             // 抗锯齿过渡带也要合成底下的阴影，避免透明度降到零后又在盘外突然升高。
             float shadow = softDropShadow * (1.0 - discMask);
             return float4(surface * discMask + shadowTint * shadow, discMask + shadow);
@@ -773,7 +774,7 @@ extension VinylMetalSharedAssets {
         float bodyAlpha = 0.985;
 
         if (isPicture) {
-            float2 labelUV = 0.5 + pRot * 0.5;
+            float2 labelUV = 0.5 + pCover * 0.5;
             bodyColor = coverTex.sample(smp, labelUV).rgb;
             bodyAlpha = 0.985;
         } else if (mode == 1) {

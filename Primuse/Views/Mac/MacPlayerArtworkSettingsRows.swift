@@ -56,6 +56,10 @@ struct MacPlayerArtworkSettingsRows: View {
                     TurntableTintControls(hex: tint, defaultHex: base).id(pressing.style)
                 }
             }
+            MacSTRow(String(localized: "vinyl_cover_rotates")) {
+                MacSTToggle(isOn: pressing.$rotatesCover)
+            }
+            .settingsAnchor("appearance.playerTurntableCoverRotates")
         } else {
             MacSTRow(
                 String(localized: "player_artwork_card_look_title"),

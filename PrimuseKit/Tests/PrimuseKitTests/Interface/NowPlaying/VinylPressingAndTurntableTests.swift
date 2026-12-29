@@ -13,6 +13,12 @@ struct VinylPressingAndTurntableTests {
         for style in Style.allCases {
             #expect(Style.turntableSelection(rawValue: style.rawValue, sharedValue: "classicBlack") == style)
         }
+        #expect(!Style.turntableCoverRotatesKey.contains("."))
+        #expect(Style.turntableCoverRotatesByDefault)
+        #expect(Style.coverUniformFlag(hasCover: false, rotatesCover: false) == 0)
+        #expect(Style.coverUniformFlag(hasCover: false, rotatesCover: true) == 0)
+        #expect(Style.coverUniformFlag(hasCover: true, rotatesCover: false) == 1)
+        #expect(Style.coverUniformFlag(hasCover: true, rotatesCover: true) == 2)
     }
 
     @Test("Tints and motion belong to individual turntable finishes and never enter Duo or immersive playback")
@@ -22,6 +28,7 @@ struct VinylPressingAndTurntableTests {
         let finishes: [Style] = [.moonPearl, .tidalWave, .solarEclipse] + textured
         #expect(Style.allCases.filter { $0.turntableTextureName != nil } == textured)
         #expect(Set(textured.compactMap(\.turntableTextureName)).count == textured.count)
+        #expect(Style.classicBlack.turntableSpinPeriod >= 18)
         #expect(textured.allSatisfy { $0.turntableSpinPeriod > Style.classicBlack.turntableSpinPeriod })
         #expect(Style.sharedStyles == [.automatic, .triColorSplit, .marbleSwirl, .splatter,
                                       .translucentCrystal, .liquidCore, .pictureDisc, .classicBlack])

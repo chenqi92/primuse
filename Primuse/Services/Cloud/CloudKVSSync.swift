@@ -758,6 +758,7 @@ final class InterfaceLayoutSync {
         PlayerAppearancePreferences.progressArtworkColorsKey,
         PlayerAppearancePreferences.progressStyleAppliesToAudiobooksKey,
         PlayerAppearancePreferences.artworkStyleKey,
+        VinylPressingStyle.turntableCoverRotatesKey,
         PlayerAppearancePreferences.podcastArtworkStyleKey,
         PlayerAppearancePreferences.radioArtworkStyleKey,
         NowPlayingArtworkCardSize.musicKey,

@@ -259,6 +259,12 @@ final class ArtworkCardSoftLookTests: XCTestCase {
         // 手机上两行都在「封面样式」那一组里,搜到后落在那一行上。
         XCTAssertEqual(SettingsCatalog.byID["appearance.playerArtworkCardLook"]?.anchorID, "appearance.playerArtworkStyle")
         XCTAssertEqual(SettingsCatalog.byID["appearance.playerArtworkCardFloat"]?.anchorID, "appearance.playerArtworkStyle")
+        XCTAssertEqual(SettingsCatalog.byID["appearance.playerTurntableCoverRotates"]?.anchorID, "appearance.playerArtworkStyle")
         #endif
+        let turntableCoverKey = VinylPressingStyle.turntableCoverRotatesKey
+        XCTAssertTrue(InterfaceLayoutSync.keys.contains(turntableCoverKey), turntableCoverKey)
+        XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(turntableCoverKey), turntableCoverKey)
+        XCTAssertTrue(ListeningShareSettingsPolicy.allowedKeys.contains(turntableCoverKey), turntableCoverKey)
+        XCTAssertTrue(SettingsCatalog.search("封面跟随旋转").map(\.id).contains("appearance.playerTurntableCoverRotates"))
     }
 }

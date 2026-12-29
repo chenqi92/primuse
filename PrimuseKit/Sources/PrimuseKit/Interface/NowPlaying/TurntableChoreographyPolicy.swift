@@ -3,7 +3,7 @@ import Foundation
 /// 唱盘模式与立体黑胶舞台的唱臂落针、转盘启停惯性与切歌换盘纯规则。
 public enum TurntableChoreographyPolicy {
     /// 普通与沉浸唱盘一圈视觉周期（秒），兼顾彩胶纹理辨识度与长时间观看舒适度。
-    public static let visualSpinPeriod: Double = 4.2
+    public static let visualSpinPeriod: Double = 20.0
     /// 起播或新歌落针后角速度从 0 匀加速到满速的时长（秒）。
     public static let spinUpDuration: Double = 0.46
     /// 暂停后转盘惯性缓停的时长（秒）。

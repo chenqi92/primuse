@@ -29,7 +29,15 @@ public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
 
     public static let storageKey = "playerVinylPressingStyle"
     public static let turntableStorageKey = "playerTurntablePressingStyle"
+    public static let turntableCoverRotatesKey = "playerTurntableCoverRotates"
+    public static let turntableCoverRotatesByDefault = true
     public static let sharedStyles = allCases.filter { $0.defaultTintHex == nil }
+
+    /// 传给盘面着色器 `params1.w` 的封面状态：`0` 无封面，`1` 固定封面不随盘转，`2` 封面随盘旋转。
+    public static func coverUniformFlag(hasCover: Bool, rotatesCover: Bool) -> Float {
+        guard hasCover else { return 0 }
+        return rotatesCover ? 2 : 1
+    }
     public static let legacyDuoDiscKey = "primuse.player.duo.gramophone.disc"
     public static let defaultValue: Self = .automatic
 
@@ -74,7 +82,7 @@ public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public var turntableSpinPeriod: Double { turntableTextureName == nil ? 3.8 : 14 }
+    public var turntableSpinPeriod: Double { turntableTextureName == nil ? 20 : 26 }
 
     public var tintStorageKey: String {
         "playerTurntableTint_" + rawValue

@@ -9559,6 +9559,7 @@
 "vinyl_pressing_liquid" = "液态流光胶";
 "vinyl_pressing_picture" = "全盘画胶";
 "vinyl_pressing_classic" = "经典黑胶";
+"vinyl_cover_rotates" = "封面跟随旋转";
 "duo_era_evolution" = "留声机形态演变";
 "duo_era_antique" = "古典号角留声机";
 "duo_era_vintage" = "复古箱式唱机";

@@ -544,7 +544,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                 diameter: diameter,
                 isSpinning: isSpinning,
                 isPausedForSwitch: isArmLiftedForSwitch,
-                spinPeriod: 4.0,
+                spinPeriod: activeStyle.turntableSpinPeriod,
                 bassProvider: { [levelsProvider, fallbackLevels] in
                     ImmersiveSpectrumSummary.bass(levelsProvider?() ?? fallbackLevels)
                 },
