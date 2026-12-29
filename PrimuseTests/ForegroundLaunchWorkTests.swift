@@ -87,3 +87,60 @@ final class ForegroundLaunchWorkTests: XCTestCase {
         XCTAssertNotEqual(manager.playbackSourceStanding(source.id), .unknown)
     }
 }
+
+@MainActor
+extension ForegroundLaunchWorkTests {
+    func testLaunchReadinessRequiresBothMilestonesAndAResponsiveMainThread() throws {
+        typealias Launch = LaunchDiagnostics
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        for first in [Launch.Stage.homeFirstFrame, .playbackRestored] {
+            let last: Launch.Stage = first == .homeFirstFrame ? .playbackRestored : .homeFirstFrame
+            var record = Launch.Sentinel(
+                version: "1", build: "12", system: "iOS", device: "phone",
+                startedAt: start, lastSeenAt: start.addingTimeInterval(4),
+                steps: [.init(stage: Launch.Stage.foregrounded.rawValue, at: start),
+                        .init(stage: first.rawValue, at: start.addingTimeInterval(0.1))],
+                freeDiskBytes: 0, footprintBytes: nil, safeMode: false
+            )
+            XCTAssertFalse(Launch.isStable(record))
+            record.steps.append(.init(stage: last.rawValue, at: start.addingTimeInterval(3.9)))
+            let interrupted = Launch.decide(previous: record, version: "1", build: "12", storedAborts: 0, latched: false)
+            XCTAssertEqual(interrupted.consecutiveAborts, 1)
+            XCTAssertFalse(interrupted.safeModeActive)
+            XCTAssertTrue(Launch.decide(previous: record, version: "1", build: "12", storedAborts: 1, latched: false).safeModeActive)
+
+            record.lastSeenAt = start.addingTimeInterval(6.4)
+            let data = try XCTUnwrap(Launch.encodeSentinel(record))
+            let persisted = try XCTUnwrap(Launch.decodeSentinel(data))
+            XCTAssertTrue(Launch.isStable(persisted))
+            let recovered = Launch.decide(previous: persisted, version: "1", build: "12", storedAborts: 1, latched: false)
+            XCTAssertFalse(recovered.safeModeActive)
+            XCTAssertEqual(recovered.consecutiveAborts, 0)
+        }
+    }
+
+    func testLaunchFailuresDoNotAccumulateAcrossBackgroundingOrUpdates() {
+        typealias Launch = LaunchDiagnostics
+        let start = Date()
+        var record = Launch.Sentinel(
+            version: "1", build: "12", system: "iOS", device: "phone",
+            startedAt: start, lastSeenAt: start, steps: [.init(stage: Launch.Stage.launching.rawValue, at: start)],
+            freeDiskBytes: 0, footprintBytes: nil, safeMode: false
+        )
+        func next(build: String = "12", latched: Bool = false) -> Launch.Decision {
+            Launch.decide(previous: record, version: "1", build: build, storedAborts: 1, latched: latched)
+        }
+        XCTAssertTrue(next().safeModeActive)
+        XCTAssertEqual(next(build: "13").consecutiveAborts, 0)
+        record.inactive = true
+        XCTAssertEqual(next().consecutiveAborts, 0)
+        record.inactive = false
+        XCTAssertTrue(next().safeModeActive)
+        record.safeMode = true
+        XCTAssertEqual(next().consecutiveAborts, 0)
+        XCTAssertTrue(next(latched: true).safeModeActive)
+        record.safeMode = false
+        record.steps.append(.init(stage: Launch.Stage.settled.rawValue, at: start))
+        XCTAssertEqual(next().consecutiveAborts, 0)
+    }
+}

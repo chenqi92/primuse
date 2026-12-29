@@ -1816,9 +1816,9 @@ struct ContentView: View {
                     }
             }
         }
-        // 上次启动没跑完时的回执。挂在这一层而不是 `mainContent` 里：占位页要
-        // 显示十秒, 弹在那上面比等首页出来再弹稳妥得多 —— 首页正是出事的地方。
-        .launchAbortReport()
+        // 安全模式不挂载 mainContent。由两条路径共用的根视图观察退出，
+        // 确保被跳过的曲库读取和播放恢复还能继续。
+        .resumeAfterSafeMode()
         // 首页模型放进环境：设置里的界面编辑器要就地渲染真实首页，编辑的必须是
         // 同一份状态，另起一个实例会看到不一样的快照。
         .environment(homeModel)
@@ -2287,7 +2287,7 @@ struct ContentView: View {
 
     private func presentPendingSupplementaryTab() async {
         guard navigationSceneActive, let destination = pendingSupplementaryTab else { return }
-        // Cold-start shortcuts can arrive while the launch report or another sheet owns presentation.
+        // Cold-start shortcuts can arrive while another sheet owns presentation.
         // Keep the request until that presentation has finished, instead of losing a rejected sheet.
         while !Task.isCancelled {
             let presenter = UIApplication.shared.connectedScenes
@@ -2295,7 +2295,7 @@ struct ContentView: View {
                 .filter { $0.activationState == .foregroundActive }
                 .flatMap(\.windows)
                 .first(where: \.isKeyWindow)?.rootViewController
-            if LaunchDiagnostics.previousAbort == nil,
+            if !LaunchDiagnostics.isSafeModeActive,
                let presenter, presenter.viewIfLoaded?.window != nil,
                presenter.presentedViewController == nil,
                !presenter.isBeingPresented, !presenter.isBeingDismissed {

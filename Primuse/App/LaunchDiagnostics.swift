@@ -14,11 +14,8 @@ final class LaunchSafeModeState {
     init() {}
 }
 
-/// 启动哨兵。每次启动在盘上立一份记录，活过 `healthyAfter` 秒才销掉，所以留在
-/// 盘上的只会是**没跑完的那次启动**；下次启动把它读出来报给用户。
-///
-/// 系统终止进程时不一定留下可用的崩溃栈。哨兵保留阶段、时间、内存和剩余空间，
-/// 供下次启动时与系统报告对照，单凭中止记录无法判断退出原因。
+/// 启动记录用于识别反复发生的启动中断。首页和播放会话都就绪后，仍观察一小段时间，覆盖首页刚显示就闪退的情况。
+/// 单次残留不足以判断退出原因，只在本机记下进度。
 ///
 /// 只有前台启动才立哨兵。后台启动（续扫的 BGProcessingTask、iCloud 静默推送、
 /// Siri）没人在看屏幕，之后被系统回收是常态，而且它从不经过 `didEnterBackground`——
@@ -29,10 +26,10 @@ final class LaunchSafeModeState {
 /// 读得到、发得出去。Mac 端的同类实现是 `MacLaunchDiagnostics`。
 @MainActor
 enum LaunchDiagnostics {
-    /// 活过这么久就算启动成功。首页在这之前早就上屏了，这次反馈里的闪退也发生在
-    /// 主界面出现后一秒。
+    /// 部分入口不会经历全部阶段，仍按原来的八秒上限结束观察。
     private static let healthyAfter: TimeInterval = 8
     private static let tick: TimeInterval = 2
+    private static let stabilityInterval: TimeInterval = 2
     /// 连着中止几次就进安全模式。一次可能是用户自己划掉的，两次才算模式。
     private static let safeModeThreshold = 2
 
@@ -55,7 +52,7 @@ enum LaunchDiagnostics {
         case playbackRestored
         /// 后台启动的进程第一次真正到前台。那之前的阶段没人看见，哨兵从这里才立。
         case foregrounded
-        /// 活过 `healthyAfter`，这次启动算成功。
+        /// 前台启动已经稳定。
         case settled
     }
 
@@ -75,9 +72,32 @@ enum LaunchDiagnostics {
         var freeDiskBytes: Int64
         var footprintBytes: UInt64?
         var safeMode: Bool
+        var inactive: Bool?
     }
 
-    /// 上一次启动没跑完时的回执，给界面展示与复制。
+    /// 只认上个进程亲自记录的存活时间。两次启动相隔再久，也不能证明它当时还在响应。
+    static func isStable(_ record: Sentinel) -> Bool {
+        if record.steps.contains(where: { $0.stage == Stage.settled.rawValue }) { return true }
+        guard let home = record.steps.first(where: { $0.stage == Stage.homeFirstFrame.rawValue }),
+              let restore = record.steps.first(where: { $0.stage == Stage.playbackRestored.rawValue }) else { return false }
+        return record.lastSeenAt.timeIntervalSince(max(home.at, restore.at)) >= stabilityInterval
+    }
+
+    /// 安全模式本身的退出、失去前台后被结束、旧构建的记录都不计入新一轮失败。
+    private static func isEarlyExit(_ record: Sentinel, version: String, build: String) -> Bool {
+        record.version == version && record.build == build && !record.safeMode && record.inactive != true
+            && !record.steps.isEmpty && !isStable(record)
+    }
+
+    static func decide(previous: Sentinel?, version: String, build: String, storedAborts: Int, latched: Bool) -> Decision {
+        let earlyExit = previous.map { isEarlyExit($0, version: version, build: build) } ?? false
+        // 纯后台唤醒不立新记录，也不打断前台连续失败的计数。
+        let prior = previous == nil || earlyExit ? storedAborts : 0
+        return decide(previousLaunchAborted: earlyExit, storedAborts: prior, latched: latched)
+    }
+
+    /// 安全模式里展示的回执。
+
     struct AbortReport: Identifiable, Sendable {
         let id = UUID()
         /// 一律英文：它要贴进 issue 或转给开发者，跟崩溃报告拼在一起看。
@@ -102,7 +122,8 @@ enum LaunchDiagnostics {
         latched: Bool,
         threshold: Int = safeModeThreshold
     ) -> Decision {
-        let aborts = previousLaunchAborted ? max(0, storedAborts) + 1 : max(0, storedAborts)
+        let prior = max(0, storedAborts)
+        let aborts = previousLaunchAborted && prior < Int.max ? prior + 1 : prior
         // 锁定只增不减：解锁是用户在安全模式里点「恢复正常启动」的事。否则会变成
         // "安全模式活下来 → 计数清零 → 下次又正常启动 → 又崩"的来回震荡。
         let latch = latched || (previousLaunchAborted && aborts >= threshold)
@@ -116,6 +137,8 @@ enum LaunchDiagnostics {
 
     private static var heartbeat: Task<Void, Never>?
     private static var observers: [NSObjectProtocol] = []
+    /// 冷启动初期界面和会话可能先于 didBecomeActive 就绪。到前台之前只在内存里记下这两个阶段。
+    private static var pendingForegroundStages: [Stage]?
 
     // MARK: - 生命周期
 
@@ -123,6 +146,8 @@ enum LaunchDiagnostics {
     /// 自己就报不出来了。
     static func begin() {
         heartbeat?.cancel()
+        removeObservers()
+        pendingForegroundStages = nil
         let defaults = UserDefaults.standard
         var previous = loadSentinel()
         clearSentinel()
@@ -135,33 +160,34 @@ enum LaunchDiagnostics {
             previous = nil
         }
 
+        let version = bundleValue("CFBundleShortVersionString")
+        let build = bundleValue("CFBundleVersion")
         let decision = decide(
-            previousLaunchAborted: previous != nil,
+            previous: previous, version: version, build: build,
             storedAborts: defaults.integer(forKey: abortCountKey),
             latched: defaults.bool(forKey: safeModeLatchKey)
         )
         defaults.set(decision.consecutiveAborts, forKey: abortCountKey)
         defaults.set(decision.latchSafeMode, forKey: safeModeLatchKey)
         safeModeState.isActive = decision.safeModeActive
-        if let previous {
-            previousAbort = AbortReport(
-                details: summary(
-                    for: previous,
-                    consecutiveAborts: decision.consecutiveAborts,
-                    relaunchedAt: Date(),
-                    relaunchedBuild: "\(bundleValue("CFBundleShortVersionString")) (\(bundleValue("CFBundleVersion")))"
-                ),
-                consecutiveAborts: decision.consecutiveAborts
+        previousAbort = nil
+        if let previous, decision.consecutiveAborts > 0 {
+            let details = summary(
+                for: previous, consecutiveAborts: decision.consecutiveAborts,
+                relaunchedAt: Date(), relaunchedBuild: "\(version) (\(build))"
             )
-        }
-        if previousAbort != nil {
-            exportDiagnosticsForRetrieval()
+            if decision.safeModeActive {
+                previousAbort = AbortReport(details: details, consecutiveAborts: decision.consecutiveAborts)
+                exportDiagnosticsForRetrieval()
+            } else {
+                plog("Unconfirmed launch interruption: \(details)")
+            }
         }
 
         if armsSentinelAtLaunch(applicationState: UIApplication.shared.applicationState) {
             arm(from: .launching)
         } else {
-            // 后台启动：这会儿没人看屏幕，等它第一次真正到前台再算「启动」。
+            pendingForegroundStages = []
             observers.append(NotificationCenter.default.addObserver(
                 forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
             ) { _ in
@@ -183,6 +209,8 @@ enum LaunchDiagnostics {
         removeObservers()
         heartbeat?.cancel()
         let now = Date()
+        let stages = [stage] + (pendingForegroundStages ?? [])
+        pendingForegroundStages = nil
         write(Sentinel(
             version: bundleValue("CFBundleShortVersionString"),
             build: bundleValue("CFBundleVersion"),
@@ -190,14 +218,14 @@ enum LaunchDiagnostics {
             device: deviceModelIdentifier,
             startedAt: now,
             lastSeenAt: now,
-            steps: [Step(stage: stage.rawValue, at: now)],
+            steps: stages.map { Step(stage: $0.rawValue, at: now) },
             freeDiskBytes: freeDiskBytes(),
             footprintBytes: memoryFootprintBytes(),
             safeMode: isSafeModeActive
         ))
 
         let center = NotificationCenter.default
-        // 用户自己划掉 app，或者退到后台之后被系统正常回收，都不算启动中止。
+        // 正常结束、进入后台都不算启动中止。
         // 通知在主队列投递，同步销掉：进程随后就可能被挂起，别再排一个 Task。
         for name in [
             UIApplication.willTerminateNotification,
@@ -208,6 +236,18 @@ enum LaunchDiagnostics {
             })
         }
 
+        // 多任务界面里被划掉可能等不到后台通知。临时来电、授权等结束后仍继续保护这次启动。
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didBecomeActiveNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { note in
+                let inactive = note.name == UIApplication.willResignActiveNotification
+                MainActor.assumeIsolated {
+                    guard var record = loadSentinel(), (record.inactive == true) != inactive else { return }
+                    record.inactive = inactive
+                    write(record)
+                }
+            })
+        }
+
         heartbeat = Task { @MainActor in
             // 按真实时钟算存活，别数睡了几次：一次 sleep 跨过挂起就不止 2 秒了。
             let clock = ContinuousClock()
@@ -215,7 +255,7 @@ enum LaunchDiagnostics {
             while clock.now < deadline {
                 try? await Task.sleep(for: .seconds(tick))
                 if Task.isCancelled { return }
-                touch()
+                if recordHeartbeat() { break }
             }
             mark(.settled)
             settle()
@@ -223,8 +263,14 @@ enum LaunchDiagnostics {
     }
 
     /// 里程碑。落盘是同步的：异步写在进程被回收时正好丢的就是最后一行。
-    /// 哨兵还没立（后台启动）时什么都不记。
+    /// 后台唤醒时只暂存就绪状态，到前台再开始计算稳定时间。
     static func mark(_ stage: Stage) {
+        if let pending = pendingForegroundStages {
+            if (stage == .homeFirstFrame || stage == .playbackRestored), !pending.contains(stage) {
+                pendingForegroundStages?.append(stage)
+            }
+            return
+        }
         guard var sentinel = loadSentinel() else { return }
         guard sentinel.steps.last?.stage != stage.rawValue else { return }
         let now = Date()
@@ -252,11 +298,13 @@ enum LaunchDiagnostics {
 
     /// 用户在安全模式里点「恢复正常启动」。
     static func exitSafeMode() {
+        guard isSafeModeActive else { return }
         let defaults = UserDefaults.standard
         defaults.set(false, forKey: safeModeLatchKey)
         defaults.set(0, forKey: abortCountKey)
         previousAbort = nil
         safeModeState.isActive = false
+        arm(from: .launching)
     }
 
     #if DEBUG
@@ -264,10 +312,6 @@ enum LaunchDiagnostics {
         safeModeState.isActive = active
     }
     #endif
-
-    static func dismissPreviousAbort() {
-        previousAbort = nil
-    }
 
     // MARK: - 回执正文
 
@@ -307,7 +351,7 @@ enum LaunchDiagnostics {
     // MARK: - 取证：拷到「文件」App 看得见的地方
 
     /// 崩在启动上的人进不了设置里的诊断页，但 `UIFileSharingEnabled` 让
-    /// Documents 在「文件」App 里直接可见。上次启动中止时就把证据搬过去一份，
+    /// Documents 在「文件」App 里直接可见。进入安全模式时把诊断复制过去，
     /// 他不用打开 app 就能发出来。
     ///
     /// 日志整份可能有几十兆（诊断模式下更大），只搬尾巴。
@@ -486,11 +530,12 @@ enum LaunchDiagnostics {
         try? data.write(to: url, options: .atomic)
     }
 
-    private static func touch() {
-        guard var sentinel = loadSentinel() else { return }
+    private static func recordHeartbeat() -> Bool {
+        guard var sentinel = loadSentinel() else { return false }
         sentinel.lastSeenAt = Date()
         sentinel.footprintBytes = memoryFootprintBytes()
         write(sentinel)
+        return isStable(sentinel)
     }
 
     private nonisolated static func clearSentinel() {
@@ -582,55 +627,18 @@ struct LaunchSafeModeView: View {
     }
 }
 
-/// 只中止过一次(还没到安全模式门槛)时的回执。挂在资料库占位页那一层, 它要显示
-/// 十秒, 比等首页出来再弹稳妥 —— 首页正是出事的地方。
-private struct LaunchAbortReportModifier: ViewModifier {
-    @State private var report: LaunchDiagnostics.AbortReport?
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear {
-                guard !LaunchDiagnostics.isSafeModeActive else { return }
-                report = LaunchDiagnostics.previousAbort
-            }
-            .onChange(of: LaunchDiagnostics.isSafeModeActive) { wasSafeMode, isSafeMode in
-                guard wasSafeMode, !isSafeMode else { return }
-                report = nil
-                Task { @MainActor in
-                    let services = AppServices.shared
-                    services.musicLibrary.startPendingCatalogueRead()
-                    await services.completeDeferredStartup()
-                    services.playerService.autoplayRestoredSessionIfEnabled()
-                    services.serverCatalogAutoRefresh.setApplicationActive(UIApplication.shared.applicationState == .active)
-                }
-            }
-            .alert(
-                String(localized: "launch_aborted_title"),
-                isPresented: Binding(
-                    get: { report != nil },
-                    set: { if !$0 { dismiss() } }
-                ),
-                presenting: report
-            ) { presented in
-                Button(String(localized: "launch_diagnostics_copy")) {
-                    UIPasteboard.general.string = presented.details
-                    dismiss()
-                }
-                Button(String(localized: "close"), role: .cancel) { dismiss() }
-            } message: { presented in
-                Text(String(localized: "launch_aborted_hint") + "\n\n" + presented.details)
-            }
-    }
-
-    private func dismiss() {
-        report = nil
-        LaunchDiagnostics.dismissPreviousAbort()
-    }
-}
-
 extension View {
-    func launchAbortReport() -> some View {
-        modifier(LaunchAbortReportModifier())
+    func resumeAfterSafeMode() -> some View {
+        onChange(of: LaunchDiagnostics.isSafeModeActive) { wasSafeMode, isSafeMode in
+            guard wasSafeMode, !isSafeMode else { return }
+            Task { @MainActor in
+                let services = AppServices.shared
+                services.musicLibrary.startPendingCatalogueRead()
+                await services.completeDeferredStartup()
+                services.playerService.autoplayRestoredSessionIfEnabled()
+                services.serverCatalogAutoRefresh.setApplicationActive(UIApplication.shared.applicationState == .active)
+            }
+        }
     }
 }
 #endif
