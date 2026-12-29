@@ -1,0 +1,1473 @@
+{
+  "version": "1.15.3",
+  "build": "159",
+  "previousBuild": "158",
+  "date": "2026-12-30",
+  "changes": [
+    {
+      "id": "opus",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "تشغيل أكثر استقرارًا لملفات Opus",
+          "أصلحنا خللًا كان يؤدي إلى إغلاق التطبيق عند التنقل السريع بين مقاطع Opus أو إيقاف التشغيل."
+        ],
+        "de": [
+          "Stabilere Opus-Wiedergabe",
+          "Ein Absturz beim schnellen Wechseln von Opus-Titeln oder beim Stoppen der Wiedergabe wurde behoben."
+        ],
+        "en": [
+          "More reliable Opus playback",
+          "Fixed a crash that could occur when skipping tracks quickly or stopping playback of Opus audio."
+        ],
+        "es-MX": [
+          "Reproducción de Opus más estable",
+          "Se corrigió un cierre inesperado al cambiar rápidamente de pista o detener la reproducción de audio Opus."
+        ],
+        "fr": [
+          "Lecture Opus plus stable",
+          "Un plantage pouvait se produire en passant rapidement d’un titre Opus à l’autre ou en arrêtant la lecture."
+        ],
+        "hi": [
+          "Opus प्लेबैक ज़्यादा स्थिर",
+          "Opus ऑडियो चलाते समय तेज़ी से ट्रैक बदलने या प्लेबैक रोकने पर ऐप बंद हो जाने की समस्या ठीक की गई।"
+        ],
+        "ja": [
+          "Opusの再生がより安定",
+          "Opus音声の再生中に曲をすばやく切り替えたり停止したりすると、アプリが終了することがある問題を修正しました。"
+        ],
+        "ko": [
+          "Opus 재생 안정성 개선",
+          "Opus 오디오를 재생할 때 곡을 빠르게 바꾸거나 재생을 멈추면 앱이 종료될 수 있는 문제를 수정했습니다."
+        ],
+        "pl": [
+          "Stabilniejsze odtwarzanie Opus",
+          "Usunięto przyczynę awarii podczas szybkiego przełączania utworów Opus lub zatrzymywania odtwarzania."
+        ],
+        "pt-BR": [
+          "Reprodução de Opus mais estável",
+          "Corrigimos um encerramento inesperado ao trocar rapidamente de faixa ou parar a reprodução de áudio Opus."
+        ],
+        "ru": [
+          "Стабильнее воспроизведение Opus",
+          "Исправлен сбой при быстром переключении треков Opus или остановке воспроизведения."
+        ],
+        "th": [
+          "เล่นเสียง Opus ได้เสถียรขึ้น",
+          "แก้ไขปัญหาแอปปิดตัวเมื่อเปลี่ยนเพลง Opus อย่างรวดเร็วหรือหยุดเล่น"
+        ],
+        "tr": [
+          "Opus çalma daha kararlı",
+          "Opus parçaları arasında hızla geçerken veya çalmayı durdururken uygulamanın kapanmasına neden olabilen bir sorun giderildi."
+        ],
+        "uk": [
+          "Стабільніше відтворення Opus",
+          "Виправлено збій під час швидкого перемикання треків Opus або зупинки відтворення."
+        ],
+        "zh-Hans": [
+          "切换 Opus 音频更稳定",
+          "修复了播放 Opus 音频时快速切歌或停止播放可能引发的闪退。"
+        ],
+        "zh-Hant": [
+          "切換 Opus 音訊更穩定",
+          "修正了播放 Opus 音訊時，快速切歌或停止播放可能導致 App 閃退的問題。"
+        ]
+      },
+      "affectedBuild": "158"
+    },
+    {
+      "id": "safe-start",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "تقليل الدخول غير المقصود إلى الوضع الآمن",
+          "قلّت حالات اعتبار الانتقال إلى الخلفية أثناء بدء التشغيل أو تحديث التطبيق فشلًا في التشغيل. يستأنف التحميل عند مغادرة الوضع الآمن."
+        ],
+        "de": [
+          "Seltener ungewollt im sicheren Modus",
+          "Ein App-Wechsel beim Start oder ein Update wird seltener als fehlgeschlagener Start gewertet. Nach Verlassen des sicheren Modus wird das Laden fortgesetzt."
+        ],
+        "en": [
+          "Fewer unintended launches in safe mode",
+          "Switching apps during startup or installing an update is less likely to count as a failed launch. Loading resumes when you leave safe mode."
+        ],
+        "es-MX": [
+          "Menos inicios involuntarios en modo seguro",
+          "Pasar a otra app durante el inicio o instalar una actualización provoca menos avisos falsos de error. La carga continúa al salir del modo seguro."
+        ],
+        "fr": [
+          "Moins de démarrages intempestifs en mode sans échec",
+          "Passer en arrière-plan au démarrage ou installer une mise à jour déclenche moins de fausses alertes. Le chargement reprend à la sortie du mode sans échec."
+        ],
+        "hi": [
+          "सुरक्षित मोड अब बेवजह कम खुलता है",
+          "ऐप खुलते समय दूसरे ऐप पर जाने या अपडेट करने को अब ग़लती से स्टार्टअप की विफलता मानने के मामले कम हुए हैं। सुरक्षित मोड से बाहर आते ही लोडिंग जारी रहती है।"
+        ],
+        "ja": [
+          "意図しないセーフモード起動を軽減",
+          "起動中にほかのアプリへ切り替えた場合やアップデート後に、起動失敗と誤認することが減りました。セーフモードを終了すると読み込みが再開します。"
+        ],
+        "ko": [
+          "불필요한 안전 모드 실행 감소",
+          "앱 실행 중 다른 앱으로 전환하거나 업데이트한 경우를 시작 실패로 잘못 판단하는 일이 줄었습니다. 안전 모드를 나가면 불러오기가 재개됩니다."
+        ],
+        "pl": [
+          "Mniej zbędnych uruchomień w trybie awaryjnym",
+          "Przejście do tła podczas uruchamiania lub aktualizacja aplikacji rzadziej powoduje fałszywy alarm. Po wyjściu z trybu awaryjnego wczytywanie jest wznawiane."
+        ],
+        "pt-BR": [
+          "Menos entradas indevidas no modo seguro",
+          "Mudar de app na inicialização ou instalar uma atualização gera menos alertas falsos de falha. O carregamento continua ao sair do modo seguro."
+        ],
+        "ru": [
+          "Меньше случайных запусков в безопасном режиме",
+          "Переход в фон при запуске или обновление приложения реже принимаются за ошибку запуска. После выхода из безопасного режима загрузка продолжается."
+        ],
+        "th": [
+          "ลดการเข้าโหมดปลอดภัยโดยไม่จำเป็น",
+          "การสลับแอประหว่างเริ่มต้นหรือการอัปเดตแอปมีโอกาสถูกนับว่าเปิดแอปไม่สำเร็จน้อยลง เมื่อออกจากโหมดปลอดภัยจะโหลดต่อ"
+        ],
+        "tr": [
+          "Güvenli modun gereksiz açılması azaltıldı",
+          "Başlangıçta arka plana geçmek veya güncelleme yüklemek artık daha az hatalı uyarıya yol açıyor. Güvenli moddan çıkınca yükleme devam ediyor."
+        ],
+        "uk": [
+          "Менше випадкових запусків у безпечному режимі",
+          "Перехід у тло під час запуску чи оновлення програми рідше вважається невдалим запуском. Після виходу з безпечного режиму завантаження триває."
+        ],
+        "zh-Hans": [
+          "减少误入安全模式",
+          "启动时切到后台或更新应用后，正常退出更少被误判为启动失败。离开安全模式后会恢复加载。"
+        ],
+        "zh-Hant": [
+          "減少誤入安全模式",
+          "啟動時切到背景或更新 App 後，較不容易把正常退出誤判為啟動失敗。離開安全模式後會恢復載入。"
+        ]
+      },
+      "affectedBuild": "158"
+    },
+    {
+      "id": "spoken",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "تصفح الكتب الصوتية حسب نطاق الفصول",
+          "انتقل إلى نطاق محدد في الكتب التي تُحمّل على أجزاء. يُحسب التقدم للكتاب بأكمله ويستمر التشغيل عند الانتقال بين الصفحات."
+        ],
+        "de": [
+          "Lange Hörbücher nach Kapitelbereich durchsuchen",
+          "Bei abschnittsweise geladenen Büchern lässt sich ein Kapitelbereich direkt aufrufen. Der Fortschritt gilt für das ganze Buch und die Wiedergabe läuft über Seitengrenzen hinweg weiter."
+        ],
+        "en": [
+          "Browse long audiobooks by chapter range",
+          "Jump to a range of chapters in books that load in sections. Progress now reflects the whole book and playback continues across pages."
+        ],
+        "es-MX": [
+          "Explora audiolibros por intervalos de capítulos",
+          "En libros que se cargan por partes, salta al grupo de capítulos que quieras. El avance corresponde al libro completo y la reproducción continúa de una página a otra."
+        ],
+        "fr": [
+          "Parcourir les livres audio par plage de chapitres",
+          "Dans les livres chargés par sections, choisissez une plage de chapitres. La progression porte sur le livre entier et la lecture se poursuit à la page suivante."
+        ],
+        "hi": [
+          "अध्यायों की सीमा से ऑडियोबुक ब्राउज़ करें",
+          "हिस्सों में लोड होने वाली किताब में मनचाहे अध्यायों पर जाएँ। प्रगति पूरी किताब के हिसाब से दिखती है और अगला पन्ना शुरू होने पर भी ऑडियो चलता रहता है।"
+        ],
+        "ja": [
+          "長いオーディオブックを章の範囲で探す",
+          "分割して読み込む本で、指定した章の範囲へ移動できます。進捗は本全体を基準に表示され、ページをまたいで再生が続きます。"
+        ],
+        "ko": [
+          "긴 오디오북을 장 범위로 탐색",
+          "나누어 불러오는 책에서 원하는 장 범위로 바로 이동하세요. 전체 책을 기준으로 진도가 표시되며 페이지가 바뀌어도 재생이 이어집니다."
+        ],
+        "pl": [
+          "Wybór zakresu rozdziałów audiobooka",
+          "W książkach wczytywanych częściami można przejść do wybranego zakresu. Postęp dotyczy całej książki, a odtwarzanie trwa po przejściu na kolejną stronę."
+        ],
+        "pt-BR": [
+          "Explore audiolivros por intervalo de capítulos",
+          "Em livros carregados em partes, vá direto a um grupo de capítulos. O progresso considera o livro inteiro e a reprodução continua de uma página para a outra."
+        ],
+        "ru": [
+          "Выбор диапазона глав в аудиокнигах",
+          "В книгах, которые загружаются частями, можно перейти к нужным главам. Прогресс учитывает всю книгу, а воспроизведение продолжается при переходе между страницами."
+        ],
+        "th": [
+          "เลือกช่วงบทของหนังสือเสียง",
+          "ข้ามไปยังช่วงบทที่ต้องการในหนังสือที่โหลดเป็นส่วน ๆ ความคืบหน้าคิดจากทั้งเล่มและเล่นต่อได้เมื่อเปลี่ยนหน้า"
+        ],
+        "tr": [
+          "Sesli kitaplarda bölüm aralığı seçin",
+          "Kısım kısım yüklenen kitaplarda istediğiniz bölüm aralığına gidin. İlerleme tüm kitaba göre hesaplanır ve çalma sayfalar arasında devam eder."
+        ],
+        "uk": [
+          "Вибір діапазону розділів аудіокниги",
+          "У книгах, які завантажуються частинами, можна перейти до потрібних розділів. Поступ охоплює всю книгу, відтворення триває між сторінками."
+        ],
+        "zh-Hans": [
+          "长篇有声书按章节范围浏览",
+          "在分段加载的书籍中跳到指定章节范围。播放进度按全书计算，听到一页末尾可接着听下一页。"
+        ],
+        "zh-Hant": [
+          "依章節範圍瀏覽長篇有聲書",
+          "分段載入的書籍可直接跳到指定章節範圍。播放進度以全書計算，聽到一頁結尾時可接著播放下一頁。"
+        ]
+      }
+    },
+    {
+      "id": "library-art",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "استعادة صور الفنانين المفقودة",
+          "أعد فحص المجلدات المحلية للعثور على صور الفنانين التي لم تظهر سابقًا."
+        ],
+        "de": [
+          "Fehlende Künstlerbilder finden",
+          "Beim erneuten Einlesen lokaler Ordner werden auch zuvor übersehene Künstlerbilder erkannt."
+        ],
+        "en": [
+          "Recover missing artist images",
+          "Scan or rescan a local folder to pick up artist images that earlier scans missed."
+        ],
+        "es-MX": [
+          "Recupera fotos de artistas",
+          "Al volver a explorar tus carpetas locales, se detectan imágenes de artistas que se habían omitido."
+        ],
+        "fr": [
+          "Retrouver les photos d’artistes",
+          "Analysez à nouveau les dossiers locaux pour récupérer les photos d’artistes ignorées auparavant."
+        ],
+        "hi": [
+          "छूटी हुई कलाकारों की तस्वीरें पाएँ",
+          "पहले छूट गई कलाकारों की तस्वीरें ढूँढने के लिए स्थानीय फ़ोल्डर दोबारा स्कैन करें।"
+        ],
+        "ja": [
+          "見つからなかったアーティスト写真を表示",
+          "ローカルフォルダを再スキャンすると、以前は見落としていたアーティスト写真も検出します。"
+        ],
+        "ko": [
+          "누락된 아티스트 사진 찾기",
+          "로컬 폴더를 다시 스캔하면 이전에 놓친 아티스트 사진을 찾을 수 있습니다."
+        ],
+        "pl": [
+          "Odzyskaj zdjęcia wykonawców",
+          "Przeskanuj ponownie lokalne foldery, aby znaleźć pominięte wcześniej zdjęcia wykonawców."
+        ],
+        "pt-BR": [
+          "Recupere fotos de artistas",
+          "Faça uma nova busca nas pastas locais para encontrar imagens de artistas ignoradas anteriormente."
+        ],
+        "ru": [
+          "Поиск пропущенных фото исполнителей",
+          "Повторно просканируйте локальные папки, чтобы найти фотографии, которые раньше не отображались."
+        ],
+        "th": [
+          "ค้นหารูปศิลปินที่ขาดหาย",
+          "สแกนโฟลเดอร์ในเครื่องอีกครั้งเพื่อค้นหารูปศิลปินที่เคยถูกข้าม"
+        ],
+        "tr": [
+          "Eksik sanatçı fotoğraflarını bulun",
+          "Daha önce atlanan sanatçı görsellerini bulmak için yerel klasörleri yeniden tarayın."
+        ],
+        "uk": [
+          "Пошук пропущених фото виконавців",
+          "Повторно проскануйте локальні папки, щоб знайти пропущені раніше фотографії виконавців."
+        ],
+        "zh-Hans": [
+          "找回本地艺人图片",
+          "扫描或重新扫描本地文件夹时，能识别之前遗漏的艺人图片。"
+        ],
+        "zh-Hant": [
+          "找回本機的藝人圖片",
+          "掃描或重新掃描本機資料夾時，能辨識先前遺漏的藝人圖片。"
+        ]
+      },
+      "affectedBuild": "158"
+    },
+    {
+      "id": "metadata",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "مقارنة البيانات في قائمة",
+          "فعّل عرض القائمة في خيارات البحث عن البيانات الوصفية، ثم قارن النتائج واختر الحقول. تبقى تعديلاتك محفوظة عند تبديل طريقة العرض."
+        ],
+        "de": [
+          "Metadaten in der Liste vergleichen",
+          "Aktiviere die Listenansicht in den Suchoptionen für Metadaten und wähle die gewünschten Felder aus den Treffern aus. Änderungen bleiben beim Ansichtswechsel erhalten."
+        ],
+        "en": [
+          "Compare metadata matches in a list",
+          "Turn on the list in matching options to compare candidates and choose fields. Switching views keeps your edits."
+        ],
+        "es-MX": [
+          "Compara metadatos en una lista",
+          "Activa la vista de lista en las opciones de búsqueda de metadatos para comparar resultados y elegir campos. Los cambios se conservan al cambiar de vista."
+        ],
+        "fr": [
+          "Comparer les résultats dans une liste",
+          "Activez la vue en liste dans les options de recherche de métadonnées. Comparez les résultats et choisissez les champs à conserver. Vos modifications restent intactes quand vous changez de vue."
+        ],
+        "hi": [
+          "सूची में मेटाडेटा की तुलना करें",
+          "मेटाडेटा खोज के विकल्पों में सूची चालू करें और नतीजों की तुलना करके फ़ील्ड चुनें। व्यू बदलने पर आपके बदलाव बने रहते हैं।"
+        ],
+        "ja": [
+          "候補を一覧で比較",
+          "メタデータ検索のオプションで一覧表示を有効にすると、候補を比較して項目を選べます。表示を切り替えても編集内容が残ります。"
+        ],
+        "ko": [
+          "목록에서 메타데이터 비교",
+          "메타데이터 검색 옵션에서 목록 보기를 켜고 후보를 비교해 필요한 필드를 선택하세요. 보기를 바꿔도 편집 내용이 유지됩니다."
+        ],
+        "pl": [
+          "Porównuj metadane na liście",
+          "Włącz listę w opcjach wyszukiwania metadanych, porównaj wyniki i wybierz pola. Zmiana widoku zachowuje wprowadzone poprawki."
+        ],
+        "pt-BR": [
+          "Compare metadados em uma lista",
+          "Ative a lista nas opções de busca de metadados, compare as sugestões e escolha os campos. As edições são mantidas ao trocar de visualização."
+        ],
+        "ru": [
+          "Сравнение метаданных в списке",
+          "Включите список в настройках поиска метаданных, сравните результаты и выберите поля. При смене вида правки сохраняются."
+        ],
+        "th": [
+          "เปรียบเทียบข้อมูลในรายการ",
+          "เปิดมุมมองรายการในตัวเลือกค้นหาข้อมูลเพลงเพื่อเปรียบเทียบผลลัพธ์และเลือกช่องที่ต้องการ การเปลี่ยนมุมมองจะเก็บค่าที่แก้ไว้"
+        ],
+        "tr": [
+          "Üst veri sonuçlarını listede karşılaştırın",
+          "Üst veri arama seçeneklerinde listeyi açın, sonuçları karşılaştırıp alanları seçin. Görünümü değiştirince düzenlemeleriniz korunur."
+        ],
+        "uk": [
+          "Порівняння метаданих у списку",
+          "Увімкніть список у параметрах пошуку метаданих, порівняйте результати й виберіть поля. Зміна подання зберігає внесені правки."
+        ],
+        "zh-Hans": [
+          "按候选列表选择刮削结果",
+          "在刮削选项中开启列表显示，比较候选结果并选择所需信息。切换显示方式会保留已编辑的字段。"
+        ],
+        "zh-Hant": [
+          "從列表挑選比對結果",
+          "在比對選項中開啟列表，比較候選項目並挑選需要的資訊。切換檢視方式時會保留已編輯的欄位。"
+        ]
+      }
+    },
+    {
+      "id": "webdav",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "تقليل الرفع المتكرر عبر WebDAV",
+          "إذا أعاد الخادم الملف القديم مؤقتًا بعد تعديل الوسوم، يعيد التطبيق التحقق منه للحد من رسائل الخطأ الخاطئة والرفع المتكرر."
+        ],
+        "de": [
+          "Weniger doppelte WebDAV-Uploads",
+          "Liefert der Server nach einer Tag-Änderung kurzzeitig die alte Datei, prüft die App erneut. Das vermeidet irrtümliche Fehlermeldungen und wiederholte Uploads."
+        ],
+        "en": [
+          "Fewer repeat uploads to WebDAV",
+          "After a tag edit, Primuse checks again if the server briefly returns an older file. This reduces false verification errors and duplicate uploads."
+        ],
+        "es-MX": [
+          "Menos cargas duplicadas en WebDAV",
+          "Si el servidor devuelve por un momento la versión anterior después de editar etiquetas, la app vuelve a verificar el archivo para evitar falsos errores y cargas duplicadas."
+        ],
+        "fr": [
+          "Moins d’envois en double sur WebDAV",
+          "Après la modification des tags, si le serveur renvoie brièvement une ancienne version, une nouvelle vérification évite les faux échecs et les envois répétés."
+        ],
+        "hi": [
+          "WebDAV पर बार-बार अपलोड कम हुए",
+          "टैग बदलने के बाद सर्वर कुछ देर पुरानी फ़ाइल भेजे तो ऐप दोबारा जाँच करता है। इससे ग़लत चेतावनियाँ और दोहरे अपलोड कम होते हैं।"
+        ],
+        "ja": [
+          "WebDAVの重複アップロードを軽減",
+          "タグの変更後、一時的に古いファイルが返された場合は再確認し、誤った検証エラーや重複アップロードを減らします。"
+        ],
+        "ko": [
+          "WebDAV 중복 업로드 감소",
+          "태그를 수정한 뒤 서버가 잠시 이전 파일을 반환하면 다시 확인합니다. 잘못된 검증 오류와 중복 업로드가 줄어듭니다."
+        ],
+        "pl": [
+          "Mniej ponownych wysyłek przez WebDAV",
+          "Jeśli po zmianie tagów serwer przez chwilę zwraca stary plik, aplikacja ponawia weryfikację. Ogranicza to błędne ostrzeżenia i powtórne wysyłanie."
+        ],
+        "pt-BR": [
+          "Menos envios repetidos pelo WebDAV",
+          "Ao editar etiquetas, se o servidor retornar por instantes a versão antiga, o app verifica o arquivo novamente. Isso reduz falsos avisos de falha e envios em duplicidade."
+        ],
+        "ru": [
+          "Меньше повторных отправок на WebDAV",
+          "Если после изменения тегов сервер ненадолго возвращает старый файл, приложение проверяет его ещё раз. Это сокращает число ложных ошибок и повторных отправок."
+        ],
+        "th": [
+          "ลดการอัปโหลดซ้ำผ่าน WebDAV",
+          "หากเซิร์ฟเวอร์ยังคืนไฟล์เก่าชั่วคราวหลังแก้ไขแท็ก แอปจะตรวจซ้ำเพื่อลดการแจ้งเตือนที่ไม่ถูกต้องและการอัปโหลดซ้ำ"
+        ],
+        "tr": [
+          "WebDAV ile daha az yinelenen yükleme",
+          "Etiketleri düzenledikten sonra sunucu kısa süreliğine eski dosyayı döndürürse uygulama yeniden kontrol eder. Böylece gereksiz hata bildirimleri ve yüklemeler azalır."
+        ],
+        "uk": [
+          "Менше повторних надсилань на WebDAV",
+          "Якщо після редагування тегів сервер ненадовго повертає старий файл, програма перевіряє його ще раз. Це зменшує кількість хибних помилок і повторних надсилань."
+        ],
+        "zh-Hans": [
+          "减少 WebDAV 重复上传",
+          "写回标签后，如果服务器短暂返回旧文件，应用会重新核对内容，减少误报校验失败和重复上传。"
+        ],
+        "zh-Hant": [
+          "減少 WebDAV 重複上傳",
+          "寫回標籤後，若伺服器暫時傳回舊檔案，App 會再次核對，減少誤報驗證失敗及重複上傳。"
+        ]
+      },
+      "affectedBuild": "158"
+    },
+    {
+      "id": "radio",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "استيراد قوائم راديو كبيرة والاشتراك فيها",
+          "يمكن أن تضم القائمة أكثر من ١٠٠٠ محطة. تقل التكرارات عند المزامنة ويسهل لمس مرشحات المجموعات، وتشغّل أسهم الصفحة الرئيسية المحطات بالترتيب الذي حددته."
+        ],
+        "de": [
+          "Große Senderlisten importieren und abonnieren",
+          "Listen mit über 1.000 Sendern sind möglich. Die Synchronisierung vermeidet Duplikate, Gruppenfilter sind leichter zu treffen und die Pfeile auf der Startseite folgen deiner Reihenfolge."
+        ],
+        "en": [
+          "Import and subscribe to large radio lists",
+          "Lists can contain over 1,000 stations. Bulk sync handles duplicates better, group filters are easier to tap, and the Home arrows play stations in your chosen order."
+        ],
+        "es-MX": [
+          "Importa listas grandes de radio y suscríbete a ellas",
+          "Puedes usar listas de más de 1,000 estaciones. La sincronización reduce duplicados, los filtros son más fáciles de tocar y las flechas de Inicio reproducen las estaciones en el orden que elegiste."
+        ],
+        "fr": [
+          "Grandes listes de radios",
+          "Importez des listes de plus de 1 000 stations ou abonnez-vous à ces listes. La synchronisation limite les doublons, les filtres sont plus accessibles et les flèches de l’accueil suivent l’ordre choisi."
+        ],
+        "hi": [
+          "बड़ी रेडियो सूचियाँ इंपोर्ट और सब्सक्राइब करें",
+          "अब सूची में 1,000 से ज़्यादा स्टेशन हो सकते हैं। सिंक करते समय दोहराव कम होता है, समूह फ़िल्टर दबाना आसान है और होम के तीर आपके चुने क्रम में स्टेशन चलाते हैं।"
+        ],
+        "ja": [
+          "大きなラジオ局リストの読み込みと購読",
+          "1,000局を超えるリストに対応しました。同期時の重複を減らし、グループの絞り込みを押しやすくしました。ホームの矢印で指定した順に選局して再生できます。"
+        ],
+        "ko": [
+          "대규모 라디오 목록 가져오기 및 구독",
+          "방송국이 1,000개가 넘는 목록을 지원합니다. 동기화 시 중복이 줄고 그룹 필터를 누르기 쉬워졌습니다. 홈의 화살표로 설정한 순서대로 방송국을 재생합니다."
+        ],
+        "pl": [
+          "Import i subskrypcja dużych list stacji",
+          "Listy mogą zawierać ponad 1000 stacji. Synchronizacja ogranicza duplikaty, łatwiej wybrać filtr grupy, a strzałki na ekranie głównym odtwarzają stacje w ustalonej kolejności."
+        ],
+        "pt-BR": [
+          "Importe e assine listas de rádio maiores",
+          "As listas podem passar de 1.000 estações. A sincronização reduz duplicatas, os filtros de grupo ficaram mais fáceis de tocar e as setas do Início seguem a ordem escolhida."
+        ],
+        "ru": [
+          "Импорт больших списков радиостанций и подписка на них",
+          "Списки могут содержать более 1000 станций. При синхронизации меньше повторов, фильтры групп проще нажимать, а стрелки на главной включают станции в выбранном порядке."
+        ],
+        "th": [
+          "นำเข้าและติดตามรายการวิทยุขนาดใหญ่",
+          "รองรับรายการที่มีมากกว่า 1,000 สถานี ลดรายการซ้ำเมื่อซิงค์ แตะตัวกรองกลุ่มได้ง่ายขึ้น และใช้ลูกศรในหน้าแรกเพื่อเล่นตามลำดับที่ตั้งไว้"
+        ],
+        "tr": [
+          "Büyük radyo listelerini içe aktarın ve takip edin",
+          "1.000’den fazla istasyon içeren listeleri kullanabilirsiniz. Eşzamanlama tekrarları azaltır, grup filtrelerine dokunmak kolaylaşır ve ana ekrandaki oklar seçtiğiniz sırayı izler."
+        ],
+        "uk": [
+          "Імпорт великих списків радіостанцій і підписка на них",
+          "Списки можуть містити понад 1000 станцій. Синхронізація зменшує кількість дублікатів, фільтри зручніше натискати, а стрілки на головній вмикають станції у вибраному порядку."
+        ],
+        "zh-Hans": [
+          "导入和订阅大型电台清单",
+          "可处理超过 1,000 条的清单，批量同步时减少重复。电台分组筛选更易点按，首页箭头会按自选顺序切换并播放。"
+        ],
+        "zh-Hant": [
+          "匯入與訂閱大型電台清單",
+          "清單可包含超過 1,000 個電台。批次同步時減少重複，群組篩選更好點按。首頁箭頭會依自選順序切換並播放。"
+        ]
+      }
+    },
+    {
+      "id": "playlists",
+      "kind": "improvement",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "ar": [
+          "قوائم التشغيل والأغاني المفضلة",
+          "اضغط على عنوان المجموعة في شبكة الأغلفة لتوسيعها أو طيها. افتح الأغاني المفضلة من الصفحة الرئيسية لرؤية لوحة أغلفة متحركة."
+        ],
+        "de": [
+          "Playlists und Lieblingstitel",
+          "Wähle im Coverraster einen Gruppentitel zum Auf- oder Zuklappen. Öffne deine Lieblingstitel auf der Startseite, um eine animierte Covercollage zu sehen."
+        ],
+        "en": [
+          "Browse playlists and liked songs",
+          "Select a group heading to expand or collapse it in the cover grid. Open Liked Songs from Home to see an animated collage of covers."
+        ],
+        "es-MX": [
+          "Listas de reproducción y canciones favoritas",
+          "Toca el encabezado de un grupo en la cuadrícula de portadas para expandirlo o contraerlo. Abre tus canciones favoritas en Inicio para ver un mosaico animado de portadas."
+        ],
+        "fr": [
+          "Playlists et titres aimés",
+          "Dans la grille des pochettes, sélectionnez un en-tête pour ouvrir ou fermer le groupe. Depuis l’accueil, ouvrez vos titres aimés pour voir une mosaïque animée."
+        ],
+        "hi": [
+          "प्लेलिस्ट और पसंदीदा गाने",
+          "कवर ग्रिड में समूह खोलने या समेटने के लिए उसके शीर्षक पर टैप करें। होम से पसंदीदा गाने खोलने पर कवर का चलता हुआ कोलाज दिखता है।"
+        ],
+        "ja": [
+          "プレイリストとお気に入りの曲",
+          "カバーのグリッドでグループ名を押すと開閉できます。ホームからお気に入りの曲を開くと、複数のカバーが動くコラージュで表示されます。"
+        ],
+        "ko": [
+          "플레이리스트와 좋아요 표시한 곡",
+          "커버 격자에서 그룹 제목을 눌러 펼치거나 접으세요. 홈에서 좋아요 표시한 곡을 열면 움직이는 커버 모음이 표시됩니다."
+        ],
+        "pl": [
+          "Playlisty i polubione utwory",
+          "W siatce okładek wybierz nagłówek grupy, aby ją rozwinąć lub zwinąć. Otwórz polubione utwory na ekranie głównym, aby zobaczyć animowany kolaż."
+        ],
+        "pt-BR": [
+          "Playlists e músicas curtidas",
+          "Na grade de capas, selecione o título de um grupo para expandir ou recolher. Abra as músicas curtidas no Início para ver um mosaico animado."
+        ],
+        "ru": [
+          "Плейлисты и любимые треки",
+          "Нажмите заголовок группы в сетке обложек, чтобы развернуть или свернуть её. В разделе любимых треков на главной появился анимированный коллаж."
+        ],
+        "th": [
+          "เพลย์ลิสต์และเพลงที่ชอบ",
+          "แตะชื่อกลุ่มในตารางปกเพื่อขยายหรือยุบ เปิดเพลงที่ชอบจากหน้าแรกเพื่อดูภาพปกหลายภาพที่เคลื่อนไหวได้"
+        ],
+        "tr": [
+          "Çalma listeleri ve beğenilen parçalar",
+          "Kapak ızgarasında grup başlığına dokunarak grubu açın veya kapatın. Hareketli kapak kolajını görmek için ana ekranda beğendiğiniz parçaları açın."
+        ],
+        "uk": [
+          "Добірки й улюблені треки",
+          "Виберіть заголовок групи в сітці обкладинок, щоб розгорнути чи згорнути її. Відкрийте улюблені треки на головній, щоб побачити анімований колаж."
+        ],
+        "zh-Hans": [
+          "浏览歌单和喜欢的歌曲",
+          "在歌单封面网格中点按分组标题即可展开或收起。首页「我喜欢的歌」详情页新增动态封面墙。"
+        ],
+        "zh-Hant": [
+          "瀏覽播放列表和喜歡的歌曲",
+          "在封面格狀檢視點按群組標題，即可展開或收合。首頁「我喜歡的歌」詳細頁新增動態封面牆。"
+        ]
+      }
+    },
+    {
+      "id": "rows",
+      "kind": "fix",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "ar": [
+          "قوائم التشغيل على iPhone",
+          "تظهر ثلاثة أغلفة في الصف عند حمل الهاتف عموديًا. تتسع الصفوف للمدة والأزرار بشكل أفضل، ويخفي خيار إخفاء الوصف والتعليقات كلا القسمين."
+        ],
+        "de": [
+          "Playlists auf dem iPhone",
+          "Im Hochformat stehen drei Cover nebeneinander. Laufzeit und Tasten passen besser in die Titelzeile. Beim Ausblenden von Beschreibung und Kommentaren verschwinden jetzt beide Bereiche."
+        ],
+        "en": [
+          "Playlist layout on iPhone",
+          "The portrait grid shows three covers per row. Track lengths and actions fit better, and hiding descriptions and comments now hides both."
+        ],
+        "es-MX": [
+          "Listas de reproducción en el iPhone",
+          "En vertical aparecen tres portadas por fila. La duración y los botones caben mejor. Al ocultar la descripción y los comentarios, ahora desaparecen ambos."
+        ],
+        "fr": [
+          "Playlists sur iPhone",
+          "En portrait, chaque rangée affiche trois pochettes. Les durées et les boutons tiennent mieux sur une ligne. Masquer la description et les commentaires masque bien les deux."
+        ],
+        "hi": [
+          "iPhone पर प्लेलिस्ट का लेआउट",
+          "फ़ोन सीधा रखने पर हर पंक्ति में तीन कवर दिखते हैं। अवधि और बटन बेहतर ढंग से फ़िट होते हैं। विवरण और टिप्पणियाँ छिपाने पर अब दोनों छिपते हैं।"
+        ],
+        "ja": [
+          "iPhoneのプレイリスト表示",
+          "縦向きではカバーが1行に3枚並びます。再生時間とボタンが収まりやすくなり、説明とコメントを隠す設定で両方が非表示になります。"
+        ],
+        "ko": [
+          "iPhone 플레이리스트 레이아웃",
+          "세로 화면에서 한 줄에 커버가 세 개씩 보입니다. 재생 시간과 버튼이 더 잘 들어가며 설명과 댓글 숨기기를 켜면 두 영역이 모두 가려집니다."
+        ],
+        "pl": [
+          "Playlisty na iPhonie",
+          "W pionie wiersz mieści trzy okładki. Czas trwania i przyciski mieszczą się lepiej. Opcja ukrywania opisu i komentarzy ukrywa teraz obie sekcje."
+        ],
+        "pt-BR": [
+          "Playlists no iPhone",
+          "Na vertical, há três capas por linha. A duração e os botões se encaixam melhor. A opção de ocultar descrição e comentários agora esconde os dois."
+        ],
+        "ru": [
+          "Плейлисты на iPhone",
+          "В книжной ориентации в ряду три обложки. Длительность и кнопки лучше помещаются в строке. Настройка скрытия описания и комментариев теперь скрывает оба раздела."
+        ],
+        "th": [
+          "เพลย์ลิสต์บน iPhone",
+          "เมื่อถือแนวตั้งจะแสดงปกแถวละสามภาพ ระยะเวลาและปุ่มพอดีกับแถวมากขึ้น การซ่อนคำอธิบายและความคิดเห็นจะซ่อนทั้งสองส่วน"
+        ],
+        "tr": [
+          "iPhone’da çalma listeleri",
+          "Dikey görünümde her sırada üç kapak bulunur. Süre ve düğmeler satıra daha iyi sığar. Açıklama ve yorumları gizleme ayarı artık ikisini de gizler."
+        ],
+        "uk": [
+          "Добірки на iPhone",
+          "У вертикальному положенні в рядку три обкладинки. Тривалість і кнопки краще вміщуються в рядку. Параметр приховування опису й коментарів тепер приховує обидва розділи."
+        ],
+        "zh-Hans": [
+          "手机上的歌单排版",
+          "竖屏封面网格显示三列。歌曲行更好地容纳时长和操作按钮，开启「隐藏简介与评论」后会同时收起这两部分。"
+        ],
+        "zh-Hant": [
+          "iPhone 播放列表版面",
+          "直向畫面每列顯示三張封面。歌曲長度和操作按鈕更易閱讀，開啟「隱藏簡介與評論」後會同時收合兩者。"
+        ]
+      },
+      "affectedBuild": "158"
+    },
+    {
+      "id": "carplay",
+      "kind": "improvement",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "ar": [
+          "التشغيل السريع والبحث في CarPlay",
+          "تظهر أغلفة الأغاني والكتب والبودكاست وشعارات المحطات في التشغيل السريع. يمكنك البحث عن الأغاني في iOS 27 إذا سمحت السيارة باستخدام لوحة المفاتيح."
+        ],
+        "de": [
+          "Schnellzugriff und Suche in CarPlay",
+          "Der Schnellzugriff zeigt Cover für Musik, Hörbücher und Podcasts sowie Senderlogos. Unter iOS 27 kannst du Titel suchen, wenn dein Auto die Tastatur freigibt."
+        ],
+        "en": [
+          "CarPlay shortcuts and search",
+          "Quick Play shows artwork for songs, books and podcasts, plus radio logos. Search for songs on iOS 27 when your car allows keyboard input."
+        ],
+        "es-MX": [
+          "Accesos rápidos y búsqueda en CarPlay",
+          "La reproducción rápida muestra portadas de música, libros y podcasts, además de logotipos de radio. En iOS 27 puedes buscar canciones si tu auto permite usar el teclado."
+        ],
+        "fr": [
+          "Raccourcis et recherche CarPlay",
+          "La lecture rapide affiche les pochettes des titres, livres et podcasts ainsi que les logos des radios. Sous iOS 27, recherchez des titres si la voiture autorise le clavier."
+        ],
+        "hi": [
+          "CarPlay शॉर्टकट और खोज",
+          "क्विक प्ले में गानों, किताबों और पॉडकास्ट के कवर और रेडियो के लोगो दिखते हैं। iOS 27 पर कार में कीबोर्ड की अनुमति हो तो गाने खोजें।"
+        ],
+        "ja": [
+          "CarPlayのクイック再生と検索",
+          "曲や本、ポッドキャストのカバーとラジオ局のロゴを表示します。iOS 27では車がキーボード入力を許可している場合に曲を検索できます。"
+        ],
+        "ko": [
+          "CarPlay 빠른 재생과 검색",
+          "빠른 재생에서 음악, 책, 팟캐스트의 커버와 방송국 로고를 볼 수 있습니다. iOS 27에서 차량이 키보드 입력을 허용하면 곡을 검색할 수 있습니다."
+        ],
+        "pl": [
+          "Skróty i wyszukiwanie w CarPlay",
+          "Szybkie odtwarzanie pokazuje okładki muzyki, książek i podcastów oraz logo stacji. W iOS 27 można wyszukiwać utwory, gdy samochód zezwala na użycie klawiatury."
+        ],
+        "pt-BR": [
+          "Atalhos e busca no CarPlay",
+          "A reprodução rápida mostra capas de músicas, livros e podcasts e logotipos de rádios. No iOS 27, busque músicas quando o carro permitir o uso do teclado."
+        ],
+        "ru": [
+          "Быстрый доступ и поиск в CarPlay",
+          "В быстром доступе видны обложки музыки, книг и подкастов, а также логотипы станций. В iOS 27 можно искать песни, если автомобиль разрешает ввод с клавиатуры."
+        ],
+        "th": [
+          "ทางลัดและการค้นหาใน CarPlay",
+          "ส่วนเล่นด่วนแสดงปกเพลง หนังสือ พอดแคสต์ และโลโก้สถานี บน iOS 27 ค้นหาเพลงได้เมื่อรถอนุญาตให้ใช้แป้นพิมพ์"
+        ],
+        "tr": [
+          "CarPlay kısayolları ve arama",
+          "Hızlı çalma alanında müzik, kitap ve podcast kapakları ile radyo logoları görünür. iOS 27’de aracınız klavyeye izin veriyorsa parça arayabilirsiniz."
+        ],
+        "uk": [
+          "Швидкий доступ і пошук у CarPlay",
+          "У швидкому доступі видно обкладинки музики, книг і подкастів та логотипи станцій. В iOS 27 можна шукати пісні, якщо авто дозволяє введення з клавіатури."
+        ],
+        "zh-Hans": [
+          "CarPlay 快捷播放和搜索",
+          "快捷播放可显示歌曲、有声书、播客封面和电台台标。使用 iOS 27 且车机允许键盘输入时，可在 CarPlay 中搜索歌曲。"
+        ],
+        "zh-Hant": [
+          "CarPlay 快速播放與搜尋",
+          "快速播放可顯示歌曲、有聲書、Podcast 封面和電台標誌。使用 iOS 27 且車輛允許鍵盤輸入時，可在 CarPlay 搜尋歌曲。"
+        ]
+      }
+    },
+    {
+      "id": "turntable",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "تثبيت غلاف الأسطوانة",
+          "أوقف تدوير الغلاف في إعدادات مشغّل الأسطوانات لتبقى الصورة ثابتة بينما تدور الأسطوانة."
+        ],
+        "de": [
+          "Plattencover aufrecht anzeigen",
+          "Schalte die Coverdrehung in den Plattenspielereinstellungen aus. Die Platte dreht sich weiter, das Bild bleibt stehen."
+        ],
+        "en": [
+          "Keep record artwork upright",
+          "Turn off cover rotation in turntable settings to keep the artwork still while the record spins."
+        ],
+        "es-MX": [
+          "Mantén la portada en posición vertical",
+          "Desactiva la rotación de la portada en los ajustes de la tornamesa. El disco sigue girando y la imagen permanece fija."
+        ],
+        "fr": [
+          "Gardez la pochette à l’endroit",
+          "Désactivez la rotation de la pochette dans les réglages de la platine. Le disque continue de tourner autour de l’image fixe."
+        ],
+        "hi": [
+          "कवर को सीधा रखें",
+          "टर्नटेबल सेटिंग में कवर घुमाना बंद करें। रिकॉर्ड घूमता रहेगा और बीच की तस्वीर स्थिर रहेगी।"
+        ],
+        "ja": [
+          "カバーの向きを固定",
+          "ターンテーブルの設定でカバーの回転をオフにすると、レコードだけが回り、中央の画像は動きません。"
+        ],
+        "ko": [
+          "레코드 커버 고정",
+          "턴테이블 설정에서 커버 회전을 끄면 레코드가 돌아가도 가운데 이미지는 움직이지 않습니다."
+        ],
+        "pl": [
+          "Nieruchoma okładka płyty",
+          "Wyłącz obrót okładki w ustawieniach gramofonu. Płyta nadal się obraca, a obraz pozostaje w miejscu."
+        ],
+        "pt-BR": [
+          "Mantenha a capa na vertical",
+          "Desative a rotação da capa nos ajustes do toca-discos. O disco continua girando e a imagem fica parada."
+        ],
+        "ru": [
+          "Неподвижная обложка",
+          "Отключите вращение обложки в настройках проигрывателя винила. Пластинка продолжит вращаться, а изображение останется на месте."
+        ],
+        "th": [
+          "ตรึงภาพปกแผ่นเสียง",
+          "ปิดการหมุนปกในการตั้งค่าเครื่องเล่นแผ่นเสียง ภาพตรงกลางจะอยู่นิ่งขณะที่แผ่นเสียงหมุน"
+        ],
+        "tr": [
+          "Plak kapağını sabit tutun",
+          "Pikap ayarlarından kapak dönüşünü kapatın. Plak dönerken ortadaki görsel sabit kalır."
+        ],
+        "uk": [
+          "Нерухома обкладинка",
+          "Вимкніть обертання обкладинки в параметрах програвача вінілу. Платівка обертатиметься, а зображення залишиться на місці."
+        ],
+        "zh-Hans": [
+          "让唱盘封面保持正向",
+          "在唱盘样式中关闭「封面跟随旋转」，唱盘转动时中间的封面会保持不动。"
+        ],
+        "zh-Hant": [
+          "讓唱盤封面保持正向",
+          "在唱盤樣式中關閉「封面跟隨旋轉」，唱盤轉動時中央封面會保持不動。"
+        ]
+      }
+    },
+    {
+      "id": "lyrics",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "تمييز الكلمات بانتظام",
+          "أصلحنا اختفاء التمييز أو الحركة عن بعض الكلمات أثناء التمرير السلس. تتزامن الكلمات مع موضع التشغيل بعد التقديم أو الترجيع. أصبحت الكلمات أكثر ثباتًا عند ارتفاعها، وتحميل ملفات الترجمة الكبيرة ككلمات أغنية أسرع."
+        ],
+        "de": [
+          "Wortgenaue Hervorhebung",
+          "Beim sanften Scrollen fehlen keine einzelnen Hervorhebungen oder Wortbewegungen mehr. Auch nach einem Sprung im Titel folgt der Text der aktuellen Position. Angehobene Wörter zittern weniger. Große Untertiteldateien werden schneller als Liedtexte geladen."
+        ],
+        "en": [
+          "More consistent word highlights",
+          "Fixed missing highlights and movement on some words during smooth scrolling. Lyrics also follow the playback position after seeking. Letters stay steadier as they rise, and large subtitle files load faster as lyrics."
+        ],
+        "es-MX": [
+          "Letras resaltadas palabra por palabra",
+          "Se corrigieron resaltados y movimientos que faltaban al desplazar la letra suavemente. Al saltar a otra parte de la pista, la letra sigue la reproducción. Las letras se mueven con más estabilidad al subir y los subtítulos grandes se cargan más rápido como letras."
+        ],
+        "fr": [
+          "Surlignage des paroles mot à mot",
+          "Le défilement fluide ne fait plus disparaître certains effets de surlignage ou de mouvement. Les paroles suivent aussi les déplacements dans le morceau. Les mots tremblent moins en montant. Les gros fichiers de sous-titres se chargent plus vite comme paroles."
+        ],
+        "hi": [
+          "हर शब्द का हाइलाइट बेहतर हुआ",
+          "स्मूद स्क्रॉल के दौरान कुछ शब्दों का हाइलाइट या हलचल गायब होने की समस्या ठीक हुई। आगे या पीछे जाने पर बोल भी उसी समय पर पहुँचते हैं। ऊपर उठते समय अक्षर कम हिलते हैं और बड़ी सबटाइटल फ़ाइलें गीत के बोल के रूप में जल्दी लोड होती हैं।"
+        ],
+        "ja": [
+          "歌詞のハイライトを改善",
+          "滑らかなスクロール中に一部の文字のハイライトや動きが抜ける問題を修正しました。再生位置を移動した後も歌詞が追従します。文字が浮き上がる際の揺れを抑え、大きな字幕ファイルを歌詞として読み込む時間も短縮しました。"
+        ],
+        "ko": [
+          "더 자연스러운 단어별 가사 강조",
+          "부드럽게 스크롤할 때 일부 단어의 강조나 움직임이 빠지던 문제를 수정했습니다. 재생 위치를 바꿔도 가사가 맞춰집니다. 글자가 위로 떠오를 때 흔들림이 줄고 대용량 자막 파일을 가사로 더 빠르게 불러옵니다."
+        ],
+        "pl": [
+          "Podświetlanie kolejnych słów",
+          "Przy płynnym przewijaniu nie giną już podświetlenia ani animacje słów. Po zmianie pozycji odtwarzania tekst pozostaje zsynchronizowany. Litery mniej drgają przy unoszeniu. Duże pliki napisów wczytują się szybciej jako teksty utworów."
+        ],
+        "pt-BR": [
+          "Destaque das letras palavra por palavra",
+          "Corrigimos palavras sem destaque ou movimento durante a rolagem suave. A letra também acompanha a posição após avançar ou voltar. As palavras ficam mais estáveis ao subir, e arquivos grandes de legendas carregam mais rápido como letras."
+        ],
+        "ru": [
+          "Подсветка отдельных слов",
+          "При плавной прокрутке больше не пропадают подсветка и движение отдельных слов. После перемотки текст следует за воспроизведением. Буквы меньше дрожат при подъёме. Большие файлы субтитров быстрее загружаются как тексты песен."
+        ],
+        "th": [
+          "ไฮไลต์เนื้อเพลงต่อเนื่องขึ้น",
+          "แก้ไขคำที่ขาดไฮไลต์หรือการเคลื่อนไหวระหว่างเลื่อนแบบนุ่มนวล เมื่อเลื่อนตำแหน่งเพลง เนื้อเพลงจะแสดงตามเวลาที่เลือก ตัวอักษรสั่นน้อยลงขณะเลื่อนขึ้น และโหลดไฟล์คำบรรยายขนาดใหญ่เป็นเนื้อเพลงได้เร็วขึ้น"
+        ],
+        "tr": [
+          "Sözcük vurguları daha tutarlı",
+          "Akıcı kaydırmada bazı sözcüklerin vurgusunun veya hareketinin kaybolması düzeltildi. Şarkı sözleri ileri veya geri sardığınızda konumu izler. Harfler yükselirken daha az titriyor. Büyük altyazı dosyaları şarkı sözü olarak daha hızlı yükleniyor."
+        ],
+        "uk": [
+          "Підсвічування окремих слів",
+          "За плавного прокручування більше не зникають підсвічування та рух окремих слів. Після перемотування текст відповідає позиції відтворення. Літери менше тремтять під час підняття. Великі файли субтитрів швидше завантажуються як тексти пісень."
+        ],
+        "zh-Hans": [
+          "逐字歌词高亮更连贯",
+          "修复平滑滚动时部分字的高亮或上浮效果漏显的问题，拖动进度后也会按当前时间显示。逐字上浮时的字形更稳，大型字幕歌词文件也能更快解析。"
+        ],
+        "zh-Hant": [
+          "逐字歌詞反白更連貫",
+          "修正平滑捲動時部分字的反白或浮動效果未顯示的問題，拖曳進度後也會依目前時間顯示。逐字上浮時字形更穩定，大型字幕歌詞檔也能更快解析。"
+        ]
+      },
+      "affectedBuild": "158"
+    },
+    {
+      "id": "podcasts",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "تسريع عرض ملاحظات البودكاست والقوائم الذكية",
+          "تظهر الروابط والتوقيتات أسرع في النصوص الطويلة، ولا يتوقف العرض عند وسم غير مغلق. يكتمل إعداد القوائم الذكية بسرعة أكبر عند وجود حلقات كثيرة."
+        ],
+        "de": [
+          "Schnellere Podcast-Ansicht",
+          "Zeitmarken und Links in langen Beschreibungen erscheinen schneller. Unvollständige Tags blockieren die Anzeige nicht mehr. Intelligente Playlists mit vielen Folgen sind schneller bereit."
+        ],
+        "en": [
+          "Faster podcast notes and smart playlists",
+          "Long notes recognize timestamps and links faster and no longer stall on an unfinished tag. Smart playlists take less time to assemble in large collections."
+        ],
+        "es-MX": [
+          "Podcasts y listas inteligentes más ágiles",
+          "Los enlaces y las marcas de tiempo aparecen antes en notas largas. Las etiquetas incompletas ya no bloquean la vista. Las listas inteligentes se generan más rápido con muchos episodios."
+        ],
+        "fr": [
+          "Podcasts et playlists intelligentes plus rapides",
+          "Les liens et repères temporels s’affichent plus vite dans les longues descriptions. Une balise incomplète ne bloque plus la lecture du texte. Les grandes playlists intelligentes se chargent plus vite."
+        ],
+        "hi": [
+          "पॉडकास्ट नोट और स्मार्ट प्लेलिस्ट तेज़ हुईं",
+          "लंबे नोट में लिंक और समय जल्दी दिखते हैं। अधूरा टैग मिलने पर स्क्रीन नहीं अटकती। बहुत से एपिसोड हों तो स्मार्ट प्लेलिस्ट जल्दी तैयार होती हैं।"
+        ],
+        "ja": [
+          "ポッドキャストの説明とスマートプレイリストを高速化",
+          "長い説明のリンクや時間表示をすばやく読み取り、閉じていないタグで止まる問題を修正しました。エピソードが多い場合のリスト作成も速くなりました。"
+        ],
+        "ko": [
+          "더 빠른 팟캐스트 설명과 스마트 플레이리스트",
+          "긴 설명의 링크와 시간 표시가 더 빨리 나타나며 닫히지 않은 태그에서 멈추지 않습니다. 에피소드가 많아도 스마트 플레이리스트가 더 빨리 준비됩니다."
+        ],
+        "pl": [
+          "Szybsze opisy podcastów i inteligentne playlisty",
+          "Linki i znaczniki czasu w długich opisach pojawiają się szybciej. Niedomknięty znacznik nie zawiesza widoku. Przy wielu odcinkach listy powstają szybciej."
+        ],
+        "pt-BR": [
+          "Podcasts e playlists inteligentes mais rápidos",
+          "Links e marcações de tempo aparecem antes em notas longas. Tags incompletas não travam mais a exibição. As playlists inteligentes ficam prontas mais rápido com muitos episódios."
+        ],
+        "ru": [
+          "Быстрее открываются описания подкастов и смарт-плейлисты",
+          "В длинных описаниях быстрее появляются ссылки и метки времени. Незакрытый тег больше не блокирует просмотр. При большом числе выпусков списки формируются быстрее."
+        ],
+        "th": [
+          "เปิดบันทึกพอดแคสต์และเพลย์ลิสต์อัจฉริยะเร็วขึ้น",
+          "ลิงก์และเวลาในบันทึกยาวแสดงเร็วขึ้น แท็กที่ไม่สมบูรณ์ไม่ทำให้หน้าจอค้าง และสร้างเพลย์ลิสต์อัจฉริยะได้เร็วขึ้นเมื่อมีหลายตอน"
+        ],
+        "tr": [
+          "Podcast notları ve akıllı listeler daha hızlı",
+          "Uzun açıklamalarda bağlantılar ve zaman işaretleri daha hızlı görünür. Eksik etiketler görünümü kilitlemez. Çok sayıda bölüm varsa akıllı listeler daha hızlı hazırlanır."
+        ],
+        "uk": [
+          "Швидші описи подкастів і смартдобірки",
+          "У довгих описах швидше з’являються посилання й часові позначки. Незакритий тег не блокує перегляд. Добірки з багатьма епізодами створюються швидше."
+        ],
+        "zh-Hans": [
+          "长篇播客说明和智能列表",
+          "加快长说明中的时间点和链接识别，修复标签残缺时可能卡住的问题。订阅单集较多时，智能播放列表计算更快。"
+        ],
+        "zh-Hant": [
+          "更快顯示 Podcast 說明和智慧型播放列表",
+          "長篇說明中的時間點和連結辨識更快，遇到不完整標籤不再卡住。訂閱單集較多時，智慧型播放列表載入更快。"
+        ]
+      }
+    },
+    {
+      "id": "stats",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "فتح إحصاءات الاستماع بسرعة أكبر",
+          "تظهر أعداد مرات التشغيل ومدة الاستماع اليومية أسرع عندما يكون السجل طويلًا."
+        ],
+        "de": [
+          "Hörstatistik schneller öffnen",
+          "Bei einem langen Hörverlauf lassen sich tägliche Wiedergaben und Hörzeiten schneller anzeigen."
+        ],
+        "en": [
+          "Open listening stats faster",
+          "Viewing daily play counts and listening time takes less work with a long playback history."
+        ],
+        "es-MX": [
+          "Estadísticas de escucha más rápidas",
+          "Si tienes un historial largo, se necesita menos tiempo para mostrar las reproducciones y la duración de escucha por día."
+        ],
+        "fr": [
+          "Statistiques d’écoute plus rapides",
+          "Le nombre de lectures et la durée d’écoute par jour s’affichent plus vite quand l’historique est long."
+        ],
+        "hi": [
+          "सुनने के आँकड़े जल्दी खुलते हैं",
+          "लंबे इतिहास में भी हर दिन कितनी बार और कितनी देर सुना, यह जल्दी दिखता है।"
+        ],
+        "ja": [
+          "再生統計をすばやく表示",
+          "履歴が多い場合でも、日ごとの再生回数と再生時間をより短い時間で表示できます。"
+        ],
+        "ko": [
+          "청취 통계 열기 속도 개선",
+          "재생 기록이 길 때 일별 재생 횟수와 청취 시간을 더 빨리 확인할 수 있습니다."
+        ],
+        "pl": [
+          "Szybszy dostęp do statystyk",
+          "Przy długiej historii szybciej zobaczysz dzienną liczbę odtworzeń i czas słuchania."
+        ],
+        "pt-BR": [
+          "Estatísticas de reprodução mais rápidas",
+          "Com um histórico extenso, as contagens e o tempo de reprodução por dia aparecem mais rápido."
+        ],
+        "ru": [
+          "Статистика прослушивания открывается быстрее",
+          "Даже при длинной истории требуется меньше времени для вывода числа и длительности прослушиваний по дням."
+        ],
+        "th": [
+          "เปิดสถิติการฟังเร็วขึ้น",
+          "เมื่อมีประวัติยาว จะแสดงจำนวนครั้งที่เล่นและเวลาฟังรายวันได้เร็วขึ้น"
+        ],
+        "tr": [
+          "Dinleme istatistikleri daha hızlı açılır",
+          "Geçmişiniz uzunsa günlük çalma sayıları ve dinleme süreleri daha hızlı görüntülenir."
+        ],
+        "uk": [
+          "Статистика прослуховування відкривається швидше",
+          "За довгої історії кількість і тривалість прослуховувань за кожен день з’являються швидше."
+        ],
+        "zh-Hans": [
+          "更快打开听歌统计",
+          "听歌记录较多时，按日期查看播放次数和时长所需的计算更少。"
+        ],
+        "zh-Hant": [
+          "更快開啟聆聽統計",
+          "聆聽記錄很多時，查看每天的播放次數與時長所需的運算更少。"
+        ]
+      }
+    },
+    {
+      "id": "tv-artists",
+      "kind": "feature",
+      "platforms": [
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "اكتشاف فنانين على Apple TV",
+          "تعرّف على فنانين مرتبطين ومشابهين من صفحة الفنان. حسّنّا عرض الصور وعودة التحديد إلى موضعه السابق."
+        ],
+        "de": [
+          "Mehr Künstler auf Apple TV entdecken",
+          "Auf Künstlerseiten findest du verwandte und ähnliche Künstler. Die Bilder erscheinen zuverlässiger und beim Zurückkehren bleibt die vorherige Auswahl im Fokus."
+        ],
+        "en": [
+          "Explore more artists on Apple TV",
+          "Find related and similar artists on artist pages. Artist pictures display more reliably and focus returns to the previous selection when you go back."
+        ],
+        "es-MX": [
+          "Descubre más artistas en Apple TV",
+          "Consulta artistas relacionados y similares en la página de cada artista. Mejoramos los retratos y el regreso a la selección anterior."
+        ],
+        "fr": [
+          "Découvrez des artistes sur Apple TV",
+          "Les fiches présentent des artistes associés et similaires. Les portraits s’affichent mieux et la sélection revient au bon endroit au retour."
+        ],
+        "hi": [
+          "Apple TV पर नए कलाकार खोजें",
+          "कलाकार के पेज से जुड़े और मिलते-जुलते कलाकार देखें। तस्वीरों का प्रदर्शन सुधरा है और लौटने पर पिछला चयन फिर फ़ोकस में आता है।"
+        ],
+        "ja": [
+          "Apple TVでアーティストを探す",
+          "アーティストのページから、関連するアーティストや似ているアーティストを探せます。写真の表示と、戻ったときのフォーカス位置を改善しました。"
+        ],
+        "ko": [
+          "Apple TV에서 더 많은 아티스트 발견",
+          "아티스트 페이지에서 관련 및 유사 아티스트를 확인하세요. 사진 표시와 이전 선택 항목으로의 포커스 복귀를 개선했습니다."
+        ],
+        "pl": [
+          "Odkrywaj wykonawców na Apple TV",
+          "Strony wykonawców pokazują powiązanych i podobnych artystów. Poprawiono wyświetlanie zdjęć i przywracanie zaznaczenia po powrocie."
+        ],
+        "pt-BR": [
+          "Descubra artistas na Apple TV",
+          "Veja artistas relacionados e semelhantes na página de cada artista. Melhoramos as fotos e o retorno do foco à seleção anterior."
+        ],
+        "ru": [
+          "Новые исполнители на Apple TV",
+          "На странице исполнителя можно найти связанных и похожих артистов. Улучшено отображение фотографий и возврат фокуса к прежнему выбору."
+        ],
+        "th": [
+          "ค้นพบศิลปินบน Apple TV",
+          "ดูศิลปินที่เกี่ยวข้องและคล้ายกันในหน้าศิลปิน ปรับปรุงการแสดงรูปและการคืนโฟกัสไปยังรายการเดิมเมื่อย้อนกลับ"
+        ],
+        "tr": [
+          "Apple TV’de daha fazla sanatçı keşfedin",
+          "Sanatçı sayfasında ilgili ve benzer sanatçıları inceleyin. Fotoğrafların gösterimi ve geri döndüğünüzde odağın önceki seçime gelmesi iyileştirildi."
+        ],
+        "uk": [
+          "Відкривайте виконавців на Apple TV",
+          "На сторінці виконавця є пов’язані й схожі артисти. Поліпшено показ фотографій і повернення фокуса до попереднього вибору."
+        ],
+        "zh-Hans": [
+          "在 Apple TV 上探索更多艺人",
+          "从艺人页查看关联和相似艺人。改进头像显示，从详情返回时更容易回到之前的焦点位置。"
+        ],
+        "zh-Hant": [
+          "在 Apple TV 探索更多藝人",
+          "在藝人頁查看相關和相似藝人。改善頭像顯示，返回時焦點更容易回到先前的選項。"
+        ]
+      }
+    },
+    {
+      "id": "playlist-groups",
+      "kind": "improvement",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "مجموعات قوائم التشغيل",
+          "اضغط على عنوان المجموعة في شبكة الأغلفة لتوسيعها أو طيها."
+        ],
+        "de": [
+          "Playlist-Gruppen",
+          "Wähle im Coverraster einen Gruppentitel zum Auf- oder Zuklappen."
+        ],
+        "en": [
+          "Playlist groups",
+          "Select a group heading to expand or collapse it in the cover grid."
+        ],
+        "es-MX": [
+          "Grupos de listas",
+          "Toca el encabezado de un grupo en la cuadrícula de portadas para expandirlo o contraerlo."
+        ],
+        "fr": [
+          "Groupes de playlists",
+          "Dans la grille des pochettes, sélectionnez un en-tête pour ouvrir ou fermer le groupe."
+        ],
+        "hi": [
+          "प्लेलिस्ट समूह",
+          "कवर ग्रिड में समूह खोलने या समेटने के लिए उसके शीर्षक पर टैप करें।"
+        ],
+        "ja": [
+          "プレイリストのグループ",
+          "カバーのグリッドでグループ名を押すと開閉できます。"
+        ],
+        "ko": [
+          "플레이리스트 그룹",
+          "커버 격자에서 그룹 제목을 눌러 펼치거나 접으세요."
+        ],
+        "pl": [
+          "Grupy playlist",
+          "W siatce okładek wybierz nagłówek grupy, aby ją rozwinąć lub zwinąć."
+        ],
+        "pt-BR": [
+          "Grupos de playlists",
+          "Na grade de capas, selecione o título de um grupo para expandir ou recolher."
+        ],
+        "ru": [
+          "Группы плейлистов",
+          "Нажмите заголовок группы в сетке обложек, чтобы развернуть или свернуть её."
+        ],
+        "th": [
+          "กลุ่มเพลย์ลิสต์",
+          "แตะชื่อกลุ่มในตารางปกเพื่อขยายหรือยุบ"
+        ],
+        "tr": [
+          "Çalma listesi grupları",
+          "Kapak ızgarasında grup başlığına dokunarak grubu açın veya kapatın."
+        ],
+        "uk": [
+          "Групи добірок",
+          "Виберіть заголовок групи в сітці обкладинок, щоб розгорнути чи згорнути її."
+        ],
+        "zh-Hans": [
+          "歌单分组",
+          "在歌单封面网格中点按分组标题即可展开或收起。"
+        ],
+        "zh-Hant": [
+          "播放列表群組",
+          "在封面格狀檢視點按群組標題，即可展開或收合。"
+        ]
+      }
+    },
+    {
+      "id": "connect-webdav",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "اتصال أسهل بخوادم WebDAV",
+          "إذا أبلغ الخادم عن خطأ في المسار أثناء الإعداد، يجرّب Primuse إضافة ‎/dav إلى نهاية العنوان ولا يستخدمه إلا إذا نجح الاتصال."
+        ],
+        "de": [
+          "WebDAV einfacher verbinden",
+          "Meldet der Server beim Einrichten einen Pfadfehler, prüft Primuse die Adresse mit /dav am Ende und übernimmt sie nur bei Erfolg."
+        ],
+        "en": [
+          "Connect to WebDAV more easily",
+          "If the server reports a path error during setup, Primuse tries adding /dav and uses the new address only if it works."
+        ],
+        "es-MX": [
+          "Conexión más fácil a WebDAV",
+          "Si el servidor indica un error de ruta al configurarlo, Primuse prueba con /dav al final de la dirección y solo la usa si funciona."
+        ],
+        "fr": [
+          "Connexion à WebDAV facilitée",
+          "Si le serveur signale une erreur de chemin lors de la configuration, Primuse essaie d’ajouter /dav à l’adresse et ne la retient que si elle fonctionne."
+        ],
+        "hi": [
+          "WebDAV से जुड़ना आसान हुआ",
+          "सेटअप के दौरान सर्वर पाथ की गड़बड़ी बताए तो Primuse पते के अंत में /dav लगाकर जाँचता है। नया पता काम करने पर ही इस्तेमाल होता है।"
+        ],
+        "ja": [
+          "WebDAV の接続を簡単に",
+          "設定時にサーバからパスのエラーが返ると、アドレスの末尾に /dav を付けて再試行し、接続できた場合のみそのアドレスを使います。"
+        ],
+        "ko": [
+          "더 간편한 WebDAV 연결",
+          "설정 중 서버에서 경로 오류를 반환하면 주소 끝에 /dav를 붙여 다시 시도하고 연결이 확인된 경우에만 해당 주소를 사용합니다."
+        ],
+        "pl": [
+          "Łatwiejsza konfiguracja WebDAV",
+          "Jeśli podczas konfiguracji serwer zgłosi błąd ścieżki, Primuse sprawdzi adres z końcówką /dav i użyje go tylko w razie powodzenia."
+        ],
+        "pt-BR": [
+          "Conexão mais fácil ao WebDAV",
+          "Se o servidor indicar um erro de caminho durante a configuração, o Primuse testa o endereço com /dav no fim e só o usa se funcionar."
+        ],
+        "ru": [
+          "Проще подключить WebDAV",
+          "Если при настройке сервер сообщает об ошибке пути, Primuse проверяет адрес с добавлением /dav и использует его только при успешном подключении."
+        ],
+        "th": [
+          "เชื่อมต่อ WebDAV ได้ง่ายขึ้น",
+          "หากเซิร์ฟเวอร์แจ้งว่าพาธไม่ถูกต้องขณะตั้งค่า Primuse จะลองเติม /dav ท้ายที่อยู่และใช้ที่อยู่นั้นเมื่อเชื่อมต่อสำเร็จเท่านั้น"
+        ],
+        "tr": [
+          "WebDAV bağlantısı kolaylaştı",
+          "Kurulum sırasında sunucu yol hatası bildirirse Primuse adresin sonuna /dav ekleyerek tekrar dener ve yeni adresi yalnızca bağlantı kurulursa kullanır."
+        ],
+        "uk": [
+          "Простіше підключення до WebDAV",
+          "Якщо під час налаштування сервер повідомляє про помилку шляху, Primuse перевіряє адресу з доданим /dav і використовує її лише після успішного підключення."
+        ],
+        "zh-Hans": [
+          "连接 WebDAV 更省步骤",
+          "添加 WebDAV 时，如果服务器提示路径不对，会再试一次附加 /dav 的地址，验证成功后才采用。"
+        ],
+        "zh-Hant": [
+          "更輕鬆地連接 WebDAV",
+          "加入 WebDAV 時，若伺服器回報路徑錯誤，會再嘗試附加 /dav 的位址，驗證成功後才採用。"
+        ]
+      }
+    },
+    {
+      "id": "vinyl-motion",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "دوران أبطأ للأسطوانة",
+          "تدور الأسطوانة ببطء أكبر في مشغل الأسطوانات وعرض الفينيل الغامر، مع تدرّج ألطف للإضاءة."
+        ],
+        "de": [
+          "Langsamere Drehung",
+          "Auf dem Plattenspieler und der immersiven Vinylbühne dreht sich die Platte langsamer. Die Lichteffekte sind sanfter."
+        ],
+        "en": [
+          "Slower record rotation",
+          "The turntable and immersive vinyl stage spin more slowly, with gentler changes in lighting."
+        ],
+        "es-MX": [
+          "Giro más lento del disco",
+          "El disco gira más despacio en el tocadiscos y en la vista inmersiva de vinilo. Los cambios de luz son más suaves."
+        ],
+        "fr": [
+          "Rotation plus lente du disque",
+          "Sur la platine et dans la vue vinyle immersive, le disque tourne plus lentement et les reflets évoluent plus doucement."
+        ],
+        "hi": [
+          "रिकॉर्ड की धीमी गति",
+          "टर्नटेबल और इमर्सिव विनाइल दृश्य में रिकॉर्ड अब धीरे घूमता है और रोशनी भी धीरे बदलती है।"
+        ],
+        "ja": [
+          "レコードの回転をゆっくりに",
+          "ターンテーブルと没入型のレコード画面で回転速度を下げ、盤面の光の変化を穏やかにしました。"
+        ],
+        "ko": [
+          "느려진 레코드 회전",
+          "턴테이블과 몰입형 레코드 화면에서 회전 속도가 느려지고 조명이 더 부드럽게 바뀝니다."
+        ],
+        "pl": [
+          "Wolniejsze obroty płyty",
+          "Płyta na gramofonie i w widoku immersyjnym obraca się wolniej, a światło zmienia się łagodniej."
+        ],
+        "pt-BR": [
+          "Rotação mais lenta do disco",
+          "O disco gira mais devagar no toca-discos e no modo imersivo de vinil, com mudanças de luz mais suaves."
+        ],
+        "ru": [
+          "Плавное вращение пластинки",
+          "На проигрывателе и в иммерсивном режиме пластинка вращается медленнее, а блики меняются мягче."
+        ],
+        "th": [
+          "แผ่นเสียงหมุนช้าลง",
+          "แผ่นเสียงหมุนช้าลงทั้งในเครื่องเล่นแผ่นเสียงและมุมมองไวนิลแบบเต็มจอ แสงสะท้อนเปลี่ยนอย่างนุ่มนวลขึ้น"
+        ],
+        "tr": [
+          "Daha yavaş plak dönüşü",
+          "Pikapta ve sürükleyici plak görünümünde plak daha yavaş dönüyor, ışık daha yumuşak değişiyor."
+        ],
+        "uk": [
+          "Повільніше обертання платівки",
+          "На програвачі та в імерсивному режимі платівка обертається повільніше, а відблиски змінюються плавніше."
+        ],
+        "zh-Hans": [
+          "唱盘转速更舒缓",
+          "放慢了唱盘和沉浸式黑胶舞台的转速，盘面上的光影变化也更柔和。"
+        ],
+        "zh-Hant": [
+          "唱盤轉速更舒緩",
+          "放慢唱盤和沉浸式黑膠舞台的轉速，盤面光影變化也更柔和。"
+        ]
+      }
+    },
+    {
+      "id": "playback-controls",
+      "kind": "improvement",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "ar": [
+          "التشغيل والإيقاف المؤقت",
+          "عند التشغيل أو الإيقاف المؤقت من شاشة كلمات الأغنية، يقل عدد العناصر التي تتحدث في الخلفية. ويظل زر التشغيل بعيدًا عن مؤشر معدل الإطارات."
+        ],
+        "de": [
+          "Wiedergabe und Pause",
+          "Beim Starten und Pausieren in der Liedtextansicht werden weniger Ansichten im Hintergrund aktualisiert. Die Bildratenanzeige lässt die Wiedergabetaste frei."
+        ],
+        "en": [
+          "Play and pause",
+          "Playing or pausing on the lyrics screen refreshes fewer views in the background. The frame rate overlay stays clear of the play button."
+        ],
+        "es-MX": [
+          "Reproducir y pausar",
+          "Al reproducir o pausar desde la letra, menos vistas se actualizan en segundo plano. El indicador de FPS deja libre el botón de reproducción."
+        ],
+        "fr": [
+          "Lecture et pause",
+          "La lecture et la mise en pause depuis les paroles actualisent moins de vues en arrière-plan. Le compteur d’images par seconde laisse le bouton de lecture accessible."
+        ],
+        "hi": [
+          "गाना चलाना और रोकना",
+          "गाने के बोल वाली स्क्रीन पर गाना चलाने या रोकने पर बैकग्राउंड में कम स्क्रीन रीफ़्रेश होती हैं। फ़्रेम दर का संकेतक प्ले बटन को नहीं ढकता।"
+        ],
+        "ja": [
+          "再生と一時停止",
+          "歌詞画面で再生や一時停止をしたときの背後の画面の再描画を減らしました。フレームレート表示は再生ボタンを避けて配置されます。"
+        ],
+        "ko": [
+          "재생 및 일시 정지",
+          "가사 화면에서 재생하거나 일시 정지할 때 백그라운드 화면 갱신을 줄였습니다. 프레임률 표시가 재생 버튼을 가리지 않습니다."
+        ],
+        "pl": [
+          "Odtwarzanie i pauza",
+          "Włączanie i wstrzymywanie odtwarzania na ekranie tekstu utworu odświeża mniej widoków w tle. Wskaźnik liczby klatek nie zasłania przycisku odtwarzania."
+        ],
+        "pt-BR": [
+          "Reprodução e pausa",
+          "Ao reproduzir ou pausar na tela da letra, menos telas são atualizadas em segundo plano. O indicador de FPS não cobre o botão de reprodução."
+        ],
+        "ru": [
+          "Воспроизведение и пауза",
+          "При запуске и приостановке воспроизведения на экране текста песни в фоне обновляется меньше элементов. Счётчик кадров не перекрывает кнопку воспроизведения."
+        ],
+        "th": [
+          "เล่นและหยุดชั่วคราว",
+          "เมื่อเล่นหรือหยุดเพลงชั่วคราวในหน้าเนื้อเพลง ระบบจะรีเฟรชหน้าจอเบื้องหลังน้อยลง ตัวแสดงอัตราเฟรมจะไม่บังปุ่มเล่น"
+        ],
+        "tr": [
+          "Oynatma ve duraklatma",
+          "Şarkı sözleri ekranında oynatma başlatıldığında veya duraklatıldığında arka planda daha az görünüm yenilenir. Kare hızı göstergesi oynat düğmesini kapatmaz."
+        ],
+        "uk": [
+          "Відтворення й пауза",
+          "Під час запуску й призупинення відтворення на екрані тексту пісні оновлюється менше фонових екранів. Лічильник кадрів не закриває кнопку відтворення."
+        ],
+        "zh-Hans": [
+          "播放与暂停",
+          "在歌词页播放或暂停时，减少了其他页面的重复刷新。帧率浮窗会避开播放键。"
+        ],
+        "zh-Hant": [
+          "播放與暫停",
+          "在歌詞頁播放或暫停時，減少了其他頁面的重複更新。幀率浮動視窗會避開播放鍵。"
+        ]
+      }
+    }
+  ],
+  "test": {
+    "IOS": {
+      "ar": "تنقّل سريعًا بين مقاطع Opus ثم أوقف التشغيل واستأنفه. تحقق من عدم إغلاق التطبيق ومن تزامن الكلمات بعد التقديم. أرسل نوع الجهاز والمصدر والخطوات عند حدوث مشكلة.",
+      "de": "Wechsle schnell zwischen Opus-Titeln, stoppe und starte die Wiedergabe wieder. Prüfe auf Abstürze und nach einem Sprung auf synchrone Liedtexte. Melde bei Problemen Gerät, Quelle und Schritte.",
+      "en": "Skip quickly between Opus tracks, stop, then resume. Check for crashes. Seek with word highlights on and check the timing. Report the device, source and steps if anything goes wrong.",
+      "es-MX": "Cambia rápidamente entre pistas Opus, detén y reanuda la reproducción. Verifica que la app no se cierre y que la letra siga sincronizada al adelantar. Reporta el dispositivo, la fuente y los pasos si algo falla.",
+      "fr": "Passez rapidement d’un titre Opus à l’autre, arrêtez et reprenez la lecture. Vérifiez l’absence de plantage et la synchronisation des paroles après un saut. En cas de problème, précisez l’appareil, la source et les étapes.",
+      "hi": "Opus ट्रैक तेज़ी से बदलें, रोकें और फिर चलाएँ। देखें कि ऐप बंद न हो और आगे बढ़ाने पर बोल सही समय पर दिखें। समस्या हो तो डिवाइस, स्रोत और उठाए गए कदम बताएँ।",
+      "ja": "Opusの曲をすばやく切り替え、停止して再開してください。アプリが終了しないことと、再生位置を動かした後の歌詞の同期を確認し、問題があれば端末、再生元、操作手順をお知らせください。",
+      "ko": "Opus 곡을 빠르게 바꾼 뒤 멈췄다가 다시 재생하세요. 앱이 종료되지 않고 탐색 후 가사가 맞는지 확인하세요. 문제가 있으면 기기, 소스, 조작 순서를 알려 주세요.",
+      "pl": "Szybko przełączaj utwory Opus, zatrzymaj i wznów odtwarzanie. Sprawdź, czy aplikacja działa i czy po przewinięciu tekst jest zsynchronizowany. W razie błędu podaj urządzenie, źródło i kroki.",
+      "pt-BR": "Troque rapidamente entre faixas Opus, pare e retome a reprodução. Confira se o app continua aberto e se a letra acompanha os saltos. Em caso de erro, informe o aparelho, a fonte e os passos.",
+      "ru": "Быстро переключите несколько треков Opus, остановите и возобновите воспроизведение. Проверьте, нет ли сбоя и совпадает ли подсветка с текстом после перемотки. При ошибке укажите устройство, источник и действия.",
+      "th": "เปลี่ยนเพลง Opus เร็ว ๆ แล้วหยุดและเล่นต่อ ตรวจว่าแอปไม่ปิดและไฮไลต์ตรงกับเพลงหลังเลื่อนเวลา หากพบปัญหาโปรดแจ้งอุปกรณ์ แหล่งเสียง และขั้นตอน",
+      "tr": "Opus parçaları arasında hızla geçin, durdurup devam edin. Uygulamanın kapanmadığını ve sardıktan sonra sözlerin eşzamanlı olduğunu kontrol edin. Sorun olursa aygıtı, kaynağı ve adımları bildirin.",
+      "uk": "Швидко перемкніть кілька треків Opus, зупиніть і відновіть відтворення. Перевірте, чи немає збою і чи збігається текст після перемотування. У разі помилки вкажіть пристрій, джерело й дії.",
+      "zh-Hans": "连续切换几首 Opus 音频并停止、恢复播放，确认没有闪退。打开逐字歌词并拖动进度，检查高亮是否跟上。若异常，请反馈设备、音频来源和操作顺序。",
+      "zh-Hant": "快速切換幾首 Opus 音訊，停止後繼續播放，確認沒有閃退。開啟逐字歌詞並拖曳進度，檢查反白是否同步。若有異常，請提供裝置、來源和操作順序。"
+    },
+    "MAC_OS": {
+      "ar": "بدّل مقاطع Opus سريعًا ثم أوقف التشغيل. تحقق من استجابة التطبيق وثبات الغلاف بعد تعطيل التدوير. عند حدوث خلل أرسل إصدار النظام والمصدر والخطوات.",
+      "de": "Wechsle mehrfach zwischen Opus-Titeln und stoppe die Wiedergabe. Die App soll reagieren und das Cover bei ausgeschalteter Drehung aufrecht bleiben. Nenne bei Fehlern Systemversion, Quelle und Schritte.",
+      "en": "Skip rapidly between Opus tracks and stop. Check that the app responds. Turn off record cover rotation and check that the cover stays upright. Report the OS version, source and steps for any issues.",
+      "es-MX": "Cambia varias veces de pista Opus y detén la reproducción. Verifica que la app responda y que la portada permanezca fija al desactivar la rotación. Si algo falla, indica la versión del sistema, la fuente y los pasos.",
+      "fr": "Changez plusieurs fois de titre Opus et arrêtez la lecture. Vérifiez que l’app répond et que la pochette reste droite si sa rotation est désactivée. Indiquez la version du système, la source et les étapes en cas de souci.",
+      "hi": "Opus ट्रैक तेज़ी से बदलकर प्लेबैक रोकें। देखें कि ऐप काम करता रहे और घुमाना बंद करने पर कवर स्थिर रहे। समस्या पर सिस्टम का संस्करण, स्रोत और चरण बताएँ।",
+      "ja": "Opusの曲をすばやく切り替えて停止し、アプリが反応することを確認してください。回転をオフにしたときにカバーが動く場合などは、OSのバージョン、再生元、手順をお知らせください。",
+      "ko": "Opus 곡을 빠르게 전환하고 재생을 멈추세요. 앱이 응답하고 회전을 끄면 커버가 고정되는지 확인하세요. 문제가 있으면 시스템 버전, 소스, 재현 단계를 알려 주세요.",
+      "pl": "Przełącz kilka utworów Opus i zatrzymaj odtwarzanie. Sprawdź, czy aplikacja reaguje i czy okładka pozostaje nieruchoma po wyłączeniu obrotu. Podaj wersję systemu, źródło i kroki w razie błędu.",
+      "pt-BR": "Alterne entre faixas Opus e pare a reprodução. Verifique se o app responde e se a capa fica parada com a rotação desativada. Se houver falha, informe a versão do sistema, a fonte e os passos.",
+      "ru": "Быстро смените несколько треков Opus и остановите воспроизведение. Проверьте, отвечает ли приложение и остаётся ли обложка неподвижной при отключённом вращении. Сообщите версию системы, источник и действия при ошибке.",
+      "th": "สลับเพลง Opus เร็ว ๆ แล้วหยุด ตรวจว่าแอปยังตอบสนองและปกอยู่นิ่งเมื่อปิดการหมุน หากพบปัญหาโปรดแจ้งรุ่นระบบ แหล่งเสียง และขั้นตอน",
+      "tr": "Opus parçalarını hızla değiştirip durdurun. Uygulamanın yanıt verdiğini ve dönüşü kapatınca kapağın sabit kaldığını kontrol edin. Hata olursa sistem sürümünü, kaynağı ve adımları bildirin.",
+      "uk": "Швидко змініть кілька треків Opus і зупиніть відтворення. Перевірте відгук програми й нерухомість обкладинки після вимкнення обертання. У разі збою вкажіть версію системи, джерело й дії.",
+      "zh-Hans": "播放 Opus 音频时快速切歌再停止，确认应用保持响应。关闭唱盘封面旋转，检查封面是否保持正向。遇到问题请反馈系统版本、来源和操作步骤。",
+      "zh-Hant": "播放 Opus 音訊時快速切歌再停止，確認 App 仍有回應。關閉唱盤封面旋轉，檢查封面是否保持正向。如有問題，請提供系統版本、來源和操作步驟。"
+    },
+    "TV_OS": {
+      "ar": "افتح فنانًا مشابهًا ثم ارجع وتحقق من موضع التحديد. تأكد من استمرار تقدم كتاب صوتي طويل عبر الصفحات. عند وجود خلل اذكر الشاشة والفصول وأزرار جهاز التحكم المستخدمة.",
+      "de": "Öffne einen ähnlichen Künstler und gehe zurück. Prüfe die Auswahl und bei einem langen Hörbuch den Fortschritt über die Seitengrenze hinweg. Melde bei Problemen Ansicht, Kapitelbereich und verwendete Tasten.",
+      "en": "Open a similar artist and go back. Check where focus lands. Play across a chapter page boundary in a long audiobook and check progress. Report the screen, chapter range and remote actions if anything goes wrong.",
+      "es-MX": "Abre un artista similar, regresa y revisa la selección. Al pasar de página en un audiolibro largo, confirma que el avance sea continuo. Si falla, indica la pantalla, los capítulos y los botones del control que usaste.",
+      "fr": "Ouvrez la fiche d’un artiste similaire, revenez en arrière et vérifiez la sélection. Passez à la page suivante d’un livre audio pendant la lecture et contrôlez la progression. Signalez l’écran, les chapitres et les touches utilisées en cas de problème.",
+      "hi": "मिलते-जुलते कलाकार का पेज खोलकर लौटें और फ़ोकस देखें। लंबी ऑडियोबुक का पन्ना बदलने पर प्रगति जाँचें। समस्या आए तो स्क्रीन, अध्याय और रिमोट पर दबाए गए बटन बताएँ।",
+      "ja": "似ているアーティストを開いて戻り、フォーカスの位置を確認してください。長い本でページをまたいでも進捗が続くか確認し、問題があれば画面、章の範囲、リモコンの操作をお知らせください。",
+      "ko": "유사 아티스트를 열고 돌아온 뒤 포커스 위치를 확인하세요. 긴 오디오북에서 다음 페이지로 넘어갈 때 진도가 이어지는지 확인하세요. 문제가 있으면 화면, 장 범위, 리모컨 조작 순서를 알려 주세요.",
+      "pl": "Otwórz podobnego wykonawcę i wróć. Sprawdź zaznaczenie oraz postęp audiobooka przy przejściu na kolejną stronę. W razie problemu podaj ekran, rozdziały i przyciski pilota.",
+      "pt-BR": "Abra um artista semelhante e volte. Confira o foco e o progresso de um audiolivro ao passar de página. Em caso de falha, indique a tela, os capítulos e os botões usados no controle.",
+      "ru": "Откройте похожего исполнителя и вернитесь. Проверьте фокус и прогресс аудиокниги при переходе на следующую страницу. При ошибке укажите экран, главы и нажатые кнопки пульта.",
+      "th": "เปิดหน้าศิลปินที่คล้ายกันแล้วย้อนกลับ ตรวจโฟกัสและความคืบหน้าเมื่อหนังสือเสียงเปลี่ยนหน้า หากผิดปกติโปรดแจ้งหน้าจอ ช่วงบท และปุ่มรีโมตที่กด",
+      "tr": "Benzer bir sanatçıyı açıp geri dönün, odağı kontrol edin. Uzun bir sesli kitapta sayfa değişince ilerlemeyi denetleyin. Sorun olursa ekranı, bölüm aralığını ve kumanda tuşlarını bildirin.",
+      "uk": "Відкрийте схожого виконавця й поверніться. Перевірте фокус і поступ аудіокниги під час переходу на наступну сторінку. У разі збою вкажіть екран, розділи й кнопки пульта.",
+      "zh-Hans": "打开艺人页，进入相似艺人再返回，检查焦点位置。播放长篇有声书，确认跨页后进度连续。若不符，请反馈页面、章节范围和遥控器操作顺序。",
+      "zh-Hant": "前往相似藝人的頁面再返回，檢查焦點位置。播放長篇有聲書，確認跨頁後進度連續。若有異常，請提供頁面、章節範圍和遙控器操作順序。"
+    }
+  }
+}
