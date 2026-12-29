@@ -627,6 +627,11 @@ struct LibrarySectionSwipeEvidenceHost: View {
         guard let groups = UserDefaults.standard.string(forKey: "primuse.fixture.playlistGroups") else { return .standard }
         let defaults = UserDefaults(suiteName: "primuse.playlist-groups.fixture")!
         defaults.set(groups, forKey: PlaylistGrouping.storageKey)
+        if let displayMode = UserDefaults.standard.string(forKey: "primuse.fixture.playlistDisplayMode") {
+            defaults.set(displayMode, forKey: PlaylistListDisplayMode.storageKey)
+        } else {
+            defaults.removeObject(forKey: PlaylistListDisplayMode.storageKey)
+        }
         return defaults
     }()
 
@@ -658,6 +663,21 @@ struct LibrarySectionSwipeEvidenceHost: View {
         .task {
             guard !isReady else { return }
             await fixture.prepare()
+            let extraCount = UserDefaults.standard.integer(forKey: "primuse.fixture.extraPlaylists")
+            if extraCount > 0 {
+                var references: [String] = []
+                for index in 1...extraCount {
+                    let name = "Grid Shelf \(index)"
+                    let item = fixture.library.playlists.first(where: { $0.name == name })
+                        ?? fixture.library.createPlaylist(name: name)
+                    references.append(PlaylistGrouping.reference(id: item.id))
+                }
+                if let groupID = UserDefaults.standard.string(forKey: "primuse.fixture.extraPlaylistsGroupID") {
+                    var grouping = PlaylistGrouping.decode(Self.defaults.string(forKey: PlaylistGrouping.storageKey) ?? "")
+                    grouping.move(references, to: groupID)
+                    Self.defaults.set(grouping.encoded(), forKey: PlaylistGrouping.storageKey)
+                }
+            }
             isReady = true
         }
     }

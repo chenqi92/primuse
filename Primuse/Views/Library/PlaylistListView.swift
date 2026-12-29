@@ -4,7 +4,7 @@ import PrimuseKit
 struct PlaylistListView: View {
     @Environment(MusicLibrary.self) var library
     @Environment(\.libraryStackRegistersCollectionDetails) private var stackRegistersDetails
-    @Environment(AudioPlayerService.self) private var player
+    @Environment(AudioPlayerService.self) var player
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(MusicScraperService.self) private var scraperService
@@ -34,15 +34,15 @@ struct PlaylistListView: View {
     @State var showsHiddenNavigation = false
     @State private var playlistOrderDraft: [String] = []
     @State private var initialPlaylistOrder: [String] = []
-    @AppStorage(PlaylistGrouping.storageKey) private var groupingRawValue = ""
-    @State private var groupOrder: PlaylistGroupOrder?
-    @State private var expandedGroupID: String?
-    @State private var expandedSearchGroupID: String?
-    @State private var showsGroupEditor = false
-    @State private var editingGroupID: String?
-    @State private var groupName = ""
-    @State private var groupEditorReferences: [String] = []
-    @State private var dissolvingGroup: PlaylistGrouping.Group?
+    @AppStorage(PlaylistGrouping.storageKey) var groupingRawValue = ""
+    @State var groupOrder: PlaylistGroupOrder?
+    @State var expandedGroupID: String?
+    @State var expandedSearchGroupID: String?
+    @State var showsGroupEditor = false
+    @State var editingGroupID: String?
+    @State var groupName = ""
+    @State var groupEditorReferences: [String] = []
+    @State var dissolvingGroup: PlaylistGrouping.Group?
     @State var playlistSelection: Set<String> = []
     @State private var showCopyToServer = false
     /// 长按「同步歌单」时直接带上的那一个歌单。
@@ -139,7 +139,7 @@ struct PlaylistListView: View {
     }
 
     /// 按页面选的排序方式摆好的歌单;「自定义顺序」就是 `playlists` 本身。
-    private func ordered(_ items: [Playlist]) -> [Playlist] {
+    func ordered(_ items: [Playlist]) -> [Playlist] {
         listOrder.sorted(items) { library.songCount(forPlaylist: $0) }
     }
 
@@ -268,9 +268,9 @@ struct PlaylistListView: View {
         return playlistOrderDraft.compactMap { byID[$0] }
     }
 
-    private typealias GroupSection = PlaylistVisibility.PageSections.Group
+    typealias GroupSection = PlaylistVisibility.PageSections.Group
 
-    private struct PageSections {
+    struct PageSections {
         let groups: [GroupSection]
         let ungroupedPlaylists: [Playlist]
         let ungroupedAISmartPlaylists: [SmartPlaylist]
@@ -297,11 +297,11 @@ struct PlaylistListView: View {
         )
     }
 
-    private var visibleExpandedGroupID: String? {
+    var visibleExpandedGroupID: String? {
         findQuery == nil ? expandedGroupID : expandedSearchGroupID
     }
 
-    private func setExpandedGroup(_ id: String?) {
+    func setExpandedGroup(_ id: String?) {
         if findQuery == nil { expandedGroupID = id }
         else { expandedSearchGroupID = id }
     }
@@ -341,6 +341,10 @@ struct PlaylistListView: View {
         dislikedPlaylistSection
         ForEach(sections.groups) { section in
             Section {
+                groupHeader(section, in: sections.groups, leadingPadding: 16, verticalPadding: 10)
+                    .listRowInsets(EdgeInsets())
+                    .moveDisabled(true)
+                    .deleteDisabled(true)
                 if visibleExpandedGroupID == section.id {
                     playlistRows(section.playlists)
                     ForEach(section.smartPlaylists) { smart in
@@ -350,8 +354,6 @@ struct PlaylistListView: View {
                         Text("no_playlists").foregroundStyle(.secondary)
                     }
                 }
-            } header: {
-                groupHeader(section, in: sections.groups)
             }
         }
         if !sections.ungroupedAISmartPlaylists.isEmpty {
@@ -396,19 +398,22 @@ struct PlaylistListView: View {
                             .tint(.red)
                         }
                     }
-                    .contextMenu {
-                        favoriteToggleButton(for: playlist)
-                        PlaylistRenameButton(playlist: playlist, sourcesStore: sourcesStore) { renamingPlaylist = playlist }
-                        groupMoveMenu(references: [PlaylistGrouping.reference(id: playlist.id)])
-                        PlaylistHideButton(playlist: playlist, allowsHiding: !isHiddenScope)
-                        serverMediaShareButton(for: playlist)
-                        copyToServerButton(for: playlist)
-                        playlistRemovalButtons(for: playlist)
-                    }
+                    .contextMenu { iosPlaylistContextMenu(for: playlist) }
             }
         }
         .onMove { movePlaylists(items, from: $0, to: $1) }
         .moveDisabled(!isOrderingPlaylists)
+    }
+
+    @ViewBuilder
+    func iosPlaylistContextMenu(for playlist: Playlist) -> some View {
+        favoriteToggleButton(for: playlist)
+        PlaylistRenameButton(playlist: playlist, sourcesStore: sourcesStore) { renamingPlaylist = playlist }
+        groupMoveMenu(references: [PlaylistGrouping.reference(id: playlist.id)])
+        PlaylistHideButton(playlist: playlist, allowsHiding: !isHiddenScope)
+        serverMediaShareButton(for: playlist)
+        copyToServerButton(for: playlist)
+        playlistRemovalButtons(for: playlist)
     }
 
     private func smartPlaylistLink(_ smart: SmartPlaylist) -> some View {
@@ -428,7 +433,7 @@ struct PlaylistListView: View {
     }
 
     @ViewBuilder
-    private func smartPlaylistContextMenu(_ smart: SmartPlaylist) -> some View {
+    func smartPlaylistContextMenu(_ smart: SmartPlaylist) -> some View {
         SmartPlaylistIntentPinButton(playlistID: smart.id)
         groupMoveMenu(references: [PlaylistGrouping.reference(id: smart.id, smart: true)])
         PlaylistHideButton(smartPlaylist: smart, allowsHiding: !isHiddenScope)
@@ -438,113 +443,6 @@ struct PlaylistListView: View {
         } label: {
             Label("delete_playlist", systemImage: "trash")
         }
-    }
-
-    private func groupHeader(_ section: GroupSection, in groups: [GroupSection]) -> some View {
-        let group = section.group
-        let isExpanded = visibleExpandedGroupID == group.id
-        return HStack(spacing: 8) {
-            PlaylistGroupToggle(
-                group: group, count: section.count, isExpanded: isExpanded,
-                canReorder: groups.count > 1 && !isHiddenScope && !isOrderingPlaylists && !isManagingPlaylists,
-                toggle: {
-                    guard groupOrder == nil else { return }
-                    setExpandedGroup(isExpanded ? nil : group.id)
-                },
-                reorder: {
-                    groupOrder = PlaylistGroupOrder(id: group.id, groups: groups.map(\.group))
-                }
-            )
-            Menu {
-                Button { playGroup(group.id) } label: {
-                    Label("play_all", systemImage: "play.fill")
-                }
-                .disabled(section.count == 0)
-                Divider()
-                Button("playlist_group_rename") { editGroup(group) }
-                PlaylistHideButton(groupID: group.id)
-                Button("playlist_group_dissolve", role: .destructive) { dissolvingGroup = group }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(Text(verbatim: group.name + ", ") + Text("a11y_more_actions"))
-            .accessibilityIdentifier("playlistGroup.more.\(group.id)")
-            .disabled(isOrderingPlaylists)
-        }
-        .textCase(nil)
-    }
-
-    private func playGroup(_ id: String) {
-        let groups = grouping
-        // 组里本身藏起来的不放(同组里列出来的那些)。
-        let orderedPlaylists = ordered(playlists).filter { !playlistVisibility.contains(PlaylistGrouping.reference(id: $0.id)) }
-        let smarts = smartPlaylists.filter { !playlistVisibility.contains(PlaylistGrouping.reference(id: $0.id, smart: true)) }
-        Task {
-            // 分组里的智能歌单先在曲库目录上匹配好(主线程外),再按分组里的先后接起来。
-            var smartSongIDs: [String: [String]] = [:]
-            for smart in smarts
-            where groups.groupID(for: PlaylistGrouping.reference(id: smart.id, smart: true)) == id {
-                // AI 歌单在模型不在内存里时先装回来再对;答不了就不播,不当成空歌单(U9b)。
-                guard let ids = await PlaylistListCatalog.matchedSongIDs(smart, library: library) else {
-                    LibraryReadFailureNotice.show()
-                    return
-                }
-                smartSongIDs[smart.id] = ids
-            }
-            let songIDs = groups.playbackSongIDs(
-                for: id, playlists: orderedPlaylists, smartPlaylists: smarts,
-                songIDsForPlaylist: { library.songIDs(forPlaylist: $0.id) },
-                songIDsForSmartPlaylist: { smartSongIDs[$0.id] ?? [] }
-            )
-            guard !songIDs.isEmpty else { return }
-            await player.play(queueIDs: songIDs)
-        }
-    }
-
-    private func groupMoveMenu(references: [String]) -> some View {
-        Menu {
-            Button("playlist_group_ungrouped") { moveToGroup(references, groupID: nil) }
-            ForEach(movableGroups) { group in
-                Button { moveToGroup(references, groupID: group.id) } label: {
-                    if references.allSatisfy({ grouping.groupID(for: $0) == group.id }) {
-                        Label(group.name, systemImage: "checkmark")
-                    } else {
-                        Text(verbatim: group.name)
-                    }
-                }
-            }
-            Divider()
-            Button("playlist_group_new") { editGroup(references: references) }
-        } label: {
-            Label("playlist_group_move", systemImage: "folder")
-        }
-    }
-
-    private func moveToGroup(_ references: [String], groupID: String?) {
-        var updated = grouping
-        updated.move(references, to: groupID)
-        groupingRawValue = updated.encoded()
-        if let groupID { setExpandedGroup(groupID) }
-    }
-
-    private func editGroup(_ group: PlaylistGrouping.Group? = nil, references: [String] = []) {
-        editingGroupID = group?.id
-        groupName = group?.name ?? ""
-        groupEditorReferences = references
-        showsGroupEditor = true
-    }
-
-    private func saveGroup() {
-        var updated = grouping
-        if let id = editingGroupID {
-            updated.rename(id: id, name: groupName)
-        } else if let id = updated.create(name: groupName) {
-            updated.move(groupEditorReferences, to: id)
-            setExpandedGroup(id)
-        }
-        groupingRawValue = updated.encoded()
     }
 
     @ViewBuilder
@@ -563,9 +461,9 @@ struct PlaylistListView: View {
             } else {
                 let sections = pageSections
                 if PlaylistListDisplayMode.resolved(displayModeRawValue) == .covers, !isOrderingPlaylists {
-                    playlistCoversGrid(pagePlaylists)
+                    playlistCoversGrid(sections)
                         .serverCatalogPullToRefresh(isEnabled: !isOrderingPlaylists && !isManagingPlaylists)
-                        .overlay { pageEmptyOverlay(isEmpty: pagePlaylists.isEmpty) }
+                        .overlay { pageEmptyOverlay(isEmpty: sections.isEmpty && listedDislikedPlaylist == nil) }
                         #if os(iOS)
                         .libraryPageFind(text: $findText, prompt: "filter_playlists_placeholder")
                         #endif
@@ -575,7 +473,7 @@ struct PlaylistListView: View {
                     #if os(iOS)
                     .environment(\.editMode, .constant(isOrderingPlaylists ? .active : .inactive))
                     #endif
-                    .overlay { pageEmptyOverlay(isEmpty: sections.isEmpty) }
+                    .overlay { pageEmptyOverlay(isEmpty: sections.isEmpty && listedDislikedPlaylist == nil) }
                     #if os(iOS)
                     .libraryPageFind(text: $findText, prompt: "filter_playlists_placeholder")
                     #endif
@@ -789,7 +687,7 @@ struct PlaylistListView: View {
         }
         Picker("playlist_display_mode", selection: $displayModeRawValue) {
             Label("playlist_display_mode_list", systemImage: "list.bullet").tag(PlaylistListDisplayMode.list.rawValue)
-            Label("playlist_display_mode_covers", systemImage: "square.grid.2x2").tag(PlaylistListDisplayMode.covers.rawValue)
+            Label("playlist_display_mode_covers", systemImage: "square.grid.3x3").tag(PlaylistListDisplayMode.covers.rawValue)
         }
         Button {
             isManagingPlaylists = true
@@ -929,7 +827,8 @@ struct PlaylistListView: View {
         ForEach(groups) { section in
             VStack(alignment: .leading, spacing: 10) {
                 groupHeader(section, in: groups)
-                    .font(.subheadline.weight(.semibold))
+                    .background(PMColor.card.opacity(0.72), in: .rect(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(PMColor.cardBorder, lineWidth: 0.5) }
                 if visibleExpandedGroupID == section.id {
                     LazyVGrid(columns: macPlaylistGridColumns, alignment: .leading, spacing: 12) {
                         ForEach(section.playlists) { @Sendable playlist in LazyItemCell { macPlaylistCard(playlist) } }

@@ -131,6 +131,33 @@ extension PlaylistListView {
         #endif
     }
 
+    /// 封面网格模式底部的「已隐藏的歌单」整行入口。
+    @ViewBuilder
+    var hiddenPlaylistsGridRow: some View {
+        #if os(iOS)
+        let count = showsHiddenPlaylistsEntry ? hiddenEntryCount : 0
+        if count > 0 {
+            Button {
+                openHiddenPlaylists()
+            } label: {
+                HStack(spacing: 8) {
+                    hiddenPlaylistsLabel(count)
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 12))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .accessibilityIdentifier("playlists.hidden")
+        }
+        #endif
+    }
+
     /// 这一页一项都没列出来时:在筛选就是「没有结果」,隐藏页里是「没有隐藏的歌单」。
     @ViewBuilder
     func pageEmptyOverlay(isEmpty: Bool) -> some View {

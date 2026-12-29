@@ -45,27 +45,63 @@ final class LibrarySectionSwipeUITests: XCTestCase {
         XCTAssertTrue(smartGroup.waitForExistence(timeout: 10))
         XCTAssertFalse(emptyRow.exists)
         XCTAssertFalse(smartRow.exists)
-        smartGroup.tap()
+        // 依次点击分组标题名、中间空白处、右侧箭头，确认整行各区域都能展开与收起分组。
+        smartGroup.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5)).tap()
         XCTAssertTrue(smartRow.waitForExistence(timeout: 5))
         XCTAssertFalse(emptyRow.exists)
 
-        emptyGroup.tap()
+        emptyGroup.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.5)).tap()
         XCTAssertTrue(emptyRow.waitForExistence(timeout: 5))
         XCTAssertFalse(smartRow.exists)
-        smartGroup.tap()
+        smartGroup.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
         XCTAssertTrue(smartRow.waitForExistence(timeout: 5))
         XCTAssertFalse(emptyRow.exists)
-        smartGroup.tap()
+        smartGroup.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.5)).tap()
         XCTAssertTrue(smartRow.waitForNonExistence(timeout: 5))
 
+        smartGroup.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5)).tap()
+        XCTAssertTrue(smartRow.waitForExistence(timeout: 5))
         app.buttons["playlistGroup.more.smart"].tap()
         let playAll = app.buttons["全部播放"]
         XCTAssertTrue(playAll.waitForExistence(timeout: 5))
         XCTAssertTrue(playAll.isEnabled)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
         XCTAssertTrue(playAll.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(smartRow.exists, "Tapping the independent menu button must preserve group expansion")
         assertActive(app, "playlists")
         XCTAssertTrue(smartGroup.isHittable)
+    }
+
+    func testPlaylistCoversGridShowsThreeColumnsInsideExpandedGroup() throws {
+        let grouping = #"{"groups":[{"id":"shelf","name":"Cover Shelf"}],"memberships":{}}"#
+        let app = launch(page: "playlists", extraArguments: [
+            "-primuse.fixture.playlistGroups", String(decoding: try JSONEncoder().encode(grouping), as: UTF8.self),
+            "-primuse.fixture.playlistDisplayMode", "covers",
+            "-primuse.fixture.extraPlaylists", "4",
+            "-primuse.fixture.extraPlaylistsGroupID", "shelf"
+        ])
+        let groupToggle = app.buttons["playlistGroup.toggle.shelf"]
+        XCTAssertTrue(groupToggle.waitForExistence(timeout: 15))
+        let card1 = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Grid Shelf 1")).firstMatch
+        XCTAssertFalse(card1.exists)
+
+        // 点击分组标题空白区域展开分组，验证组内歌单按每行 3 列排布（新建歌单按最近创建倒序：4、3、2 在首行，1 换行到第二行）。
+        groupToggle.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.5)).tap()
+        XCTAssertTrue(card1.waitForExistence(timeout: 5))
+        let card2 = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Grid Shelf 2")).firstMatch
+        let card3 = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Grid Shelf 3")).firstMatch
+        let card4 = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Grid Shelf 4")).firstMatch
+        XCTAssertTrue(card2.exists && card3.exists && card4.exists)
+
+        let f4 = card4.frame
+        let f3 = card3.frame
+        let f2 = card2.frame
+        let f1 = card1.frame
+        XCTAssertLessThan(abs(f4.minY - f3.minY), CGFloat(4))
+        XCTAssertLessThan(abs(f3.minY - f2.minY), CGFloat(4))
+        XCTAssertLessThan(f4.minX, f3.minX)
+        XCTAssertLessThan(f3.minX, f2.minX)
+        XCTAssertGreaterThan(f1.minY, f4.maxY)
     }
 
     func testDragStartingOnGenreCardSwitchesSection() {
