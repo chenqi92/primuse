@@ -95,6 +95,25 @@ enum HomeFreeformSliceDestination: Hashable, Identifiable {
     )
     case blockAll(HomeFreeformBlock)
 
+    /// 首页预设和手选歌单的标题都可以改名。只认完整的「我喜欢」，不把带其他筛选条件的分类算进来。
+    @MainActor var isLikedSongs: Bool {
+        switch self {
+        case .ruleSlice(_, let group, _, _, _):
+            guard !group.isExcluded, group.subgroups.isEmpty, group.rules.count == 1,
+                  let rule = group.rules.first, rule.field == .isFavorite else { return false }
+            switch rule.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true", "1", "yes": return rule.op == .equals
+            case "false", "0", "no": return rule.op == .notEquals
+            default: return false
+            }
+        case .blockAll(let block):
+            guard case .playlist(let id, _) = block.source else { return false }
+            return id == MusicLibrary.likedSongsPlaylistID
+        default:
+            return false
+        }
+    }
+
     var id: String {
         switch self {
         case .ruleSlice(let title, let group, let sort, let granularity, _):

@@ -10,6 +10,14 @@ struct HomeFreeformSliceDetailView: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
     @Environment(RadioStationsStore.self) private var radioStore
+    #if os(iOS)
+    @Environment(\.pmHeightClass) private var heightClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @AppStorage(CollectionCoverWall.preferenceKey) private var usesCoverWall = CollectionCoverWall.defaultEnabled
+    @AppStorage(PlaylistDetailDisplayPreferences.compactHeaderKey) private var prefersCompactHeader = false
+    @State private var hasWallCovers = false
+    @State private var isFindPresented = false
+    #endif
     @State private var query = ""
     @State private var mode: ContentMode = .songs
     @State private var isPrepared = false
@@ -62,6 +70,100 @@ struct HomeFreeformSliceDetailView: View {
     }
 
     var body: some View {
+        detailScroll
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let onClose {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("done") { onClose() }
+                    }
+                }
+            }
+            #endif
+            .task(id: "\(destination.id)-\(library.searchRevision)-\(library.playlistCollectionRevision)-\(PlaylistHiddenState.shared.revision)-\(library.readableCatalogReader != nil)") {
+                await loadContent()
+            }
+    }
+
+    @ViewBuilder
+    private var detailScroll: some View {
+        #if os(iOS)
+        if showsCoverWall {
+            let isFinding = isFindPresented || !query.isEmpty
+            LibraryDetailTopBleedScroll(bleedsUnderTopBar: !isFinding) { topInset in
+                VStack(spacing: 20) {
+                    if !isFinding {
+                        coverWallHeader(topInset: topInset)
+                    }
+                    detailItems
+                }
+                .padding(.bottom, 100)
+            }
+            .accessibilityIdentifier("home.freeform.sliceDetail")
+            .libraryDetailFind(isPresented: $isFindPresented, text: $query, prompt: "search_title")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        pmWithAnimation(.control) { isFindPresented = true }
+                    } label: {
+                        Label("search_title", systemImage: "magnifyingglass")
+                    }
+                    .accessibilityIdentifier("home.freeform.likedFind")
+                }
+            }
+        } else {
+            classicScroll
+                .navigationTitle(destination.displayTitle)
+                .scrollDismissesKeyboard(.immediately)
+                .searchable(text: $query)
+        }
+        #else
+        classicScroll
+        #endif
+    }
+
+    #if os(iOS)
+    private var showsCoverWall: Bool {
+        destination.isLikedSongs && usesCoverWall && !prefersCompactHeader && !heightClass.isCompact
+            && (!isPrepared || hasWallCovers)
+    }
+
+    private var wallSubtitle: String {
+        if isPrepared, matchedSongIDs.count < Self.maxDetailQueueIDs {
+            return LibraryCountText.songs(matchedSongIDs.count)
+        }
+        // 切片队列有上限，不能把截断后的长度当成喜欢的歌曲总数。
+        guard let count = library.playlistCountIfReadyForDisplay(MusicLibrary.likedSongsPlaylistID) else { return "" }
+        return LibraryCountText.songs(count)
+    }
+
+    private func coverWallHeader(topInset: CGFloat) -> some View {
+        VStack(spacing: 12) {
+            CollectionCoverWallHeader(
+                title: destination.displayTitle,
+                subtitle: wallSubtitle,
+                songs: songs,
+                nowPlaying: player.currentSong,
+                songsAreLoading: !isPrepared,
+                wallHeight: horizontalSizeClass == .regular ? 340 : 300,
+                topInset: topInset
+            ) {
+                EmptyView()
+            }
+            .accessibilityIdentifier("home.freeform.likedCoverWall")
+
+            if !matchedSongIDs.isEmpty {
+                playbackButtons(expanded: true)
+                    .controlSize(.large)
+                    .tint(tint)
+                    .padding(.horizontal)
+            }
+        }
+    }
+    #endif
+
+    private var classicScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 #if os(macOS)
@@ -88,53 +190,42 @@ struct HomeFreeformSliceDetailView: View {
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
 
-                if !isPrepared {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 48)
-                } else if !curatedItems.isEmpty {
-                    curatedGrid
-                } else if songs.isEmpty && albums.isEmpty {
-                    ContentUnavailableView(
-                        HomeFreeformText.string("home_freeform_slice_empty"),
-                        systemImage: "music.note"
-                    )
-                    .padding(.vertical, 36)
-                } else {
-                    if !albums.isEmpty && !songs.isEmpty {
-                        Picker("", selection: $mode) {
-                            Text("tab_songs").tag(ContentMode.songs)
-                            Text("tab_albums").tag(ContentMode.albums)
-                        }
-                        .pickerStyle(.segmented)
-                        .padding(.horizontal, 20)
-                    }
-
-                    if mode == .albums && !albums.isEmpty {
-                        albumsGrid
-                    } else {
-                        songsList
-                    }
-                }
+                detailItems
             }
             .padding(.bottom, 100)
         }
         .accessibilityIdentifier("home.freeform.sliceDetail")
-        #if os(iOS)
-        .navigationTitle(destination.displayTitle)
-        .navigationBarTitleDisplayMode(.inline)
-        .scrollDismissesKeyboard(.immediately)
-        .searchable(text: $query)
-        .toolbar {
-            if let onClose {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("done") { onClose() }
+    }
+
+    @ViewBuilder
+    private var detailItems: some View {
+        if !isPrepared {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
+        } else if !curatedItems.isEmpty {
+            curatedGrid
+        } else if songs.isEmpty && albums.isEmpty {
+            ContentUnavailableView(
+                HomeFreeformText.string("home_freeform_slice_empty"),
+                systemImage: "music.note"
+            )
+            .padding(.vertical, 36)
+        } else {
+            if !albums.isEmpty && !songs.isEmpty {
+                Picker("", selection: $mode) {
+                    Text("tab_songs").tag(ContentMode.songs)
+                    Text("tab_albums").tag(ContentMode.albums)
                 }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 20)
             }
-        }
-        #endif
-        .task(id: "\(destination.id)-\(library.searchRevision)-\(library.playlistCollectionRevision)-\(PlaylistHiddenState.shared.revision)-\(library.readableCatalogReader != nil)") {
-            await loadContent()
+
+            if mode == .albums && !albums.isEmpty {
+                albumsGrid
+            } else {
+                songsList
+            }
         }
     }
 
@@ -171,62 +262,7 @@ struct HomeFreeformSliceDetailView: View {
                 }
 
                 if !matchedSongIDs.isEmpty {
-                    let sliceContainerID = HomeFreeformPlaybackCoordinator.sliceResumeID(destination)
-                    let _ = PlaylistResumeLedger.shared.revision
-                    let resumeOffer = HomeFreeformPlaybackCoordinator.resumeOffer(
-                        containerID: sliceContainerID,
-                        songIDs: matchedSongIDs,
-                        player: player
-                    )
-                    HStack(spacing: 8) {
-                        if let resumeOffer {
-                            Button {
-                                HomeFreeformPlaybackCoordinator.resumeTrackableSongIDs(
-                                    matchedSongIDs,
-                                    containerID: sliceContainerID,
-                                    offer: resumeOffer,
-                                    player: player
-                                )
-                            } label: {
-                                Label(String(localized: "playlist_resume_continue"), systemImage: "play.circle.fill")
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(tint)
-                        }
-                        Button {
-                            HomeFreeformPlaybackCoordinator.playTrackableSongIDs(
-                                matchedSongIDs,
-                                containerID: sliceContainerID,
-                                shuffled: false,
-                                player: player
-                            )
-                        } label: {
-                            Label(String(localized: "play"), systemImage: "play.fill")
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(tint)
-                        .clipShape(Capsule())
-
-                        Button {
-                            HomeFreeformPlaybackCoordinator.playSongIDs(
-                                matchedSongIDs, shuffled: true, player: player
-                            )
-                        } label: {
-                            Image(systemName: "shuffle")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                        }
-                        .buttonStyle(.bordered)
-                        .clipShape(Capsule())
-                        .accessibilityLabel(Text("shuffle"))
-                    }
+                    playbackButtons(expanded: false)
                 }
             }
             Spacer(minLength: 0)
@@ -240,6 +276,71 @@ struct HomeFreeformSliceDetailView: View {
             ),
             in: RoundedRectangle(cornerRadius: 18, style: .continuous)
         )
+    }
+
+    private func playbackButtons(expanded: Bool) -> some View {
+        let containerID = HomeFreeformPlaybackCoordinator.sliceResumeID(destination)
+        let _ = PlaylistResumeLedger.shared.revision
+        let resumeOffer = HomeFreeformPlaybackCoordinator.resumeOffer(
+            containerID: containerID, songIDs: matchedSongIDs, player: player
+        )
+        return HStack(spacing: expanded ? 10 : 8) {
+            if let resumeOffer {
+                Button {
+                    HomeFreeformPlaybackCoordinator.resumeTrackableSongIDs(
+                        matchedSongIDs, containerID: containerID, offer: resumeOffer, player: player
+                    )
+                } label: {
+                    Label("playlist_resume_continue", systemImage: "play.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(tint)
+            }
+            Button {
+                HomeFreeformPlaybackCoordinator.playTrackableSongIDs(
+                    matchedSongIDs, containerID: containerID, shuffled: false, player: player
+                )
+            } label: {
+                if expanded {
+                    Label("play", systemImage: "play.fill")
+                        .font(.headline)
+                        .foregroundStyle(.text(on: tint))
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                } else {
+                    Label("play", systemImage: "play.fill")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(tint)
+            .buttonBorderShape(expanded ? .automatic : .capsule)
+
+            Button {
+                HomeFreeformPlaybackCoordinator.playSongIDs(matchedSongIDs, shuffled: true, player: player)
+            } label: {
+                if expanded {
+                    ViewThatFits(in: .horizontal) {
+                        Label("shuffle", systemImage: "shuffle").fixedSize()
+                        Image(systemName: "shuffle")
+                    }
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 24)
+                } else {
+                    Image(systemName: "shuffle")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                }
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(expanded ? .automatic : .capsule)
+            .accessibilityLabel(Text("shuffle"))
+        }
     }
 
     private var songsList: some View {
@@ -527,9 +628,9 @@ struct HomeFreeformSliceDetailView: View {
         }
 
         guard !Task.isCancelled else { return }
-        matchedSongIDs = Array(ids.prefix(Self.maxDetailQueueIDs))
+        let queueIDs = Array(ids.prefix(Self.maxDetailQueueIDs))
 
-        let boundedSongIDs = Array(matchedSongIDs.prefix(Self.maxDetailSongs))
+        let boundedSongIDs = Array(queueIDs.prefix(Self.maxDetailSongs))
         var materialized: [Song] = []
         if let reader = PlaybackCatalogAccess.reader(for: library),
            let fetched = try? await reader.songs(ids: boundedSongIDs, visibility: .visible) {
@@ -558,6 +659,10 @@ struct HomeFreeformSliceDetailView: View {
 
         guard !Task.isCancelled else { return }
         curatedItems = []
+        matchedSongIDs = queueIDs
+        #if os(iOS)
+        hasWallCovers = destination.isLikedSongs && CollectionCoverWall.isAvailable(for: materialized)
+        #endif
         songs = materialized
         albums = loadedAlbums
         // 只在第一次按这一块的设置选;回来时留在用户选的那一栏。

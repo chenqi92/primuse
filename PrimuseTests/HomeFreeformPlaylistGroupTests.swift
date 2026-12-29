@@ -15,6 +15,113 @@ final class HomeFreeformPlaylistGroupTests: LibraryReleasedTwinTestCase {
         try await super.tearDown()
     }
 
+    func testLikedSongsUsesTheSourceEvenWhenHomeBlocksShareATitle() {
+        let title = HomeFreeformText.presetTitle(.favorites)
+        func destination(_ group: SmartPlaylistRuleGroup) -> HomeFreeformSliceDestination {
+            .ruleSlice(title: title, group: group, sortOrder: .title, granularity: .albums, tintHex: nil)
+        }
+        func playlist(_ id: String) -> HomeFreeformSliceDestination {
+            .blockAll(HomeFreeformBlock(title: title, source: .playlist(playlistID: id, playlistName: title)))
+        }
+        XCTAssertTrue(playlist(MusicLibrary.likedSongsPlaylistID).isLikedSongs)
+        XCTAssertFalse(playlist("my-playlist").isLikedSongs)
+        var group = HomeFreeformPreset.favorites.ruleGroup
+        XCTAssertTrue(destination(group).isLikedSongs)
+        group.isExcluded = true
+        XCTAssertFalse(destination(group).isLikedSongs)
+        group.isExcluded = false
+        group.rules[0].value = "false"
+        XCTAssertFalse(destination(group).isLikedSongs)
+        group.rules[0].op = .notEquals
+        XCTAssertTrue(destination(group).isLikedSongs)
+        group.rules.append(SmartPlaylistRule(field: .genre, op: .equals, value: "Pop"))
+        XCTAssertFalse(destination(group).isLikedSongs)
+    }
+
+    func testLikedHomePresetShowsLibraryCoverWallAndRespectsDisplayPreferences() async throws {
+        let suite = "HomeLikedWall.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let songs = (0..<8).map { index in
+            let id = "\(suite)-\(index)"
+            return Song(id: id, title: "Track \(index)", albumID: "album-\(index)", albumTitle: "Album \(index)",
+                        artistName: "Autumn", fileFormat: .mp3, filePath: "/\(id).mp3", sourceID: Self.sourceA,
+                        coverArtFileName: MetadataAssetStore.shared.expectedCoverFileName(for: id))
+        }
+        defer { for song in songs { MetadataAssetStore.shared.invalidateCoverCacheSync(forSongID: song.id) } }
+        for (index, song) in songs.enumerated() {
+            let cover = UIGraphicsImageRenderer(size: CGSize(width: 80, height: 80)).image { context in
+                UIColor(hue: CGFloat(index) / CGFloat(songs.count), saturation: 0.8, brightness: 0.85, alpha: 1).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 80, height: 80))
+            }
+            await MetadataAssetStore.shared.cacheCover(try XCTUnwrap(cover.pngData()), forSongID: song.id)
+        }
+        let (library, _) = try makeTwin(suite, songs: songs)
+        let likedID = MusicLibrary.likedSongsPlaylistID
+        library.ensurePlaylist(id: likedID, name: "Liked")
+        library.add(songIDs: songs.map(\.id), toPlaylist: likedID)
+        await library.waitForCatalogMirror()
+        let services = AppServices.shared
+        var block = HomeFreeformPreset.favorites.makeBlock { _ in "Autumn picks" }
+        block.displayStyle = .horizontalList
+        let resolved = await HomeFreeformDataResolver.resolve(
+            block: block, library: library, snapshot: HomeFreeformSnapshotContext(),
+            books: nil, radioStore: services.radioStationsStore
+        )
+        let destination = try XCTUnwrap(resolved.viewAllSlice)
+        XCTAssertEqual(destination.displayTitle, block.title)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let original = scene.windows.first(where: \.isKeyWindow)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        defer {
+            AccessibilityTreeForTests.tearDown(window)
+            window.rootViewController = nil
+            original?.makeKeyAndVisible()
+        }
+        let host = UIHostingController(rootView: NavigationStack {
+            HomeFreeformSliceDetailView(destination: destination)
+        }
+        .environment(library).environment(services.playerService).environment(services.radioStationsStore)
+        .environment(services.sourceManager).environment(services.sourcesStore)
+        .environment(\.verticalSizeClass, .regular)
+        .defaultAppStorage(defaults))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+
+        func checkWall(_ expected: Bool, line: UInt = #line) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while ContinuousClock.now < deadline {
+                window.layoutIfNeeded()
+                let ready = AccessibilityTreeForTests.first(in: window) {
+                    $0.accessibilityLabel == String(localized: "shuffle")
+                }
+                let wall = AccessibilityTreeForTests.first(in: window) {
+                    AccessibilityTreeForTests.identifier(of: $0) == "home.freeform.likedCoverWall"
+                }
+                if ready != nil, (wall != nil) == expected { return }
+                try await Task.sleep(for: .milliseconds(60))
+            }
+            XCTFail("Expected playable favorites with cover wall = \(expected)", line: line)
+        }
+        try await checkWall(true)
+        let find = try await waitForElement(identifier: "home.freeform.likedFind", in: window)
+        XCTAssertTrue(activateToolbarConfirmation(in: host, element: find))
+        let cancel = try await waitForElement(identifier: "library.pageFind.cancel", in: window)
+        XCTAssertTrue(cancel.accessibilityActivate())
+        try await checkWall(true)
+        defaults.set(false, forKey: CollectionCoverWall.preferenceKey)
+        try await checkWall(false)
+        defaults.set(true, forKey: CollectionCoverWall.preferenceKey)
+        try await checkWall(true)
+        defaults.set(true, forKey: PlaylistDetailDisplayPreferences.compactHeaderKey)
+        try await checkWall(false)
+        defaults.set(false, forKey: PlaylistDetailDisplayPreferences.compactHeaderKey)
+        try await checkWall(true)
+        library.remove(songIDs: songs.dropFirst(3).map(\.id), fromPlaylist: likedID)
+        await library.waitForCatalogMirror()
+        try await checkWall(false)
+    }
+
     func testFreeformPlaylistGroupResolvesChosenOrderHidesUnavailableAndRestoresInPlace() async throws {
         let songs = Self.fixture(prefix: "freeform-playlists")
         let (library, _) = try makeTwin("freeform-playlists", songs: songs)
