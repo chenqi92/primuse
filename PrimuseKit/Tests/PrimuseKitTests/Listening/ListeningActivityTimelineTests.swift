@@ -14,6 +14,28 @@ struct ListeningActivityTimelineTests {
         calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
     }
 
+    @Test func weightedHourlyRowsRetainDayTotalsOutsideTheSelectedPeriod() {
+        let today = date(2024, 3, 10, 0)
+        let earlier = date(2024, 3, 9)
+        let events: [ListeningActivityTimeline.Event] = [
+            .init(date: today, seconds: 75, count: 3, hour: 4),
+            .init(date: today, seconds: .infinity, count: 2, hour: 8),
+            .init(date: earlier, seconds: 120, count: 5, hour: 4),
+            .init(date: date(2024, 3, 10, 9), seconds: -1, hour: 24),
+            .init(date: today, seconds: 30, count: 2, hour: 4),
+            .init(date: date(2024, 3, 10, 17), seconds: 40, hour: 17)
+        ]
+        let timeline = ListeningActivityTimeline(events: events, selectedStart: date(2024, 3, 10, 10),
+            displayYear: 2024, now: date(2024, 3, 10), calendar: calendar)
+        #expect(timeline.dailyStats.map(\.count) == [8])
+        #expect(timeline.dailyStats.first?.totalSec == 105)
+        #expect(timeline.calendarDays.first { $0.date == calendar.startOfDay(for: earlier) }?.count == 5)
+        #expect(timeline.hourlyCounts[4] == 5)
+        #expect(timeline.hourlyCounts[8] == 2)
+        #expect(timeline.hourlyCounts[9] == 1)
+        #expect(timeline.hourlyCounts.reduce(0, +) == 8)
+    }
+
     @Test func rollingCalendarKeepsEveryDateAcrossNewYearAndDaylightSavingTime() {
         let now = date(2024, 3, 12)
         let start = date(2023, 12, 14)

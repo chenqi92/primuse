@@ -33,27 +33,39 @@ public struct ListeningActivityTimeline: Sendable {
     public let trendUsesMonths: Bool
 
     public init(events: [Event], selectedStart: Date?, displayYear: Int?, now: Date, calendar: Calendar) {
-        let validEvents = events.filter { $0.date.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate }
         let today = calendar.startOfDay(for: now)
-        let firstDate = validEvents.map(\.date).min() ?? now
-        let start = calendar.startOfDay(for: selectedStart ?? firstDate)
-        self.selectedStart = start
-        let buckets = Dictionary(grouping: validEvents) { calendar.startOfDay(for: $0.date) }
-        let selected = validEvents.filter { $0.date.timeIntervalSinceReferenceDate >= start.timeIntervalSinceReferenceDate }
+        let filterStart = selectedStart.map { calendar.startOfDay(for: $0) }
+        var firstDate = now
+        var buckets: [Date: (count: Int, seconds: TimeInterval)] = [:]
         var hours = [Int](repeating: 0, count: 24)
-        for event in selected {
+        // 账本按日、小时返回，同一天的多条小时统计共用日初时间。
+        var previousDate: Date?
+        var day = today
+        for event in events {
+            let time = event.date.timeIntervalSinceReferenceDate
+            guard time.isFinite, time <= now.timeIntervalSinceReferenceDate else { continue }
+            if event.date < firstDate { firstDate = event.date }
+            if event.date != previousDate {
+                day = calendar.startOfDay(for: event.date)
+                previousDate = event.date
+            }
+            var total = buckets[day] ?? (count: 0, seconds: 0)
+            total.count += event.count
+            total.seconds += event.seconds.isFinite ? max(0, event.seconds) : 0
+            buckets[day] = total
+            if let filterStart, event.date < filterStart { continue }
             hours[event.hour.flatMap { (0..<24).contains($0) ? $0 : nil } ?? calendar.component(.hour, from: event.date)] += event.count
         }
+        let start = filterStart ?? calendar.startOfDay(for: firstDate)
+        self.selectedStart = start
         hourlyCounts = hours
 
         func days(from start: Date, through end: Date) -> [Day] {
             var result: [Day] = []
             var cursor = start
             while cursor.timeIntervalSinceReferenceDate <= end.timeIntervalSinceReferenceDate {
-                let events = buckets[cursor] ?? []
-                result.append(Day(date: cursor, count: events.reduce(0) { $0 + $1.count }, totalSec: events.reduce(0) {
-                    $0 + ($1.seconds.isFinite ? max(0, $1.seconds) : 0)
-                }))
+                let total = buckets[cursor]
+                result.append(Day(date: cursor, count: total?.count ?? 0, totalSec: total?.seconds ?? 0))
                 guard let next = calendar.date(byAdding: .day, value: 1, to: cursor), next > cursor else { break }
                 cursor = next
             }
