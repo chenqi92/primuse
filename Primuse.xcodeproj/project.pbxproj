@@ -2017,6 +2017,7 @@
 		548F75D1876CB98C63DA6AA8 /* AutomaticOnlineLyricsLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC184B520DD4F1CD9A91F139 /* AutomaticOnlineLyricsLedger.swift */; };
 		54AC8D3F135FC2BEAB0B90A4 /* SpokenWordCatalogBooks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26B45BBD7719780DF3D1E9A5 /* SpokenWordCatalogBooks.swift */; };
 		54B023947E56E3A05B76E96D /* SongloftPlaylistHistorySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A24CEA0042D105532F1330A /* SongloftPlaylistHistorySheet.swift */; };
+		54BCA99FDC86823C2052EBED /* SimilarArtistsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C221DB330625B95500BAAFB /* SimilarArtistsService.swift */; };
 		54D0B71A283EE15C7D72AC1C /* LibrarySectionRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905F9C74EA6993F63C647A06 /* LibrarySectionRail.swift */; };
 		54D0B8E867F516640E173329 /* ImmersiveWatercolorTheaterScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = B245762089970A8A48264889 /* ImmersiveWatercolorTheaterScript.swift */; };
 		54E49F0A070DE0E7666F9554 /* HomeUnfoldedPhoneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BD65BE52499FDEE2EBFF292 /* HomeUnfoldedPhoneTests.swift */; };
@@ -20137,6 +20138,7 @@
 				B9A1E5CEA54900A2E0411456 /* ServerSpokenWordProgressSyncCoordinator.swift in Sources */,
 				7AA664FEA8627515A3FDC403 /* SettingsInfoButton.swift in Sources */,
 				9FE02F5BE86D879AA5937B53 /* ShuffleWeighting.swift in Sources */,
+				54BCA99FDC86823C2052EBED /* SimilarArtistsService.swift in Sources */,
 				E78EB768A433FB14F7946ECB /* SmartPlaylistEngine+Catalog.swift in Sources */,
 				1CEDC65A7EFD169B18E22B80 /* SmartPlaylistEngine.swift in Sources */,
 				91C241B6253C8FA6ED26C911 /* SongCommentService+PalveniConnect.swift in Sources */,

@@ -13,6 +13,8 @@ struct TVScraperSettingsView: View {
     @State private var showImport = false
     @State private var showsRules = false
     @State private var showsFanartSettings = false
+    @AppStorage(SimilarArtistsPreferences.enabledKey)
+    private var similarArtistsEnabled = SimilarArtistsPreferences.defaultEnabled
 
     private var settings: ScraperSettingsStore { store.scraperSettings }
 
@@ -93,6 +95,12 @@ struct TVScraperSettingsView: View {
                     get: { settings.artistProfilesEnabled },
                     set: { settings.artistProfilesEnabled = $0 }
                 )
+            )
+            TVAIDivider()
+            TVAIToggleRow(
+                icon: "person.2.wave.2",
+                title: String(localized: "artist_similar_artists_setting"),
+                isOn: $similarArtistsEnabled
             )
             TVAIDivider()
             TVAIActionRow(
@@ -256,6 +264,7 @@ struct TVScraperSettingsView: View {
             Text(String(localized: "tv_scrape_order_hint")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
             Text(String(localized: "auto_online_lyrics_footer")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
             Text(String(localized: "artist_profile_setting_footer")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
+            Text(String(localized: "artist_similar_artists_setting_footer")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
             Text(String(localized: "tv_scrape_local_only_note")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
             Text(String(localized: "tv_scrape_phone_only_note")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
         }

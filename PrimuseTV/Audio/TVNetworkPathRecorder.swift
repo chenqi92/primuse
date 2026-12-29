@@ -1,6 +1,7 @@
 #if os(tvOS)
 import Foundation
 import Network
+import Observation
 import PrimuseKit
 
 extension Notification.Name {
@@ -12,7 +13,13 @@ extension Notification.Name {
 enum TVNetworkPathRecorder {
     nonisolated(unsafe) private static var monitor: NWPathMonitor?
     private static let lock = NSLock()
-    @MainActor private static var lastPathWasReachable: Bool?
+    @MainActor @Observable
+    final class State {
+        var isReachable: Bool?
+        var isConstrained = false
+    }
+
+    @MainActor static let state = State()
 
     static func start() {
         lock.lock()
@@ -22,9 +29,11 @@ enum TVNetworkPathRecorder {
         pathMonitor.pathUpdateHandler = { path in
             NetworkPathState.record(unsatisfied: path.status == .unsatisfied)
             let reachable = path.status == .satisfied
+            let constrained = path.isConstrained
             DispatchQueue.main.async {
-                let recovered = lastPathWasReachable == false && reachable
-                lastPathWasReachable = reachable
+                let recovered = state.isReachable == false && reachable
+                state.isReachable = reachable
+                state.isConstrained = constrained
                 if recovered {
                     NotificationCenter.default.post(name: .primuseTVRadioNetworkRecovered, object: nil)
                 }

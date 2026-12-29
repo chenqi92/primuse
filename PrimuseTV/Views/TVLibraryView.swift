@@ -1002,9 +1002,10 @@ struct TVArtistDetailView: View {
     @State private var albumShelves: TVArtistAlbumShelves?
     /// 几排专辑的先后与显隐,跟着 iPhone / Mac 艺人页的「调整区块」(经 iCloud 同步到这里)。
     @AppStorage(ArtistPageSectionLayout.storageKey) private var sectionLayoutRawValue = ""
-    /// 在这一页上打开的专辑页。
+    /// 在这一页上打开的专辑页或相似艺人页。
     @State private var selectedAlbum: TVAlbum?
-    /// 打开专辑页的那张卡片:专辑页按 Menu 关掉时焦点回到它,在专辑页里开播时记下它。
+    @State private var selectedSimilarArtist: TVArtist?
+    /// 打开专辑页或相似艺人页的那张卡片:关掉时焦点回到它,在专辑页里开播时记下它。
     @State private var openedAlbumFocusID: String?
 
     /// 右栏一千一百多点宽:一排放得下五张整卡,第六张露出一截,看得出还能往右翻。
@@ -1054,23 +1055,20 @@ struct TVArtistDetailView: View {
                                 albumShelf(shelf)
                             }
                         }
-                        if store.scraperSettings.artistProfilesEnabled,
-                           ArtistMetadataStore.isEligibleArtist(artist.name) {
-                            TVArtistMetadataSectionView(
-                                artist: artist,
-                                albumTitles: albumShelves.map { $0.shelves.flatMap(\.albums).map(\.title) }
-                            )
+                        TVArtistDetailExtraSections(
+                            artist: artist,
+                            albumTitles: albumShelves.map { $0.shelves.flatMap(\.albums).map(\.title) },
+                            focusBinding: $focusedSongID
+                        ) { focusID, target in
+                            openedAlbumFocusID = focusID
+                            selectedSimilarArtist = target
                         }
                         TVEyebrow(text: PMString("ext.tv.search.songs"))
                             .padding(.bottom, 6)
                         if loadedSongs?.artistID != artist.id {
                             ProgressView().frame(minHeight: 360)
                         } else if artistSongIDs.isEmpty {
-                            TVEmptyState(
-                                icon: "music.note",
-                                title: PMString("ext.tv.search.noMatch")
-                            )
-                            .frame(minHeight: 360)
+                            TVEmptyState(icon: "music.note", title: PMString("ext.tv.search.noMatch")).frame(minHeight: 360)
                         } else {
                             TVPagedSongIDList(
                                 songIDs: artistSongIDs, alignment: .leading,
@@ -1091,15 +1089,12 @@ struct TVArtistDetailView: View {
             .padding(.vertical, 72)
         }
         .onExitCommand { dismiss() }
-        .modifier(TVAlbumDetailPresenter(
-            album: $selectedAlbum,
-            openPlayer: { finishPlayback() },
-            onClosed: restoreOpenedAlbumFocus
-        ))
-        // 上次分好的还作数就先用上(从专辑页、播放页回来重开时),不等后台再分一遍。
-        .onAppear {
-            if albumShelves == nil { albumShelves = store.cachedArtistAlbumShelves(for: artist) }
+        .modifier(TVAlbumDetailPresenter(album: $selectedAlbum, openPlayer: { finishPlayback() }, onClosed: restoreOpenedAlbumFocus))
+        .tvFullScreenCover(item: $selectedSimilarArtist, onDismiss: restoreOpenedAlbumFocus) { target in
+            TVArtistDetailView(artist: target, openPlayer: finishPlayback).environment(store)
         }
+        // 上次分好的还作数就先用上(从专辑页、播放页回来重开时),不等后台再分一遍。
+        .onAppear { if albumShelves == nil { albumShelves = store.cachedArtistAlbumShelves(for: artist) } }
         .task(id: store.artistAlbumShelvesKey(for: artist)) {
             guard let rows = await store.library.untilTheCatalogAnswers({ await store.artistSongsOffTheMain(artist.id) }) else { return }
             loadedSongs = (artist.id, rows)
@@ -1205,9 +1200,7 @@ struct TVArtistDetailView: View {
 
     /// 在这一页开始播放了(歌曲行、全部 / 随机、串烧、专辑卡片的长按菜单、叠在上面的专辑页):
     /// 打开播放页。这一页留着,播放页关掉后焦点回到开播的那一行。
-    private func finishPlayback() {
-        openPlayer()
-    }
+    private func finishPlayback() { openPlayer() }
 }
 
 /// 专辑页的挂载:由持有专辑卡片的页面(资料库 / 首页 / 搜索 / 艺人页)各挂一份。

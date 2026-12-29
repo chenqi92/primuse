@@ -295,6 +295,7 @@ actor SimilarArtistsService {
         }
     }
 
+    #if !os(tvOS)
     @MainActor
     static func currentNetworkConditions(
         defaults: UserDefaults = .standard,
@@ -308,6 +309,23 @@ actor SimilarArtistsService {
             isConstrained: network.isConstrained
         )
     }
+    #else
+    @MainActor
+    static func currentNetworkConditions(
+        defaults: UserDefaults = .standard,
+        isFeatureEnabled: Bool? = nil,
+        isOfflineMode: Bool = false,
+        isNetworkUnavailable: Bool? = nil,
+        isConstrained: Bool? = nil
+    ) -> SimilarArtistsNetworkConditions {
+        SimilarArtistsNetworkConditions(
+            isFeatureEnabled: isFeatureEnabled ?? SimilarArtistsPreferences.isEnabled(defaults: defaults),
+            isOfflineMode: isOfflineMode,
+            allowsAutomaticInternetRequests: !(isNetworkUnavailable ?? (TVNetworkPathRecorder.state.isReachable != true)),
+            isConstrained: isConstrained ?? TVNetworkPathRecorder.state.isConstrained
+        )
+    }
+    #endif
 
     private func storeCache(_ entries: [Entry], for key: String, at timestamp: Date) {
         retryAfter[key] = nil

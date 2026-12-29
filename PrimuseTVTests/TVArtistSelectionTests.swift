@@ -1,4 +1,5 @@
 #if os(tvOS)
+import CryptoKit
 import PrimuseKit
 import SwiftUI
 import XCTest
@@ -10,7 +11,7 @@ final class TVArtistSelectionTests: XCTestCase {
         let library: MusicLibrary
         let artist: Artist
         let store: TVStore
-        let cleanup: () -> Void
+        let defaults: UserDefaults
 
         func draft(_ playlist: Playlist? = nil) -> ArtistSelectionDraft {
             ArtistSelectionDraft(artistID: artist.id, artistName: artist.name, playlist: playlist, library: library)
@@ -44,17 +45,19 @@ final class TVArtistSelectionTests: XCTestCase {
         let artist = try XCTUnwrap(library.visibleArtists.first { $0.name == "Mira" })
         let store = TVStore(sourcesStore: sources, library: library, defaults: defaults,
                             sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
-        let catalog = store.caughtUpCatalog?.live
-        return Fixture(library: library, artist: artist, store: store) {
-            catalog?.close()
-            defaults.removePersistentDomain(forName: defaultsName)
+        addTeardownBlock { @MainActor in
+            store.engine.stop()
+            await library.waitForCatalogMirror()
+            await library.stopCatalogMirror()
+            library.catalogHost?.mirror.caughtUpCatalog?.close()
+            UserDefaults(suiteName: defaultsName)?.removePersistentDomain(forName: defaultsName)
             try? FileManager.default.removeItem(at: directory)
         }
+        return Fixture(library: library, artist: artist, store: store, defaults: defaults)
     }
 
     func testArtistScopeSearchesBeyondFirstPageAndArtworkCanComeFromElsewhere() async throws {
         let f = try await fixture(count: 5001)
-        defer { f.cleanup() }
         let catalog = try XCTUnwrap(f.store.caughtUpCatalog?.live)
         let rows = try ArtistSelectionQuery(artistID: f.artist.id, search: "").fetchRows(catalog)
         XCTAssertEqual(rows.ids.count, 5001)
@@ -84,7 +87,6 @@ final class TVArtistSelectionTests: XCTestCase {
 
     func testArtistCreditedOnlyOnAlbumCanSelectThatAlbumsSongs() async throws {
         let f = try await fixture()
-        defer { f.cleanup() }
         let catalog = try XCTUnwrap(f.store.caughtUpCatalog?.live)
         let artistID = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("The Ensemble"))
         XCTAssertTrue(try catalog.artistSongRowList(artistID: artistID).isEmpty)
@@ -102,7 +104,6 @@ final class TVArtistSelectionTests: XCTestCase {
 
     func testMultipleSelectionsKeepOrderAndIdentityAcrossRenameAndDelete() async throws {
         let f = try await fixture()
-        defer { f.cleanup() }
         let library = f.library
         library.toggleLiked(songID: "track0")
         var draft = f.draft()
@@ -157,7 +158,6 @@ final class TVArtistSelectionTests: XCTestCase {
 
     func testCustomImageStaysWithPlaylistAndCanReturnToAutomatic() async throws {
         let f = try await fixture()
-        defer { f.cleanup() }
         var draft = f.draft()
         draft.name = "Mix"
         draft.toggle("track0")
@@ -179,7 +179,6 @@ final class TVArtistSelectionTests: XCTestCase {
 
     func testRemoteCanFocusEditorAndSavedSelections() async throws {
         let f = try await fixture(count: 20)
-        defer { f.cleanup() }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
@@ -221,7 +220,6 @@ final class TVArtistSelectionTests: XCTestCase {
 
     func testFocusedTitleFieldSurvivesCancelRemoteExitDiscardSaveAndNextDraft() async throws {
         let f = try await fixture(count: 4)
-        defer { f.cleanup() }
         var seed = f.draft()
         seed.name = "Original"
         seed.toggle("track0")
@@ -482,6 +480,301 @@ final class TVArtistSelectionTests: XCTestCase {
         }
         XCTAssertEqual(f.library.artistSelections(for: f.artist.name).map(\.name), ["Saved Selection"])
     }
+
+    private func writeCachedFanartPortrait(_ data: Data, forArtistKey artistKey: String, baseDirectory: URL) throws {
+        let dir = baseDirectory.appendingPathComponent(ArtistFanartPolicy.portraitCacheDirectoryName, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let normalized = artistKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let digest = SHA256.hash(data: Data(normalized.utf8)).map { String(format: "%02x", $0) }.joined()
+        try data.write(to: dir.appendingPathComponent(digest), options: .atomic)
+    }
+
+    func testArtistArtworkPrecedenceUsesCachedFanartBeforeFallbackAndInvalidatesOnMetadataRefresh() async throws {
+        let f = try await fixture(count: 2)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fanartLoader = ArtistFanartAssetLoader(baseDirectory: tempDir)
+        let overrideBytes = Data("override".utf8)
+        let sourceBytes = Data("source".utf8)
+        let appleBytes = Data("apple".utf8)
+        let fanartBytes = Data("fanart-portrait".utf8)
+        let legacyBytes = Data("legacy-cached".utf8)
+        try writeCachedFanartPortrait(fanartBytes, forArtistKey: f.artist.name, baseDirectory: tempDir)
+
+        var lowerTiersTouched = false
+        let resolvedOverride = await TVArtistArtworkView.resolveArtistImageData(
+            overrideData: { overrideBytes },
+            sourceData: { lowerTiersTouched = true; return sourceBytes },
+            appleData: { lowerTiersTouched = true; return appleBytes },
+            cachedPortraitData: { lowerTiersTouched = true; return await fanartLoader.cachedPortraitData(forArtistKey: f.artist.name) },
+            cachedArtistData: { lowerTiersTouched = true; return legacyBytes },
+            isServerArtist: false
+        )
+        XCTAssertEqual(resolvedOverride, overrideBytes)
+        XCTAssertFalse(lowerTiersTouched)
+
+        let resolvedSource = await TVArtistArtworkView.resolveArtistImageData(
+            overrideData: { nil },
+            sourceData: { sourceBytes },
+            appleData: { appleBytes },
+            cachedPortraitData: { await fanartLoader.cachedPortraitData(forArtistKey: f.artist.name) },
+            cachedArtistData: { legacyBytes },
+            isServerArtist: false
+        )
+        XCTAssertEqual(resolvedSource, sourceBytes)
+
+        let resolvedApple = await TVArtistArtworkView.resolveArtistImageData(
+            overrideData: { nil },
+            sourceData: { nil },
+            appleData: { appleBytes },
+            cachedPortraitData: { await fanartLoader.cachedPortraitData(forArtistKey: f.artist.name) },
+            cachedArtistData: { legacyBytes },
+            isServerArtist: false
+        )
+        XCTAssertEqual(resolvedApple, appleBytes)
+
+        var touchedLegacyAfterFanart = false
+        let resolvedFanart = await TVArtistArtworkView.resolveArtistImageData(
+            overrideData: { nil },
+            sourceData: { nil },
+            appleData: { nil },
+            cachedPortraitData: { await fanartLoader.cachedPortraitData(forArtistKey: f.artist.name) },
+            cachedArtistData: { touchedLegacyAfterFanart = true; return legacyBytes },
+            isServerArtist: false
+        )
+        XCTAssertEqual(resolvedFanart, fanartBytes)
+        XCTAssertFalse(touchedLegacyAfterFanart)
+
+        let resolvedFallback = await TVArtistArtworkView.resolveArtistImageData(
+            overrideData: { nil },
+            sourceData: { nil },
+            appleData: { nil },
+            cachedPortraitData: { await fanartLoader.cachedPortraitData(forArtistKey: "Skye") },
+            cachedArtistData: { legacyBytes },
+            isServerArtist: false
+        )
+        XCTAssertEqual(resolvedFallback, legacyBytes)
+
+        let metadataRecordID = ArtistMetadataStore.shared.recordID(forArtistName: f.artist.name)
+        let otherMetadataRecordID = ArtistMetadataStore.shared.recordID(forArtistName: "Skye")
+        let beforeTag = TVDecodedArtworkCache.shared.versionTag(artistID: f.artist.id, metadataRecordID: metadataRecordID)
+        let matchNote = Notification(name: .primuseArtworkDidCache, object: nil, userInfo: ["artistID": metadataRecordID])
+        let otherNote = Notification(name: .primuseArtworkDidCache, object: nil, userInfo: ["artistID": otherMetadataRecordID])
+        XCTAssertTrue(TVArtistArtworkView.matchesArtworkNotification(
+            matchNote, artistID: f.artist.id, reference: nil, fallbackSongID: nil,
+            resolution: .automatic, metadataRecordID: metadataRecordID
+        ))
+        XCTAssertFalse(TVArtistArtworkView.matchesArtworkNotification(
+            otherNote, artistID: f.artist.id, reference: nil, fallbackSongID: nil,
+            resolution: .automatic, metadataRecordID: metadataRecordID
+        ))
+        NotificationCenter.default.post(matchNote)
+        let afterTag = TVDecodedArtworkCache.shared.versionTag(artistID: f.artist.id, metadataRecordID: metadataRecordID)
+        XCTAssertNotEqual(beforeTag, afterTag)
+    }
+
+    func testWikimediaCommonsPortraitSuppressedWhenHigherPrecedenceFanartIsCached() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fanartLoader = ArtistFanartAssetLoader(baseDirectory: tempDir)
+        let noPortrait = await TVArtistMetadataSectionView.shouldShowCommonsPortrait(
+            artistName: "Mira", hasCommonsPortrait: false, fanartLoader: fanartLoader
+        )
+        XCTAssertFalse(noPortrait)
+        let activeCommons = await TVArtistMetadataSectionView.shouldShowCommonsPortrait(
+            artistName: "Mira", hasCommonsPortrait: true, fanartLoader: fanartLoader
+        )
+        XCTAssertTrue(activeCommons)
+
+        try writeCachedFanartPortrait(Data("fanart".utf8), forArtistKey: "Mira", baseDirectory: tempDir)
+        let suppressedCommons = await TVArtistMetadataSectionView.shouldShowCommonsPortrait(
+            artistName: "Mira", hasCommonsPortrait: true, fanartLoader: fanartLoader
+        )
+        XCTAssertFalse(suppressedCommons)
+        let otherStillActive = await TVArtistMetadataSectionView.shouldShowCommonsPortrait(
+            artistName: "Skye", hasCommonsPortrait: true, fanartLoader: fanartLoader
+        )
+        XCTAssertTrue(otherStillActive)
+    }
+
+    func testProfileRelationsResolveOnlyVisiblePeersAndLimitBothGroups() async throws {
+        let f = try await fixture(count: 2)
+        let reader = try XCTUnwrap(f.library.readableCatalogReader)
+        let members = ["Skye", "Mira", "Unknown", "A", "B", "C", "Not displayed"]
+        let groups = ["The Ensemble", "D", "E", "F", "G", "H", "Not displayed either"]
+        let record = ArtistMetadataRecord(
+            id: "profile", artistName: f.artist.name,
+            relations: members.map { ArtistRelation(mbid: $0, name: $0, kind: .member) }
+                + groups.map { ArtistRelation(mbid: $0, name: $0, kind: .memberOf) },
+            updatedAt: Date()
+        )
+        let names = TVArtistMetadataSectionView.boundedRelationNames(for: record)
+        XCTAssertEqual(names, Array(members.prefix(6)) + Array(groups.prefix(6)))
+        let matches = await TVArtistMetadataSectionView.resolveRelations(
+            names: names, artistID: f.artist.id, artistName: f.artist.name, reader: reader
+        )
+        XCTAssertEqual(matches[ArtistIdentityPolicy.groupingKey("Skye")]?.name, "Skye")
+        XCTAssertNil(matches[ArtistIdentityPolicy.groupingKey(f.artist.name)])
+        XCTAssertNil(matches[ArtistIdentityPolicy.groupingKey("Unknown")])
+    }
+
+    func testArtistProfileQRRejectsLocalFilesAndCollapsesDuplicateSources() throws {
+        let source = ArtistExternalLink(
+            kind: .officialHomepage, url: try XCTUnwrap(URL(string: "https://example.org/music"))
+        )
+        let local = ArtistExternalLink(kind: .officialHomepage, url: URL(fileURLWithPath: "/example"))
+        let links = TVArtistMetadataSectionView.validatedExternalLinks(from: [local, source, source])
+        XCTAssertEqual(links, [source])
+    }
+
+    func testSimilarArtistsOptInNetworkGatesAndBoundedCatalogMatching() async throws {
+        let f = try await fixture(count: 2)
+        let reader = try XCTUnwrap(f.library.readableCatalogReader)
+
+        XCTAssertFalse(SimilarArtistsPreferences.defaultEnabled)
+        XCTAssertFalse(SimilarArtistsPreferences.isEnabled(defaults: f.defaults))
+
+        let defaultOff = SimilarArtistsService.currentNetworkConditions(
+            defaults: f.defaults, isNetworkUnavailable: false, isConstrained: false
+        )
+        XCTAssertFalse(defaultOff.isFeatureEnabled)
+        XCTAssertFalse(defaultOff.allowsRemoteLookup)
+
+        let offline = SimilarArtistsService.currentNetworkConditions(
+            isFeatureEnabled: true, isOfflineMode: true, isNetworkUnavailable: false, isConstrained: false
+        )
+        XCTAssertFalse(offline.allowsRemoteLookup)
+
+        let unavailable = SimilarArtistsService.currentNetworkConditions(
+            isFeatureEnabled: true, isOfflineMode: false, isNetworkUnavailable: true, isConstrained: false
+        )
+        XCTAssertFalse(unavailable.allowsRemoteLookup)
+
+        let lowData = SimilarArtistsService.currentNetworkConditions(
+            isFeatureEnabled: true, isOfflineMode: false, isNetworkUnavailable: false, isConstrained: true
+        )
+        XCTAssertFalse(lowData.allowsRemoteLookup)
+
+        let allowed = SimilarArtistsService.currentNetworkConditions(
+            isFeatureEnabled: true, isOfflineMode: false, isNetworkUnavailable: false, isConstrained: false
+        )
+        XCTAssertTrue(allowed.allowsRemoteLookup)
+
+        let counter = SimilarArtistFetchCounter()
+        let service = SimilarArtistsService(fetchSimilar: { _, _ in
+            await counter.increment()
+            return [
+                SimilarArtistsService.Entry(name: "Mira", match: 1.0, lastFmURL: nil),
+                SimilarArtistsService.Entry(name: "Skye", match: 0.9, lastFmURL: nil),
+                SimilarArtistsService.Entry(name: "NotInLibrary", match: 0.8, lastFmURL: nil),
+            ]
+        })
+
+        for blocked in [defaultOff, offline, unavailable, lowData] {
+            let blockedMatches = await service.matchingLibraryArtists(for: f.artist, reader: reader, conditions: blocked)
+            XCTAssertTrue(blockedMatches.isEmpty)
+        }
+        let fetchesWhileBlocked = await counter.count
+        XCTAssertEqual(fetchesWhileBlocked, 0)
+
+        let matched = await service.matchingLibraryArtists(for: f.artist, reader: reader, conditions: allowed)
+        XCTAssertEqual(matched.map(\.name), ["Skye"])
+        let fetchesAfterAllowed = await counter.count
+        XCTAssertEqual(fetchesAfterAllowed, 1)
+
+        let mapped = TVArtistMapper().map(try XCTUnwrap(matched.first))
+        XCTAssertEqual(mapped.name, "Skye")
+        XCTAssertEqual(mapped.id, matched.first?.id)
+
+        let cachedUnderLowData = await service.matchingLibraryArtists(for: f.artist, reader: reader, conditions: lowData)
+        XCTAssertEqual(cachedUnderLowData.map(\.name), ["Skye"])
+        let fetchesAfterCached = await counter.count
+        XCTAssertEqual(fetchesAfterCached, 1)
+
+        let disabledAfterCache = await service.matchingLibraryArtists(for: f.artist, reader: reader, conditions: defaultOff)
+        XCTAssertTrue(disabledAfterCache.isEmpty)
+    }
+
+    func testSimilarArtistsShelfIsIndependentOfProfileToggleAndFocusable() async throws {
+        let f = try await fixture(count: 2)
+        let previousProfilesEnabled = f.store.scraperSettings.artistProfilesEnabled
+        f.store.scraperSettings.artistProfilesEnabled = false
+        defer { f.store.scraperSettings.artistProfilesEnabled = previousProfilesEnabled }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
+
+        let counter = SimilarArtistFetchCounter()
+        let service = SimilarArtistsService(fetchSimilar: { _, _ in
+            await counter.increment()
+            return [SimilarArtistsService.Entry(name: "Skye", match: 0.9, lastFmURL: nil)]
+        })
+        let mira = TVArtistMapper().map(f.artist)
+
+        func makeHost() -> UIHostingController<AnyView> {
+            let view = TVSimilarArtistsSectionView(
+                artist: mira,
+                service: service,
+                conditionsProvider: { enabled in
+                    SimilarArtistsService.currentNetworkConditions(
+                        isFeatureEnabled: enabled,
+                        isOfflineMode: false,
+                        isNetworkUnavailable: false,
+                        isConstrained: false
+                    )
+                }
+            )
+            .defaultAppStorage(f.defaults)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(90)
+            .environment(f.store)
+            .environment(TVThemeState.shared)
+            .environment(TVAppearanceState())
+            .preferredColorScheme(.dark)
+            return UIHostingController(rootView: AnyView(view))
+        }
+
+        // 默认关闭时不发起请求。
+        window.rootViewController = makeHost()
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(300))
+        let disabledFetches = await counter.count
+        XCTAssertEqual(disabledFetches, 0)
+
+        // 即使「艺人档案」关闭，单独开启相似艺人后仍加载并可聚焦。
+        SimilarArtistsPreferences.setEnabled(true, defaults: f.defaults)
+        let host = makeHost()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+
+        let focusSystem = try XCTUnwrap(UIFocusSystem.focusSystem(for: host.view))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while focusSystem.focusedItem == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            host.view.layoutIfNeeded()
+            host.setNeedsFocusUpdate()
+            focusSystem.requestFocusUpdate(to: host)
+            focusSystem.updateFocusIfNeeded()
+        }
+        let enabledFetches = await counter.count
+        XCTAssertEqual(enabledFetches, 1)
+        XCTAssertNotNil(focusSystem.focusedItem)
+    }
+}
+
+private actor SimilarArtistFetchCounter {
+    private(set) var count = 0
+    func increment() { count += 1 }
 }
 
 private final class MenuExitTestPress: UIPress {

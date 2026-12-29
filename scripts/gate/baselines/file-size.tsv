@@ -195,7 +195,7 @@ PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1161
 PrimuseTV/Views/TVAISettingsView.swift	1238
 PrimuseTV/Views/TVComponents.swift	1031
 PrimuseTV/Views/TVImmersivePlayerView.swift	1957
-PrimuseTV/Views/TVLibraryView.swift	2339
+PrimuseTV/Views/TVLibraryView.swift	2332
 PrimuseTV/Views/TVNowPlayingView.swift	2329
 PrimuseTV/Views/TVPodcastsView.swift	1479
 PrimuseTV/Views/TVRoot.swift	1089

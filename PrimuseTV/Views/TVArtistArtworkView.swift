@@ -137,8 +137,16 @@ final class TVDecodedArtworkCache {
         trimRevisionTablesIfNeeded()
     }
 
-    func versionTag(artistID: String, songIDs: [String] = [], tokens: [String] = []) -> String {
+    func versionTag(
+        artistID: String,
+        metadataRecordID: String? = nil,
+        songIDs: [String] = [],
+        tokens: [String] = []
+    ) -> String {
         var parts = ["\(globalRevision)", "\(artistRevisions[artistID] ?? 0)"]
+        if let metadataRecordID, !metadataRecordID.isEmpty {
+            parts.append("\(artistRevisions[metadataRecordID] ?? 0)")
+        }
         for id in songIDs { parts.append("\(entityRevisions[id] ?? 0)") }
         for token in tokens { parts.append("\(entityRevisions[token] ?? 0)") }
         return parts.joined(separator: ":")
@@ -307,6 +315,9 @@ struct TVArtistArtworkView: View {
     /// 没有专属头像、或头像读不到时用这首歌的封面,与 iPhone、Mac 的艺人卡片一致。
     /// 只当专辑艺人出现的艺人(群星这类)也由它兜底。
     private var fallbackSong: Song? { loaded?.id == artist.id ? loaded?.song : nil }
+    private var metadataRecordID: String {
+        ArtistMetadataStore.shared.recordID(forArtistName: artist.name)
+    }
     private var maxPixelSize: Int { max(256, Int((size * 2).rounded(.up))) }
     private var cacheVersionTag: String {
         var songIDs: [String] = []
@@ -317,7 +328,12 @@ struct TVArtistArtworkView: View {
         case .uploaded(let contentID): tokens.append(contentID)
         case .automatic: break
         }
-        return TVDecodedArtworkCache.shared.versionTag(artistID: artist.id, songIDs: songIDs, tokens: tokens)
+        return TVDecodedArtworkCache.shared.versionTag(
+            artistID: artist.id,
+            metadataRecordID: metadataRecordID,
+            songIDs: songIDs,
+            tokens: tokens
+        )
     }
     private var decodedCacheKey: String {
         let fallback = fallbackSong.map { "\($0.id)|\($0.coverArtFileName ?? "")" } ?? ""
@@ -364,7 +380,8 @@ struct TVArtistArtworkView: View {
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache)) { note in
             if Self.matchesArtworkNotification(
                 note, artistID: artist.id, reference: reference,
-                fallbackSongID: fallbackSong?.id, resolution: resolution
+                fallbackSongID: fallbackSong?.id, resolution: resolution,
+                metadataRecordID: metadataRecordID
             ) {
                 cacheRevision &+= 1
             }
@@ -372,7 +389,8 @@ struct TVArtistArtworkView: View {
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { note in
             if Self.matchesArtworkNotification(
                 note, artistID: artist.id, reference: reference,
-                fallbackSongID: fallbackSong?.id, resolution: resolution
+                fallbackSongID: fallbackSong?.id, resolution: resolution,
+                metadataRecordID: metadataRecordID
             ) {
                 cacheRevision &+= 1
             }
@@ -384,13 +402,15 @@ struct TVArtistArtworkView: View {
         artistID: String,
         reference: String?,
         fallbackSongID: String?,
-        resolution: LibraryArtworkOverrideResolution
+        resolution: LibraryArtworkOverrideResolution,
+        metadataRecordID: String? = nil
     ) -> Bool {
         if note.userInfo?["all"] as? Bool == true || (note.userInfo?["sourceID"] as? String) != nil {
             return true
         }
         var localSongIDs: Set<String> = []
         var localTokens: Set<String> = [artistID]
+        if let metadataRecordID, !metadataRecordID.isEmpty { localTokens.insert(metadataRecordID) }
         if let fallbackSongID { localSongIDs.insert(fallbackSongID) }
         if let reference, !reference.isEmpty { localTokens.insert(reference) }
         switch resolution {
@@ -411,6 +431,7 @@ struct TVArtistArtworkView: View {
         if let manyIDs = note.userInfo?["songIDs"] as? [String] { songIDs.append(contentsOf: manyIDs) }
         if targetArtistID == nil && songIDs.isEmpty && tokens.isEmpty { return true }
         if targetArtistID == artistID { return true }
+        if let metadataRecordID, !metadataRecordID.isEmpty, targetArtistID == metadataRecordID { return true }
         if songIDs.contains(where: { localSongIDs.contains($0) }) { return true }
         return tokens.contains(where: { localTokens.contains($0) })
     }
@@ -421,38 +442,70 @@ struct TVArtistArtworkView: View {
         return await store.songArtworkData(songID: song.id, coverRef: song.coverArtFileName, maximumPixels: maxPixelSize)
     }
 
-    private func artistImageData() async -> Data? {
-        switch resolution {
-        case .uploaded(let contentID):
-            if let data = await MetadataAssetStore.tvCustomArtworkData(contentID: contentID) { return data }
-        case .selectedSong(let songID):
-            if let song = store.library.song(id: songID),
-               let data = await store.songArtworkData(
-                songID: song.id, coverRef: song.coverArtFileName, maximumPixels: maxPixelSize
-               ) { return data }
-        case .automatic: break
-        }
-
-        if let reference, !reference.isEmpty {
-            let cacheID = SubsonicArtistArtworkRequest.cacheID(artistID: artist.id, reference: reference)
-            let owned = SourceOwnedArtworkReference.resolve(reference)
-            let source = owned.flatMap { store.source(id: $0.sourceID) }
-            // 源停用或删了就不再读它给的头像,往下用名字缓存和歌曲封面。
-            if owned == nil || (source?.isEnabled == true && source?.isDeleted != true) {
-                if let data = await sourceImageData(reference: reference, cacheID: cacheID, owned: owned, source: source) {
-                    return data
-                }
-            }
-        }
-        // Apple 目录里的照片只给有 Apple Music 歌曲的歌手，现取、不存盘。
-        if await store.library.artistHasAppleMusicSongsOffTheMain(artist.id),
-           let data = await ArtworkFetchService.shared.fetchArtistImage(
-            artistName: artist.name, artistID: artist.id, isAppleMusicArtist: true
-           ) { return data }
-        let cached = await MetadataAssetStore.shared.cachedArtistImage(forArtistID: artist.id)
-        if SubsonicArtistArtworkRequest.isServerArtist(reference), let cached,
+    @MainActor
+    static func resolveArtistImageData(
+        overrideData: @MainActor () async -> Data?,
+        sourceData: @MainActor () async -> Data?,
+        appleData: @MainActor () async -> Data?,
+        cachedPortraitData: @MainActor () async -> Data?,
+        cachedArtistData: @MainActor () async -> Data?,
+        isServerArtist: Bool
+    ) async -> Data? {
+        if let data = await overrideData() { return data }
+        if let data = await sourceData() { return data }
+        if let data = await appleData() { return data }
+        if let data = await cachedPortraitData() { return data }
+        let cached = await cachedArtistData()
+        if isServerArtist, let cached,
            SourceArtworkDataValidator.isDefaultArtistPlaceholder(cached) { return nil }
         return cached
+    }
+
+    private func artistImageData() async -> Data? {
+        await Self.resolveArtistImageData(
+            overrideData: {
+                switch resolution {
+                case .uploaded(let contentID):
+                    return await MetadataAssetStore.tvCustomArtworkData(contentID: contentID)
+                case .selectedSong(let songID):
+                    guard let song = store.library.song(id: songID) else { return nil }
+                    return await store.songArtworkData(
+                        songID: song.id, coverRef: song.coverArtFileName, maximumPixels: maxPixelSize
+                    )
+                case .automatic:
+                    return nil
+                }
+            },
+            sourceData: {
+                guard let reference, !reference.isEmpty else { return nil }
+                let cacheID = SubsonicArtistArtworkRequest.cacheID(artistID: artist.id, reference: reference)
+                let owned = SourceOwnedArtworkReference.resolve(reference)
+                let source = owned.flatMap { store.source(id: $0.sourceID) }
+                // 源停用或删了就不再读它给的头像,往下用缓存肖像和歌曲封面。
+                guard owned == nil || (source?.isEnabled == true && source?.isDeleted != true) else { return nil }
+                return await sourceImageData(reference: reference, cacheID: cacheID, owned: owned, source: source)
+            },
+            appleData: {
+                // Apple 目录里的照片只给有 Apple Music 歌曲的歌手，现取、不存盘。
+                guard await store.library.artistHasAppleMusicSongsOffTheMain(artist.id) else { return nil }
+                return await ArtworkFetchService.shared.fetchArtistImage(
+                    artistName: artist.name, artistID: artist.id, isAppleMusicArtist: true
+                )
+            },
+            cachedPortraitData: {
+                await ArtistFanartAssetLoader.shared.cachedPortraitData(forArtistKey: artist.name)
+            },
+            cachedArtistData: {
+                await Self.cachedArtistImage(id: artist.id)
+            },
+            isServerArtist: SubsonicArtistArtworkRequest.isServerArtist(reference)
+        )
+    }
+
+    @concurrent
+    nonisolated private static func cachedArtistImage(id: String, maximumAge: TimeInterval? = nil) async -> Data? {
+        guard !Task.isCancelled else { return nil }
+        return MetadataAssetStore.shared.cachedArtistImage(forArtistID: id, maximumAge: maximumAge)
     }
 
     private func sourceImageData(
@@ -461,8 +514,8 @@ struct TVArtistArtworkView: View {
         owned: SourceOwnedArtworkReference.Resolved?,
         source: MusicSource?
     ) async -> Data? {
-        if let data = await MetadataAssetStore.shared.cachedArtistImage(
-            forArtistID: cacheID,
+        if let data = await Self.cachedArtistImage(
+            id: cacheID,
             maximumAge: SubsonicArtistArtworkRequest.isServerArtist(reference)
                 ? SubsonicArtistArtworkRequest.refreshInterval : nil
         ) { return data }
@@ -480,7 +533,7 @@ struct TVArtistArtworkView: View {
             _ = await MetadataAssetStore.shared.storeArtistImage(data, forArtistID: cacheID)
             return data
         }
-        if let cached = await MetadataAssetStore.shared.cachedArtistImage(forArtistID: cacheID),
+        if let cached = await Self.cachedArtistImage(id: cacheID),
            !SourceArtworkDataValidator.isDefaultArtistPlaceholder(cached) { return cached }
         return nil
     }
