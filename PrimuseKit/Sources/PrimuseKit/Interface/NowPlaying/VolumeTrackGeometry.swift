@@ -14,8 +14,8 @@ public struct VolumeTrackGeometry: Equatable, Sendable {
         public let active: CGFloat
 
         public init(resting: CGFloat, active: CGFloat) {
-            self.resting = resting
-            self.active = active
+            self.resting = resting.isFinite ? max(0, resting) : 0
+            self.active = active.isFinite ? max(0, active) : 0
         }
     }
 
@@ -32,27 +32,32 @@ public struct VolumeTrackGeometry: Equatable, Sendable {
     ///     按住只会一路变大，停在按住的大小。
     ///   - scale: 每点几个像素。
     public init(start: CGPoint, isMirrored: Bool, expansion: CGFloat, scale: CGFloat) {
-        self.start = start
+        self.start = CGPoint(x: start.x.isFinite ? start.x : 0, y: start.y.isFinite ? start.y : 0)
         direction = isMirrored ? -1 : 1
-        progress = min(1, max(0, expansion))
-        self.scale = max(1, scale)
+        progress = expansion.isFinite ? min(1, max(0, expansion)) : 0
+        self.scale = scale.isFinite ? max(1, scale) : 1
     }
 
     /// 没有对齐像素的大小，波浪拿它当线宽。
     public func size(_ extent: Extent) -> CGFloat {
-        between(extent.resting, extent.active)
+        let value = between(extent.resting, extent.active)
+        return value.isFinite ? value : 0
     }
 
     /// 轨道上从 `lower` 到 `upper` 的一截。
     public func bar(from lower: CGFloat, to upper: CGFloat, height: Extent) -> CGRect {
+        let width = upper - lower
+        // 音量降到零时填充宽度为零，仍要跟随轨道一起收细。
+        guard width.isFinite, width >= 0 else { return .zero }
         func span(_ height: CGFloat) -> CGRect {
-            aligned(CGRect(x: lower, y: -height / 2, width: upper - lower, height: height))
+            aligned(CGRect(x: lower, y: -height / 2, width: width, height: height))
         }
         return between(span(height.resting), span(height.active))
     }
 
     /// 圆心在 `x` 的圆钮。
     public func knob(at x: CGFloat, diameter: Extent) -> CGRect {
+        guard x.isFinite else { return .zero }
         func circle(_ diameter: CGFloat) -> CGRect {
             aligned(CGRect(x: x - diameter / 2, y: -diameter / 2, width: diameter, height: diameter))
         }
@@ -64,21 +69,35 @@ public struct VolumeTrackGeometry: Equatable, Sendable {
     }
 
     private func between(_ resting: CGRect, _ active: CGRect) -> CGRect {
-        CGRect(x: between(resting.minX, active.minX), y: between(resting.minY, active.minY),
-               width: between(resting.width, active.width), height: between(resting.height, active.height))
+        let result = CGRect(
+            x: between(resting.origin.x, active.origin.x), y: between(resting.origin.y, active.origin.y),
+            width: between(resting.size.width, active.size.width), height: between(resting.size.height, active.size.height)
+        )
+        guard result.origin.x.isFinite, result.origin.y.isFinite, result.maxX.isFinite, result.maxY.isFinite,
+              result.size.width >= 0, result.size.height >= 0 else { return .zero }
+        return result
     }
 
-    /// 四条边各自挪到最近的像素上，SwiftUI 排 Shape 也是这样。
+    /// 半像素一律向较大的屏幕坐标取整，两边跨过零点时也遵循同一个方向。
     private func aligned(_ rect: CGRect) -> CGRect {
-        func snapped(_ value: CGFloat, from origin: CGFloat, direction: CGFloat) -> CGFloat {
-            // 居中排出来的边常常正好落在半个像素上，先去掉换算误差再取整，音量停在哪圆钮都一样大。
-            let pixels = ((origin + direction * value) * scale * 1_024).rounded() / 1_024
-            return (pixels.rounded() / scale - origin) * direction
+        func axis(_ start: CGFloat, length: CGFloat, origin: CGFloat, direction: CGFloat) -> (position: CGFloat, size: CGFloat) {
+            func snapped(_ value: CGFloat) -> CGFloat {
+                let pixels = (origin + direction * value) * scale
+                let quantized = (pixels * 1_024 + 0.5).rounded(.down) / 1_024
+                return (quantized + 0.5).rounded(.down)
+            }
+
+            let first = snapped(start)
+            let pixels = length * scale
+            // 整像素长度只对齐一条边，避免两端在量化边界受到不同的浮点误差。
+            let span = abs(pixels - pixels.rounded()) < 1e-9
+                ? pixels.rounded()
+                : (snapped(start + length) - first) * direction
+            return ((first / scale - origin) * direction, span / scale)
         }
-        let minX = snapped(rect.minX, from: start.x, direction: direction)
-        let maxX = snapped(rect.maxX, from: start.x, direction: direction)
-        let minY = snapped(rect.minY, from: start.y, direction: 1)
-        let maxY = snapped(rect.maxY, from: start.y, direction: 1)
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+
+        let x = axis(rect.origin.x, length: rect.size.width, origin: start.x, direction: direction)
+        let y = axis(rect.origin.y, length: rect.size.height, origin: start.y, direction: 1)
+        return CGRect(x: x.position, y: y.position, width: x.size, height: y.size)
     }
 }

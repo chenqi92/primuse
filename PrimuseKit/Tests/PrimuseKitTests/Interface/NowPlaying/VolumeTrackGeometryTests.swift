@@ -181,6 +181,68 @@ struct VolumeTrackGeometryTests {
         }
     }
 
+    @Test("圆钮经过视图零点时保持正圆，左右填充都不多出一个像素")
+    func knobAcrossZero() {
+        let dot = Extent(resting: 9, active: 13)
+        for scale in Self.scales {
+            for mirrored in [false, true] {
+                for startX: CGFloat in [0, 1 / 3, -1 / 3] {
+                    let start = CGPoint(x: startX, y: 18)
+                    for expansion: CGFloat in [0, 0.375, 1] {
+                        let geometry = VolumeTrackGeometry(start: start, isMirrored: mirrored, expansion: expansion, scale: scale)
+                        let expected = (9 + 4 * expansion) * scale
+                        for x: CGFloat in [0, 1 / 3, 0.5, 2, 4, 5] {
+                            let knob = geometry.knob(at: x, diameter: dot)
+                            #expect(abs(knob.width * scale - expected) < 1e-9)
+                            #expect(abs(knob.height * scale - expected) < 1e-9)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("负半像素与正半像素同向对齐，离开半像素后仍取最近的边")
+    func pixelTies() {
+        let geometry = VolumeTrackGeometry(start: CGPoint(x: 0, y: 18), isMirrored: false, expansion: 0, scale: 3)
+        let knob = geometry.knob(at: 0, diameter: Extent(resting: 9, active: 13))
+        #expect(abs(knob.minX * 3 + 13) < 1e-9)
+        #expect(abs(knob.maxX * 3 - 14) < 1e-9)
+        let height = Extent(resting: 4, active: 7)
+        let bar = geometry.bar(from: -1.51 / 3, to: 1.49 / 3, height: height)
+        #expect(abs(bar.minX * 3 + 2) < 1e-9)
+        #expect(abs(bar.maxX * 3 - 1) < 1e-9)
+    }
+
+    @Test("无效区间不反向填充，非法坐标不画圆钮")
+    func invalidPositionsDoNotDraw() {
+        let height = Extent(resting: 4, active: 8)
+        let geometry = VolumeTrackGeometry(start: .zero, isMirrored: true, expansion: 0.5, scale: 3)
+        #expect(geometry.bar(from: 9, to: 2, height: height) == .zero)
+        #expect(geometry.bar(from: 9, to: 9, height: height).isEmpty)
+        #expect(geometry.bar(from: -.greatestFiniteMagnitude, to: .greatestFiniteMagnitude, height: height).isEmpty)
+        #expect(geometry.bar(from: 0, to: .greatestFiniteMagnitude, height: height).isEmpty)
+        for invalid: CGFloat in [.nan, .infinity, -.infinity] {
+            #expect(geometry.knob(at: invalid, diameter: height).isEmpty)
+            #expect(geometry.bar(from: invalid, to: 10, height: height).isEmpty)
+            #expect(geometry.bar(from: 0, to: invalid, height: height).isEmpty)
+        }
+    }
+
+    @Test("异常的比例和弹簧值按静止状态绘制，波浪线宽不受无效尺寸污染")
+    func invalidMetrics() {
+        for invalid: CGFloat in [.nan, .infinity, -.infinity] {
+            let geometry = VolumeTrackGeometry(start: CGPoint(x: invalid, y: 18), isMirrored: false, expansion: invalid, scale: invalid)
+            let height = Extent(resting: 4, active: invalid)
+            #expect(geometry.progress == 0)
+            #expect(geometry.size(height) == 4)
+            #expect(geometry.bar(from: 0, to: 9.4, height: height) == CGRect(x: 0, y: -2, width: 9, height: 4))
+            #expect(geometry.size(Extent(resting: invalid, active: 8)) == 0)
+        }
+        let halfway = VolumeTrackGeometry(start: .zero, isMirrored: false, expansion: 0.5, scale: 3)
+        #expect(halfway.size(Extent(resting: -2, active: 8)) == 4)
+    }
+
     @Test("弹簧给出不是数的值、比例还没拿到时按平时的样子画")
     func unusableInputFallsBackToRest() {
         let extent = Extent(resting: 4, active: 8)
