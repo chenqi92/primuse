@@ -252,6 +252,12 @@ public struct ServerCatalogCheckRounds: Sendable, Equatable {
     /// 那次检查用的是哪个登录。只在内存里：重新登录之后，旧密码那次失败不再占着间隔。
     private var concludedIdentities: [String: String] = [:]
     private var openRounds: [String: OpenRound] = [:]
+    private var pendingOpenChecks: Set<String> = []
+
+    /// 启动时还没拿到网络路径，重试仍属于这次打开。真正发出请求后才消耗这次机会。
+    public mutating func requestOnOpen(_ sourceID: String) {
+        if !isOpen(sourceID) { pendingOpenChecks.insert(sourceID) }
+    }
 
     public init(concludedAt: [String: Date] = [:]) {
         self.concludedAt = concludedAt
@@ -261,6 +267,7 @@ public struct ServerCatalogCheckRounds: Sendable, Equatable {
     public func isOpen(_ sourceID: String) -> Bool { openRounds[sourceID] != nil }
 
     public mutating func ask(_ sourceID: String, identity: String, at now: Date = Date()) {
+        pendingOpenChecks.remove(sourceID)
         var round = openRounds[sourceID] ?? OpenRound(askedAt: now, identity: identity)
         round.askedAt = now
         round.identity = identity
@@ -297,10 +304,12 @@ public struct ServerCatalogCheckRounds: Sendable, Equatable {
 
     /// 用户关掉了自动刷新：没结论的这一轮不再跟，上次的结论照旧算数。
     public mutating func abandon(_ sourceID: String) {
+        pendingOpenChecks.remove(sourceID)
         openRounds[sourceID] = nil
     }
 
     public mutating func forget(_ sourceID: String) {
+        pendingOpenChecks.remove(sourceID)
         openRounds[sourceID] = nil
         concludedAt[sourceID] = nil
         concludedIdentities[sourceID] = nil
@@ -319,6 +328,7 @@ public struct ServerCatalogCheckRounds: Sendable, Equatable {
     ) -> TimeInterval {
         guard trigger.honorsCooldown else { return 0 }
         guard followsRequestedScan || isOpen(sourceID) else {
+            if interval == .onAppOpen, pendingOpenChecks.contains(sourceID) { return 0 }
             let sameLogin = (concludedIdentities[sourceID] ?? identity) == identity
             return ServerCatalogAutoRefreshPolicy.remainingCheckDelay(
                 trigger: trigger, lastScannedAt: lastScannedAt, lastCheckedAt: lastCheckedAt,

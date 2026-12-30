@@ -21,7 +21,7 @@ final class ServerCatalogAutoRefreshCoordinator {
     private let scraperService: MusicScraperService
     private let player: AudioPlayerService
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private var markers: [String: SourceMarker]
+    private var markers: [String: SourceMarker]
     @ObservationIgnored private var pendingMarkers: [String: PendingMarker] = [:]
     @ObservationIgnored private var retryTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var deferredSourceIDs: Set<String> = []
@@ -34,7 +34,9 @@ final class ServerCatalogAutoRefreshCoordinator {
     @ObservationIgnored private var feedbackDismissTask: Task<Void, Never>?
     @ObservationIgnored private var didScheduleColdLaunch = false
     @ObservationIgnored private var didRunColdLaunch = false
-    private(set) var applicationIsActive = false
+    private var activation = Activation()
+    let network: any CatalogRefreshNetwork
+    @ObservationIgnored private(set) var watchingNetwork = false
     @ObservationIgnored private var foregroundExitCount = 0
     private let audiobookUpdates = AudiobookshelfLiveUpdates()
     private var disabledSourceIDs: Set<String>
@@ -55,8 +57,10 @@ final class ServerCatalogAutoRefreshCoordinator {
         sourcesStore: SourcesStore,
         scraperService: MusicScraperService,
         player: AudioPlayerService,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        network: any CatalogRefreshNetwork = NetworkMonitor.shared
     ) {
+        self.network = network
         self.sourceManager = sourceManager
         self.scanService = scanService
         self.library = library
@@ -100,7 +104,6 @@ extension ServerCatalogAutoRefreshCoordinator {
     /// Unchanged across the rename: it holds the per-source switches and the
     /// applied-scan markers that users already have on disk.
     private static let defaultsKey = "primuse.navidrome-auto-refresh.v1"
-    private static let launchDelay: Duration = .seconds(4)
     private static let maximumRetryCount = 8
     /// How long a pull to refresh keeps its spinner waiting for answers.
     /// Checks still running afterwards finish, and refresh, on their own.
@@ -116,6 +119,15 @@ extension ServerCatalogAutoRefreshCoordinator {
             disabledSourceIDs: disabledSourceIDs,
             optedInSourceIDs: optedInSourceIDs
         )
+    }
+
+    var applicationIsActive: Bool { activation.isActive }
+
+    func lastCheckAfterScan(for source: MusicSource) -> Date? {
+        guard isEnabled(for: source.id), let marker = markers[source.id],
+              marker.lastCheckedAt > (source.lastScannedAt ?? .distantPast),
+              marker.identityFingerprint == Self.identityFingerprint(for: source) else { return nil }
+        return marker.lastCheckedAt
     }
 
     func setEnabled(_ enabled: Bool, for sourceID: String) {
@@ -136,7 +148,7 @@ extension ServerCatalogAutoRefreshCoordinator {
         automaticRefreshPreferencesDidChangeHandler?()
         guard enabled, let source = sourcesStore.source(id: sourceID) else { return }
         Task { @MainActor [weak self] in
-            await self?.checkSource(source, trigger: .retry, retryCount: 0)
+            await self?.checkSource(source, trigger: .launch, retryCount: 0)
         }
     }
 
@@ -153,12 +165,14 @@ extension ServerCatalogAutoRefreshCoordinator {
         persistState()
         guard isEnabled(for: sourceID), let source = sourcesStore.source(id: sourceID) else { return }
         Task { @MainActor [weak self] in
-            await self?.checkSource(source, trigger: .retry, retryCount: 0)
+            await self?.checkSource(source, trigger: .launch, retryCount: 0)
         }
     }
 
     func automaticRefreshDidStart(sourceID: String) {
         guard let source = sourcesStore.source(id: sourceID), !source.type.isServerLibrary else { return }
+        retryTasks.removeValue(forKey: sourceID)?.cancel()
+        deferredSourceIDs.remove(sourceID)
         lastFileRefreshAttemptAt[sourceID] = Date()
         persistState()
     }
@@ -220,25 +234,26 @@ extension ServerCatalogAutoRefreshCoordinator {
         )
     }
 
-    func setApplicationActive(_ active: Bool) {
-        let becameActive = active && !applicationIsActive
+    func setApplicationActive(_ active: Bool, enteredBackground: Bool = false) {
         if !active, applicationIsActive { foregroundExitCount += 1 }
-        applicationIsActive = active
-        guard active else { return }
-        if !deferredSourceIDs.isEmpty {
-            let sourceIDs = deferredSourceIDs
-            deferredSourceIDs.removeAll()
-            for sourceID in sourceIDs {
-                guard let source = sourcesStore.source(id: sourceID) else { continue }
-                Task { @MainActor [weak self] in
-                    await self?.checkSource(source, trigger: .retry, retryCount: 0)
-                }
+        guard let trigger = activation.update(active: active, enteredBackground: enteredBackground) else { return }
+        if didRunColdLaunch {
+            checkAllSources(trigger: trigger)
+        } else {
+            resumeDeferredChecks()
+        }
+    }
+
+    private func resumeDeferredChecks() {
+        guard applicationIsActive else { return }
+        let waiting = deferredSourceIDs
+        deferredSourceIDs.removeAll()
+        for id in waiting {
+            guard let source = sourcesStore.source(id: id), isCheckable(source) else { continue }
+            Task { @MainActor [weak self] in
+                await self?.checkSource(source, trigger: .retry, retryCount: 0)
             }
         }
-        // The launch pass owns the first check; after that every return to the
-        // foreground asks again, spaced by the per-source cooldown.
-        guard becameActive, didRunColdLaunch else { return }
-        checkAllSources(trigger: .foreground)
     }
 
     private func observeAudiobookshelfUpdates() {
@@ -264,11 +279,11 @@ extension ServerCatalogAutoRefreshCoordinator {
         })
     }
 
-    func startColdLaunchRefresh() {
+    func startColdLaunchRefresh(after delay: Duration = .seconds(4)) {
         guard !didScheduleColdLaunch else { return }
         didScheduleColdLaunch = true
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.launchDelay)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
             self.didRunColdLaunch = true
             self.observeAudiobookshelfUpdates()
@@ -345,7 +360,7 @@ extension ServerCatalogAutoRefreshCoordinator {
             identityFingerprint: pending.identityFingerprint,
             lastAppliedServerScanAt: pending.serverScanAt,
             itemCount: pending.itemCount,
-            lastCheckedAt: Date(),
+            lastCheckedAt: pending.checkedAt,
             contentRevision: pending.contentRevision,
             changeWindowStart: pending.changeWindowStart,
             albumDigest: pending.albumDigest,
@@ -402,6 +417,10 @@ extension ServerCatalogAutoRefreshCoordinator {
         trigger: ServerCatalogRefreshTrigger,
         retryCount: Int, liveEvent: AudiobookshelfLibraryEvent? = nil
     ) async -> CheckOutcome {
+        if trigger == .launch, capturedSource.type.isServerLibrary, isEnabled(for: capturedSource.id),
+           refreshInterval(for: capturedSource.id).isOnAppOpen {
+            checkRounds.requestOnOpen(capturedSource.id)
+        }
         guard applicationIsActive,
               let source = sourcesStore.source(id: capturedSource.id),
               isCheckable(source) else {
@@ -420,6 +439,12 @@ extension ServerCatalogAutoRefreshCoordinator {
             // comes round again in case that scan fails or reads too early.
             if isFollowUp { scheduleRetry(sourceID: source.id, retryCount: 0, minimumDelay: 5 * 60) }
             return .alreadyScanning
+        }
+        if !trigger.isUserInitiated, !scanService.mayResumeUnattended(source.id, at: Date()) {
+            if let resume = scanService.checkpoints[source.id]?.automaticResumeAfter, resume > Date() {
+                scheduleRetry(sourceID: source.id, retryCount: retryCount, minimumDelay: Int(ceil(resume.timeIntervalSinceNow)))
+            }
+            return .postponed
         }
         guard checkInFlightSourceIDs.insert(source.id).inserted else {
             return .checking
@@ -595,7 +620,7 @@ extension ServerCatalogAutoRefreshCoordinator {
             plog("🔄 \(source.name): server catalogue changed (\(trigger.rawValue)); refreshing")
             pendingMarkers[source.id] = PendingMarker(
                 identityFingerprint: identityFingerprint,
-                serverScanAt: status.lastCompletedScanAt,
+                checkedAt: checkedAt, serverScanAt: status.lastCompletedScanAt,
                 itemCount: status.itemCount,
                 contentRevision: status.contentRevision,
                 changeWindowStart: changeWindowStart,
@@ -625,11 +650,7 @@ extension ServerCatalogAutoRefreshCoordinator {
                     : automaticRefreshEligibility(for: source.id, checksInterval: false)
             )
             if didStart {
-                // A catalogue transfer can fail after the read-only status
-                // check. Keep one bounded follow-up pending until the scan's
-                // successful lifecycle callback commits this marker.
-                checkRounds.conclude(source.id)
-                persistState()
+                // 探测到变化并不表示入库成功。等扫描回调提交标记，途中失败仍按本轮重试。
                 scheduleRetry(sourceID: source.id, retryCount: retryCount, minimumDelay: 300)
                 return .refreshing
             } else {
@@ -683,7 +704,8 @@ extension ServerCatalogAutoRefreshCoordinator {
            ) {
             return .upToDate
         }
-        guard workEligibility(for: trigger, requiresNetwork: source.type != .local) == .allowed else {
+        guard workEligibility(for: trigger, requiresNetwork: source.type != .local,
+                              allowsSteadyPlayback: !ScanService.requiresAutomaticServerCatalogResourceGate(source.type)) == .allowed else {
             scheduleRetry(sourceID: source.id, retryCount: retryCount)
             return .postponed
         }
@@ -713,7 +735,8 @@ extension ServerCatalogAutoRefreshCoordinator {
 
     private func automaticRefreshEligibility(for sourceID: String, checksInterval: Bool) -> () -> Bool {
         { [weak self] in
-            guard let self, let source = self.sourcesStore.source(id: sourceID), self.isCheckable(source) else {
+            guard let self, let source = self.sourcesStore.source(id: sourceID), self.isCheckable(source),
+                  self.scanService.mayResumeUnattended(sourceID, at: Date()) else {
                 return false
             }
             if checksInterval, !SourceAutomaticRefreshPolicy.shouldRefreshFiles(
@@ -721,7 +744,8 @@ extension ServerCatalogAutoRefreshCoordinator {
                 lastAttemptAt: self.lastFileRefreshAttemptAt[sourceID],
                 interval: self.refreshInterval(for: sourceID)
             ) { return false }
-            guard self.workEligibility(for: .retry, requiresNetwork: source.type != .local) == .allowed else {
+            let allowsPlayback = !ScanService.requiresAutomaticServerCatalogResourceGate(source.type)
+            guard self.workEligibility(for: .retry, requiresNetwork: source.type != .local, allowsSteadyPlayback: allowsPlayback) == .allowed else {
                 self.scheduleRetry(sourceID: sourceID, retryCount: 0)
                 return false
             }
@@ -753,8 +777,7 @@ extension ServerCatalogAutoRefreshCoordinator {
         continuingScanInBackground: Bool = false,
         allowsSteadyPlayback: Bool = true
     ) -> ServerCatalogRefreshEligibility {
-        let network = NetworkMonitor.shared
-        return ServerCatalogRefreshWorkPolicy.eligibility(
+        ServerCatalogRefreshWorkPolicy.eligibility(
             trigger: trigger,
             applicationIsActive: applicationIsActive,
             hasDeterminedNetwork: network.hasDeterminedPath,
@@ -794,6 +817,22 @@ extension ServerCatalogAutoRefreshCoordinator {
         )
     }
 
+    private func waitForNetworkIfNeeded() {
+        guard !watchingNetwork, !network.isOnUnmeteredNetwork else { return }
+        watchingNetwork = true
+        withObservationTracking {
+            _ = network.isOnUnmeteredNetwork
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.watchingNetwork = false
+                guard !self.deferredSourceIDs.isEmpty else { return }
+                if self.network.isOnUnmeteredNetwork { self.resumeDeferredChecks() }
+                else { self.waitForNetworkIfNeeded() }
+            }
+        }
+    }
+
     private func scheduleRetry(
         sourceID: String,
         retryCount: Int,
@@ -801,6 +840,7 @@ extension ServerCatalogAutoRefreshCoordinator {
     ) {
         guard isEnabled(for: sourceID) else { return }
         deferredSourceIDs.insert(sourceID)
+        waitForNetworkIfNeeded()
         retryTasks.removeValue(forKey: sourceID)?.cancel()
         let boundedRetryCount = min(retryCount, Self.maximumRetryCount)
         let exponent = min(boundedRetryCount, 3)
@@ -854,48 +894,6 @@ extension ServerCatalogAutoRefreshCoordinator {
             )
         }
         present(Feedback(message: message, tone: .success))
-    }
-
-    private static func feedback(for summary: ServerCatalogRefreshSummary) -> Feedback? {
-        func names(_ list: [String]) -> String {
-            list.formatted(.list(type: .and))
-        }
-        switch summary.headline {
-        case .nothingToCheck:
-            return nil
-        case .refreshing(let sourceNames):
-            return Feedback(
-                message: String(
-                    format: String(localized: "server_refresh_found_changes_format"),
-                    names(sourceNames)
-                ),
-                tone: .info
-            )
-        case .alreadyScanning:
-            return Feedback(message: String(localized: "server_refresh_already_scanning"), tone: .info)
-        case .partlyUnreachable(let sourceNames):
-            return Feedback(
-                message: String(
-                    format: String(localized: "server_refresh_partly_unreachable_format"),
-                    names(sourceNames)
-                ),
-                tone: .warning
-            )
-        case .upToDate:
-            return Feedback(message: String(localized: "server_refresh_up_to_date"), tone: .success)
-        case .unreachable(let sourceNames):
-            return Feedback(
-                message: String(
-                    format: String(localized: "server_refresh_unreachable_format"),
-                    names(sourceNames)
-                ),
-                tone: .warning
-            )
-        case .stillChecking:
-            return Feedback(message: String(localized: "server_refresh_still_checking"), tone: .info)
-        case .postponed:
-            return Feedback(message: String(localized: "server_refresh_postponed"), tone: .info)
-        }
     }
 
     private func present(_ newFeedback: Feedback?) {

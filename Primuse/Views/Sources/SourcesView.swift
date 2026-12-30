@@ -1213,13 +1213,13 @@ struct SourcesContentView: View {
            dirs.isEmpty {
             return String(localized: source.usesExternalFilePicker ? "gdrive_status_no_files" : "source_card_status_no_directories")
         }
-        guard let lastScannedAt = source.lastScannedAt else {
-            return sourceStore.neverScannedText(source)
+        let format = String(localized: "source_card_status_last_scan_format")
+        let scan = source.lastScannedAt.map { String(format: format, SourceDateText.relative($0)) }
+        guard let check = AppServices.shared.serverCatalogAutoRefresh.lastCheckAfterScan(for: source) else {
+            return scan ?? sourceStore.neverScannedText(source)
         }
-        return String(
-            format: String(localized: "source_card_status_last_scan_format"),
-            SourceDateText.relative(lastScannedAt)
-        )
+        let checked = String(format: String(localized: "Last checked: %@"), SourceDateText.relative(check))
+        return [checked, scan].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// 每张卡片只有一个主按钮:选目录、扫描、导入或同步。出错时换成体检。

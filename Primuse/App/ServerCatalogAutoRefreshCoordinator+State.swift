@@ -1,11 +1,76 @@
 import Foundation
 import PrimuseKit
 
+@MainActor
+protocol CatalogRefreshNetwork: AnyObject {
+    var hasDeterminedPath: Bool { get }
+    var isReachable: Bool { get }
+    var isOnUnmeteredNetwork: Bool { get }
+}
+
+extension NetworkMonitor: CatalogRefreshNetwork {}
+
 extension ServerCatalogAutoRefreshCoordinator {
+    static func feedback(for summary: ServerCatalogRefreshSummary) -> Feedback? {
+        func names(_ list: [String]) -> String {
+            list.formatted(.list(type: .and))
+        }
+        switch summary.headline {
+        case .nothingToCheck:
+            return nil
+        case .refreshing(let sourceNames):
+            return Feedback(
+                message: String(
+                    format: String(localized: "server_refresh_found_changes_format"),
+                    names(sourceNames)
+                ),
+                tone: .info
+            )
+        case .alreadyScanning:
+            return Feedback(message: String(localized: "server_refresh_already_scanning"), tone: .info)
+        case .partlyUnreachable(let sourceNames):
+            return Feedback(
+                message: String(
+                    format: String(localized: "server_refresh_partly_unreachable_format"),
+                    names(sourceNames)
+                ),
+                tone: .warning
+            )
+        case .upToDate:
+            return Feedback(message: String(localized: "server_refresh_up_to_date"), tone: .success)
+        case .unreachable(let sourceNames):
+            return Feedback(
+                message: String(
+                    format: String(localized: "server_refresh_unreachable_format"),
+                    names(sourceNames)
+                ),
+                tone: .warning
+            )
+        case .stillChecking:
+            return Feedback(message: String(localized: "server_refresh_still_checking"), tone: .info)
+        case .postponed:
+            return Feedback(message: String(localized: "server_refresh_postponed"), tone: .info)
+        }
+    }
+
+    struct Activation {
+        private var wasBackgrounded = false
+        private(set) var isActive = false
+
+        /// 系统通知与场景回调可能各报一次激活。只有真正离开后台才算重新打开。
+        mutating func update(active: Bool, enteredBackground: Bool) -> ServerCatalogRefreshTrigger? {
+            if enteredBackground { wasBackgrounded = true }
+            let changed = active != isActive
+            isActive = active
+            guard changed, active else { return nil }
+            defer { wasBackgrounded = false }
+            return wasBackgrounded ? .launch : .foreground
+        }
+    }
+
     /// 扫了一半的自动扫描能不能接着做，见 `ServerCatalogRefreshWorkPolicy.continuationEligibility`。
     func unfinishedScanMayContinue(startedByUser: Bool, isRunning: Bool) -> Bool {
-        let network = NetworkMonitor.shared
-        return ServerCatalogRefreshWorkPolicy.continuationEligibility(
+        ServerCatalogRefreshWorkPolicy.continuationEligibility(
             startedByUser: startedByUser,
             isRunning: isRunning,
             applicationIsActive: applicationIsActive,
@@ -83,6 +148,7 @@ extension ServerCatalogAutoRefreshCoordinator {
 
     struct PendingMarker: Sendable {
         let identityFingerprint: String
+        let checkedAt: Date
         let serverScanAt: Date?
         let itemCount: Int64?
         let contentRevision: String?

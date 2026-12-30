@@ -364,6 +364,21 @@ struct ServerCatalogAutoRefreshPolicyTests {
         )
     }
 
+    @Test func initialNetworkDeferralKeepsOpeningUntilFirstProbeOnly() {
+        var rounds = ServerCatalogCheckRounds(concludedAt: [source: asked])
+        rounds.requestOnOpen(source)
+        #expect(delay(rounds, .retry, after: 5, interval: .onAppOpen, lastCheckedAt: asked) == 0)
+        #expect(delay(rounds, .retry, after: 5, interval: .oneHour) == 3595)
+        rounds.ask(source, identity: login, at: asked.addingTimeInterval(10))
+        rounds.requestOnOpen(source)
+        #expect(delay(rounds, .retry, after: 11, interval: .onAppOpen) == 59)
+        rounds.conclude(source)
+        #expect(delay(rounds, .retry, after: 12, interval: .onAppOpen) == 898)
+        rounds.requestOnOpen(source)
+        rounds.abandon(source)
+        #expect(delay(rounds, .retry, after: 13, interval: .onAppOpen) == 897)
+    }
+
     /// 服务器还在扫描时，五分钟后的跟进曾被所选间隔盖过，最长要等 24 小时才再问。
     @Test func aScanningServerIsAskedAgainWithoutWaitingForTheInterval() {
         var rounds = ServerCatalogCheckRounds()

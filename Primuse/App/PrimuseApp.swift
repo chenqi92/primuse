@@ -2124,7 +2124,7 @@ struct PrimuseApp: App {
                 #endif
                 .onChange(of: scenePhase) { previousPhase, newPhase in
                     metadataBackfill.readingConfigurationChanged()
-                    serverCatalogAutoRefresh.setApplicationActive(newPhase == .active)
+                    serverCatalogAutoRefresh.setApplicationActive(newPhase == .active, enteredBackground: newPhase == .background)
                     #if os(iOS) || os(macOS)
                     audioCacheSync.setApplicationActive(newPhase != .background)
                     #endif

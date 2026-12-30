@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -35,6 +36,106 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
     override func tearDown() async throws {
         session.invalidateAndCancel()
         FakeNavidromeURLProtocol.remove(host)
+    }
+
+    func testOnlyGenuineReopenBypassesRecentCheckAndDuplicateActivationIsCoalesced() {
+        var activation = ServerCatalogAutoRefreshCoordinator.Activation()
+        XCTAssertEqual(activation.update(active: true, enteredBackground: false), .foreground)
+        XCTAssertNil(activation.update(active: false, enteredBackground: false))
+        XCTAssertEqual(activation.update(active: true, enteredBackground: false), .foreground)
+        XCTAssertNil(activation.update(active: false, enteredBackground: false))
+        XCTAssertNil(activation.update(active: false, enteredBackground: true))
+        XCTAssertNil(activation.update(active: false, enteredBackground: false))
+        XCTAssertEqual(activation.update(active: true, enteredBackground: false), .launch)
+        XCTAssertNil(activation.update(active: true, enteredBackground: false))
+    }
+
+    @MainActor @Observable
+    fileprivate final class TestNetwork: CatalogRefreshNetwork {
+        var hasDeterminedPath = true
+        var isReachable = true
+        var isOnUnmeteredNetwork = true
+    }
+
+    func testReopeningInsideCooldownChecksAndImportsNewAlbum() async throws {
+        let suite = "CatalogReopen-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { @MainActor in
+            defaults.removePersistentDomain(forName: suite)
+            try FileManager.default.removeItem(at: root)
+        }
+        let connector = try XCTUnwrap(source)
+        let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"), publishesKeychainOptOuts: false)
+        var initial = MusicSource(id: sourceID, name: "Test", type: .navidrome, host: host)
+        initial.lastScannedAt = Date()
+        initial.songCount = 3
+        let configuration = initial
+        store.add(configuration)
+        let manager = SourceManager(sourcesProvider: { [configuration] }, connectorFactory: { _ in connector })
+        let scan = finishingAtTeardown(ScanService(
+            fileManager: ScanStateRootFileManager(root: root.appendingPathComponent("scan")),
+            connectorProvider: { _ in connector },
+            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) },
+            reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
+        ))
+        scan.automaticScansAllowed = { true }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
+        await library.whenReady()
+        let player = AudioPlayerService(
+            library: library, playbackSettings: PlaybackSettingsStore(defaults: defaults),
+            playbackSessionStore: PlaybackSessionStore(url: root.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in }
+        )
+        let scraper = MusicScraperService(sourceManager: manager, checkpointDirectory: root.appendingPathComponent("scrape"))
+        let network = TestNetwork()
+        let refresh = ServerCatalogAutoRefreshCoordinator(
+            sourceManager: manager, scanService: scan, library: library, sourcesStore: store,
+            scraperService: scraper, player: player, defaults: defaults, network: network
+        )
+        defer {
+            refresh.setEnabled(false, for: sourceID)
+            scraper.cancel()
+        }
+        var commits = 0
+        scan.successfulSourceScanHandler = { [weak refresh] id, completion in
+            commits += 1
+            refresh?.sourceScanSucceeded(sourceID: id, completion: completion)
+        }
+        refresh.setApplicationActive(true)
+        refresh.setRefreshInterval(.onAppOpen, for: sourceID)
+        refresh.setEnabled(true, for: sourceID)
+        refresh.startColdLaunchRefresh(after: .zero)
+        for _ in 0..<150 where refresh.lastCheckAfterScan(for: configuration) == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let firstCheck = try XCTUnwrap(refresh.lastCheckAfterScan(for: configuration))
+        XCTAssertEqual(commits, 0)
+        XCTAssertEqual(store.source(id: sourceID)?.lastScannedAt, configuration.lastScannedAt)
+        // 后台回来时还没有网络路径。只改曲目总数，服务器时钟还在同一秒。
+        refresh.setApplicationActive(false, enteredBackground: true)
+        network.hasDeterminedPath = false
+        network.isReachable = false
+        network.isOnUnmeteredNetwork = false
+        server.addAlbum("C", tracks: ["c1"])
+        refresh.setApplicationActive(true)
+        refresh.setApplicationActive(true)
+        for _ in 0..<100 where !refresh.watchingNetwork { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(refresh.watchingNetwork)
+        XCTAssertEqual(refresh.lastCheckAfterScan(for: configuration), firstCheck)
+        XCTAssertEqual(commits, 0)
+        network.hasDeterminedPath = true
+        network.isReachable = true
+        network.isOnUnmeteredNetwork = true
+        for _ in 0..<300 where commits == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(commits, 1, scan.scanStates[sourceID]?.failureMessage ?? "Missing commit")
+        let updated = try XCTUnwrap(store.source(id: sourceID))
+        XCTAssertGreaterThan(try XCTUnwrap(updated.lastScannedAt), firstCheck)
+        XCTAssertEqual(updated.songCount, 4)
+        let count = await library.settledSongCount(forSourceID: sourceID)
+        XCTAssertEqual(count, 4)
+        XCTAssertNil(refresh.lastCheckAfterScan(for: updated))
     }
 
     func testLaunchFollowsRunningScanAndPicksUpNewAlbumWithoutStartingAnotherScan() async throws {
