@@ -1037,6 +1037,7 @@ struct ContentView: View {
     var selectedTab: Int { tabSelection.value(stored: storedTab) }
     @AppStorage(AppTabConfiguration.storageKey) private var hiddenTabsMask = 0
     @AppStorage(AppTabConfiguration.joinsSearchTabStorageKey) private var joinsSearchTab = false
+    @AppStorage(AppTabConfiguration.extraSectionStorageKey) private var extraSectionRaw = ""
     @State var supplementaryTab: AppNavigationTab?
     @State private var pendingSupplementaryTab: AppNavigationTab?
     @AppStorage(PlayerAppearancePreferences.pinsMiniPlayerKey)
@@ -1147,7 +1148,8 @@ struct ContentView: View {
     }
 
     private var tabConfiguration: AppTabConfiguration {
-        rootLayout.tabConfiguration(hiddenMask: hiddenTabsMask)
+        let section = UIDevice.current.userInterfaceIdiom == .phone ? LibrarySection(rawValue: extraSectionRaw) : nil
+        return rootLayout.tabConfiguration(hiddenMask: hiddenTabsMask, extraSection: section)
     }
 
     private var hiddenSettingsAction: (@MainActor () -> Void)? {
@@ -1351,14 +1353,17 @@ struct ContentView: View {
     private func visibleTabPage(_ tab: AppNavigationTab) -> some View {
         // Hidden destinations are hosted by the sheet, so only one instance consumes navigation requests.
         if tabConfiguration.isVisible(tab) {
-            tabPage(tab)
-                .systemTabBarChrome(systemTabBarVisibility)
-                .legacyMiniPlayerClearance(legacyMiniPlayerInset) { clearance in
-                    if abs(legacyTabBarClearance - clearance) > 0.5 {
-                        legacyTabBarClearance = clearance
-                    }
-                }
+            withTabChrome(tabPage(tab))
         }
+    }
+
+    private func withTabChrome(_ page: some View) -> some View {
+        page.systemTabBarChrome(systemTabBarVisibility)
+            .legacyMiniPlayerClearance(legacyMiniPlayerInset) { clearance in
+                if abs(legacyTabBarClearance - clearance) > 0.5 {
+                    legacyTabBarClearance = clearance
+                }
+            }
     }
 
     @TabContentBuilder<Int> private var navigationTabs: some TabContent<Int> {
@@ -1370,6 +1375,12 @@ struct ContentView: View {
             visibleTabPage(.library)
         }
         .hidden(!tabConfiguration.isVisible(.library))
+        if let section = tabConfiguration.extraSection {
+            Tab(section.localizedTitle, systemImage: section.icon, value: AppTabConfiguration.extraTabValue) {
+                withTabChrome(LibraryView(rootSection: section).id(section))
+                    .environment(\.librarySearchTab, AppTabConfiguration.extraTabValue)
+            }
+        }
         Tab(String(localized: "search_title"), systemImage: "magnifyingglass", value: 2, role: searchTabRole) {
             visibleTabPage(.search)
         }
@@ -2153,22 +2164,23 @@ struct ContentView: View {
             get: { tabConfiguration.selection(for: selectedTab) },
             set: { tab in
                 // TabView also writes its restored selection during mounting; that is not a user switch.
-                guard tab != tabConfiguration.selection(for: selectedTab) else { return }
+                guard tab == tabConfiguration.selection(for: tab), tab != tabConfiguration.selection(for: selectedTab) else { return }
                 // 点底部「搜索」进来就直接弹出键盘, 不必再点一次搜索框。
                 // 只认真的切换: 启动时恢复到搜索页不该自己弹键盘。
                 // 搜索框由标签栏托管时由系统来弹, 见 searchTabHostsSearchField。
-                if AppTabSelectionPolicy.resolve(tab) == 2, selectedTab != 2,
+                if tab == 2, selectedTab != 2,
                    !searchTabHostsSearchField {
                     searchFieldActivationRequested = true
                 }
-                TabSwitchFadeThrough.begin(from: selectedTab, to: AppTabSelectionPolicy.resolve(tab), home: homeModel.visibleRefresh)
+                TabSwitchFadeThrough.begin(from: selectedTab, to: tab, extraSection: tabConfiguration.extraSection,
+                                           home: homeModel.visibleRefresh)
                 selectTab(tab, afterTransition: true)
             }
         )
     }
 
     func selectTab(_ tab: Int, requestedSearch: String? = nil, afterTransition: Bool = false) {
-        let tab = AppTabSelectionPolicy.resolve(tab)
+        let tab = AppTabSelectionPolicy.resolve(tab, extraSection: tabConfiguration.extraSection)
         if tab == 2, selectedTab != 2 || requestedSearch != nil {
             searchText = SearchReopenBehavior.load().query(previous: searchText, requested: requestedSearch)
             if !searchPath.isEmpty { searchPath = NavigationPath() }
@@ -2871,21 +2883,6 @@ private struct HomeTabPage: View, @MainActor Equatable {
             )
         }
     }
-}
-
-/// 资料库这一页签本身，同 `HomeTabPage`：外壳重算时不跟着整页重跑。深链要靠父视图送进来，
-/// 所以比较建页时那一刻的深链值（绑定两边读到的都是同一份当前值，比不出变化）。
-private struct LibraryTabPage: View, @MainActor Equatable {
-    let deepLink: Binding<LibraryDeepLink?>
-    let deepLinkValue: LibraryDeepLink?
-    let targetMinimalSection: LibrarySection?
-    let onActiveSectionChange: (LibrarySection?) -> Void
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.deepLinkValue == rhs.deepLinkValue && lhs.targetMinimalSection == rhs.targetMinimalSection
-    }
-
-    var body: some View { LibraryView(deepLink: deepLink, targetMinimalSection: targetMinimalSection, onActiveSectionChange: onActiveSectionChange) }
 }
 
 /// 回调通过外层状态和绑定读写。直接捕获的减弱动态效果与书写方向也要参与比较。

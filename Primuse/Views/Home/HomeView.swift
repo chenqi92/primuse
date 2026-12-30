@@ -1623,7 +1623,7 @@ struct HomeView: View {
             .minimalNavigationRoot(page: .home)
             .toolbar(homeFilterConfiguration.appearance == .inlineTitle && !homeFilterSpaces.isEmpty ? .hidden : .automatic, for: .navigationBar)
             .background {
-                HomeTabDoubleTapObserver(enabled: canPresentSubtabs && subtabDoubleTap && isHomeVisible) {
+                ActiveTabTapObserver(enabled: canPresentSubtabs && subtabDoubleTap && isHomeVisible) {
                     let expanded = !subtabsAreVisible
                     setSubtabsExpanded(expanded)
                     if expanded { homeScrollPosition.scrollTo(y: 0) }

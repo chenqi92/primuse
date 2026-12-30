@@ -6,6 +6,39 @@ import PrimuseKit
 @testable import Primuse
 
 final class StandardLibrarySectionTabsTests: XCTestCase {
+    func testExtraSectionRestoresOnlyInStandardTabsAndPreservesHiddenDestinations() {
+        let extra = AppTabConfiguration.extraTabValue
+        for mask in 0..<15 {
+            let original = AppTabConfiguration(hiddenMask: mask)
+            let customized = AppNavigationRootLayout.standardTabs.tabConfiguration(hiddenMask: mask, extraSection: .playlists)
+            XCTAssertEqual(customized.selection(for: extra), extra)
+            XCTAssertEqual(customized.hiddenMask, mask)
+            for tab in AppNavigationTab.allCases {
+                XCTAssertEqual(customized.selection(for: tab.rawValue), original.selection(for: tab.rawValue))
+            }
+            XCTAssertEqual(original.selection(for: extra), original.visibleTabs.first?.rawValue)
+        }
+        for layout in [AppNavigationRootLayout.standardSidebar, .minimal, .homeOnly] {
+            let configuration = layout.tabConfiguration(hiddenMask: 1, extraSection: .playlists)
+            XCTAssertNil(configuration.extraSection)
+            XCTAssertEqual(configuration.selection(for: extra), AppNavigationTab.home.rawValue)
+        }
+    }
+
+    @MainActor
+    func testExtraSectionAndLibrarySearchStayIndependent() {
+        let search = LibrarySearchNavigation()
+        let extra = AppTabConfiguration.extraTabValue
+        let owner = UUID()
+        search.register(owner: UUID(), tab: 1) { LibrarySearchScope(title: "Album", songIDs: ["track-a"]) }
+        search.register(owner: owner, tab: extra) { LibrarySearchScope(title: "Playlist", songIDs: ["track-b"]) }
+        XCTAssertEqual(search.scope(for: extra)?.songIDs, ["track-b"])
+        XCTAssertEqual(search.scope(for: 1)?.songIDs, ["track-a"])
+        search.remove(owner: owner)
+        XCTAssertNil(search.scope(for: extra))
+        XCTAssertEqual(search.scope(for: 1)?.songIDs, ["track-a"])
+    }
+
     func testSubtabsRemainVisibleWithoutTriggersAndCollapseWithEitherTrigger() {
         for pull in [false, true] {
             for doubleTap in [false, true] {

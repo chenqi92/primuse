@@ -4387,6 +4387,8 @@
 // MARK: - Navigation mode
 "navigation_mode_title" = "Navigation";
 "navigation_tabs_title" = "Untere Tableiste";
+"navigation_tabs_extra" = "Zusätzlicher Tab";
+"navigation_tabs_scroll_to_top" = "Durch erneutes Tippen auf den aktiven Tab nach oben scrollen";
 "navigation_tabs_join_search" = "Suche bei den anderen Tabs anzeigen";
 "navigation_tabs_join_search_footer" = "Wenn aus, steht die Suche einzeln rechts. Wenn an, liegt sie in derselben Leiste wie Start und Mediathek.";
 "navigation_standard_mode" = "Standardmodus";

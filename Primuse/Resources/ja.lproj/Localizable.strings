@@ -4388,6 +4388,8 @@
 // MARK: - Navigation mode
 "navigation_mode_title" = "ナビゲーション";
 "navigation_tabs_title" = "下部タブバー";
+"navigation_tabs_extra" = "追加のタブ";
+"navigation_tabs_scroll_to_top" = "選択中のタブをもう一度タップして先頭に戻る";
 "navigation_tabs_join_search" = "検索をほかのタブと並べる";
 "navigation_tabs_join_search_footer" = "オフのときは検索が右側に独立して表示されます。オンにするとホームやライブラリと同じバーに並びます。";
 "navigation_standard_mode" = "標準モード";

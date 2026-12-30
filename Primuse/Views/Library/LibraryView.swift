@@ -669,7 +669,12 @@ struct LibraryView: View {
     @State private var didRestorePersistedPage = false
     @State private var showQuickAccessEditor = false
     @AppStorage("primuse.navigation.libraryPage.v1")
-    private var persistedPageID = ""
+    private var libraryPageID = ""
+    // 独立分类有自己的导航栈，不能覆盖资料库标签下次启动要恢复的页面。
+    private var persistedPageID: String {
+        get { rootSection == nil ? libraryPageID : "" }
+        nonmutating set { if rootSection == nil { libraryPageID = newValue } }
+    }
     @AppStorage(LibraryIconStyle.storageKey)
     private var iconStyle = LibraryIconStyle.colorful
     @AppStorage(LibraryPinStorage.defaultsKey)
@@ -863,27 +868,21 @@ struct LibraryView: View {
                     AlbumDetailView(album: album)
                         .mediaZoomDestination(.album, id: album.id)
                 }
-                .onAppear {
-                    persistedPageID = "album:\(album.id)"
-                }
+                .onAppear { persistedPageID = "album:\(album.id)" }
             }
             .navigationDestination(for: Artist.self) { artist in
                 readyContent(readiness: LibraryStackDetail.artist.readiness) {
                     ArtistDetailView(artist: artist)
                         .mediaZoomDestination(.artist, id: artist.id)
                 }
-                .onAppear {
-                    persistedPageID = "artist:\(artist.id)"
-                }
+                .onAppear { persistedPageID = "artist:\(artist.id)" }
             }
             .navigationDestination(for: Playlist.self) { playlist in
                 readyContent(readiness: LibraryStackDetail.playlist.readiness) {
                     PlaylistDetailView(playlist: playlist)
                         .mediaZoomDestination(.playlist, id: playlist.id)
                 }
-                .onAppear {
-                    persistedPageID = "playlist:\(playlist.id)"
-                }
+                .onAppear { persistedPageID = "playlist:\(playlist.id)" }
             }
             // 流派、智能歌单的详情也登记在栈根上（分类页里的那份让出来，见
             // `libraryStackRegistersCollectionDetails`）。登记在分类页里面时，极简模式下点流派

@@ -67,7 +67,7 @@ Primuse/Views/Components/MediaDetailActionBar.swift	1628
 Primuse/Views/Components/MinimalShell.swift	1253
 Primuse/Views/Components/SongRowView.swift	2639
 Primuse/Views/Components/StoredCoverArtView.swift	2257
-Primuse/Views/ContentView.swift	3545
+Primuse/Views/ContentView.swift	3542
 Primuse/Views/Home/HomeFoldersSection.swift	2278
 Primuse/Views/Home/HomeForYouSection.swift	1021
 Primuse/Views/Home/HomeHeroRecommendations.swift	1087
@@ -79,7 +79,7 @@ Primuse/Views/Library/AlbumDetailView.swift	1499
 Primuse/Views/Library/AlbumGridView.swift	1091
 Primuse/Views/Library/ArtistDetailView.swift	1146
 Primuse/Views/Library/LibraryInsightCard.swift	1011
-Primuse/Views/Library/LibraryView.swift	2351
+Primuse/Views/Library/LibraryView.swift	2350
 Primuse/Views/Library/LyricsEditorView.swift	3769
 Primuse/Views/Library/LyricsSourcesView.swift	1070
 Primuse/Views/Library/PlaylistDetailView.swift	2773
@@ -121,7 +121,7 @@ Primuse/Views/Settings/NowPlayingStylePreview.swift	1158
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1192
 Primuse/Views/Settings/PlaylistImportView.swift	3811
 Primuse/Views/Settings/SettingsView.swift	3864
-Primuse/Views/Settings/ThemeColorSettingsView.swift	1067
+Primuse/Views/Settings/ThemeColorSettingsView.swift	1006
 Primuse/Views/Sharing/LyricPoster/LyricPosterShareSheet.swift	1188
 Primuse/Views/Sharing/ServerMediaShareSheet.swift	2858
 Primuse/Views/Sources/AddSourceView.swift	2860

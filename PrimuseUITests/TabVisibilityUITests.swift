@@ -2,6 +2,125 @@ import XCTest
 
 @MainActor
 final class TabVisibilityUITests: XCTestCase {
+    func testExtraLibraryTabCanBeAddedReplacedAndRemoved() throws {
+        continueAfterFailure = false
+        let app = configuredApp()
+        app.launchArguments += ["-primuse.player.pinsMiniPlayer", "YES", "-primuse.diagnostics.frameRateHUD", "NO",
+                                "-primuse.navigation.selectedTab.v1", "3"]
+        launch(app)
+        let tabs = app.tabBars.buttons
+        XCTAssertTrue(tabs["设置"].waitForExistence(timeout: 25))
+        try XCTSkipUnless(tabs.count == 4 && tabs["首页"].exists && tabs["资料库"].exists && tabs["搜索"].exists,
+                          "需要默认的四个标签")
+        openTabEditor(app)
+        let toggle = app.switches["navigation.scrollToTop"]
+        XCTAssertEqual(toggle.value as? String, "0")
+        chooseExtraTab("歌单", in: app)
+        setScrollToTop(true, in: app)
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertFalse(tabs["歌单"].exists)
+        openTabEditor(app)
+        XCTAssertEqual(toggle.value as? String, "0")
+        chooseExtraTab("歌单", in: app)
+        setScrollToTop(true, in: app)
+        let done = app.buttons["navigation.applyTabs"]
+        addTeardownBlock { @MainActor in
+            if (self.testRun?.totalFailureCount ?? 0) > 0 {
+                app.terminate()
+                self.launch(app)
+                self.openTabEditor(app)
+                self.chooseExtraTab("已关闭", in: app)
+                self.setScrollToTop(false, in: app)
+                done.tap()
+                tabs["首页"].tap()
+            }
+        }
+        done.tap()
+        XCTAssertTrue(tabs["歌单"].waitForExistence(timeout: 8))
+        XCTAssertEqual(tabs.count, 5)
+        tabs["歌单"].tap()
+        XCTAssertTrue(app.navigationBars["歌单"].waitForExistence(timeout: 12))
+        XCTAssertTrue(tabs["歌单"].isSelected)
+        tabs["资料库"].tap()
+        XCTAssertTrue(tabs["资料库"].isSelected)
+        tabs["歌单"].tap()
+        XCTAssertTrue(app.navigationBars["歌单"].waitForExistence(timeout: 8))
+        app.terminate()
+        launch(app)
+        XCTAssertTrue(tabs["歌单"].waitForExistence(timeout: 25))
+        openTabEditor(app)
+        XCTAssertEqual(toggle.value as? String, "1")
+        chooseExtraTab("专辑", in: app)
+        done.tap()
+        XCTAssertTrue(tabs["专辑"].waitForExistence(timeout: 8))
+        XCTAssertFalse(tabs["歌单"].exists)
+        tabs["专辑"].tap()
+        XCTAssertTrue(app.navigationBars["专辑"].waitForExistence(timeout: 12))
+        openTabEditor(app)
+        chooseExtraTab("已关闭", in: app)
+        setScrollToTop(false, in: app)
+        done.tap()
+        XCTAssertTrue(tabs["专辑"].waitForNonExistence(timeout: 8))
+        XCTAssertEqual(tabs.count, 4)
+        tabs["首页"].tap()
+        XCTAssertTrue(tabs["首页"].isSelected)
+    }
+
+    func testReselectReturnsFromDetailBeforeScrollingRootToTop() {
+        continueAfterFailure = false
+        let app = configuredApp()
+        app.launchArguments += ["-primuse.navigation.scrollToTopOnReselect", "YES",
+                                "-primuse.player.pinsMiniPlayer", "YES", "-primuse.diagnostics.frameRateHUD", "NO",
+                                "-primuse.navigation.selectedTab.v1", "3", "-primuse.navigation.hiddenTabs.v1", "0"]
+        launch(app)
+        let settings = app.tabBars.buttons["设置"]
+        let firstRow = app.staticTexts["音乐源管理"].firstMatch
+        XCTAssertTrue(firstRow.waitForExistence(timeout: 25))
+        XCTAssertTrue(firstRow.isHittable)
+        openAppearance(app)
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
+        XCTAssertFalse(firstRow.exists && firstRow.isHittable)
+        app.tabBars.buttons["首页"].tap()
+        settings.tap()
+        XCTAssertFalse(firstRow.exists && firstRow.isHittable)
+        settings.tap()
+        XCTAssertTrue(firstRow.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        app.tabBars.buttons["首页"].tap()
+        XCTAssertTrue(app.tabBars.buttons["首页"].isSelected)
+    }
+
+    private func openTabEditor(_ app: XCUIApplication) {
+        let editor = app.buttons["navigation.editTabs"]
+        if !editor.exists {
+            let settings = app.tabBars.buttons["设置"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 8))
+            if !settings.isSelected { settings.tap() }
+            if !editor.waitForExistence(timeout: 2) { openAppearance(app) }
+        }
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        editor.tap()
+        XCTAssertTrue(app.buttons["navigation.extraTab"].waitForExistence(timeout: 5))
+    }
+
+    private func setScrollToTop(_ enabled: Bool, in app: XCUIApplication) {
+        let toggle = app.switches["navigation.scrollToTop"]
+        if (toggle.value as? String == "1") != enabled {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        XCTAssertEqual(toggle.value as? String, enabled ? "1" : "0")
+    }
+
+    private func chooseExtraTab(_ title: String, in app: XCUIApplication) {
+        app.buttons["navigation.extraTab"].tap()
+        let option = app.buttons[title].firstMatch
+        if !option.waitForExistence(timeout: 2), title == "已关闭" {
+            app.buttons["专辑"].firstMatch.swipeDown()
+        }
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        option.tap()
+    }
+
     func testHomeOnlyMenuReturnsToHomeFromEveryDestination() {
         continueAfterFailure = false
         let app = configuredApp(mode: "homeOnly")
@@ -88,7 +207,7 @@ final class TabVisibilityUITests: XCTestCase {
         action.tap()
     }
 
-    private func chooseNavigationMode(_ title: String, in app: XCUIApplication) {
+    private func openAppearance(_ app: XCUIApplication) {
         let appearance = app.staticTexts["颜色和图标"].firstMatch
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 10))
         for _ in 0..<5 {
@@ -97,8 +216,12 @@ final class TabVisibilityUITests: XCTestCase {
         }
         XCTAssertTrue(appearance.isHittable)
         appearance.tap()
+        XCTAssertTrue(app.buttons["navigation.mode"].waitForExistence(timeout: 8))
+    }
+
+    private func chooseNavigationMode(_ title: String, in app: XCUIApplication) {
+        openAppearance(app)
         let picker = app.buttons["navigation.mode"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 8))
         picker.tap()
         let option = app.buttons[title].firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 5))

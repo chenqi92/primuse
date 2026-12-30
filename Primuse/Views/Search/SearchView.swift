@@ -108,7 +108,7 @@ final class LibrarySearchNavigation {
     }
 
     func scope(for tab: Int) -> LibrarySearchScope? {
-        guard tab == 1 else { return nil }
+        guard tab == AppNavigationTab.library.rawValue || tab == AppTabConfiguration.extraTabValue else { return nil }
         return entries.last { $0.tab == tab }?.resolve()
     }
 }

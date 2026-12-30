@@ -2559,6 +2559,8 @@
 "music_video_badge" = "Teledysk";
 "navigation_mode_title" = "Nawigacja";
 "navigation_tabs_title" = "Dolny pasek kart";
+"navigation_tabs_extra" = "Dodatkowa karta";
+"navigation_tabs_scroll_to_top" = "Stuknij aktywną kartę ponownie, aby wrócić na górę";
 "navigation_tabs_join_search" = "Wyszukiwanie razem z innymi kartami";
 "navigation_tabs_join_search_footer" = "Gdy wyłączone, wyszukiwanie jest osobno po prawej. Po włączeniu znajduje się na tym samym pasku co Start i Biblioteka.";
 "network" = "Sieć";

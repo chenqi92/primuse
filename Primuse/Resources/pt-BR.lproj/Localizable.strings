@@ -2559,6 +2559,8 @@
 "music_video_badge" = "Vídeo musical";
 "navigation_mode_title" = "Navegação";
 "navigation_tabs_title" = "Barra inferior de abas";
+"navigation_tabs_extra" = "Aba adicional";
+"navigation_tabs_scroll_to_top" = "Tocar novamente na aba ativa para voltar ao topo";
 "navigation_tabs_join_search" = "Manter Buscar junto às outras abas";
 "navigation_tabs_join_search_footer" = "Desativado, Buscar fica separado à direita. Ativado, fica na mesma barra de Início e Biblioteca.";
 "network" = "Rede";

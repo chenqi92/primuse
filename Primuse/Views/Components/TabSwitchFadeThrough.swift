@@ -75,7 +75,16 @@ struct TabSelectionObserver: View {
 /// Binding 初始化会读取当前标签，将这次观察限制在 TabView 内。
 struct TabSelectionHost<Content: View>: View {
     let content: () -> Content
-    var body: some View { content() }
+    @AppStorage(AppTabConfiguration.scrollToTopStorageKey) private var scrollToTop = false
+
+    var body: some View {
+        // 整个 TabView 共用一个观察者。把控制器包在单页的 NavigationStack 外面会阻断系统的点按返回。
+        content().background {
+            if scrollToTop, UIDevice.current.userInterfaceIdiom == .phone {
+                ActiveTabTapObserver(enabled: true)
+            }
+        }
+    }
 }
 
 /// 没有触摸时，首屏布局和资料库恢复也可能占满主线程。连续几次按时醒来才开始一段预排。
@@ -345,7 +354,7 @@ enum TabSwitchFadeThrough {
     }
 
     /// 用户点了另一个标签、真的换页之前调用。
-    static func begin(from: Int, to: Int, now: ContinuousClock.Instant = .now,
+    static func begin(from: Int, to: Int, extraSection: LibrarySection? = nil, now: ContinuousClock.Instant = .now,
                       recommendations: TabRecommendationPause = .shared, home: HomeRefreshCoordinator? = nil) {
         let started = CACurrentMediaTime()
         defer {
@@ -379,8 +388,9 @@ enum TabSwitchFadeThrough {
         lastSwitch = (from, to, now + .seconds(transitionDuration + LibraryPublishTimingPolicy.scrollSettleDelay))
         guard !returning else { return }
         // 系统横滑已完成选中时，截到的是新页本身。它既不需要旧页遮罩，也不会再换一次控制器。
-        if let destination = AppNavigationTab(rawValue: to), let selected = tabs.selectedTab,
-           selected.title == String(localized: String.LocalizationValue(destination.titleKey)) { return }
+        let title = AppNavigationTab(rawValue: to).map { String(localized: String.LocalizationValue($0.titleKey)) }
+            ?? extraSection?.localizedTitle
+        if let title, tabs.selectedTab?.title == title { return }
         var insets = UIEdgeInsets.zero
         insets.bottom = outgoing.safeAreaInsets.bottom
         let bar = tabs.tabBar
@@ -430,7 +440,7 @@ enum TabSwitchFadeThrough {
         }
     }
 
-    private static func tabBarController(in root: UIViewController?) -> UITabBarController? {
+    static func tabBarController(in root: UIViewController?) -> UITabBarController? {
         guard let root else { return nil }
         if let tabs = root as? UITabBarController { return tabs }
         for child in root.children {

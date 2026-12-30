@@ -4493,6 +4493,8 @@
 // MARK: - Navigation mode
 "navigation_mode_title" = "导航";
 "navigation_tabs_title" = "底部标签栏";
+"navigation_tabs_extra" = "附加标签";
+"navigation_tabs_scroll_to_top" = "再点当前标签回到顶部";
 "navigation_tabs_join_search" = "搜索与其他标签连在一起";
 "navigation_tabs_join_search_footer" = "关闭时搜索单独放在右边；打开后和首页、资料库排在同一条里。";
 "navigation_standard_mode" = "标准模式";

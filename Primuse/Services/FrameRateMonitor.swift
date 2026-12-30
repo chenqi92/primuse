@@ -689,6 +689,7 @@ extension FrameRateMonitor {
         case 1: "library"
         case 2: "search"
         case 3: "settings"
+        case AppTabConfiguration.extraTabValue: "librarySection"
         default: "home"
         }
     }

@@ -4169,6 +4169,8 @@
 // MARK: - Navigation mode
 "navigation_mode_title" = "Navigation";
 "navigation_tabs_title" = "Bottom Tab Bar";
+"navigation_tabs_extra" = "Extra Tab";
+"navigation_tabs_scroll_to_top" = "Tap Active Tab to Scroll to Top";
 "navigation_tabs_join_search" = "Keep Search with Other Tabs";
 "navigation_tabs_join_search_footer" = "When off, Search sits on its own at the right. Turn on to place it in the same bar as Home and Library.";
 "navigation_standard_mode" = "Standard Mode";
