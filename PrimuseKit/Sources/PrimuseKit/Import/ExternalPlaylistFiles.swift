@@ -398,10 +398,9 @@ public enum ExternalPlaylistFileParser {
     static func delimitedTable(_ text: String, fileName: String, preferComma: Bool) -> ExternalPlaylist? {
         var text = MediaImportText.cleaned(text)
         let firstLine = text.prefix { !$0.isNewline }
-        let declared = firstLine.lowercased().hasPrefix("sep=") ? firstLine.dropFirst(4).first : nil
+        let declared = firstLine.lowercased().hasPrefix("sep=") ? firstLine.dropFirst(4).unicodeScalars.first : nil
         if declared != nil { text = String(text.dropFirst(firstLine.count)).trimmingCharacters(in: .newlines) }
-        let headerLine = text.prefix { !$0.isNewline }
-        let delimiter: Character = declared ?? (headerLine.contains("\t") ? "\t" : (headerLine.contains(";") && !headerLine.contains(",") ? ";" : ","))
+        let delimiter = declared ?? headerDelimiter(text)
         let rows = parseDelimited(text, delimiter: delimiter)
         guard let header = rows.first else { return nil }
         let normalized = header.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
@@ -439,14 +438,29 @@ public enum ExternalPlaylistFileParser {
         return ExternalPlaylist(name: fileName, platform: nil, tracks: tracks)
     }
 
+    private static func headerDelimiter(_ text: String) -> Unicode.Scalar {
+        var quoted = false
+        var comma = false
+        var semicolon = false
+        for scalar in text.unicodeScalars {
+            if scalar == "\"" { quoted.toggle(); continue }
+            if quoted { continue }
+            if CharacterSet.newlines.contains(scalar) { break }
+            if scalar == "\t" { return "\t" }
+            if scalar == "," { comma = true }
+            if scalar == ";" { semicolon = true }
+        }
+        return semicolon && !comma ? ";" : ","
+    }
+
     /// RFC 4180 风格：双引号包裹的字段里可以有分隔符、换行和成对的双引号。
-    static func parseDelimited(_ text: String, delimiter: Character) -> [[String]] {
+    static func parseDelimited(_ text: String, delimiter: Unicode.Scalar) -> [[String]] {
         var rows: [[String]] = []
         var row: [String] = []
         var field = ""
         var quoted = false
-        var iterator = text.makeIterator()
-        var pending: Character? = nil
+        var iterator = text.unicodeScalars.makeIterator()
+        var pending: Unicode.Scalar?
         while let character = pending ?? iterator.next() {
             pending = nil
             if quoted {
@@ -457,7 +471,7 @@ public enum ExternalPlaylistFileParser {
                         quoted = false
                     }
                 } else {
-                    field.append(character)
+                    field.unicodeScalars.append(character)
                 }
                 continue
             }
@@ -466,13 +480,13 @@ public enum ExternalPlaylistFileParser {
             } else if character == delimiter {
                 row.append(field)
                 field = ""
-            } else if character.isNewline {
+            } else if CharacterSet.newlines.contains(character) {
                 row.append(field)
                 field = ""
                 if row.contains(where: { !$0.isEmpty }) { rows.append(row) }
                 row = []
             } else {
-                field.append(character)
+                field.unicodeScalars.append(character)
             }
         }
         row.append(field)

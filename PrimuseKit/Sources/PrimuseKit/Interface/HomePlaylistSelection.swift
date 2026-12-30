@@ -38,6 +38,25 @@ public struct HomePlaylistSelection: Equatable, Sendable {
     private struct Stored: Codable {
         var scope: String?
         var references: [String]?
+
+        init(scope: String, references: [String]) {
+            self.scope = scope
+            self.references = references
+        }
+
+        private struct Reference: Decodable {
+            let value: String?
+
+            init(from decoder: Decoder) throws {
+                value = try? decoder.singleValueContainer().decode(String.self)
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            scope = try? fields.decode(String.self, forKey: .scope)
+            references = try fields.decodeIfPresent([Reference].self, forKey: .references)?.compactMap(\.value)
+        }
     }
 
     /// 读不出来的当没设过;认不出的 `scope`(更新的版本写的)按放全部算,选中的照样留着。
@@ -72,7 +91,7 @@ public struct HomePlaylistSelection: Equatable, Sendable {
     /// 新选的接在后面,已经选过的留在原位。
     public mutating func add(_ added: [String]) {
         var seen = Set(references)
-        references += added.filter { !$0.isEmpty && seen.insert($0).inserted }
+        references += added.filter { !$0.allSatisfy(\.isWhitespace) && seen.insert($0).inserted }
     }
 
     public mutating func remove(_ removed: [String]) {

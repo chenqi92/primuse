@@ -103,30 +103,33 @@ extension PlaylistNameFit {
     /// 把 `total` 段分成 `count` 行：最长的一行尽量短；一样短时几行越匀越好；还一样就让前面的行长一些。
     private static func evenLines(_ total: Int, into count: Int, width: (Range<Int>) -> Double) -> [Range<Int>] {
         guard count > 1 else { return [0..<total] }
-        var best: (lines: [Range<Int>], widest: Double, unevenness: Double)?
-        for lines in divisions(of: 0..<total, into: count) {
-            let widths = lines.map(width)
-            let widest = widths.max() ?? 0
-            let unevenness = widths.reduce(0) { $0 + $1 * $1 }
-            // 宽度是一段段加出来的，比较时留一点误差。
-            if let best {
-                if widest > best.widest + 0.001 { continue }
-                if widest > best.widest - 0.001, unevenness > best.unevenness + 0.001 { continue }
-            }
-            best = (lines, widest, unevenness)
-        }
-        return best?.lines ?? [0..<total]
-    }
+        var lines = Array(repeating: 0..<0, count: count)
+        var best = Array(repeating: 0..<0, count: count)
+        var bestWidth = Double.infinity
+        var bestUnevenness = Double.infinity
 
-    /// 所有把一串段连续分成 `count` 份的分法，每份至少一段。
-    private static func divisions(of range: Range<Int>, into count: Int) -> [[Range<Int>]] {
-        guard count > 1, range.count >= count else { return [[range]] }
-        var result: [[Range<Int>]] = []
-        for end in (range.lowerBound + 1)...(range.upperBound - count + 1) {
-            for rest in divisions(of: end..<range.upperBound, into: count - 1) {
-                result.append([range.lowerBound..<end] + rest)
+        // 依次枚举每行的结束位置，只保留当前这一种排法和最好的排法。
+        func visit(line: Int, start: Int, widest: Double, unevenness: Double) {
+            let remaining = count - line - 1
+            let firstEnd = remaining == 0 ? total : start + 1
+            for end in firstEnd...(total - remaining) {
+                let range = start..<end
+                let measured = width(range)
+                let nextWidth = max(widest, measured)
+                if nextWidth > bestWidth + 0.001 { continue }
+                let nextUnevenness = unevenness + measured * measured
+                lines[line] = range
+                if remaining > 0 {
+                    visit(line: line + 1, start: end, widest: nextWidth, unevenness: nextUnevenness)
+                } else {
+                    if nextWidth > bestWidth - 0.001, nextUnevenness > bestUnevenness + 0.001 { continue }
+                    bestWidth = nextWidth
+                    bestUnevenness = nextUnevenness
+                    for index in lines.indices { best[index] = lines[index] }
+                }
             }
         }
-        return result
+        visit(line: 0, start: 0, widest: -.infinity, unevenness: 0)
+        return best
     }
 }

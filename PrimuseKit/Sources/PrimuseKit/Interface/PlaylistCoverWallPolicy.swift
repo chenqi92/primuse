@@ -68,23 +68,45 @@ public enum PlaylistCoverWallPolicy {
     /// `highlight` 那一格固定放第 0 张（上次听到那首的专辑），它在别处不再出现。
     public static func tiles(count: Int, columns: Int, covers: Int, highlight: Int? = nil) -> [Int?] {
         guard count > 0 else { return [] }
-        guard covers > 0 else { return Array(repeating: nil, count: count) }
-        let columns = max(1, columns)
-        var uses = Array(repeating: 0, count: covers)
-        var result: [Int?] = Array(repeating: nil, count: count)
-        if let highlight, result.indices.contains(highlight) {
-            result[highlight] = 0
-            uses[0] = maximumRepeats
+        var result = [Int?](repeating: nil, count: count)
+        guard covers > 0 else { return result }
+        let columns = min(count, max(1, columns))
+        let lit = highlight.flatMap { result.indices.contains($0) ? $0 : nil }
+        let first = lit == nil ? 0 : 1
+        let pool = min(covers, coverLimit)
+        let filled = min(count, pool * maximumRepeats - first)
+
+        // 先把可用的封面摊到整面墙，隔行错开，让小歌单的下半面也有封面。
+        var slots = (0..<filled).map { position in
+            let index = (2 * position + 1) * count / (2 * filled)
+            guard count.isMultiple(of: filled), columns.isMultiple(of: count / filled) else { return index }
+            let row = index / columns
+            let start = row * columns
+            let width = min(columns, count - start)
+            return start + (index % columns + row * (width / 2)) % width
         }
-        for index in 0..<count where index != highlight {
-            let preferred = (index * 3 + index / columns) % covers
-            // 先试排到的那张，用满了就往后找还没用满、又不和左边、上边相同的；找不到就留给取色块。
-            let candidates = (0..<covers).map { (preferred + $0) % covers }
+        if let lit {
+            result[lit] = 0
+            // 亮格替换同一行里最近的那格，不挤掉别的行仅有的一张。
+            let sameRow = slots.indices.filter { slots[$0] / columns == lit / columns }
+            let choices = sameRow.isEmpty ? Array(slots.indices) : sameRow
+            if let nearest = choices.min(by: { abs(slots[$0] - lit) < abs(slots[$1] - lit) }) {
+                slots.remove(at: nearest)
+            }
+        }
+
+        // 每张先用一遍，再从头补第二遍；短墙上还要避开相邻格。
+        var uses = [Int](repeating: 0, count: pool)
+        for (order, index) in slots.sorted().enumerated() {
             let left = index % columns > 0 ? result[index - 1] : nil
             let above = index >= columns ? result[index - columns] : nil
-            if let pick = candidates.first(where: { uses[$0] < maximumRepeats && $0 != left && $0 != above }) {
-                result[index] = pick
-                uses[pick] += 1
+            for offset in 0..<(pool - first) {
+                let pick = first + (order + offset) % (pool - first)
+                if uses[pick] < maximumRepeats, pick != left, pick != above {
+                    result[index] = pick
+                    uses[pick] += 1
+                    break
+                }
             }
         }
         return result
