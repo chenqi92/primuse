@@ -1235,6 +1235,9 @@
 "disabled" = "معطل";
 "disc_label" = "القرص";
 "discovered_devices" = "الأجهزة المكتشفة";
+"source_access_wifi_denied" = "لا يمكن لـ Primuse استخدام Wi-Fi. تحقق من أذونات الشبكة.";
+"source_access_cellular_denied" = "لا يمكن لـ Primuse استخدام البيانات الخلوية. اتصل بشبكة Wi-Fi أو اسمح باستخدام البيانات الخلوية.";
+"source_access_local_denied" = "الوصول إلى الشبكة المحلية مقيّد. لا يمكن لـ Primuse العثور على أجهزتها أو الاتصال بها.";
 "discovering_devices" = "جارٍ فحص الشبكة المحلية...";
 "discovery_reason_libraryPick" = "اختيار المكتبة";
 "discovery_reason_newToLibrary" = "جديد في مكتبتك";

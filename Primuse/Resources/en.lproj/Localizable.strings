@@ -872,6 +872,9 @@
 
 // Network Discovery
 "discovered_devices" = "Discovered Devices";
+"source_access_wifi_denied" = "Primuse can’t use Wi-Fi. Check network access in Settings.";
+"source_access_cellular_denied" = "Primuse can’t use cellular data. Connect to Wi-Fi or allow cellular data.";
+"source_access_local_denied" = "Local network access is restricted. Primuse can’t find or connect to devices on this network.";
 "discovering_devices" = "Scanning local network...";
 "rescan" = "Rescan";
 

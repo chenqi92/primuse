@@ -2,6 +2,22 @@ import Foundation
 import Network
 import PrimuseKit
 
+/// 只采用系统明确给出的限制。局域网发现被拒并不影响公网地址。
+enum SourceNetworkRestriction: Equatable {
+    case wifi, cellular, localNetwork
+
+    static func resolve(
+        reason: NWPath.UnsatisfiedReason?, bonjourDenied: Bool, usesLocalNetwork: Bool
+    ) -> Self? {
+        #if os(iOS)
+        if reason == .wifiDenied { return .wifi }
+        if reason == .cellularDenied { return .cellular }
+        #endif
+        if usesLocalNetwork, bonjourDenied || reason == .localNetworkDenied { return .localNetwork }
+        return nil
+    }
+}
+
 /// Tiny wrapper around `NWPathMonitor` so other services can ask "am I on
 /// Wi-Fi right now?" without each spinning up its own monitor.
 ///
@@ -28,13 +44,13 @@ final class NetworkMonitor {
     @ObservationIgnored private var stabilizer = SourceNetworkPathStabilizer()
     @ObservationIgnored private var pendingPublishTask: Task<Void, Never>?
     @ObservationIgnored private var latestCondition: SourceRoutePathCondition = .unknown
-    @ObservationIgnored private var latestUnsatisfiedReason: String?
+    private(set) var unsatisfiedReason: NWPath.UnsatisfiedReason?
 
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             let reachable = path.status == .satisfied
             let unsatisfied = path.status == .unsatisfied
-            let unsatisfiedReason = unsatisfied ? Self.describe(path.unsatisfiedReason) : nil
+            let unsatisfiedReason = unsatisfied ? path.unsatisfiedReason : nil
             let expensive = path.isExpensive
             let constrained = path.isConstrained
             let interfaceAddresses = SourceInterfaceAddressSummary.currentInterfaces()
@@ -64,7 +80,7 @@ extension NetworkMonitor {
     private func apply(
         reachable: Bool,
         unsatisfied: Bool,
-        unsatisfiedReason: String?,
+        unsatisfiedReason: NWPath.UnsatisfiedReason?,
         expensive: Bool,
         constrained: Bool,
         condition: SourceRoutePathCondition,
@@ -77,7 +93,7 @@ extension NetworkMonitor {
         if isConstrained != constrained { isConstrained = constrained }
         if routePathCondition != condition { routePathCondition = condition }
         latestCondition = condition
-        latestUnsatisfiedReason = unsatisfiedReason
+        self.unsatisfiedReason = unsatisfiedReason
 
         switch stabilizer.observe(fingerprint) {
         case .none:
@@ -119,7 +135,7 @@ extension NetworkMonitor {
                 transition: .changed,
                 fingerprint: committed,
                 condition: latestCondition,
-                unsatisfiedReason: latestUnsatisfiedReason
+                unsatisfiedReason: unsatisfiedReason
             )
             armCooldown(token: nextToken, seconds: nextSeconds)
         }
@@ -129,7 +145,7 @@ extension NetworkMonitor {
         transition: SourceNetworkPathFingerprint.Transition,
         fingerprint: SourceNetworkPathFingerprint,
         condition: SourceRoutePathCondition,
-        unsatisfiedReason: String?
+        unsatisfiedReason: NWPath.UnsatisfiedReason?
     ) {
         latestPathFingerprint = fingerprint
         Task {
@@ -139,7 +155,7 @@ extension NetworkMonitor {
             )
         }
         pathGeneration &+= 1
-        let reason = unsatisfiedReason.map { " unsatisfiedReason=\($0)" } ?? ""
+        let reason = unsatisfiedReason.map { " unsatisfiedReason=\(Self.describe($0))" } ?? ""
         plog("🌐 Network path \(transition == .initial ? "initial" : "changed") generation=\(pathGeneration) \(fingerprint.diagnosticSummary(condition: condition))\(reason)")
     }
 

@@ -8,6 +8,7 @@ import AppKit
 #endif
 
 struct SourceTypeSelectionView<ConnectionContent: View>: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) var dismiss
     @Environment(ThemeService.self) var theme
     @Environment(AppleMusicService.self) private var appleMusic
@@ -152,6 +153,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             finishConnectionFlowIfNeeded()
         }) { target in
             addFlowContent(for: target)
+                .environment(discoveryService)
         }
         .alert(
             "apple_music_source_needs_authorization_title",
@@ -166,6 +168,11 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             discoveryService.startDiscovery()
             LocalSourceImportSupport.addPage(isOpen: true)
             resumeRestoredCloudDraftIfNeeded()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, discoveryService.localNetworkDenied else { return }
+            discoveryService.stopDiscovery()
+            discoveryService.startDiscovery()
         }
         .onDisappear {
             discoveryService.stopDiscovery()

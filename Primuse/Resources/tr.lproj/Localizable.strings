@@ -3970,6 +3970,9 @@
 "There is no current song to scrape." = "Üst verileri alacak geçerli şarkı yok.";
 "Import from URL…" = "URL'den içe aktar…";
 "onboarding_experience_footer" = "Arşivinizi düzenleyin ve her yerde keyfini çıkarın; yalnızca ihtiyacınız olan özellikleri kullanın.";
+"source_access_wifi_denied" = "Primuse Wi-Fi kullanamıyor. Ağ erişim izinlerini kontrol edin.";
+"source_access_cellular_denied" = "Primuse hücresel veri kullanamıyor. Wi-Fi ağına bağlanın veya hücresel veriye izin verin.";
+"source_access_local_denied" = "Yerel ağ erişimi kısıtlı. Primuse bu ağdaki aygıtları bulamıyor veya bunlara bağlanamıyor.";
 "discovering_devices" = "Yerel ağ taranıyor...";
 "theme_color_brightness" = "Parlaklık";
 "metadata_status_source_problem" = "Kaynak veya Dosya Sorunu";

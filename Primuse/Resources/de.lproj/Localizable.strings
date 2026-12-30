@@ -1153,6 +1153,9 @@
 "reorder" = "Neu anordnen";
 "remove_from_queue" = "Aus der Warteschlange entfernen";
 "discovered_devices" = "Gefundene Geräte";
+"source_access_wifi_denied" = "Primuse kann das WLAN nicht nutzen. Prüfe die Netzwerkberechtigungen.";
+"source_access_cellular_denied" = "Primuse kann keine mobilen Daten nutzen. Verbinde dich mit einem WLAN oder erlaube mobile Daten.";
+"source_access_local_denied" = "Der Zugriff auf das lokale Netzwerk ist eingeschränkt. Primuse kann Geräte dort weder finden noch verbinden.";
 "discovering_devices" = "Lokales Netzwerk wird durchsucht …";
 "rescan" = "Erneut suchen";
 "add_to_queue" = "Zur Warteschlange hinzufügen";

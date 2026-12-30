@@ -1153,6 +1153,9 @@
 "reorder" = "순서 변경";
 "remove_from_queue" = "대기열에서 제거";
 "discovered_devices" = "발견된 기기";
+"source_access_wifi_denied" = "Primuse가 Wi-Fi를 사용할 수 없습니다. 네트워크 접근 권한을 확인하세요.";
+"source_access_cellular_denied" = "Primuse가 셀룰러 데이터를 사용할 수 없습니다. Wi-Fi에 연결하거나 셀룰러 데이터 사용을 허용하세요.";
+"source_access_local_denied" = "로컬 네트워크 접근이 제한되어 이 네트워크의 기기를 찾거나 연결할 수 없습니다.";
 "discovering_devices" = "로컬 네트워크 검색 중...";
 "rescan" = "다시 검색";
 "add_to_queue" = "재생 대기열에 추가";

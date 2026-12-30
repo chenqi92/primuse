@@ -1235,6 +1235,9 @@
 "disabled" = "Wyłączone";
 "disc_label" = "Dysk";
 "discovered_devices" = "Odkryte urządzenia";
+"source_access_wifi_denied" = "Primuse nie może korzystać z Wi-Fi. Sprawdź uprawnienia dostępu do sieci.";
+"source_access_cellular_denied" = "Primuse nie może używać danych komórkowych. Połącz się z Wi-Fi lub zezwól na transmisję danych komórkowych.";
+"source_access_local_denied" = "Dostęp do sieci lokalnej jest ograniczony. Primuse nie może wykrywać w niej urządzeń ani się z nimi łączyć.";
 "discovering_devices" = "Skanowanie sieci lokalnej...";
 "discovery_reason_libraryPick" = "Wybór biblioteki";
 "discovery_reason_newToLibrary" = "Nowość w Twojej bibliotece";

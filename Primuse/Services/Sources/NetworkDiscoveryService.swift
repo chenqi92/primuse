@@ -271,6 +271,7 @@ final class NetworkDiscoveryService {
     private(set) var devices: [DiscoveredDevice] = []
     private(set) var isDiscovering = false
     private(set) var lastDiscoveryTime: Date?
+    private var deniedServiceTypes: Set<String> = []
 
     @ObservationIgnored private var browsers: [NWBrowser] = []
     @ObservationIgnored private var discoveredSet: Set<DiscoveredDevice> = []
@@ -290,6 +291,20 @@ final class NetworkDiscoveryService {
 }
 
 extension NetworkDiscoveryService {
+    var localNetworkDenied: Bool { !deniedServiceTypes.isEmpty }
+
+    // Bonjour 被本地网络隐私策略拦截时通常停在 waiting。没有发现设备本身不代表被拒。
+    func observeBrowserState(_ state: NWBrowser.State, serviceType: String) {
+        switch state {
+        case .waiting(.dns(-65570)), .failed(.dns(-65570)):
+            deniedServiceTypes.insert(serviceType)
+        case .ready:
+            deniedServiceTypes.remove(serviceType)
+        default:
+            break
+        }
+    }
+
     private static let serviceTypes: [(String, MusicSourceType?)] = [
         ("_smb._tcp.", .smb),
         ("_webdav._tcp.", .webdav),
@@ -311,6 +326,7 @@ extension NetworkDiscoveryService {
         discoveryGeneration &+= 1
         let generation = discoveryGeneration
         let queue = browserQueue
+        deniedServiceTypes.removeAll()
         isDiscovering = true
         lastScanStartedAt = Date()
         pendingResolutionKeys.removeAll()
@@ -338,9 +354,11 @@ extension NetworkDiscoveryService {
             let descriptor = NWBrowser.Descriptor.bonjourWithTXTRecord(type: serviceType, domain: nil)
             let browser = NWBrowser(for: descriptor, using: params)
 
-            browser.stateUpdateHandler = { state in
-                if case .failed(let error) = state {
-                    Task { @MainActor in
+            browser.stateUpdateHandler = { [weak self] state in
+                Task { @MainActor [weak self] in
+                    guard let self, self.discoveryGeneration == generation else { return }
+                    self.observeBrowserState(state, serviceType: serviceType)
+                    if case .failed(let error) = state {
                         plog("⚠️ NetworkDiscovery: Browser failed for \(serviceType): \(error)")
                     }
                 }

@@ -1154,6 +1154,9 @@
 "reorder" = "並べ替え";
 "remove_from_queue" = "キューから削除";
 "discovered_devices" = "見つかったデバイス";
+"source_access_wifi_denied" = "Primuse は Wi-Fi を使用できません。ネットワークのアクセス権を確認してください。";
+"source_access_cellular_denied" = "Primuse はモバイルデータ通信を使用できません。Wi-Fi に接続するか、モバイルデータ通信を許可してください。";
+"source_access_local_denied" = "ローカルネットワークへのアクセスが制限されているため、ネットワーク上のデバイスの検出や接続ができません。";
 "discovering_devices" = "ローカルネットワークをスキャン中...";
 "rescan" = "再スキャン";
 "add_to_queue" = "再生キューに追加";

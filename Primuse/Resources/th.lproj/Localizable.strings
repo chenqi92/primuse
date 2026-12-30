@@ -1235,6 +1235,9 @@
 "disabled" = "ปิดการใช้งาน";
 "disc_label" = "แผ่นดิสก์";
 "discovered_devices" = "อุปกรณ์ที่ค้นพบ";
+"source_access_wifi_denied" = "Primuse ใช้ Wi-Fi ไม่ได้ โปรดตรวจสอบสิทธิ์การเข้าถึงเครือข่าย";
+"source_access_cellular_denied" = "Primuse ใช้ข้อมูลเซลลูลาร์ไม่ได้ โปรดเชื่อมต่อ Wi-Fi หรืออนุญาตให้ใช้ข้อมูลเซลลูลาร์";
+"source_access_local_denied" = "การเข้าถึงเครือข่ายภายในถูกจำกัด Primuse จึงค้นหาหรือเชื่อมต่อกับอุปกรณ์ในเครือข่ายนี้ไม่ได้";
 "discovering_devices" = "กำลังสแกนเครือข่ายท้องถิ่น...";
 "discovery_reason_libraryPick" = "เลือกคลังเพลง";
 "discovery_reason_newToLibrary" = "ใหม่ในคลังเพลงของคุณ";

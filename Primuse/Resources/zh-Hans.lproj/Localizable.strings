@@ -887,6 +887,9 @@
 
 // Network Discovery
 "discovered_devices" = "发现的设备";
+"source_access_wifi_denied" = "Primuse 无法使用 Wi-Fi，请检查无线数据权限。";
+"source_access_cellular_denied" = "Primuse 无法使用蜂窝数据。请连接 Wi-Fi 或允许使用蜂窝数据。";
+"source_access_local_denied" = "本地网络访问受限，无法发现或连接局域网设备。";
 "discovering_devices" = "正在扫描局域网设备...";
 "rescan" = "重新扫描";
 

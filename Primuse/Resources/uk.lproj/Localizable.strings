@@ -3970,6 +3970,9 @@
 "There is no current song to scrape." = "Немає поточної пісні для отримання метаданих.";
 "Import from URL…" = "Імпорт із URL…";
 "onboarding_experience_footer" = "Упорядкуйте свою медіатеку та насолоджуйтеся нею будь-де — використовуйте лише ті функції, які вам потрібні.";
+"source_access_wifi_denied" = "Primuse не може використовувати Wi-Fi. Перевірте дозволи на доступ до мережі.";
+"source_access_cellular_denied" = "Primuse не може використовувати стільникові дані. Під’єднайтеся до Wi-Fi або дозвольте стільникові дані.";
+"source_access_local_denied" = "Доступ до локальної мережі обмежено. Primuse не може знаходити пристрої в цій мережі або під’єднуватися до них.";
 "discovering_devices" = "Сканування локальної мережі...";
 "theme_color_brightness" = "Яскравість";
 "metadata_status_source_problem" = "Проблема з джерелом або файлом";

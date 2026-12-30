@@ -860,6 +860,9 @@
 "reorder" = "排序";
 "remove_from_queue" = "從佇列中移除";
 "discovered_devices" = "找到的裝置";
+"source_access_wifi_denied" = "Primuse 無法使用 Wi-Fi，請檢查網路存取權限。";
+"source_access_cellular_denied" = "Primuse 無法使用行動數據。請連接 Wi-Fi 或允許使用行動數據。";
+"source_access_local_denied" = "區域網路存取受限，無法尋找或連接區域網路上的裝置。";
 "discovering_devices" = "正在掃描區域網路裝置...";
 "rescan" = "重新掃描";
 "add_to_playlist" = "加入播放清單";

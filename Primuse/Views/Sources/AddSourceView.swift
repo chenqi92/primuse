@@ -951,6 +951,7 @@ struct AddSourceView: View {
                 }
             }
             macAddressActionRow
+            if !isEditing { SourceAddressNetworkNotice(reading: reading, rows: addressRows, selected: selectedAddressRowID) }
             if let note = unconfirmedServiceNote {
                 macInfoText(note)
             }
@@ -1362,8 +1363,6 @@ struct AddSourceView: View {
                 )
                 if !showRoutePicker { addressActionRows }
             } header: {
-                // 分成两个分支而不是三元:`Text(条件 ? "a" : "b")` 会被推断成
-                // `Text(String)`,那个初始化器不做本地化。
                 if addressRows.first?.id == row.id {
                     Text("source_address_section")
                 } else {
@@ -1423,6 +1422,7 @@ struct AddSourceView: View {
 
     @ViewBuilder
     private var addressActionRows: some View {
+        if !isEditing { SourceAddressNetworkNotice(reading: addressReading, rows: addressRows, selected: selectedAddressRowID) }
         Button { addAddressRow() } label: { Label("source_address_add_alternate", systemImage: "plus.circle") }
         if addressProbe.isProbing {
             HStack(spacing: 10) {

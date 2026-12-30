@@ -1,7 +1,79 @@
 import SwiftUI
 import PrimuseKit
+#if os(iOS)
+import UIKit
+#endif
+
+struct SourceNetworkAccessNotice: View {
+    @Environment(\.openURL) private var openURL
+    let restriction: SourceNetworkRestriction
+
+    private var message: LocalizedStringKey {
+        switch restriction {
+        case .wifi: "source_access_wifi_denied"
+        case .cellular: "source_access_cellular_denied"
+        case .localNetwork: "source_access_local_denied"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "wifi.exclamationmark")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(message).fixedSize(horizontal: false, vertical: true)
+                Button("open_system_settings") {
+                    #if os(iOS)
+                    let address = UIApplication.openSettingsURLString
+                    #else
+                    let address = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork"
+                    #endif
+                    if let url = URL(string: address) { openURL(url) }
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("sourceNetwork.openSettings")
+            }
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
+    }
+}
+
+struct SourceAddressNetworkNotice: View {
+    @Environment(NetworkDiscoveryService.self) private var discovery: NetworkDiscoveryService?
+    let reading: SourceAddressFormPolicy.FormReading
+    let rows: [SourceAddressRow]
+    let selected: UUID?
+
+    var usesLocalNetwork: Bool {
+        zip(rows, reading.rows).contains { row, parsed in
+            guard selected == nil || selected == row.id, case .endpoint(let endpoint) = parsed else { return false }
+            return endpoint.slot != nil && endpoint.hostClass == .lan
+        }
+    }
+
+    var body: some View {
+        if let restriction = SourceNetworkRestriction.resolve(
+            reason: NetworkMonitor.shared.unsatisfiedReason,
+            bonjourDenied: discovery?.localNetworkDenied == true,
+            usesLocalNetwork: usesLocalNetwork
+        ) {
+            SourceNetworkAccessNotice(restriction: restriction)
+        }
+    }
+}
 
 extension SourceTypeSelectionView {
+    private var discoveryRestriction: SourceNetworkRestriction? {
+        SourceNetworkRestriction.resolve(
+            reason: NetworkMonitor.shared.unsatisfiedReason,
+            bonjourDenied: discoveryService.localNetworkDenied,
+            usesLocalNetwork: true
+        )
+    }
+
     var trimmedSearchQuery: String {
         SourceCatalogPresentationPolicy.normalizedQuery(searchQuery)
     }
@@ -180,7 +252,10 @@ extension SourceTypeSelectionView {
                 }
             }
 
-            if devices.isEmpty {
+            if let restriction = discoveryRestriction {
+                SourceNetworkAccessNotice(restriction: restriction)
+            }
+            if devices.isEmpty && discoveryRestriction == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(discoveryService.isDiscovering ? "discovering_devices" : "no_files_found")
@@ -191,7 +266,7 @@ extension SourceTypeSelectionView {
                 .padding(12)
                 .pmCard(cornerRadius: 8)
                 .pmAppearFade(.contentAppear)
-            } else {
+            } else if !devices.isEmpty {
                 LazyVGrid(columns: macGridColumns, alignment: .leading, spacing: 8) {
                     ForEach(devices) { device in
                         macDeviceTile(device)
@@ -660,7 +735,9 @@ extension SourceTypeSelectionView {
     @ViewBuilder
     private func iosDiscoverySection(devices: [DiscoveredDevice]) -> some View {
         Section {
-            if discoveryService.isDiscovering && devices.isEmpty && !isSearchingCatalog {
+            if let restriction = discoveryRestriction, !isSearchingCatalog {
+                SourceNetworkAccessNotice(restriction: restriction)
+            } else if discoveryService.isDiscovering && devices.isEmpty && !isSearchingCatalog {
                 HStack(spacing: 12) {
                     ProgressView()
                     Text("discovering_devices").foregroundStyle(.secondary)

@@ -1,3 +1,4 @@
+import Network
 import PrimuseKit
 import SwiftUI
 import XCTest
@@ -40,6 +41,57 @@ final class SourceTypeLocalImportPickerTests: XCTestCase {
         XCTAssertEqual(modes.first, .items)
     }
 
+    func testNetworkRestrictionRequiresARelevantDenial() {
+        func restriction(_ reason: NWPath.UnsatisfiedReason?, local: Bool = false, denied: Bool = false) -> SourceNetworkRestriction? {
+            SourceNetworkRestriction.resolve(reason: reason, bonjourDenied: denied, usesLocalNetwork: local)
+        }
+        XCTAssertNil(restriction(nil))
+        XCTAssertNil(restriction(.notAvailable, local: true))
+        XCTAssertEqual(restriction(.wifiDenied), .wifi)
+        XCTAssertEqual(restriction(.cellularDenied, local: true, denied: true), .cellular)
+        XCTAssertNil(restriction(.localNetworkDenied))
+        XCTAssertNil(restriction(nil, denied: true))
+        XCTAssertEqual(restriction(.localNetworkDenied, local: true), .localNetwork)
+        XCTAssertEqual(restriction(nil, local: true, denied: true), .localNetwork)
+    }
+
+    func testLocalNetworkGuidanceFollowsSelectedServer() {
+        let rows = [SourceAddressRow(address: "http://192.168.1.5:5244/dav/"),
+                    SourceAddressRow(address: "https://cloud.example/dav/")]
+        let reading = SourceAddressFormPolicy.read(rows.map(\.draft), sourceType: .webdav)
+        func includesLAN(_ id: UUID?) -> Bool {
+            SourceAddressNetworkNotice(reading: reading, rows: rows, selected: id).usesLocalNetwork
+        }
+        XCTAssertTrue(includesLAN(nil))
+        XCTAssertTrue(includesLAN(rows[0].id))
+        XCTAssertFalse(includesLAN(rows[1].id))
+        XCTAssertFalse(includesLAN(UUID()))
+    }
+
+    func testBonjourDenialOffersSettingsAndClearsWhenReady() async throws {
+        let service = NetworkDiscoveryService()
+        let rows = [SourceAddressRow(address: "smb://nas.local")]
+        let reading = SourceAddressFormPolicy.read(rows.map(\.draft), sourceType: .smb)
+        var opened: URL?
+        let view = SourceAddressNetworkNotice(reading: reading, rows: rows, selected: nil)
+            .environment(service)
+            .environment(\.openURL, OpenURLAction { url in opened = url; return .handled })
+        let window = try await hostWindow(view)
+        let id = "sourceNetwork.openSettings"
+        service.observeBrowserState(.waiting(.posix(.ENETDOWN)), serviceType: "_smb._tcp.")
+        XCTAssertFalse(service.localNetworkDenied)
+        XCTAssertNil(element(id, in: window))
+        service.observeBrowserState(.waiting(.dns(-65570)), serviceType: "_smb._tcp.")
+        service.observeBrowserState(.ready, serviceType: "_http._tcp.")
+        for _ in 0..<30 where element(id, in: window) == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let button = try XCTUnwrap(element(id, in: window))
+        XCTAssertTrue(button.accessibilityActivate())
+        XCTAssertEqual(opened?.absoluteString, UIApplication.openSettingsURLString)
+        service.observeBrowserState(.ready, serviceType: "_smb._tcp.")
+        for _ in 0..<30 where element(id, in: window) != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(element(id, in: window))
+    }
+
     func testNetworkGroupsStartOpenAndCollapseIndependently() async throws {
         let window = try await hostSourceTypeSelection()
         XCTAssertNotNil(element("sourceType.smb", in: window))
@@ -73,6 +125,10 @@ final class SourceTypeLocalImportPickerTests: XCTestCase {
             .environment(appleMusic)
             .environment(sources)
             .environment(AppServices.shared.musicIntelligence)
+        return try await hostWindow(root)
+    }
+
+    private func hostWindow(_ root: some View) async throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         // 无障碍树只在辅助功能开着时才建,用测试工具取窗口(见 `AccessibilityTreeForTests`)。
         let window = AccessibilityTreeForTests.makeWindow(in: scene)

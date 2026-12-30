@@ -1235,6 +1235,9 @@
 "disabled" = "विकलांग";
 "disc_label" = "डिस्क";
 "discovered_devices" = "खोजे गए उपकरण";
+"source_access_wifi_denied" = "Primuse वाई-फ़ाई का इस्तेमाल नहीं कर सकता। नेटवर्क की अनुमतियाँ जाँचें।";
+"source_access_cellular_denied" = "Primuse मोबाइल डेटा का इस्तेमाल नहीं कर सकता। वाई-फ़ाई से जुड़ें या मोबाइल डेटा की अनुमति दें।";
+"source_access_local_denied" = "स्थानीय नेटवर्क का ऐक्सेस सीमित है। Primuse इस नेटवर्क के डिवाइस नहीं खोज सकता या उनसे कनेक्ट नहीं हो सकता।";
 "discovering_devices" = "स्थानीय नेटवर्क को स्कैन किया जा रहा है...";
 "discovery_reason_libraryPick" = "लाइब्रेरी चयन";
 "discovery_reason_newToLibrary" = "आपकी लाइब्रेरी में नया";

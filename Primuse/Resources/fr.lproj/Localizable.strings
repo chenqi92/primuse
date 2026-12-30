@@ -1153,6 +1153,9 @@
 "reorder" = "Réorganiser";
 "remove_from_queue" = "Retirer de la file d’attente";
 "discovered_devices" = "Appareils détectés";
+"source_access_wifi_denied" = "Primuse ne peut pas utiliser le Wi-Fi. Vérifiez les autorisations réseau.";
+"source_access_cellular_denied" = "Primuse ne peut pas utiliser les données cellulaires. Connectez-vous au Wi-Fi ou autorisez les données cellulaires.";
+"source_access_local_denied" = "L’accès au réseau local est restreint. Primuse ne peut ni détecter les appareils de ce réseau ni s’y connecter.";
 "discovering_devices" = "Analyse du réseau local…";
 "rescan" = "Analyser à nouveau";
 "add_to_queue" = "Ajouter à la file de lecture";
