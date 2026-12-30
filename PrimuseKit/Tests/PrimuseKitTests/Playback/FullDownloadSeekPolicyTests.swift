@@ -246,6 +246,32 @@ struct ProgressiveDownloadStartPolicyTests {
         ))
     }
 
+    @Test("A five-second wait after headers does not mask a sustained 1.15x on-demand stream")
+    func onDemandStartExcludesPreparationTime() {
+        let first = (delay: 5.0, byteCount: Int64(4_096))
+        let received = first.byteCount + 4 * 18_400
+        #expect(!ProgressiveDownloadStartPolicy.canStart(
+            bufferedAudioBytes: received, downloadedBytes: received, elapsedSeconds: 9,
+            downloadFinished: false, audioBytesPerSecond: audioRate, expectedDuration: nil
+        ))
+        #expect(ProgressiveDownloadStartPolicy.canStart(
+            bufferedAudioBytes: received, downloadedBytes: received, elapsedSeconds: 9,
+            downloadFinished: false, audioBytesPerSecond: audioRate, expectedDuration: nil, firstPayload: first
+        ))
+    }
+
+    @Test("An initial burst, too brief an observation or a genuinely slow body cannot start a paced stream")
+    func onDemandStartStillRequiresSustainedData() {
+        let samples: [(Double, Int64)] = [(9, 64_000), (5.5, 80_000), (9, 88_000)]
+        for (elapsed, bytes) in samples {
+            #expect(!ProgressiveDownloadStartPolicy.canStart(
+                bufferedAudioBytes: bytes, downloadedBytes: bytes, elapsedSeconds: elapsed,
+                downloadFinished: false, audioBytesPerSecond: audioRate, expectedDuration: nil,
+                firstPayload: (delay: 5, byteCount: 64_000)
+            ))
+        }
+    }
+
     @Test("Progressive transcode supports MP3, ADTS AAC and Ogg Opus, while cached files play directly")
     func progressiveTranscodeFormatPolicy() {
         #expect(ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "mp3"))

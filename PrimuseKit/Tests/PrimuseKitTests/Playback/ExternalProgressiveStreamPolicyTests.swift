@@ -119,6 +119,33 @@ struct ExternalProgressiveStreamPolicyTests {
         #expect(ExternalProgressiveStreamPolicy.transientSlotReleaseRetryDelay(attempt: 0, statusCode: 404) == nil)
     }
 
+    @Test("Only unknown-size or external Subsonic streams wait for upstream preparation")
+    func onDemandStreamEligibility() {
+        let policy = ExternalProgressiveStreamPolicy.self
+        #expect(policy.isOnDemandSubsonicStream(Self.makeSong(fileSize: 0)))
+        #expect(policy.isOnDemandSubsonicStream(Self.makeSong(isExternal: true)))
+        #expect(policy.isOnDemandSubsonicStream(Self.makeSong(filePath: "/songs/ext-example.m4a")))
+        #expect(!policy.isOnDemandSubsonicStream(Self.makeSong()))
+        #expect(!policy.isOnDemandSubsonicStream(Self.makeSong(filePath: "/items/song.mp3", fileSize: 0)))
+    }
+
+    @Test("A busy upstream can warm up for five seconds without retrying missing songs or ignoring Retry-After")
+    func onDemandOpenRetries() {
+        let policy = ExternalProgressiveStreamPolicy.self
+        var elapsed: TimeInterval = 0
+        for attempt in 0..<3 {
+            elapsed += policy.onDemandOpenRetryDelay(attempt: attempt, elapsed: elapsed, statusCode: 503) ?? 0
+        }
+        #expect(elapsed >= 5 && elapsed <= 10)
+        #expect(policy.onDemandOpenRetryDelay(attempt: 3, elapsed: elapsed, statusCode: 503) == nil)
+        #expect(policy.onDemandOpenRetryDelay(attempt: 0, elapsed: 1, statusCode: 503, explicitRetryAfter: 5) == 5)
+        #expect(policy.onDemandOpenRetryDelay(attempt: 0, elapsed: 6, statusCode: 503, explicitRetryAfter: 5) == nil)
+        #expect(policy.onDemandOpenRetryDelay(attempt: 0, elapsed: 10, statusCode: 504) == nil)
+        for status in [200, 401, 403, 404, 416, 429] {
+            #expect(policy.onDemandOpenRetryDelay(attempt: 0, elapsed: 0, statusCode: status) == nil)
+        }
+    }
+
     @Test("Overestimated Content-Length EOF is accepted only when full track duration arrived")
     func overestimatedContentLengthCompletion() {
         #expect(ExternalProgressiveStreamPolicy.isCompleteDespiteOverestimatedContentLength(

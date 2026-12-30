@@ -16,7 +16,9 @@ final class ProgressiveOpusStreamingTests: XCTestCase {
     }
 
     /// 生成真实多页 Ogg Opus 转码样本(48 kHz 双声道正弦波)，模拟 Subsonic / Navidrome `format=opus` 输出。
-    private static func encodedOggOpus(seconds: Double, bitRateKbps: Int = 160) throws -> (bytes: Data, frames48kHz: Int) {
+    private static func encodedOggOpus(
+        seconds: Double, bitRateKbps: Int = 160, amplitude: Double = 0.2
+    ) throws -> (bytes: Data, frames48kHz: Int) {
         let sampleRate = 48_000.0
         let totalFrames = Int((seconds * sampleRate).rounded())
         let tempURL = FileManager.default.temporaryDirectory
@@ -40,7 +42,7 @@ final class ProgressiveOpusStreamingTests: XCTestCase {
             if let channels = buffer.floatChannelData {
                 for index in 0..<count {
                     let phase = 2.0 * Double.pi * 440.0 * Double(generated + index) / sampleRate
-                    let sample = Float(sin(phase) * 0.2)
+                    let sample = Float(sin(phase) * amplitude)
                     for channel in 0..<Int(encoder.processingFormat.channelCount) {
                         channels[channel][index] = sample
                     }
@@ -110,6 +112,110 @@ final class ProgressiveOpusStreamingTests: XCTestCase {
             close()
             while let buffer = try await next.next() { decoded += Int(buffer.frameLength) }
             XCTAssertEqual(decoded, frames, accuracy: 64)
+        }
+    }
+
+    @MainActor
+    func testPauseResumeNextAndPreviousDuringOpusPlayback() async throws {
+        let root = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "opus-transport-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = PlaybackSettingsStore(defaults: defaults)
+        settings.prewarmQueueCount = 0
+        settings.gaplessEnabled = false
+        settings.crossfadeEnabled = false
+        settings.skipLeadingSilenceEnabled = false
+        settings.skipTrailingSilenceEnabled = false
+        let player = AudioPlayerService(
+            playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: root.appendingPathComponent("session.json")),
+            mediaRemote: TestMediaRemoteClient()
+        )
+        defer { player.stop() }
+        let data = try Self.encodedOggOpus(seconds: 12, amplitude: 0).bytes
+        let songs = try ["First", "Second"].map { title in
+            let file = root.appendingPathComponent(title + ".opus")
+            try data.write(to: file)
+            return Song(id: UUID().uuidString, title: title, duration: 12, fileFormat: .opus,
+                        filePath: file.path, sourceID: suite)
+        }
+        func waitForPlayback(_ song: Song) async throws {
+            let deadline = ContinuousClock.now + .seconds(8)
+            while ContinuousClock.now < deadline {
+                if player.currentSong?.id == song.id, player.isPlaying,
+                   player.audioEngine.isActuallyPlaying, player.currentTime > 0.1 { return }
+                if player.lastPlaybackError != nil { break }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            XCTFail(player.lastPlaybackError ?? "Playback did not start for " + song.title)
+            throw CancellationError()
+        }
+        player.setQueue(songs)
+        player.shuffleEnabled = false
+        await player.play(song: songs[0])
+        try await waitForPlayback(songs[0])
+        player.togglePlayPause()
+        XCTAssertFalse(player.isPlaying)
+        player.togglePlayPause()
+        try await waitForPlayback(songs[0])
+        let advanced = await player.next()
+        XCTAssertTrue(advanced)
+        try await waitForPlayback(songs[1])
+        let returned = await player.previous(restartsCurrentFirst: false)
+        XCTAssertTrue(returned)
+        try await waitForPlayback(songs[0])
+    }
+
+    func testOnDemandStreamWaitsForFirstAudioBytesWithoutReopening() async throws {
+        let (opus, frames) = try Self.encodedOggOpus(seconds: 2)
+        let server = try ProgressiveOpusHTTPServer(
+            status: 200, headers: ["Content-Type": "audio/ogg"], head: Data(), tail: opus
+        )
+        defer { server.stop() }
+        let url = try await server.start().appendingPathComponent("rest/stream.view")
+        let release = Task {
+            while server.requestCount == 0 { try await Task.sleep(for: .milliseconds(20)) }
+            try await Task.sleep(for: .milliseconds(5_200))
+            server.releaseTail()
+        }
+        defer { release.cancel() }
+        let output = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        var decoded = 0
+        for try await buffer in StreamingDownloadDecoder().decode(
+            from: url, outputFormat: output, fileExtension: "opus",
+            allowsProgressiveDecoding: true, isOnDemandStream: true, expectedDuration: 2
+        ) {
+            decoded += Int(buffer.frameLength)
+        }
+        XCTAssertEqual(decoded, frames, accuracy: 64)
+        XCTAssertEqual(server.requestCount, 1)
+    }
+
+    func testOnDemandStreamRetriesBusyOriginBeforeProgressiveAndCompleteDownload() async throws {
+        let (opus, frames) = try Self.encodedOggOpus(seconds: 2)
+        let output = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        for progressive in [false, true] {
+            let server = try ProgressiveOpusHTTPServer(
+                status: 200, headers: ["Content-Type": "audio/ogg"],
+                head: opus.prefix(8_192), tail: opus.dropFirst(8_192), firstStatus: 503
+            )
+            defer { server.stop() }
+            server.releaseTail()
+            let url = try await server.start().appendingPathComponent("rest/stream.view")
+            let control = StreamingDownloadSessionControl()
+            var decoded = 0
+            for try await buffer in StreamingDownloadDecoder().decode(
+                from: url, outputFormat: output, fileExtension: "opus",
+                maximumDownloadBytes: opus.count, sessionControl: control,
+                allowsProgressiveDecoding: progressive, isOnDemandStream: true, expectedDuration: 2
+            ) {
+                decoded += Int(buffer.frameLength)
+            }
+            await control.waitForTermination()
+            XCTAssertEqual(decoded, frames, accuracy: 64)
+            XCTAssertEqual(server.requestCount, 2)
         }
     }
 
@@ -382,6 +488,7 @@ private final class ProgressiveOpusHTTPServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "ProgressiveOpusHTTPServer")
     private let lock = NSLock()
     private let status: Int
+    private let firstStatus: Int?
     private let headers: [String: String]
     private let head: Data
     private let tail: Data
@@ -395,8 +502,9 @@ private final class ProgressiveOpusHTTPServer: @unchecked Sendable {
     var requestCount: Int { lock.withLock { requests } }
     var tailSent: Bool { lock.withLock { sentTail } }
 
-    init(status: Int, headers: [String: String], head: Data, tail: Data) throws {
+    init(status: Int, headers: [String: String], head: Data, tail: Data, firstStatus: Int? = nil) throws {
         self.status = status
+        self.firstStatus = firstStatus
         self.headers = headers
         self.head = head
         self.tail = tail
@@ -461,6 +569,7 @@ private final class ProgressiveOpusHTTPServer: @unchecked Sendable {
     }
 
     private func respond(_ connection: NWConnection) {
+        let status = requestCount == 1 ? (firstStatus ?? self.status) : self.status
         let succeeds = (200...299).contains(status)
         var text = "HTTP/1.1 \(status) Fixture\r\nConnection: close\r\n"
         text += succeeds ? "Transfer-Encoding: chunked\r\n" : "Content-Length: 0\r\n"

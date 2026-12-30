@@ -144,6 +144,7 @@ public enum ProgressiveDownloadStartPolicy {
     ///     leading tag the stream may start with.
     ///   - downloadedBytes: every byte received so far.
     ///   - elapsedSeconds: time since the response arrived.
+    ///   - firstPayload: delay after headers and size of an on-demand stream's first chunk.
     ///   - audioBytesPerSecond: how fast playback consumes the payload; nil
     ///     until the first frames have been parsed.
     ///   - expectedDuration: the song's length when known.
@@ -153,7 +154,8 @@ public enum ProgressiveDownloadStartPolicy {
         elapsedSeconds: Double,
         downloadFinished: Bool,
         audioBytesPerSecond: Double?,
-        expectedDuration: Double?
+        expectedDuration: Double?,
+        firstPayload: (delay: Double, byteCount: Int64)? = nil
     ) -> Bool {
         if downloadFinished { return true }
         guard let audioBytesPerSecond, audioBytesPerSecond.isFinite, audioBytesPerSecond > 0,
@@ -165,10 +167,22 @@ public enum ProgressiveDownloadStartPolicy {
               elapsedSeconds > 0 else { return false }
         let downloadRate = Double(max(0, downloadedBytes)) / elapsedSeconds
         let requiredRate = audioBytesPerSecond * rateSafetyFactor
-        if downloadRate >= requiredRate { return true }
+        // A bridge can send headers before it has obtained the audio. Measure
+        // subsequent throughput without counting that wait or crediting the
+        // initial burst as sustained delivery.
+        var sustainedRate = downloadRate
+        if let firstPayload, firstPayload.delay >= minimumObservationSeconds,
+           firstPayload.byteCount > 0, downloadedBytes > firstPayload.byteCount {
+            let observed = elapsedSeconds - firstPayload.delay
+            if observed >= minimumObservationSeconds {
+                let rate = Double(downloadedBytes - firstPayload.byteCount) / observed
+                sustainedRate = max(downloadRate, rate)
+            }
+        }
+        if sustainedRate >= requiredRate { return true }
         if elapsedSeconds >= minimumObservationSeconds,
            bufferedSeconds >= pacedStreamLeadSeconds,
-           downloadRate >= audioBytesPerSecond * pacedStreamSafetyFactor {
+           sustainedRate >= audioBytesPerSecond * pacedStreamSafetyFactor {
             return true
         }
         guard let expectedDuration, expectedDuration.isFinite, expectedDuration > 0 else { return false }

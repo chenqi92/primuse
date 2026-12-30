@@ -129,6 +129,34 @@ final class StreamingDownloadDecoder: Sendable {
         return try await load()
     }
 
+    /// Reopen a rejected request before decoding any audio. A progressive
+    /// transfer must never append a second response to the first one's bytes.
+    private struct StreamOpening: Sendable {
+        let sourceID: String?
+        let streamEpoch: UInt64?
+        let isOnDemand: Bool
+        let startedAt = ProcessInfo.processInfo.systemUptime
+
+        func waitForRetry(after error: RemoteMediaHTTPError, attempt: Int) async throws {
+            let delay: TimeInterval?
+            if isOnDemand {
+                delay = ExternalProgressiveStreamPolicy.onDemandOpenRetryDelay(
+                    attempt: attempt, elapsed: ProcessInfo.processInfo.systemUptime - startedAt,
+                    statusCode: error.statusCode, explicitRetryAfter: error.retryAfter
+                )
+            } else {
+                delay = ExternalProgressiveStreamPolicy.transientSlotReleaseRetryDelay(
+                    attempt: attempt, statusCode: error.statusCode, explicitRetryAfter: error.retryAfter
+                )
+            }
+            guard let delay else { throw error }
+            plog("⏳ StreamingDecoder: HTTP \(error.statusCode) on open; retrying in \(String(format: "%.2f", delay))s")
+            try await Task.sleep(for: .seconds(delay))
+            try Task.checkCancellation()
+            try StreamingDownloadDecoder.ensureCurrentStreamEpoch(sourceID: sourceID, streamEpoch: streamEpoch)
+        }
+    }
+
     /// Downloads and decodes a remote URL (progressively for MP3/AAC/Opus when allowed).
     func decode(
         from url: URL,
@@ -143,6 +171,7 @@ final class StreamingDownloadDecoder: Sendable {
         removesDestinationOnDecodeFailure: Bool = false,
         onResolveSourceLength: (@Sendable (TimeInterval) -> Void)? = nil,
         allowsProgressiveDecoding: Bool = false,
+        isOnDemandStream: Bool = false,
         expectedDuration: TimeInterval? = nil
     ) -> AudioBufferStream {
         let control = sessionControl ?? StreamingDownloadSessionControl()
@@ -173,6 +202,7 @@ final class StreamingDownloadDecoder: Sendable {
                     }
 
                     let resolvedExtension = (fileExtension ?? url.pathExtension).lowercased()
+                    let opening = StreamOpening(sourceID: sourceID, streamEpoch: streamEpoch, isOnDemand: isOnDemandStream)
                     if allowsProgressiveDecoding,
                        Self.decodesProgressively(fileExtension: resolvedExtension, url: url) {
                         do {
@@ -182,8 +212,7 @@ final class StreamingDownloadDecoder: Sendable {
                                 outputFormat: outputFormat,
                                 cacheFileURL: cacheFileURL,
                                 maximumDownloadBytes: maximumDownloadBytes,
-                                sourceID: sourceID,
-                                streamEpoch: streamEpoch,
+                                opening: opening,
                                 removesDestinationOnDecodeFailure: removesDestinationOnDecodeFailure,
                                 expectedDuration: expectedDuration,
                                 control: control,
@@ -214,19 +243,28 @@ final class StreamingDownloadDecoder: Sendable {
                     plog("🌊 StreamingDecoder: downloading from \(url.host ?? "?")")
                     let startTime = CFAbsoluteTimeGetCurrent()
 
-                    let (downloadedURL, response) = try await session.withSession {
-                        try await Self.downloadReportingTransfer(
-                            from: url,
-                            session: $0,
-                            maximumDownloadBytes: maximumDownloadBytes,
-                            sourceID: sourceID
-                        )
+                    var attempt = 0
+                    let http: HTTPURLResponse
+                    while true {
+                        do {
+                            let (downloadedURL, response) = try await session.withSession {
+                                try await Self.downloadReportingTransfer(
+                                    from: url,
+                                    session: $0,
+                                    maximumDownloadBytes: maximumDownloadBytes,
+                                    sourceID: sourceID
+                                )
+                            }
+                            defer { try? FileManager.default.removeItem(at: downloadedURL) }
+                            let validated = try Self.validatedDownloadResponse(response)
+                            try FileManager.default.moveItem(at: downloadedURL, to: tempURL)
+                            http = validated
+                            break
+                        } catch let error as RemoteMediaHTTPError where opening.isOnDemand {
+                            try await opening.waitForRetry(after: error, attempt: attempt)
+                            attempt += 1
+                        }
                     }
-                    defer { try? FileManager.default.removeItem(at: downloadedURL) }
-                    let http = try Self.validatedDownloadResponse(response)
-
-                    // Move to our temp path (system temp files get cleaned up)
-                    try FileManager.default.moveItem(at: downloadedURL, to: tempURL)
 
                     let elapsed = CFAbsoluteTimeGetCurrent() - startTime
                     let fileSize = (try? FileManager.default.attributesOfItem(atPath: tempPath)[.size] as? Int64) ?? 0
@@ -483,15 +521,14 @@ final class StreamingDownloadDecoder: Sendable {
         outputFormat: AVAudioFormat,
         cacheFileURL: URL?,
         maximumDownloadBytes: Int?,
-        sourceID: String?,
-        streamEpoch: UInt64?,
+        opening: StreamOpening,
         removesDestinationOnDecodeFailure: Bool,
         expectedDuration: TimeInterval?,
         control: StreamingDownloadSessionControl,
         onResolveSourceLength: (@Sendable (TimeInterval) -> Void)?,
         continuation: AudioBufferStream.Continuation
     ) async throws {
-        try ensureCurrentStreamEpoch(sourceID: sourceID, streamEpoch: streamEpoch)
+        try ensureCurrentStreamEpoch(sourceID: opening.sourceID, streamEpoch: opening.streamEpoch)
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = min(6 * 60 * 60, max(600, (expectedDuration ?? 0) * 4))
@@ -512,7 +549,7 @@ final class StreamingDownloadDecoder: Sendable {
         let expectedTranscodeFormat = removesDestinationOnDecodeFailure
             ? StreamTranscodeFormat(rawValue: ext)
             : nil
-        let transfer = ProgressiveDownloadState()
+        let transfer = ProgressiveDownloadState(isOnDemand: opening.isOnDemand)
         let (signals, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         plog("🌊 StreamingDecoder: progressive .\(ext) download from \(url.host ?? "?")")
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -523,7 +560,7 @@ final class StreamingDownloadDecoder: Sendable {
                     fileURL: fileURL,
                     maximumBytes: maximumDownloadBytes,
                     expectedTranscodeFormat: expectedTranscodeFormat,
-                    sourceID: sourceID,
+                    opening: opening,
                     transfer: transfer,
                     signal: signal
                 )
@@ -535,8 +572,8 @@ final class StreamingDownloadDecoder: Sendable {
                 signals: signals,
                 outputFormat: outputFormat,
                 cacheFileURL: cacheFileURL,
-                sourceID: sourceID,
-                streamEpoch: streamEpoch,
+                sourceID: opening.sourceID,
+                streamEpoch: opening.streamEpoch,
                 removesDestinationOnDecodeFailure: removesDestinationOnDecodeFailure,
                 expectedDuration: expectedDuration,
                 onResolveSourceLength: onResolveSourceLength,
@@ -553,7 +590,7 @@ final class StreamingDownloadDecoder: Sendable {
         fileURL: URL,
         maximumBytes: Int?,
         expectedTranscodeFormat: StreamTranscodeFormat?,
-        sourceID: String?,
+        opening: StreamOpening,
         transfer: ProgressiveDownloadState,
         signal: AsyncStream<Void>.Continuation
     ) async {
@@ -572,12 +609,14 @@ final class StreamingDownloadDecoder: Sendable {
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
                 forHTTPHeaderField: "User-Agent"
             )
+            let sourceID = opening.sourceID
             let startedAt = ProcessInfo.processInfo.systemUptime
             let writtenLock = NSLock()
             nonisolated(unsafe) var written = 0
             nonisolated(unsafe) var sniffBuffer: [UInt8] = []
             nonisolated(unsafe) var prefixVerified = expectedTranscodeFormat == nil
-            for attempt in 0...2 {
+            var attempt = 0
+            while true {
                 do {
                     if TrustedHTTPTransport.requiresPlainSocket(for: url) {
                         let timeout = min(6 * 60 * 60, max(600, request.timeoutInterval))
@@ -624,8 +663,8 @@ final class StreamingDownloadDecoder: Sendable {
                             try await runStream()
                         }
                     } else {
-                        let opening = SourceCustomHeaderStore.shared.normalizing(request)
-                        let (bytes, response) = try await session.withSession { try await $0.bytes(for: opening) }
+                        let normalized = SourceCustomHeaderStore.shared.normalizing(request)
+                        let (bytes, response) = try await session.withSession { try await $0.bytes(for: normalized) }
                         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
                         if (300...399).contains(http.statusCode) { throw ProgressiveDownloadFallback.completeDownloadRequired }
                         _ = try validatedDownloadResponse(http)
@@ -669,17 +708,10 @@ final class StreamingDownloadDecoder: Sendable {
                         try flush()
                     }
                     break
-                } catch let httpError as RemoteMediaHTTPError {
-                    let curWritten = writtenLock.withLock { written }
-                    if curWritten == 0,
-                       let delay = ExternalProgressiveStreamPolicy.transientSlotReleaseRetryDelay(
-                        attempt: attempt, statusCode: httpError.statusCode, explicitRetryAfter: httpError.retryAfter
-                       ) {
-                        plog("⏳ StreamingDecoder: HTTP \(httpError.statusCode) on open; retrying in \(String(format: "%.2f", delay))s")
-                        try await Task.sleep(for: .seconds(delay))
-                        continue
-                    }
-                    throw httpError
+                } catch let error as RemoteMediaHTTPError {
+                    guard writtenLock.withLock({ written == 0 }) else { throw error }
+                    try await opening.waitForRetry(after: error, attempt: attempt)
+                    attempt += 1
                 }
             }
             try Task.checkCancellation()
@@ -745,7 +777,7 @@ final class StreamingDownloadDecoder: Sendable {
                         completionHandled = true
                         let completedState = ProgressiveDownloadState.Snapshot(
                             bytes: state.bytes, finished: true, failure: nil,
-                            responseUptime: state.responseUptime, contentType: state.contentType,
+                            responseUptime: state.responseUptime, firstPayload: state.firstPayload, contentType: state.contentType,
                             expectedContentLength: state.expectedContentLength
                         )
                         _ = installCompletedDownload(
@@ -766,7 +798,8 @@ final class StreamingDownloadDecoder: Sendable {
                     elapsedSeconds: elapsed,
                     downloadFinished: state.finished,
                     audioBytesPerSecond: frames.audioBytesPerSecond,
-                    expectedDuration: expectedDuration
+                    expectedDuration: expectedDuration,
+                    firstPayload: state.firstPayload
                 ) else {
                     try await Task.sleep(for: .milliseconds(200))
                     continue

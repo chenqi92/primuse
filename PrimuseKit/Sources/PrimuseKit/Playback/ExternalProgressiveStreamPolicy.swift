@@ -58,6 +58,10 @@ public enum ExternalProgressiveStreamPolicy {
         hasUntrustedCatalogFileSize(song) ? 0 : song.fileSize
     }
 
+    public static func isOnDemandSubsonicStream(_ song: Song) -> Bool {
+        song.filePath.hasPrefix("/songs/") && expectedOriginalCacheByteCount(for: song) <= 0
+    }
+
     public static func shouldBypassHTTPRangePlayback(
         song: Song,
         tracker: ExternalSingleStreamSourceTracker = .shared
@@ -93,6 +97,19 @@ public enum ExternalProgressiveStreamPolicy {
         case 1: return 0.95
         default: return nil
         }
+    }
+
+    /// An upstream may need several seconds to prepare a stream. Only schedule
+    /// another open during the initial ten seconds, including time spent in flight.
+    public static func onDemandOpenRetryDelay(
+        attempt: Int,
+        elapsed: TimeInterval,
+        statusCode: Int,
+        explicitRetryAfter: TimeInterval? = nil
+    ) -> TimeInterval? {
+        guard (0..<3).contains(attempt), [408, 409, 502, 503, 504].contains(statusCode) else { return nil }
+        let delay = max(TimeInterval(attempt + 1), explicitRetryAfter ?? 0)
+        return elapsed + delay <= 10 ? delay : nil
     }
 
     public static func isStreamConflictOrBrokenRangeError(_ error: any Error) -> Bool {

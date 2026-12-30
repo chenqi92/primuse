@@ -172,6 +172,7 @@ final class ProgressiveDownloadState: @unchecked Sendable {
         let finished: Bool
         let failure: (any Error)?
         let responseUptime: TimeInterval?
+        let firstPayload: (delay: TimeInterval, byteCount: Int64)?
         let contentType: String?
         let expectedContentLength: Int64
     }
@@ -181,8 +182,14 @@ final class ProgressiveDownloadState: @unchecked Sendable {
     private var finished = false
     private var failure: (any Error)?
     private var responseUptime: TimeInterval?
+    private var firstPayload: (delay: TimeInterval, byteCount: Int64)?
+    private let isOnDemand: Bool
     private var contentType: String?
     private var expectedContentLength: Int64 = -1
+
+    init(isOnDemand: Bool = false) {
+        self.isOnDemand = isOnDemand
+    }
 
     func responseArrived(contentType: String?, expectedContentLength: Int64 = -1) {
         let now = ProcessInfo.processInfo.systemUptime
@@ -194,7 +201,12 @@ final class ProgressiveDownloadState: @unchecked Sendable {
     }
 
     func appended(_ count: Int) {
-        lock.withLock { bytes += Int64(count) }
+        lock.withLock {
+            if bytes == 0, isOnDemand, count > 0, let responseUptime {
+                firstPayload = (ProcessInfo.processInfo.systemUptime - responseUptime, Int64(count))
+            }
+            bytes += Int64(count)
+        }
     }
 
     func finish(failure: (any Error)?) {
@@ -211,6 +223,7 @@ final class ProgressiveDownloadState: @unchecked Sendable {
                 finished: finished,
                 failure: failure,
                 responseUptime: responseUptime,
+                firstPayload: firstPayload,
                 contentType: contentType,
                 expectedContentLength: expectedContentLength
             )
