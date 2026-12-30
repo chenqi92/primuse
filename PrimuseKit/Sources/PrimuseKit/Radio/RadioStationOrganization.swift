@@ -311,12 +311,27 @@ public enum RadioStationOrganization {
         return tagKeys.isSubset(of: own)
     }
 
-    /// 搜索词按空白切成若干块，每一块都要命中 —— 「jazz 爵士」应该收窄结果，
-    /// 而不是把两个词的结果并起来。
+    /// 引号内的短语须在同一个字段里连续出现；其余词可以分散在名称、文件夹和标签里。
     public static func searchTokens(_ text: String) -> [String] {
-        text.components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .map(comparisonKey)
+        func words(_ input: String) -> [String] {
+            input.components(separatedBy: .whitespacesAndNewlines)
+                .filter { !$0.isEmpty }
+                .map(comparisonKey)
+        }
+
+        let quotes = "\"“”＂"
+        guard text.contains(where: { quotes.contains($0) }) else { return words(text) }
+        let parts = text.split(omittingEmptySubsequences: false, whereSeparator: { quotes.contains($0) })
+        var tokens: [String] = []
+        for (index, part) in parts.enumerated() {
+            if index.isMultiple(of: 2) {
+                tokens.append(contentsOf: words(String(part)))
+            } else {
+                let phrase = part.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                if !phrase.isEmpty { tokens.append(comparisonKey(phrase)) }
+            }
+        }
+        return tokens.isEmpty ? words(text) : tokens
     }
 
     public static func matchesQuery(_ station: RadioStation, tokens: [String]) -> Bool {
@@ -328,7 +343,11 @@ public enum RadioStationOrganization {
         var haystack = item.organizationSearchFields
         if let folder = normalizedFolderName(item.folderName) { haystack.append(folder) }
         haystack.append(contentsOf: normalizedTagNames(item.tagNames) ?? [])
-        let folded = haystack.map(comparisonKey)
+        let hasPhrase = tokens.contains { $0.contains(" ") }
+        let folded = haystack.map { field in
+            hasPhrase ? comparisonKey(field.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+                      : comparisonKey(field)
+        }
         return tokens.allSatisfy { token in
             folded.contains { $0.contains(token) }
         }

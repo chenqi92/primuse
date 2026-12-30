@@ -50,7 +50,7 @@ public enum RadioHeardTitlePolicy {
     /// 记多少个台。超出时淘汰最久没写入的那个 —— 用户很少回头看半年前听过一次的台。
     public static let maximumStations = 200
 
-    /// 追加一条。和这个台最近一条是同一首（大小写、变音符、首尾空白不计）就不追加 ——
+    /// 按听到的时间插入。和前后相邻任一条是同一首（大小写、变音符、首尾空白不计）就不追加 ——
     /// 电台每隔几秒重复推送同一条，暂停再续、断线重连也会把正在放的那首再推一遍。
     ///
     /// 返回 nil 表示什么都没变，调用方不必写盘。
@@ -66,11 +66,13 @@ public enum RadioHeardTitlePolicy {
 
         var result = log
         var station = result[stationID] ?? RadioStationHeardTitles(updatedAt: entry.heardAt)
-        if let latest = station.entries.first, comparisonKey(latest.text) == key {
-            return nil
-        }
-        station.entries.insert(entry, at: 0)
         let cap = max(1, maximumEntries)
+        let timestamp = entry.heardAt.timeIntervalSinceReferenceDate
+        let index = station.entries.firstIndex { $0.heardAt.timeIntervalSinceReferenceDate <= timestamp } ?? station.entries.count
+        guard index < cap else { return nil }
+        if index > 0, comparisonKey(station.entries[index - 1].text) == key { return nil }
+        if index < station.entries.count, comparisonKey(station.entries[index].text) == key { return nil }
+        station.entries.insert(entry, at: index)
         if station.entries.count > cap {
             station.entries.removeLast(station.entries.count - cap)
         }

@@ -44,3 +44,22 @@ struct ListeningNotesExporterTests {
         #expect(md == "# Radio")
     }
 }
+
+extension ListeningNotesExporterTests {
+    @Test func notesKeepStationAndTrackMetadataOnSingleLiteralLines() {
+        let station = " Evening\n# [Harbor] "
+        let entry = RadioHeardTitle(text: "skip", artist: "A*B", title: "Sky\n<green>", heardAt: Date(timeIntervalSince1970: 0))
+        let note = ListeningNotesExporter.radioHistoryMarkdown(
+            stationName: station, streamURL: "https://sample:demo@radio.example.org:8443/live?token=test#private",
+            entries: [entry], timeZone: TimeZone(secondsFromGMT: 0)!
+        )
+        #expect(note == "# Evening \\# \\[Harbor\\]\n<https://radio.example.org:8443/live>\n\n- **A\\*B** — Sky \\<green\\> *(1970-01-01 00:00)*")
+    }
+
+    @Test func invalidLinkDoesNotCreateAnUnexpectedNoteLine() {
+        for link in ["file:///tmp/example", "https://radio.example.org\n* B", "relative/path"] {
+            let note = ListeningNotesExporter.radioHistoryMarkdown(stationName: "Bay", streamURL: link, entries: [])
+            #expect(note == "# Bay")
+        }
+    }
+}

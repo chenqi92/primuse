@@ -324,12 +324,55 @@ public enum RadioImportParser {
 
     // MARK: - 各格式解析
 
+    /// 表格中的引号转义为两个引号。第二列可能是带逗号的流地址，不能按逗号继续拆。
+    private static func spreadsheetEntry(_ line: String, group: String?) -> Entry? {
+        guard !looksLikeURL(line) else { return nil }
+        var rest = line[...]
+        func quotedField() -> String? {
+            guard rest.first == "\"" else { return nil }
+            rest.removeFirst()
+            var value = ""
+            while let quote = rest.firstIndex(of: "\"") {
+                value += rest[..<quote]
+                rest = rest[rest.index(after: quote)...]
+                if rest.first != "\"" { return value }
+                rest.removeFirst()
+                value.append("\"")
+            }
+            return nil
+        }
+        let delimiters = ",，\t|"
+        let name: String
+        if rest.first == "\"" {
+            guard let field = quotedField() else { return nil }
+            name = field.trimmingCharacters(in: .whitespaces)
+            rest = rest.drop(while: { $0 == " " })
+        } else {
+            let field = rest.prefix { !delimiters.contains($0) }
+            name = field.trimmingCharacters(in: .whitespaces)
+            rest = rest[field.endIndex...]
+        }
+        guard let separator = rest.first, delimiters.contains(separator),
+              !name.isEmpty, !looksLikeURL(name) else { return nil }
+        rest = rest.dropFirst().drop(while: { $0 == " " })
+        let stream: String
+        if rest.first == "\"" {
+            guard let field = quotedField(), rest.allSatisfy(\.isWhitespace) else { return nil }
+            stream = field.trimmingCharacters(in: .whitespaces)
+        } else {
+            stream = String(rest)
+        }
+        guard looksLikeURL(stream) else { return nil }
+        return Entry(name: name, urlString: stream, groupTitle: group)
+    }
+
     private static func parsePlainText(_ text: String) -> [Entry] {
         var group: String?
         return text.components(separatedBy: .newlines).compactMap { rawLine in
             let line = rawLine.trimmingCharacters(in: RadioPlaylistText.boundaryCharacters)
             guard !line.isEmpty, !line.hasPrefix("#"), !line.hasPrefix("//") else { return nil }
-            if let marker = line.range(of: ",#genre#", options: .caseInsensitive) {
+            if line.contains("\""), let entry = spreadsheetEntry(line, group: group) { return entry }
+            if let marker = line.range(of: ",#genre#", options: .caseInsensitive), !looksLikeURL(line) {
                 group = String(line[..<marker.lowerBound])
                 return nil
             }

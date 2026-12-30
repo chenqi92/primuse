@@ -156,21 +156,53 @@ public enum RadioHomepageIconParser {
     /// 大小写都按最宽松处理，抓不到就当没有，绝不因为页面写得野就崩。
     private static func tags(in html: String) -> [Tag] {
         var tags: [Tag] = []
-        var index = html.startIndex
-
-        while let open = html.range(of: "<", range: index..<html.endIndex) {
-            guard let close = html.range(of: ">", range: open.upperBound..<html.endIndex) else {
-                break
+        var rest = html[...]
+        while let open = rest.firstIndex(of: "<") {
+            rest = rest[rest.index(after: open)...]
+            if rest.hasPrefix("!--") {
+                guard let end = rest.range(of: "-->") else { break }
+                rest = rest[end.upperBound...]
+                continue
             }
-            let inner = html[open.upperBound..<close.lowerBound]
-            index = close.upperBound
-
-            let name = inner.prefix { !$0.isWhitespace && $0 != "/" }.lowercased()
-            guard name == "link" || name == "meta" else { continue }
-            tags.append(Tag(name: name, body: String(inner.dropFirst(name.count))))
+            guard let first = rest.first, first.isLetter || "/!?".contains(first) else { continue }
+            let raw = rest.prefix { !$0.isWhitespace && $0 != ">" && $0 != "/" }
+            let name = raw.lowercased()
+            rest = rest[raw.endIndex...]
+            guard let body = tagBody(in: &rest) else { break }
+            if ["script", "style", "title", "textarea"].contains(name) {
+                while true {
+                    guard let close = rest.range(of: "</" + name, options: .caseInsensitive) else { return tags }
+                    rest = rest[close.upperBound...]
+                    if let next = rest.first, next.isWhitespace || next == ">" || next == "/" {
+                        _ = tagBody(in: &rest)
+                        break
+                    }
+                }
+            } else if name == "link" || name == "meta" {
+                tags.append(Tag(name: name, body: String(body)))
+            }
         }
-
         return tags
+    }
+
+    private static func tagBody(in rest: inout Substring) -> Substring? {
+        var quote: Character?
+        for index in rest.indices {
+            let char = rest[index]
+            if char == quote {
+                quote = nil
+            } else if quote == nil {
+                if char == "\"" || char == "'" {
+                    quote = char
+                } else if char == ">" {
+                    let body = rest[..<index]
+                    rest = rest[rest.index(after: index)...]
+                    return body
+                }
+            }
+        }
+        rest = rest[rest.endIndex...]
+        return nil
     }
 
     private static func attributes(in body: String) -> [String: String] {
@@ -193,6 +225,9 @@ public enum RadioHomepageIconParser {
             let name = body[nameStart..<index]
                 .trimmingCharacters(in: .whitespaces)
                 .lowercased()
+            while index < body.endIndex, body[index].isWhitespace {
+                index = body.index(after: index)
+            }
             guard index < body.endIndex, body[index] == "=" else {
                 if !name.isEmpty, result[name] == nil { result[name] = "" }
                 continue

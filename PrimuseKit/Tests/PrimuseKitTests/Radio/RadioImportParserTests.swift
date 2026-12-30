@@ -527,3 +527,21 @@ private actor TriedURLs {
     var urls: [String] = []
     func append(_ url: String) { urls.append(url) }
 }
+
+extension RadioImportParserTests {
+    @Test func spreadsheetQuotesKeepNamesAndStreamPunctuationIntact() {
+        let items = RadioImportParser.parse(#"""
+        City,#genre#
+        "Morning, ""Blue""","https://radio.example.org/a,b?x=1,2"
+        "夜间，电台"	https://radio.example.org/listen
+        Talk，"https://radio.example.org/talk"
+        https://radio.example.org/path,with,commas
+        """#)
+        #expect(items.count == 4)
+        #expect(items.allSatisfy { $0.isPlayable })
+        #expect(items.allSatisfy { $0.groupTitle == "City" })
+        #expect(items.prefix(3).map(\.name) == ["Morning, \"Blue\"", "夜间，电台", "Talk"])
+        #expect(items.first?.urlString == "https://radio.example.org/a,b?x=1,2")
+        #expect(items.last?.urlString == "https://radio.example.org/path,with,commas")
+    }
+}

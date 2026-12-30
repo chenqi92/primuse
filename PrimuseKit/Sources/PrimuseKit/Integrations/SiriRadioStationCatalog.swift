@@ -31,7 +31,8 @@ public enum SiriRadioStationCatalog {
         from stations: [RadioStation],
         enabledSourceIDs: Set<String>
     ) -> [RadioStation] {
-        RadioStationOrdering.sorted(stations.filter { station in
+        var seen = Set<String>()
+        return RadioStationOrdering.sorted(stations.filter { station in
             guard !station.isDeleted,
                   isSafeIdentifier(station.id),
                   safeDisplayName(station.name) != nil,
@@ -39,8 +40,8 @@ public enum SiriRadioStationCatalog {
                   RadioStationValidation.hasValidPlaybackReference(station) else {
                 return false
             }
-            guard let sourceID = nonempty(station.sourceID) else { return true }
-            return enabledSourceIDs.contains(sourceID)
+            if let sourceID = nonempty(station.sourceID), !enabledSourceIDs.contains(sourceID) { return false }
+            return seen.insert(station.id).inserted
         })
     }
 
@@ -150,11 +151,13 @@ public enum SiriRadioStationCatalog {
         limit: Int = 5
     ) -> [RadioStation] {
         let byID = Dictionary(stations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let candidates = resolution.candidates.compactMap { byID[$0.id] }
+        guard limit > 0 else { return [] }
+        var seen = Set<String>()
+        let candidates = resolution.candidates.compactMap { byID[$0.id] }.filter { seen.insert($0.id).inserted }
         guard let best = preferredStation(for: resolution, in: stations) else {
-            return Array(candidates.prefix(max(0, limit)))
+            return Array(candidates.prefix(limit))
         }
-        return Array(([best] + candidates.filter { $0.id != best.id }).prefix(max(1, limit)))
+        return Array(([best] + candidates.filter { $0.id != best.id }).prefix(limit))
     }
 
     public static func namedItems(

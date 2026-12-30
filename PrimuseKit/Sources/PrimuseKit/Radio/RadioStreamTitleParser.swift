@@ -21,10 +21,6 @@ public struct RadioStreamTitle: Equatable, Sendable {
 }
 
 public enum RadioStreamTitleParser {
-    /// 「艺术家 - 曲名」里出现过的各种破折号与竖线。顺序有意义：
-    /// 先试两侧带空格的形态，避免把 `Tes-T` 这种名字里的连字符当成分隔符。
-    private static let separators = [" - ", " – ", " — ", " -- ", " | ", " / ", "-", "–"]
-
     /// 判断「开头那一段是不是域名」时只认两侧带空格的分隔符。
     /// 用裸连字符会把 `radio-nova.fr - Ecoutez` 的开头切成 `radio`，
     /// 域名就再也认不出来了。
@@ -117,16 +113,36 @@ public enum RadioStreamTitleParser {
     }
 
     private static func split(_ text: String) -> (String, String)? {
-        for separator in separators {
-            guard let range = text.range(of: separator) else { continue }
-            let lhs = String(text[text.startIndex..<range.lowerBound])
-                .trimmingCharacters(in: .whitespaces)
-            let rhs = String(text[range.upperBound...])
-                .trimmingCharacters(in: .whitespaces)
-            guard isPlausibleField(lhs), isPlausibleField(rhs) else { continue }
+        guard text.count <= 244 else { return nil }
+        let pairs: [Character: Character] = ["(": ")", "[": "]", "（": "）", "【": "】", "“": "”", "\"": "\""]
+        var closing: [Character] = []
+        var bare: Range<String.Index>?
+        var hasSpaced = false
+
+        func fields(_ range: Range<String.Index>) -> (String, String)? {
+            let lhs = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+            let rhs = String(text[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+            guard isPlausibleField(lhs), isPlausibleField(rhs) else { return nil }
             return (lhs, rhs)
         }
-        return nil
+
+        for index in text.indices {
+            let character = text[index]
+            if character == closing.last {
+                closing.removeLast()
+            } else if let end = pairs[character], text[text.index(after: index)...].contains(end) {
+                closing.append(end)
+            } else if closing.isEmpty {
+                if character == " ", let separator = spacedSeparators.first(where: { text[index...].hasPrefix($0) }) {
+                    hasSpaced = true
+                    if let result = fields(index..<text.index(index, offsetBy: separator.count)) { return result }
+                } else if bare == nil && (character == "-" || character == "–") {
+                    bare = index..<text.index(after: index)
+                }
+            }
+        }
+        guard !hasSpaced, let bare else { return nil }
+        return fields(bare)
     }
 
     /// 拆出来的两半都得像个名字：非空、不是纯标点、也不能长到像一段描述。

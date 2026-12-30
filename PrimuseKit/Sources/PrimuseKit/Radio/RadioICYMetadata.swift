@@ -72,47 +72,54 @@ public enum RadioICYMetadataParser {
         )
     }
 
-    /// `key='value';key='value';` 的容错扫描。
-    ///
-    /// 不能简单地按 `'` 切 —— 曲名里的撇号(`Don't Stop`)会把值拦腰截断，
-    /// 这是旧实现的实际问题。这里以 `';` 作为值的结束标记，只有在剩余文本里
-    /// 再也找不到 `';` 时才退回「到最后一个 `'`」。
+    /// 单引号和双引号都可以包住值。只有同一引号之后是分隔符或文本末尾时才结束，
+    /// 保留曲名里的撇号、引号和分号。
     public static func fields(in text: String) -> [String: String] {
-        var result: [String: String] = [:]
-        var index = text.startIndex
+        let scalars = text.unicodeScalars
+        var fields: [String: String] = [:]
+        var cursor = scalars.startIndex
+        let end = scalars.endIndex
 
-        while index < text.endIndex {
-            guard let assign = text.range(of: "='", range: index..<text.endIndex) else { break }
-
-            // 键名 = 赋值号往前一直到分隔符(`;`)或开头。
-            let keyStart = text[index..<assign.lowerBound]
-                .lastIndex(of: ";")
-                .map { text.index(after: $0) } ?? index
-            let key = text[keyStart..<assign.lowerBound]
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
-
-            let valueStart = assign.upperBound
-            let valueEnd: String.Index
-            let nextIndex: String.Index
-            if let terminator = text.range(of: "';", range: valueStart..<text.endIndex) {
-                valueEnd = terminator.lowerBound
-                nextIndex = terminator.upperBound
-            } else if let lastQuote = text[valueStart...].lastIndex(of: "'") {
-                valueEnd = lastQuote
-                nextIndex = text.index(after: lastQuote)
-            } else {
-                valueEnd = text.endIndex
-                nextIndex = text.endIndex
+        func skipSpaces() {
+            while cursor < end, scalars[cursor].properties.isWhitespace {
+                scalars.formIndex(after: &cursor)
             }
-
-            if !key.isEmpty {
-                result[key] = String(text[valueStart..<valueEnd])
-            }
-            index = nextIndex
         }
 
-        return result
+        while cursor < end {
+            let start = cursor
+            while cursor < end, scalars[cursor] != "=", scalars[cursor] != ";" {
+                scalars.formIndex(after: &cursor)
+            }
+            guard cursor < end else { break }
+            let key = String(scalars[start..<cursor]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let delimiter = scalars[cursor]
+            scalars.formIndex(after: &cursor)
+            guard delimiter == "=" else { continue }
+            skipSpaces()
+            guard cursor < end else { break }
+            let quote = scalars[cursor]
+            guard quote == "'" || quote == "\"" else {
+                while cursor < end, scalars[cursor] != ";" { scalars.formIndex(after: &cursor) }
+                continue
+            }
+            scalars.formIndex(after: &cursor)
+            let valueStart = cursor
+            var valueEnd = end
+            while cursor < end {
+                let position = cursor
+                scalars.formIndex(after: &cursor)
+                guard scalars[position] == quote else { continue }
+                skipSpaces()
+                if cursor == end || scalars[cursor] == ";" {
+                    valueEnd = position
+                    if cursor < end { scalars.formIndex(after: &cursor) }
+                    break
+                }
+            }
+            if !key.isEmpty { fields[key.lowercased()] = String(scalars[valueStart..<valueEnd]) }
+        }
+        return fields
     }
 
     private static func cleanedTitle(_ raw: String?) -> String? {
