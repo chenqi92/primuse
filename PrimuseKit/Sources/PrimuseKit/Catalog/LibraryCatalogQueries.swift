@@ -42,6 +42,15 @@ public struct LibrarySongScope: Sendable, Hashable {
     /// 已启用源里的音乐(歌曲列表的默认范围)。
     public static let visibleMusic = LibrarySongScope(kinds: [.music])
 
+    /// 歌曲页切换列表和目录布局时，播放范围不变。独立的目录入口仍可浏览「其他」。
+    public static func songList(sourceID: String?, includesSpokenWord: Bool = false) -> LibrarySongScope {
+        guard let sourceID else { return .visibleMusic }
+        let kinds: Set<LibraryCatalogContentKind> = includesSpokenWord
+            ? LibraryCatalogContentKind.libraryKinds.subtracting([.folderOnly])
+            : [.music, .collectionOnly]
+        return LibrarySongScope(kinds: kinds, sourceID: sourceID)
+    }
+
     public static func source(_ sourceID: String, includesDisabled: Bool = true) -> LibrarySongScope {
         LibrarySongScope(sourceID: sourceID, includesDisabledSources: includesDisabled)
     }

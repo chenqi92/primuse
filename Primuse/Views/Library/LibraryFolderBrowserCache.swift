@@ -13,9 +13,6 @@ import SwiftUI
 @Observable
 final class LibraryFolderBrowserCache {
     @ObservationIgnored private var indexReference: LibraryFolderIndex?
-    /// 索引里标成「其他」的文件夹里的歌:歌曲列表里没有它们,照内存里的列表排时接在后面,不让那个文件夹点开是空的。
-    // crash-pattern: allow song-id-collection-property 标成「其他」的文件夹里的歌,没有这种文件夹时是空的
-    @ObservationIgnored private var folderOnlySongIDs: Set<String> = []
     @ObservationIgnored private var orderedQueries: [OrderedQueryKey: [String]] = [:]
     private(set) var hasIndex = false
     private(set) var revision = 0
@@ -78,9 +75,8 @@ extension LibraryFolderBrowserCache {
         return indexReference
     }
 
-    func publish(_ index: LibraryFolderIndex, folderOnlySongIDs: Set<String> = []) {
+    func publish(_ index: LibraryFolderIndex) {
         indexReference = index
-        self.folderOnlySongIDs = folderOnlySongIDs
         orderedQueries.removeAll(keepingCapacity: true)
         if !hasIndex { hasIndex = true }
         revision &+= 1
@@ -161,20 +157,19 @@ extension LibraryFolderBrowserCache {
         )
         if let cached = orderedQueries[key] { return cached }
         guard let index else { return [] }
-        let folderOnly = folderOnlySongIDs
 
         if !followsListSort {
             let ordered = LibraryFolderBrowsePolicy.trackOrderedSongIDs(
                 in: nodeID,
                 scope: scope == .visible ? .direct : .descendants,
                 index: index,
-                isVisible: listCache.isEmpty ? { _ in true } : { listCache.contains(songID: $0) || folderOnly.contains($0) }
+                isVisible: listCache.isEmpty ? { _ in true } : { listCache.contains(songID: $0) }
             )
             orderedQueries[key] = ordered
             return ordered
         }
 
-        var ordered: [String]
+        let ordered: [String]
         switch scope {
         case .visible:
             ordered = LibraryFolderBrowsePolicy.visibleSongIDs(
@@ -187,12 +182,6 @@ extension LibraryFolderBrowserCache {
                 in: nodeID,
                 index: index,
                 orderedBy: listCache.orderedSongIDs
-            )
-        }
-        if !folderOnly.isEmpty {
-            ordered += LibraryFolderBrowsePolicy.trackOrderedSongIDs(
-                in: nodeID, scope: scope == .visible ? .direct : .descendants, index: index,
-                isVisible: { folderOnly.contains($0) && !listCache.contains(songID: $0) }
             )
         }
         orderedQueries[key] = ordered

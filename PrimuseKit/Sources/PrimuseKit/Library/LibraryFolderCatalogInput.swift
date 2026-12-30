@@ -3,7 +3,7 @@ import Foundation
 /// 按曲库目录建文件夹索引的输入。
 public struct LibraryFolderCatalogInput: Sendable {
     public let catalog: LibraryCatalog
-    /// 已启用源里的哪些类别进索引:nil 是全部可见的歌(首页、车机),`folderKinds` 是音乐加上标成「其他」的文件夹里的(歌曲页、搜索、电视)。
+    /// nil 包括全部可见内容（首页、车机），搜索和电视目录用 `folderKinds`，歌曲页沿用列表的类别。
     public var kinds: Set<LibraryCatalogContentKind>?
     /// 全是有声(有声书、播客)的文件夹按书架的章节顺序读,相当于旧接口传进整库的有声 id。
     public var ordersSpokenWordLikeShelf: Bool

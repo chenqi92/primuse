@@ -133,8 +133,7 @@ final class LibraryFolderOnlyTests: IncomingRowsTwinTestCase {
 
     // MARK: - The folder pages
 
-    /// 歌曲页的目录版式:点开那个文件夹有歌,曲目顺序和跟着列表排序都一样,上一级「播放全部」里也有,不重复。
-    func testTheFolderStillListsItsSongsInEitherOrder() async throws {
+    func testSongsFolderLayoutExcludesMiscellaneousFromBothQueueOrders() async throws {
         let (library, songs) = await filledLibrary("fo4")
         let tapes = songs[4...6].map(\.id)
         await tag(.folderOnly, Self.tapes, in: library, "folder only")
@@ -148,22 +147,21 @@ final class LibraryFolderOnlyTests: IncomingRowsTwinTestCase {
             try LibraryFolderIndexBuilder.build(
                 sources: [descriptor],
                 catalog: LibraryFolderCatalogInput(
-                    catalog: catalog, kinds: LibraryCatalogContentKind.folderKinds, ordersSpokenWordLikeShelf: false
+                    catalog: catalog, kinds: LibrarySongScope.visibleMusic.kinds, ordersSpokenWordLikeShelf: false
                 ),
                 isCancelled: isCancelled
             )
         }
-        let folder = try XCTUnwrap(index.nodeID(containingSongID: tapes[0]))
+        XCTAssertNil(index.nodeID(containingSongID: tapes[0]))
         let root = try XCTUnwrap(index.sourceNode(for: Self.sourceA)?.id)
         let music = library.musicSongs
-        let inRoot = Set(music.filter { $0.sourceID == Self.sourceA }.map(\.id)).union(tapes)
+        let inRoot = Set(music.filter { $0.sourceID == Self.sourceA }.map(\.id))
         for followsListSort in [false, true] {
             let cache = LibraryFolderBrowserCache()
-            cache.publish(index, folderOnlySongIDs: library.folderOnlySongIDs)
+            cache.publish(index)
             cache.followsListSort = followsListSort
             let list = SongListCache()
             list.publish(SongListSnapshotBuilder.build(songs: music, order: .title), pruneRowModels: false, resolve: { _ in nil })
-            XCTAssertEqual(cache.orderedSongIDs(in: folder, scope: .visible, listCache: list), tapes, "sorted: \(followsListSort)")
             let all = cache.orderedSongIDs(in: root, scope: .action, listCache: list)
             XCTAssertEqual(Set(all), inRoot)
             XCTAssertEqual(all.count, inRoot.count, "no song twice")

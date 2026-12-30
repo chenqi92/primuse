@@ -1217,7 +1217,9 @@ struct SongListView: View {
                 return library.catalogScopedSongs(.visibleMusic)
             case .source(let id):
                 let visible = library.sourceVisibleSongs(id)
-                if showsAudiobookshelfContents(in: sources) { return visible }
+                if showsAudiobookshelfContents(in: sources) {
+                    return visible.filter { !library.folderOnlySongIDs.contains($0.id) }
+                }
                 let excluded = library.nonMusicSongIDs
                 return excluded.isEmpty ? visible : visible.filter { !excluded.contains($0.id) }
             }
@@ -1787,17 +1789,12 @@ struct SongListView: View {
         return key
     }
 
-    /// 与 `Scope.songs(in:sources:)` 同一个范围:整库是可见音乐;单个源是这个源的可见歌曲去掉
-    /// 有声与环境音(只因歌单镜像在库里的条目留着),Audiobookshelf 源全留。
     private var catalogBaseScope: LibrarySongScope {
         switch scope {
         case .library:
             return .visibleMusic
         case .source(let sourceID):
-            if scope.showsAudiobookshelfContents(in: sourcesStore) {
-                return LibrarySongScope(sourceID: sourceID)
-            }
-            return LibrarySongScope(kinds: [.music, .collectionOnly], sourceID: sourceID)
+            return .songList(sourceID: sourceID, includesSpokenWord: scope.showsAudiobookshelfContents(in: sourcesStore))
         }
     }
 
@@ -3377,8 +3374,8 @@ struct SongListView: View {
 
     /// 列表排好以前，定位也按当前页面的来源和内容范围判断。
     private func pageScopeContains(_ songID: String) -> Bool {
-        guard scope.showsAudiobookshelfContents(in: sourcesStore) || !library.nonMusicSongIDs.contains(songID)
-                || (showsFolderBrowser && library.folderOnlySongIDs.contains(songID)),
+        guard !library.folderOnlySongIDs.contains(songID),
+              scope.showsAudiobookshelfContents(in: sourcesStore) || !library.nonMusicSongIDs.contains(songID),
               let song = library.unobservedVisibleSong(id: songID) else { return false }
         switch scope {
         case .library: return true
@@ -3828,7 +3825,7 @@ struct SongListView: View {
             virtualCollectionRevision: playlistRevision,
             catalogRevision: library.folderIndexCatalogRevision
         )
-        let catalogScope = folderCatalogScope
+        let catalogScope = catalogBaseScope
         let appleMusicName = String(localized: "apple_music_library_section")
         let genericSourceName = String(localized: "source_label")
 
@@ -3857,7 +3854,7 @@ struct SongListView: View {
             }.value
             guard !Task.isCancelled else { return }
             guard let collectionSongs = usesCatalogFolderIndex ? await LibraryFolderCatalogSongs.appleMusicSongs(
-                collectionSnapshot, scope: LibrarySongScope(kinds: catalogScope.kinds, sourceID: catalogScope.sourceID),
+                collectionSnapshot, scope: catalogScope,
                 reader: catalogReader
             ) : songsSnapshot else { return }
             let virtualCollections = collectionSnapshot.collections(availableSongs: collectionSongs)
@@ -3921,7 +3918,7 @@ struct SongListView: View {
                   songListVersion.collectionRevision == collectionRevision,
                   library.playlistCollectionRevision == playlistRevision
             else { return }
-            folderCache.publish(prepared, folderOnlySongIDs: library.folderOnlySongIDs)
+            folderCache.publish(prepared)
             #if os(iOS) && DEBUG
             LibrarySectionSwitchTrace.mark("folder index built")
             #endif
@@ -3929,7 +3926,7 @@ struct SongListView: View {
                 Self.releaseOffMain(LibraryFolderIndexReuseCache.shared.store(prepared, for: reuseKey))
             }
             if selection.isActive, !selection.isEmpty, let catalogReader {
-                SongSelectionCatalogPrune.prune(selection, scope: catalogScope.songScope, reader: catalogReader)
+                SongSelectionCatalogPrune.prune(selection, scope: catalogScope, reader: catalogReader)
             } else if selection.isActive, !selection.isEmpty, !usesCatalogFolderIndex, library.isReady {
                 selection.prune(to: listCache.isEmpty ? Set(songs.lazy.map(\.id)) : Set(listCache.orderedSongIDs))
             }
@@ -3951,18 +3948,6 @@ struct SongListView: View {
         )
     }
 
-    /// 按目录建文件夹索引时的范围:`Scope.songs(in:sources:)` 那些(整库是音乐,按源看去掉有声与环境音,有声书服务器的源
-    /// 全要),再加上标成「其他」的文件夹里的歌,它们只在这里列出来。
-    private var folderCatalogScope: SongListFolderCatalogScope {
-        switch scope {
-        case .library:
-            return SongListFolderCatalogScope(kinds: LibraryCatalogContentKind.folderKinds, sourceID: nil)
-        case .source(let sourceID):
-            let kinds = scope.showsAudiobookshelfContents(in: sourcesStore) ? nil : LibraryCatalogContentKind.folderKinds.union([.collectionOnly])
-            return SongListFolderCatalogScope(kinds: kinds, sourceID: sourceID)
-        }
-    }
-
     /// 目录版式下,上一个歌曲页建好的整库目录索引还对得上就在出现的这一帧摆出来。
     ///
     /// 极简导航换分类会把歌曲页整个换掉,页里自己的索引跟着没了;不复用的话每次切回来都先转圈、
@@ -3972,7 +3957,7 @@ struct SongListView: View {
         guard browseMode == .folder, !folderCache.hasIndex,
               let key = folderIndexReuseKey,
               let index = LibraryFolderIndexReuseCache.shared.index(for: key) else { return false }
-        folderCache.publish(index, folderOnlySongIDs: library.folderOnlySongIDs)
+        folderCache.publish(index)
         #if os(iOS) && DEBUG
         LibrarySectionSwitchTrace.mark("folder index reused")
         #endif
@@ -7041,9 +7026,3 @@ extension View {
     }
 }
 #endif
-
-/// 歌曲页目录版式按目录建索引时的范围。
-struct SongListFolderCatalogScope: Sendable, Equatable {
-    let kinds: Set<LibraryCatalogContentKind>?
-    let sourceID: String?
-}

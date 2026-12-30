@@ -160,6 +160,13 @@ struct LibraryCatalogFolderOnlyTests {
         #expect(try rain(LibraryCatalogContentKind.folderKinds) == ["rain-1", "rain-2"])
         #expect(try rain(nil) == ["rain-1", "rain-2"])
         #expect(try rain([.music]) == nil)
+        for scope in [LibrarySongScope.songList(sourceID: nil), .songList(sourceID: "nas"),
+                      .songList(sourceID: "nas", includesSpokenWord: true)] {
+            #expect(try rain(scope.kinds) == nil)
+            let tracks = try Self.ids(catalog, catalog.rowList(scope))
+            #expect(tracks.isDisjoint(with: Self.takes))
+            #expect(tracks.contains("blue-1"))
+        }
         #expect(try catalog.sourceFolderSongCounts(sourceID: "nas").songCount(inFolder: "/Takes") == 3)
         let queue = try #require(try catalog.sourceFolderQueueRowids(sourceID: "nas", folder: "/Takes/Rain", includesExcluded: false))
         #expect(try catalog.songs(rowids: queue).map(\.id) == ["rain-1", "rain-2"])

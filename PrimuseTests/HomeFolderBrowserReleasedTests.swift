@@ -451,7 +451,7 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         let selection = SongSelectionModel()
         selection.activate()
         selection.selectAll(chosen)
-        SongSelectionCatalogPrune.prune(selection, scope: SongListFolderCatalogScope(kinds: [.music], sourceID: nil).songScope,
+        SongSelectionCatalogPrune.prune(selection, scope: .visibleMusic,
                                         reader: reader)
         try await waitUntil("the selection is pruned") { selection.selectedIDs.count < chosen.count }
         XCTAssertEqual(selection.selectedIDs, loaded.selectedIDs)

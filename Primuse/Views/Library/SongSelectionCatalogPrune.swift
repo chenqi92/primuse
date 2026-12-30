@@ -20,8 +20,3 @@ enum SongSelectionCatalogPrune {
         }
     }
 }
-
-extension SongListFolderCatalogScope {
-    /// 同一口径的目录查询范围(已启用的源)。
-    var songScope: LibrarySongScope { LibrarySongScope(kinds: kinds, sourceID: sourceID) }
-}
