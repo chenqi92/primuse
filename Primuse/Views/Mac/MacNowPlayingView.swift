@@ -775,7 +775,7 @@ struct MacNowPlayingView: View {
                 .blur(radius: 30)
 
                 if player.isMusicVideoPlaybackActive, let videoPlayer = player.musicVideoPlayer {
-                    ZStack(alignment: .topTrailing) {
+                    MacInlineMusicVideo(action: enterMusicVideoFullScreen) {
                         MusicVideoSurface(player: videoPlayer)
                             .aspectRatio(16.0 / 9.0, contentMode: .fit)
                             .frame(width: coverSize, height: mediaHeight)
@@ -787,16 +787,8 @@ struct MacNowPlayingView: View {
                                     .onTapGesture(count: 2) { enterMusicVideoFullScreen() }
                                     .accessibilityHidden(true)
                             }
-
-                        // 窗口版和全屏双栏都给:全屏双栏里点它,画面从左栏铺满整屏。
-                        Button(action: enterMusicVideoFullScreen) {
-                            circleIcon("arrow.up.left.and.arrow.down.right")
-                        }
-                        .buttonStyle(.plain)
-                        .pmGlassControl(Circle())
-                        .padding(12)
-                        .help(Text("music_video_full_screen"))
-                        .accessibilityLabel(Text("music_video_full_screen"))
+                    } icon: {
+                        circleIcon("arrow.up.left.and.arrow.down.right")
                     }
                     .frame(width: coverSize, height: mediaHeight)
                     .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))

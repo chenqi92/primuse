@@ -25,6 +25,42 @@ enum MacNowPlayingLyricsBlurPolicy {
     }
 }
 
+enum MacVideoControlVisibility {
+    static func isVisible(hovered: Bool, focused: Bool, voiceOver: Bool) -> Bool {
+        hovered || focused || voiceOver
+    }
+}
+
+struct MacInlineMusicVideo<Video: View, Icon: View>: View {
+    let action: () -> Void
+    @ViewBuilder var video: Video
+    @ViewBuilder var icon: Icon
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focused: Bool
+    @State private var hovered = false
+
+    var body: some View {
+        let visible = MacVideoControlVisibility.isVisible(hovered: hovered, focused: focused, voiceOver: voiceOver)
+        video.overlay(alignment: .topTrailing) {
+            Button(action: action) { icon }
+                .buttonStyle(.plain)
+                .pmGlassControl(Circle())
+                .focused($focused)
+                .help(Text("music_video_full_screen"))
+                .accessibilityLabel(Text("music_video_full_screen"))
+                .accessibilityIdentifier("mac.musicVideo.fullScreen")
+                .padding(12)
+                .opacity(visible ? 1 : 0)
+                .allowsHitTesting(visible)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: visible)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .onDisappear { hovered = false }
+    }
+}
+
 /// macOS 播放页全屏、沉浸舞台与全屏 MV 舞台的状态迁移。
 struct MacNowPlayingFullScreenStageState: Equatable, Sendable {
     var isWindowFullScreen: Bool

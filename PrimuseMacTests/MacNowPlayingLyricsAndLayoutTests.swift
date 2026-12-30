@@ -236,6 +236,14 @@ final class MacNowPlayingLyricsAndLayoutTests: XCTestCase {
 
     // MARK: - NP-P1-10: Fullscreen MV & immersive transition synchronization
 
+    func testMusicVideoButtonFollowsHoverWithoutLosingKeyboardOrVoiceOverAccess() {
+        let visible = MacVideoControlVisibility.isVisible
+        XCTAssertFalse(visible(false, false, false))
+        XCTAssertTrue(visible(true, false, false))
+        XCTAssertTrue(visible(false, true, false))
+        XCTAssertTrue(visible(false, false, true))
+    }
+
     func testMusicVideoFullScreenEntryRoutesThroughHostAndExitAvoidsFlashAndSqueeze() {
         // 1. 窗口态点全屏 MV：走宿主 onEnterFullScreen?(nil)，收起效果面板且不绕过返回点记录
         var state = MacNowPlayingFullScreenStageState(
