@@ -10,9 +10,15 @@ struct AddToPlaylistSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(RecentPlaylistTargetsPolicy.storageKey) private var recentTargetsRaw = "[]"
     @State private var showNewPlaylist = false
+    @State private var query = ""
     @State private var newPlaylistName = ""
     @State private var appendingPlaylistID: String?
     @State private var appendErrorMessage: String?
+
+    private func matchingPlaylists(_ playlists: [Playlist]) -> [Playlist] {
+        guard let filter = LibraryFindPolicy.query(query) else { return playlists }
+        return playlists.filter { LibraryFindPolicy.matches(filter, fields: [$0.name]) }
+    }
 
     private var editablePlaylists: [Playlist] {
         library.playlists.filter { isEditablePlaylist($0.id) }
@@ -25,6 +31,7 @@ struct AddToPlaylistSheet: View {
     }
 
     private var recentPlaylists: [Playlist] {
+        guard LibraryFindPolicy.query(query) == nil else { return [] }
         let allTargets = editablePlaylists + serverPlaylists
         let ids = RecentPlaylistTargetsPolicy.decode(recentTargetsRaw)
         return RecentPlaylistTargetsPolicy.recentPlaylists(from: allTargets, recentIDs: ids, id: \.id)
@@ -99,6 +106,17 @@ struct AddToPlaylistSheet: View {
         }
     }
 
+    @ViewBuilder
+    private var emptyTargets: some View {
+        if LibraryFindPolicy.query(query) != nil {
+            ContentUnavailableView.search(text: query)
+        } else {
+            ContentUnavailableView {
+                Label(String(localized: "no_playlists"), systemImage: "music.note.list")
+            }
+        }
+    }
+
     var body: some View {
         #if os(macOS)
         macBody
@@ -109,7 +127,9 @@ struct AddToPlaylistSheet: View {
 
     #if !os(macOS)
     private var iosBody: some View {
-        NavigationStack {
+        let editablePlaylists = matchingPlaylists(self.editablePlaylists)
+        let serverPlaylists = matchingPlaylists(self.serverPlaylists)
+        return NavigationStack {
             List {
                 Section {
                     HStack(spacing: 10) {
@@ -169,10 +189,8 @@ struct AddToPlaylistSheet: View {
                         Label(String(localized: "new_playlist"), systemImage: "plus.circle.fill")
                     }
 
-                    if editablePlaylists.isEmpty {
-                        ContentUnavailableView {
-                            Label(String(localized: "no_playlists"), systemImage: "music.note.list")
-                        }
+                    if editablePlaylists.isEmpty && serverPlaylists.isEmpty {
+                        emptyTargets
                     } else {
                         ForEach(editablePlaylists) { playlist in
                             playlistRow(playlist: playlist)
@@ -193,6 +211,8 @@ struct AddToPlaylistSheet: View {
                 }
             }
             .listSectionSpacing(.compact)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
+                        prompt: Text("search_query"))
             .navigationTitle(String(localized: "add_to_playlist"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -258,7 +278,9 @@ struct AddToPlaylistSheet: View {
 
     #if os(macOS)
     private var macBody: some View {
-        VStack(spacing: 0) {
+        let editablePlaylists = matchingPlaylists(self.editablePlaylists)
+        let serverPlaylists = matchingPlaylists(self.serverPlaylists)
+        return VStack(spacing: 0) {
             MacSheetHeader(
                 Text("add_to_playlist"),
                 subtitle: Text(verbatim: "\(song.title) · \(library.artistDisplayName(for: song) ?? String(localized: "unknown_artist"))"),
@@ -281,6 +303,10 @@ struct AddToPlaylistSheet: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
 
+            MacSheetSearchField(text: $query, prompt: Text("search_query"))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+
             if !recentPlaylists.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("playlist_recent_targets_section")
@@ -302,10 +328,7 @@ struct AddToPlaylistSheet: View {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 2) {
                     if editablePlaylists.isEmpty && serverPlaylists.isEmpty {
-                        ContentUnavailableView {
-                            Label(String(localized: "no_playlists"), systemImage: "music.note.list")
-                        }
-                        .padding(.vertical, 48)
+                        emptyTargets.padding(.vertical, 48)
                     } else {
                         ForEach(editablePlaylists) { playlist in
                             macPlaylistRow(playlist)

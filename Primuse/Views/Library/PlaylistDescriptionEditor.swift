@@ -22,6 +22,8 @@ struct PlaylistDescriptionEditor: View {
         // Mac 弹框: 标题行写歌单名, 输入框是弹框那一种底, 取消 / 保存在底栏。
         VStack(alignment: .leading, spacing: 8) {
             TextEditor(text: $text)
+                .disabled(saving)
+                .onChange(of: text) { errorMessage = nil }
                 .font(.system(size: 13))
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 6)
@@ -59,6 +61,8 @@ struct PlaylistDescriptionEditor: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(playlist.name).font(.headline)
                 TextEditor(text: $text)
+                    .disabled(saving)
+                    .onChange(of: text) { errorMessage = nil }
                     .frame(minHeight: 180)
                     .accessibilityLabel(Text("library_insight_editor_summary"))
                 if let errorMessage { Text(errorMessage).foregroundStyle(.red).font(.callout) }
@@ -70,20 +74,7 @@ struct PlaylistDescriptionEditor: View {
                     Button("cancel") { dismiss() }.disabled(saving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("save") {
-                        saving = true
-                        errorMessage = nil
-                        Task {
-                            do {
-                                try await PlaylistDescriptionService.save(text, playlist: playlist, library: library,
-                                    sourcesStore: sourcesStore, sourceManager: sourceManager)
-                                dismiss()
-                            } catch {
-                                errorMessage = SourceErrorPresentation.userFacingDescription(error)
-                            }
-                            saving = false
-                        }
-                    }.disabled(saving)
+                    Button("save") { save() }.disabled(saving)
                 }
             }
             .interactiveDismissDisabled(saving)
@@ -92,11 +83,13 @@ struct PlaylistDescriptionEditor: View {
     }
 
     private func save() {
+        guard !saving else { return }
+        let submitted = text
         saving = true
         errorMessage = nil
         Task {
             do {
-                try await PlaylistDescriptionService.save(text, playlist: playlist, library: library,
+                try await PlaylistDescriptionService.save(submitted, playlist: playlist, library: library,
                     sourcesStore: sourcesStore, sourceManager: sourceManager)
                 dismiss()
             } catch {

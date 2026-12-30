@@ -22,6 +22,7 @@ struct BatchAddToPlaylistSheet: View {
     @AppStorage(RecentPlaylistTargetsPolicy.storageKey) private var recentTargetsRaw = "[]"
 
     @State private var selectedPlaylistID: String?
+    @State private var query = ""
     @State private var newPlaylistName = ""
     @State private var isAppending = false
     @State private var appendErrorMessage: String?
@@ -53,7 +54,13 @@ struct BatchAddToPlaylistSheet: View {
             ?? String(localized: "playlist_kind_server_mirror")
     }
 
+    private func matchingPlaylists(_ playlists: [Playlist]) -> [Playlist] {
+        guard let filter = LibraryFindPolicy.query(query) else { return playlists }
+        return playlists.filter { LibraryFindPolicy.matches(filter, fields: [$0.name]) }
+    }
+
     private var recentPlaylists: [Playlist] {
+        guard LibraryFindPolicy.query(query) == nil else { return [] }
         let all = targetPlaylists + serverPlaylists
         let ids = RecentPlaylistTargetsPolicy.decode(recentTargetsRaw)
         return RecentPlaylistTargetsPolicy.recentPlaylists(from: all, recentIDs: ids, id: \.id)
@@ -86,7 +93,10 @@ struct BatchAddToPlaylistSheet: View {
     }
 
     private var canCommit: Bool {
-        !isAppending && (selectedPlaylistID != nil || !trimmedNewName.isEmpty)
+        guard !isAppending, songCount > 0 else { return false }
+        guard let selectedPlaylistID else { return !trimmedNewName.isEmpty }
+        let targets = ServerPlaylistIdentity.isMirrorPlaylist(selectedPlaylistID) ? serverPlaylists : targetPlaylists
+        return matchingPlaylists(targets).contains { $0.id == selectedPlaylistID }
     }
 
     private var songCountText: String {
@@ -102,6 +112,7 @@ struct BatchAddToPlaylistSheet: View {
     }
 
     private func commit() {
+        guard canCommit else { return }
         if let selectedPlaylistID, ServerPlaylistIdentity.isMirrorPlaylist(selectedPlaylistID) {
             commitToServerPlaylist(selectedPlaylistID)
             return
@@ -161,7 +172,11 @@ struct BatchAddToPlaylistSheet: View {
 
     #if !os(macOS)
     private var iosBody: some View {
-        NavigationStack {
+        let targetPlaylists = matchingPlaylists(self.targetPlaylists)
+        let serverPlaylists = matchingPlaylists(self.serverPlaylists)
+        let recentPlaylists = self.recentPlaylists
+        let searching = LibraryFindPolicy.query(query) != nil
+        return NavigationStack {
             List {
                 if !recentPlaylists.isEmpty {
                     Section(String(localized: "playlist_recent_targets_section")) {
@@ -189,12 +204,16 @@ struct BatchAddToPlaylistSheet: View {
                     Text("new_playlist")
                 }
 
-                Section {
-                    if targetPlaylists.isEmpty {
+                if targetPlaylists.isEmpty && serverPlaylists.isEmpty {
+                    if searching {
+                        ContentUnavailableView.search(text: query)
+                    } else {
                         ContentUnavailableView {
                             Label(String(localized: "no_playlists"), systemImage: "music.note.list")
                         }
-                    } else {
+                    }
+                } else if !targetPlaylists.isEmpty {
+                    Section {
                         ForEach(targetPlaylists) { playlist in
                             Button {
                                 selectedPlaylistID = playlist.id
@@ -207,9 +226,9 @@ struct BatchAddToPlaylistSheet: View {
                                 ? "batchPlaylistTarget.liked"
                                 : "batchPlaylistTarget.\(playlist.id)")
                         }
+                    } header: {
+                        Text("playlists_title")
                     }
-                } header: {
-                    Text("playlists_title")
                 }
 
                 if !serverPlaylists.isEmpty {
@@ -233,6 +252,8 @@ struct BatchAddToPlaylistSheet: View {
                 }
             }
             .floatingInputPanelClearance()
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
+                        prompt: Text("search_query"))
             .navigationTitle(Text("add_to_playlist"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -334,7 +355,11 @@ struct BatchAddToPlaylistSheet: View {
 
     #if os(macOS)
     private var macBody: some View {
-        VStack(spacing: 0) {
+        let targetPlaylists = matchingPlaylists(self.targetPlaylists)
+        let serverPlaylists = matchingPlaylists(self.serverPlaylists)
+        let recentPlaylists = self.recentPlaylists
+        let searching = LibraryFindPolicy.query(query) != nil
+        return VStack(spacing: 0) {
             // 和其他 Mac 弹框同一种标题行(`MacSheetHeader`)。
             MacSheetHeader(
                 Text("add_to_playlist"),
@@ -342,6 +367,10 @@ struct BatchAddToPlaylistSheet: View {
                 systemImage: "text.badge.plus",
                 onClose: { dismiss() }
             )
+
+            MacSheetSearchField(text: $query, prompt: Text("search_query"))
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
 
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 10) {
@@ -359,7 +388,9 @@ struct BatchAddToPlaylistSheet: View {
                         .padding(.bottom, 4)
                     }
 
-                    if targetPlaylists.isEmpty {
+                    if targetPlaylists.isEmpty && serverPlaylists.isEmpty && searching {
+                        ContentUnavailableView.search(text: query)
+                    } else if targetPlaylists.isEmpty && serverPlaylists.isEmpty {
                         Text("playlist_picker_empty_hint")
                             .font(.system(size: 12))
                             .foregroundStyle(PMColor.textMuted)
