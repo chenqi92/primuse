@@ -494,32 +494,22 @@ final class LockScreenMotionArtworkPublisher {
 
     /// 合成 3:4 壁纸画面时按多宽的可见区域取景。只有 iPhone、iPad 的锁屏会把 3:4 铺成全屏；
     /// Mac（以及在 Mac 上跑的 iPhone 版）没有这个场景，返回 nil，方形素材照旧只放 1:1 位。
-    private static func tallComposition() -> LockScreenTallComposition? {
+    private static func tallComposition() -> LockScreenWallpaperViewport? {
         #if os(iOS)
         guard !ProcessInfo.processInfo.isiOSAppOnMac else { return nil }
         let screen = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first { $0.session.role == .windowApplication }?
             .screen
-        guard let bounds = screen?.nativeBounds,
-              bounds.width > 0, bounds.height > 0 else {
-            return LockScreenTallComposition(visibleWidthRatio: nil)
+        let ratio = screen.flatMap { screen -> Double? in
+            let b = screen.nativeBounds
+            return min(b.width, b.height) > 0 ? Double(min(b.width, b.height) / max(b.width, b.height)) : nil
         }
-        let ratio = Double(min(bounds.width, bounds.height) / max(bounds.width, bounds.height))
-        // 折叠屏 iPhone 打开时内屏接近方形，可锁屏大多看的是外屏：手机上偏方的屏幕按常见 iPhone 比例算。
-        if UIDevice.current.userInterfaceIdiom == .phone, ratio > 0.6 {
-            return LockScreenTallComposition(visibleWidthRatio: nil)
-        }
-        return LockScreenTallComposition(visibleWidthRatio: ratio)
+        return LockScreenWallpaperViewport(isPhone: UIDevice.current.userInterfaceIdiom == .phone, screenRatio: ratio)
         #else
         return nil
         #endif
     }
-}
-
-/// 合成 3:4 壁纸画面时用的屏幕信息；nil 比例按 `LockScreenWallpaperLayout.fallbackVisibleWidthRatio`。
-private struct LockScreenTallComposition: Sendable {
-    let visibleWidthRatio: Double?
 }
 
 // MARK: - Background preparation
@@ -580,7 +570,7 @@ extension LockScreenMotionArtworkPublisher {
     nonisolated private static func prepareMaterial(
         from candidates: [Candidate], publishedImage: CGImage?,
         supported: Set<MotionCoverAspect>,
-        composition: LockScreenTallComposition?
+        composition: LockScreenWallpaperViewport?
     ) async -> PreparedMaterial? {
         for candidate in candidates {
             guard !Task.isCancelled else { return nil }
@@ -594,12 +584,12 @@ extension LockScreenMotionArtworkPublisher {
     nonisolated private static func prepare(
         _ candidate: Candidate, publishedImage: CGImage?,
         supported: Set<MotionCoverAspect>,
-        composition: LockScreenTallComposition?
+        composition: LockScreenWallpaperViewport?
     ) async -> PreparedMaterial? {
         switch candidate.source {
         case .storedVideo(let video, let poster, let aspect, let contentID, let side):
             let renditions = LockScreenMotionArtworkPolicy.renditions(
-                for: aspect, supported: supported, canComposeTall: composition != nil
+                for: aspect, supported: supported, canComposeTall: composition != nil, reservesPlaybackSpace: composition?.reservesPlaybackSpace == true
             )
             guard !renditions.isEmpty,
                   FileManager.default.fileExists(atPath: video.path) else { return nil }
@@ -634,7 +624,7 @@ extension LockScreenMotionArtworkPublisher {
                 return nil
             }
             let renditions = LockScreenMotionArtworkPolicy.renditions(
-                for: aspect, supported: supported, canComposeTall: composition != nil
+                for: aspect, supported: supported, canComposeTall: composition != nil, reservesPlaybackSpace: composition?.reservesPlaybackSpace == true
             )
             guard !renditions.isEmpty, let frame = await firstVideoFrame(url) else { return nil }
             return makeMaterial(
@@ -664,7 +654,7 @@ extension LockScreenMotionArtworkPublisher {
             )
             guard case .transcode(let aspect, let width, let height, _) = plan else { return nil }
             let renditions = LockScreenMotionArtworkPolicy.renditions(
-                for: aspect, supported: supported, canComposeTall: composition != nil
+                for: aspect, supported: supported, canComposeTall: composition != nil, reservesPlaybackSpace: composition?.reservesPlaybackSpace == true
             )
             guard !renditions.isEmpty, let firstFrame = decodeImage(data: data) else { return nil }
             let contentKey = url.deletingPathExtension().lastPathComponent
@@ -704,8 +694,8 @@ extension LockScreenMotionArtworkPublisher {
                   let layout = LockScreenWallpaperLayout(
                     sourceWidth: Double(image.width),
                     sourceHeight: Double(image.height),
-                    visibleWidthRatio: composition.visibleWidthRatio,
-                    subjects: ArtworkSubjectDetector.subjects(in: image),
+                    visibleWidthRatio: composition.visibleWidthRatio, reservesPlaybackSpace: composition.reservesPlaybackSpace,
+                    subjects: composition.reservesPlaybackSpace ? .none : ArtworkSubjectDetector.subjects(in: image),
                     maximumLongEdge: stillWallpaperLongEdge
                   ),
                   let composed = LockScreenWallpaperComposer.previewImage(from: image, layout: layout),
@@ -741,7 +731,7 @@ extension LockScreenMotionArtworkPublisher {
         firstFrame: CGImage,
         sourceSide: Int,
         sourceURL: URL,
-        composition: LockScreenTallComposition?,
+        composition: LockScreenWallpaperViewport?,
         composedOutput: (LockScreenWallpaperLayout) -> LockScreenMotionConversionJob.Output
     ) -> PreparedMaterial? {
         var prepared: [PreparedRendition] = []
@@ -757,14 +747,14 @@ extension LockScreenMotionArtworkPublisher {
                     preview: PlatformImage.fromCGImage(originalPreview),
                     video: originalVideo
                 ))
-            case .squareInTall:
-                // 只有方形素材会走到这里，宽高都按短边算；按首帧找画面主体。
+            case .squareInTall, .reframedTall:
+                let aspect = rendition == .reframedTall ? MotionCoverAspect.tall : .square
                 guard let composition,
                       let layout = LockScreenWallpaperLayout(
                         sourceWidth: Double(sourceSide),
-                        sourceHeight: Double(sourceSide),
-                        visibleWidthRatio: composition.visibleWidthRatio,
-                        subjects: ArtworkSubjectDetector.subjects(in: firstFrame)
+                        sourceHeight: Double(sourceSide) / aspect.ratio,
+                        visibleWidthRatio: composition.visibleWidthRatio, reservesPlaybackSpace: composition.reservesPlaybackSpace,
+                        subjects: composition.reservesPlaybackSpace ? .none : ArtworkSubjectDetector.subjects(in: firstFrame)
                       ),
                       let preview = LockScreenWallpaperComposer.previewImage(from: firstFrame, layout: layout)
                 else { continue }
@@ -1038,6 +1028,14 @@ enum LockScreenWallpaperComposer {
                 LockScreenWallpaperLayout.backgroundBrightness
             ))
             .cropped(to: canvas)
+        if layout.imageHeight < layout.height {
+            let feather = canvas.width * 0.025
+            let mask = CIImage(color: .white).cropped(to: imageRect.insetBy(dx: feather, dy: feather))
+                .applyingGaussianBlur(sigma: Double(feather)).cropped(to: canvas)
+            return image.clampedToExtent().applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputBackgroundImageKey: background, kCIInputMaskImageKey: mask
+            ]).cropped(to: canvas)
+        }
         return image.composited(over: background).cropped(to: canvas)
     }
 
@@ -1053,7 +1051,7 @@ enum LockScreenWallpaperComposer {
         )
     }
 
-    /// 方形视频（时长沿用素材自己的，最多 60 秒）逐帧合成。帧率超过 30 的按 30 抽帧。
+    /// 壁纸视频（时长沿用素材自己的，最多 60 秒）逐帧合成。帧率超过 30 的按 30 抽帧。
     nonisolated static func encodeVideo(
         at url: URL,
         layout: LockScreenWallpaperLayout,

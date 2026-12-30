@@ -17,7 +17,7 @@ Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1785
 Primuse/Services/Audio/AudioPlayerService.swift	9238
 Primuse/Services/Audio/CloudPlaybackSource.swift	3074
 Primuse/Services/Audio/KaraokeSession.swift	1288
-Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1433
+Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1431
 Primuse/Services/Cloud/CloudKitSyncService.swift	4623
 Primuse/Services/Cloud/LibrarySnapshotSync.swift	1753
 Primuse/Services/DLNA/DLNARendererService.swift	3132

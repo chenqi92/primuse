@@ -125,8 +125,12 @@ public enum LockScreenMotionArtworkPolicy {
     public static func renditions(
         for aspect: MotionCoverAspect,
         supported: Set<MotionCoverAspect>,
-        canComposeTall: Bool
+        canComposeTall: Bool,
+        reservesPlaybackSpace: Bool = false
     ) -> [LockScreenMotionArtworkRendition] {
+        if aspect == .tall, supported.contains(.tall), canComposeTall, reservesPlaybackSpace {
+            return [.reframedTall]
+        }
         var result: [LockScreenMotionArtworkRendition] = []
         if supported.contains(aspect) { result.append(.original(aspect)) }
         if aspect == .square, canComposeTall, supported.contains(.tall) { result.append(.squareInTall) }
@@ -197,11 +201,13 @@ public enum LockScreenMotionArtworkRendition: Equatable, Sendable {
     case original(MotionCoverAspect)
     /// 方形素材按壁纸铺法合成 3:4 放进 3:4 位。
     case squareInTall
+    /// 宽屏手机的原生竖图也要避开靠近画面中央的播放控件。
+    case reframedTall
 
     public var slot: MotionCoverAspect {
         switch self {
         case .original(let aspect): aspect
-        case .squareInTall: .tall
+        case .squareInTall, .reframedTall: .tall
         }
     }
 }
@@ -325,6 +331,17 @@ public struct LockScreenWallpaperFocus: Equatable, Sendable {
     }
 }
 
+/// 宽屏手机的内外屏都按外屏构图，展开后开始播放、合上再锁屏也不换素材。
+public struct LockScreenWallpaperViewport: Sendable {
+    public let visibleWidthRatio: Double?
+    public let reservesPlaybackSpace: Bool
+
+    public init(isPhone: Bool, screenRatio: Double?) {
+        reservesPlaybackSpace = isPhone && (screenRatio ?? 0) > 0.6
+        visibleWidthRatio = reservesPlaybackSpace ? 0.69 : screenRatio
+    }
+}
+
 /// 封面放进锁屏 3:4 位时的构图：像设成壁纸那样铺满整个锁屏。
 ///
 /// 素材等比放大到盖满画面：方形封面高度占满，两侧各裁掉一成多。锁屏按屏幕宽度显示整张 3:4 画面
@@ -365,6 +382,7 @@ public struct LockScreenWallpaperLayout: Equatable, Sendable {
         sourceWidth: Double,
         sourceHeight: Double,
         visibleWidthRatio: Double?,
+        reservesPlaybackSpace: Bool = false,
         subjects: LockScreenWallpaperSubjects = .none,
         maximumLongEdge: Int = MotionCoverImportLimits.maximumLongEdge
     ) {
@@ -382,6 +400,19 @@ public struct LockScreenWallpaperLayout: Equatable, Sendable {
         guard size.width > 0, size.height > 0 else { return nil }
         let canvasWidth = Double(size.width)
         let canvasHeight = Double(size.height)
+        if reservesPlaybackSpace {
+            // 控制条从约 2/3 高处开始。把方图完整放在上方，竖图等比缩小，剩余区域由同帧延展。
+            let fit = min(canvasWidth / sourceWidth, canvasHeight * 0.86 / sourceHeight)
+            width = size.width
+            height = size.height
+            imageWidth = max(1, Int((sourceWidth * fit).rounded()))
+            imageHeight = max(1, Int((sourceHeight * fit).rounded()))
+            imageX = (width - imageWidth) / 2
+            imageY = max(0, Int((canvasHeight * 0.41).rounded()) - imageHeight / 2)
+            focus = .center
+            visibleWidthPermille = Int((ratio * 1_000).rounded())
+            return
+        }
         let visibleWidth = min(canvasWidth, ratio * canvasHeight)
         let scale = max(canvasHeight / sourceHeight, visibleWidth / sourceWidth)
         let scaledWidth = Self.roundedUp(sourceWidth * scale)

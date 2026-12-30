@@ -1,4 +1,5 @@
 import AVFoundation
+import PrimuseKit
 import SwiftUI
 import UIKit
 import XCTest
@@ -6,6 +7,36 @@ import XCTest
 
 @MainActor
 final class UncroppedArtworkRenderingTests: XCTestCase {
+    func testWidePhoneWallpaperLiftsSubjectAndFillsEveryEdge() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        for height in [CGFloat(300), 400] {
+            let size = CGSize(width: 300, height: height)
+            let input = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                UIColor.blue.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                UIColor.red.setFill()
+                context.fill(CGRect(x: 70, y: height * 0.71, width: 160, height: height * 0.06))
+            }
+            let layout = try XCTUnwrap(LockScreenWallpaperLayout(
+                sourceWidth: 300, sourceHeight: Double(height), visibleWidthRatio: 0.69, reservesPlaybackSpace: true
+            ))
+            let frame = try XCTUnwrap(input.cgImage)
+            let preview = try XCTUnwrap(LockScreenWallpaperComposer.previewImage(from: frame, layout: layout))
+            let pixels = try rgbaPixels(preview)
+            let redRows = (0..<preview.height).filter { pixels[($0 * preview.width + preview.width / 2) * 4] > 225 }
+            XCTAssertFalse(redRows.isEmpty)
+            XCTAssertLessThan(try XCTUnwrap(redRows.last), preview.height * 2 / 3)
+            for x in [0, preview.width - 1] {
+                for y in [0, preview.height - 1] {
+                    let offset = (y * preview.width + x) * 4
+                    XCTAssertEqual(pixels[offset + 3], 255)
+                    XCTAssertGreaterThan(pixels[offset + 2], 80)
+                }
+            }
+        }
+    }
+
     func testPaddingSurvivesNativeHostScalingAndResizing() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }

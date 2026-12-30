@@ -23,15 +23,19 @@ public enum CarPlayPlaylistListPolicy {
     /// 都放得下时全放;放不下时各保底一半(单数那一条给普通歌单),一组用不完的让给另一组。
     public static func budget(playlistCount: Int, smartCount: Int, limit: Int) -> Budget {
         let playlistCount = max(0, playlistCount), smartCount = max(0, smartCount), limit = max(0, limit)
-        guard playlistCount + smartCount > limit else { return Budget(playlists: playlistCount, smart: smartCount) }
         let smart = min(smartCount, max(limit / 2, limit - playlistCount))
         return Budget(playlists: min(playlistCount, limit - smart), smart: smart)
     }
 
     /// 排好、截好的两组。已删除(回收站里)的不列。
     public static func arrange(playlists: [Playlist], smartPlaylists: [SmartPlaylist], limit: Int) -> Arrangement {
-        let ordinary = playlists.filter { !$0.isDeleted }.sorted { $0.updatedAt > $1.updatedAt }
-        let smart = orderedSmartPlaylists(smartPlaylists)
+        guard limit > 0 else { return Arrangement(playlists: [], smartPlaylists: []) }
+        var ordinaryIDs = Set<String>()
+        var smartIDs = Set<String>()
+        let ordinary = playlists.filter { !$0.isDeleted && !$0.isPurged }
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .filter { ordinaryIDs.insert($0.id).inserted }
+        let smart = orderedSmartPlaylists(smartPlaylists).filter { smartIDs.insert($0.id).inserted }
         let counts = budget(playlistCount: ordinary.count, smartCount: smart.count, limit: limit)
         return Arrangement(playlists: Array(ordinary.prefix(counts.playlists)), smartPlaylists: Array(smart.prefix(counts.smart)))
     }

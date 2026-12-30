@@ -58,11 +58,10 @@ public enum WidgetPlaybackTimingPolicy {
         guard safeElapsed < duration else { return nil }
         let rate = normalizedRate(playbackRate)
         let start = referenceDate.addingTimeInterval(-safeElapsed / rate)
-        let end = start.addingTimeInterval(duration / rate)
-        // Guard against any non-finite or inverted bounds without relying on newer SDK operators.
-        guard start.timeIntervalSinceReferenceDate <= end.timeIntervalSinceReferenceDate else {
-            return nil
-        }
+        let end = referenceDate.addingTimeInterval((duration - safeElapsed) / rate)
+        guard start.timeIntervalSinceReferenceDate.isFinite,
+              end.timeIntervalSinceReferenceDate.isFinite,
+              start < end, referenceDate < end else { return nil }
         return start...end
     }
 
@@ -74,22 +73,20 @@ public enum WidgetPlaybackTimingPolicy {
         referenceDate: Date,
         now: Date
     ) -> Date? {
-        guard state.isPlaying,
-              !state.isLiveStream,
-              state.duration.isFinite,
-              state.duration > 0,
-              elapsed.isFinite else { return nil }
-        let rate = state.effectivePlaybackRate
-        let wallDelta = max(0, now.timeIntervalSince(referenceDate))
-        let positionNow = max(0, elapsed) + wallDelta * rate
-        guard positionNow < state.duration else { return nil }
-        let remainingWallClock = (state.duration - positionNow) / rate
-        return now.addingTimeInterval(remainingWallClock + 1)
+        guard now.timeIntervalSinceReferenceDate.isFinite,
+              let interval = timerRange(
+                isPlaying: state.isPlaying, isLiveStream: state.isLiveStream,
+                elapsed: elapsed, duration: state.duration, playbackRate: state.playbackRate,
+                referenceDate: referenceDate
+              ), now < interval.upperBound else { return nil }
+        let reload = interval.upperBound.addingTimeInterval(1)
+        return reload.timeIntervalSinceReferenceDate.isFinite && reload > interval.upperBound ? reload : nil
     }
 
     /// Adjusts a media-duration remaining estimate into wall-clock listening time.
     public static func scaledRemaining(_ remaining: TimeInterval?, playbackRate: Double?) -> TimeInterval? {
         guard let remaining, remaining.isFinite, remaining >= 0 else { return nil }
-        return remaining / normalizedRate(playbackRate)
+        let result = remaining / normalizedRate(playbackRate)
+        return result.isFinite ? result : nil
     }
 }

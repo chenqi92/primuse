@@ -73,6 +73,33 @@ struct LockScreenMotionArtworkPolicyTests {
         #expect(LockScreenMotionArtworkRendition.original(.square).slot == .square)
     }
 
+    @Test func widePhoneProtectsArtworkAboveControlsAcrossFolds() throws {
+        let outer = LockScreenWallpaperViewport(isPhone: true, screenRatio: 466.0 / 678)
+        let inner = LockScreenWallpaperViewport(isPhone: true, screenRatio: 669.0 / 951)
+        #expect(outer.reservesPlaybackSpace && inner.reservesPlaybackSpace)
+        #expect(inner.visibleWidthRatio == outer.visibleWidthRatio)
+        #expect(!LockScreenWallpaperViewport(isPhone: false, screenRatio: 0.75).reservesPlaybackSpace)
+        #expect(!LockScreenWallpaperViewport(isPhone: true, screenRatio: 0.46).reservesPlaybackSpace)
+        for height in [900.0, 1200.0] {
+            let layout = try #require(LockScreenWallpaperLayout(
+                sourceWidth: 900, sourceHeight: height, visibleWidthRatio: outer.visibleWidthRatio,
+                reservesPlaybackSpace: outer.reservesPlaybackSpace
+            ))
+            let original = try #require(LockScreenWallpaperLayout(sourceWidth: 900, sourceHeight: height, visibleWidthRatio: 0.46))
+            #expect(layout.signature != original.signature)
+            #expect(layout.imageX >= 0 && layout.imageX + layout.imageWidth <= layout.width)
+            #expect(layout.imageY >= 0 && layout.imageY + layout.imageHeight <= layout.height)
+            #expect(Double(layout.imageY) + 0.75 * Double(layout.imageHeight) < Double(layout.height) * 0.67)
+            #expect(abs(Double(layout.imageWidth) / Double(layout.imageHeight) - 900 / height) < 0.003)
+        }
+        for enabled in [true, false] {
+            let result = LockScreenMotionArtworkPolicy.renditions(
+                for: .tall, supported: [.tall], canComposeTall: enabled, reservesPlaybackSpace: true
+            )
+            #expect(result == (enabled ? [.reframedTall] : [.original(.tall)]))
+        }
+    }
+
     @Test func wallpaperLayoutFillsTheVisibleBandWithASquareCover() throws {
         for ratio in [0.42, 0.46, 0.5, 0.6, 0.7] {
             let layout = try #require(LockScreenWallpaperLayout(
