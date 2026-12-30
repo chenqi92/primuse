@@ -153,7 +153,8 @@ final class CarPlayKeyboardSearchCoordinator: NSObject {
         result.reserveCapacity(min(raw.count, limit))
         for entry in raw {
             let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            let key = trimmed.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+            guard !trimmed.isEmpty, seen.insert(key).inserted else { continue }
             result.append(trimmed)
             if result.count >= limit { break }
         }
@@ -428,7 +429,10 @@ extension CarPlaySceneDelegate {
     func searchSections() -> [CPListSection] {
         let recentQueries = UserDefaults.standard
             .stringArray(forKey: CloudKVSKey.recentSearches) ?? []
-        let items = recentQueries.prefix(12).map { query -> CPListItem in
+        let queries = CarPlayKeyboardSearchCoordinator.normalizedRecentQueries(
+            recentQueries, limit: min(CarPlayKeyboardSearchCoordinator.recentQueryLimit, CPListTemplate.maximumItemCount)
+        )
+        let items = queries.map { query -> CPListItem in
             let item = CPListItem(
                 text: query,
                 detailText: nil,

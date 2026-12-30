@@ -113,7 +113,8 @@ public struct SearchResultTabLayout: Equatable, Sendable {
     public let selectedSection: SearchResultSection?
 
     public init(order: [SearchResultSection], available: Set<SearchResultSection>, selection: SearchResultSection?) {
-        let sections = order.filter { available.contains($0) }
+        var seen = Set<SearchResultSection>()
+        let sections = order.filter { available.contains($0) && seen.insert($0).inserted }
         self.sections = sections
         selectedSection = selection.flatMap { sections.contains($0) ? $0 : nil }
     }
@@ -164,8 +165,8 @@ public enum SearchResultPageLayout {
     /// 这个宽度能并排几栏。
     public static func columnCount(for width: Double) -> Int {
         guard width.isFinite, width > 0 else { return 1 }
-        let fitting = Int(((width + columnSpacing) / (minimumColumnWidth + columnSpacing)).rounded(.down))
-        return min(max(fitting, 1), maximumColumns)
+        let fitting = (width + columnSpacing) / (minimumColumnWidth + columnSpacing)
+        return Int(min(max(fitting, 1), Double(maximumColumns)))
     }
 
     /// 排出整页。
@@ -185,10 +186,11 @@ public enum SearchResultPageLayout {
     ) -> Plan {
         var seen = Set<SearchResultSection>()
         let visible = order.filter { present.contains($0) && seen.insert($0).inserted }
-        let heroNeighbor = hasTopMatch && width >= heroMinimumWidth
+        let wide = width.isFinite && width >= heroMinimumWidth
+        let heroNeighbor = hasTopMatch && wide
             ? visible.first(where: withItems.contains)
             : nil
-        let perRow = width >= heroMinimumWidth ? columnCount(for: width) : 1
+        let perRow = wide ? columnCount(for: width) : 1
 
         var rows: [Row] = []
         var pending: [SearchResultSection] = []
@@ -212,11 +214,12 @@ public enum SearchResultPageLayout {
 
     /// 最佳匹配旁边那一块能用的宽度。
     public static func heroNeighborWidth(totalWidth: Double) -> Double {
-        max(totalWidth - heroCardWidth - columnSpacing, 0)
+        totalWidth.isFinite ? max(totalWidth - heroCardWidth - columnSpacing, 0) : 0
     }
 
     /// 一行里并排 `blocksInRow` 块时每块的宽度。
     public static func blockWidth(totalWidth: Double, blocksInRow: Int) -> Double {
+        guard totalWidth.isFinite else { return 0 }
         let count = max(blocksInRow, 1)
         return max((totalWidth - columnSpacing * Double(count - 1)) / Double(count), 0)
     }
@@ -230,7 +233,7 @@ public enum SearchResultPageLayout {
         innerColumns: Int,
         besideTopMatch: Bool
     ) -> Int {
-        let columns = max(innerColumns, 1)
+        let columns = min(max(innerColumns, 1), maximumColumns)
         switch section.blockForm {
         case .shelf:
             return 0
@@ -245,8 +248,13 @@ public enum SearchResultPageLayout {
 
     /// 一整排封面放得下几个。
     public static func shelfItemCount(width: Double, minimumItemWidth: Double, spacing: Double) -> Int {
-        guard width.isFinite, width > 0, minimumItemWidth > 0 else { return 1 }
-        return max(Int(((width + spacing) / (minimumItemWidth + spacing)).rounded(.down)), 1)
+        guard width.isFinite, width > 0, minimumItemWidth.isFinite, minimumItemWidth > 0,
+              spacing.isFinite, spacing >= 0 else { return 1 }
+        let pitch = minimumItemWidth + spacing
+        guard pitch.isFinite else { return 1 }
+        // 这个数同时决定 GridItem 数组的大小。128 张封面已超过两万点宽。
+        let fitting = (width + spacing) / pitch
+        return Int(min(max(fitting, 1), 128))
     }
 
     /// 把条目按栏竖着分:先排满第一栏再排第二栏,读排名时视线往下走。

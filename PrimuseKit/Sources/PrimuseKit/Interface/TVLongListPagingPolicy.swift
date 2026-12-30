@@ -23,21 +23,28 @@ public enum TVLongListPagingPolicy {
     public static func limit(after currentLimit: Int, focusedRow: Int, totalCount: Int) -> Int {
         let total = max(totalCount, 0)
         let current = clamped(limit: currentLimit, totalCount: total)
-        guard current < total, focusedRow >= current - focusTriggerDistance else { return current }
-        // 一次至少续一页;焦点若被直接送到很靠后的位置,一次补到够用为止。
-        return min(total, max(current + pageSize, focusedRow + focusTriggerDistance + 1))
+        guard current < total, focusedRow < total,
+              focusedRow >= current - focusTriggerDistance else { return current }
+        let nextPage = current + min(pageSize, total - current)
+        let throughFocus = focusedRow + min(focusTriggerDistance + 1, total - focusedRow)
+        return max(nextPage, throughFocus)
     }
 
     /// 首次渲染的行数:打开时要滚到第 `revealing` 行 (当前章节之类) 就一次覆盖到它,否则一页。
     public static func initialLimit(revealing: Int?, totalCount: Int) -> Int {
         guard let revealing, revealing >= 0 else { return clamped(limit: pageSize, totalCount: totalCount) }
+        // 打开时显式要求定位到末尾以外，仍展示最后一行；滚动时的过期焦点则忽略。
+        if revealing >= totalCount { return max(0, totalCount) }
         return limit(after: pageSize, focusedRow: revealing, totalCount: totalCount)
     }
 
     /// 网格按整行渲染:把格数补成列数的整数倍,不超过总数。
     public static func wholeRows(_ count: Int, columns: Int, totalCount: Int) -> Int {
         let columns = max(columns, 1)
-        let rounded = (max(count, 0) + columns - 1) / columns * columns
-        return min(rounded, max(totalCount, 0))
+        guard totalCount > 0, count > 0 else { return 0 }
+        guard count < totalCount else { return totalCount }
+        let leftover = count % columns
+        guard leftover > 0 else { return count }
+        return count + min(columns - leftover, totalCount - count)
     }
 }

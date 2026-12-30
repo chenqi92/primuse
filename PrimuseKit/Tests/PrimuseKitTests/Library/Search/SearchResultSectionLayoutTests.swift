@@ -304,3 +304,40 @@ struct SearchResultPageLayoutTests {
         #expect(SearchResultPageLayout.columnMajorChunks([Int](), columns: 2).isEmpty)
     }
 }
+
+extension SearchResultSectionLayoutTests {
+    @Test func repeatedPreferencesHaveOnlyOneVisibleTab() {
+        let tabs = SearchResultTabLayout(
+            order: [.artists, .metadata, .artists, .albums, .metadata],
+            available: [.artists, .albums], selection: .metadata
+        )
+        #expect(tabs.displayedSections == [.artists, .albums])
+        #expect(tabs.selectedSection == nil)
+    }
+}
+
+extension SearchResultPageLayoutTests {
+    @Test func invalidDimensionsStayInOneColumnWithoutAHeroNeighbor() {
+        typealias Page = SearchResultPageLayout
+        for width in [Double.nan, .infinity, -.infinity] {
+            let page = Page.plan(
+                order: [.metadata, .path], present: [.metadata, .path], withItems: [.metadata], hasTopMatch: true, width: width
+            )
+            #expect(page.heroNeighbor == nil)
+            #expect(page.rows.count == 2)
+            #expect(Page.heroNeighborWidth(totalWidth: width) == 0)
+            #expect(Page.blockWidth(totalWidth: width, blocksInRow: .min) == 0)
+        }
+    }
+
+    @Test func searchSizesBoundGridAllocationAndKeepRegularSpacing() {
+        typealias Page = SearchResultPageLayout
+        #expect(Page.columnCount(for: .greatestFiniteMagnitude) == 3)
+        #expect(Page.previewCount(for: .metadata, innerColumns: .max, besideTopMatch: true) == 15)
+        #expect(Page.shelfItemCount(width: 700, minimumItemWidth: 146, spacing: -146) == 1)
+        #expect(Page.shelfItemCount(width: .greatestFiniteMagnitude, minimumItemWidth: .leastNonzeroMagnitude, spacing: 0) == 128)
+        for width in stride(from: 1, through: 8192, by: 23) {
+            #expect(Page.shelfItemCount(width: Double(width), minimumItemWidth: 146, spacing: 20) == max(1, (width + 20) / 166))
+        }
+    }
+}

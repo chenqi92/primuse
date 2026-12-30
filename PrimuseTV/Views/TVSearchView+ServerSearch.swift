@@ -132,6 +132,30 @@ extension TVSearchView {
         .padding(.horizontal, 14)
     }
 
+    func cancelServerAlbum() {
+        pendingServerAlbum?.task.cancel()
+        pendingServerAlbum = nil
+    }
+
+    func openTrackPlayer() {
+        cancelServerAlbum()
+        openPlayer()
+    }
+
+    private func playServerAlbum(_ album: ServerSearchAlbumHit) {
+        let focusID = Self.serverSearchAlbumFocusID(album)
+        guard pendingServerAlbum?.focusID != focusID else { return }
+        cancelServerAlbum()
+        let task = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            let started = await store.playServerSearchAlbumHit(album)
+            guard !Task.isCancelled, pendingServerAlbum?.focusID == focusID else { return }
+            pendingServerAlbum = nil
+            if started { openPlayer() }
+        }
+        pendingServerAlbum = (focusID, task)
+    }
+
     var serverSearchAlbumCarousel: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 18) {
@@ -140,7 +164,8 @@ extension TVSearchView {
                         album: album,
                         focusedResultID: $focusedResultID,
                         focusID: Self.serverSearchAlbumFocusID(album),
-                        openPlayer: openPlayer
+                        pending: pendingServerAlbum?.focusID == Self.serverSearchAlbumFocusID(album),
+                        action: { playServerAlbum(album) }
                     )
                 }
             }
@@ -160,7 +185,7 @@ extension TVSearchView {
                     largestOrdinal: hits.count,
                     focusedResultID: $focusedResultID,
                     focusID: Self.serverSearchFocusID(hit),
-                    action: openPlayer
+                    action: openTrackPlayer
                 )
             }
         }
@@ -168,11 +193,11 @@ extension TVSearchView {
 }
 
 private struct TVServerSearchAlbumCard: View {
-    @Environment(TVStore.self) private var store
     let album: ServerSearchAlbumHit
     @FocusState.Binding var focusedResultID: String?
     let focusID: String
-    var openPlayer: () -> Void = {}
+    let pending: Bool
+    let action: () -> Void
 
     var body: some View {
         let subtitle = [album.artistName, album.sourceName]
@@ -182,13 +207,7 @@ private struct TVServerSearchAlbumCard: View {
             }
             .joined(separator: " · ")
         VStack(alignment: .leading, spacing: 10) {
-            Button {
-                Task { @MainActor in
-                    if await store.playServerSearchAlbumHit(album) {
-                        openPlayer()
-                    }
-                }
-            } label: {
+            Button(action: action) {
                 TVArtworkView(
                     coverKey: "",
                     artist: album.artistName ?? "",
@@ -202,6 +221,12 @@ private struct TVServerSearchAlbumCard: View {
                     radius: 10
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    if pending {
+                        ProgressView().padding(12).background(.regularMaterial, in: Circle())
+                            .allowsHitTesting(false)
+                    }
+                }
             }
             .buttonStyle(.card)
             .focused($focusedResultID, equals: focusID)

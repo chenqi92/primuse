@@ -72,6 +72,7 @@ struct TVSearchView: View {
     var onReturnToTabs: () -> Void = {}
 
     @State private var query: String
+    @State var pendingServerAlbum: (focusID: String, task: Task<Void, Never>)?
     @State private var results: TVStore.TVSearchResults?
     @State private var selectedArtist: TVArtist?
     @State private var selectedAlbum: TVAlbum?
@@ -248,19 +249,26 @@ struct TVSearchView: View {
             inputActive = true
         }
         .onChange(of: resultFocusIDs) { _, ids in
+            if let pendingServerAlbum, !ids.contains(pendingServerAlbum.focusID) { cancelServerAlbum() }
             reconcileResultFocus(ids)
         }
         .onChange(of: focusedResultID) { _, value in
+            if let pendingServerAlbum, value != pendingServerAlbum.focusID { cancelServerAlbum() }
             guard let value else { return }
             focusZone = .results
             lastFocusedResultID = value
             memory.lastFocusedResultID = value
         }
-        .onChange(of: query) { _, value in memory.query = value }
+        .onChange(of: query) { _, value in
+            cancelServerAlbum()
+            memory.query = value
+        }
         .onChange(of: serverSearchActive) { _, isActive in
+            cancelServerAlbum()
             if isActive { performTVServerSearch(trimmed) } else { serverSearch.clear() }
         }
         .onChange(of: serverSearchSourceOverrides) { _, _ in
+            cancelServerAlbum()
             performTVServerSearch(trimmed)
         }
         .onChange(of: inputActive) { _, active in
@@ -275,6 +283,7 @@ struct TVSearchView: View {
             onModalActivityChanged(artist != nil)
         }
         .onDisappear {
+            cancelServerAlbum()
             if selectedArtist != nil {
                 onModalActivityChanged(false)
             }
@@ -573,7 +582,7 @@ struct TVSearchView: View {
                     largestOrdinal: appleMusicResults.count,
                     focusedResultID: $focusedResultID,
                     focusID: Self.appleMusicFocusID(hit),
-                    action: openPlayer
+                    action: openTrackPlayer
                 )
             }
         }
@@ -588,7 +597,7 @@ struct TVSearchView: View {
                     largestOrdinal: hits.count,
                     focusedResultID: $focusedResultID,
                     focusID: Self.songFocusID(hit),
-                    action: openPlayer
+                    action: openTrackPlayer
                 )
             }
         }

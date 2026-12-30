@@ -325,6 +325,17 @@ extension EnvironmentValues {
     }
 }
 
+private struct SettingsHighlightKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+private extension EnvironmentValues {
+    var settingsAnchorHighlight: String? {
+        get { self[SettingsHighlightKey.self] }
+        set { self[SettingsHighlightKey.self] = newValue }
+    }
+}
+
 private struct SettingsAnchorPreference: PreferenceKey {
     static let defaultValue: Set<String> = []
     static func reduce(value: inout Set<String>, nextValue: () -> Set<String>) {
@@ -334,32 +345,47 @@ private struct SettingsAnchorPreference: PreferenceKey {
 
 private struct SettingsAnchorModifier: ViewModifier {
     let id: String
-    @Environment(\.settingsFocusedAnchor) private var focused
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var highlighted = false
+    @Environment(\.settingsAnchorHighlight) private var highlight
 
     func body(content: Content) -> some View {
         content
             .id(id)
             .background {
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.accentColor.opacity(highlighted ? 0.14 : 0))
+                    .fill(Color.accentColor.opacity(highlight == id ? 0.14 : 0))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
             .preference(key: SettingsAnchorPreference.self, value: [id])
-            .task(id: focused) {
-                highlighted = focused == id
-                guard highlighted else { return }
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { highlighted = false }
-            }
     }
 }
 
 extension View {
     func settingsAnchor(_ id: String) -> some View {
         modifier(SettingsAnchorModifier(id: id))
+    }
+}
+
+private struct SettingsAnchorArrival {
+    struct Target: Equatable {
+        let item: String
+        let anchor: String
+    }
+
+    enum Step { case reveal, align }
+    var target: Target?
+    var revealed = false
+    var finished = false
+
+    mutating func next(for request: Target, mounted: Set<String>, canReveal: Bool) -> Step? {
+        guard target == request, !finished else { return nil }
+        if mounted.contains(request.anchor) {
+            finished = true
+            return .align
+        }
+        guard canReveal, !revealed else { return nil }
+        revealed = true
+        return .reveal
     }
 }
 
@@ -370,7 +396,13 @@ struct SettingsFocusedPage<Content: View>: View {
     @Environment(PlaybackSettingsStore.self) private var playback
     @Environment(MusicIntelligenceService.self) private var intelligence
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var didLocate = false
+    @State private var mountedAnchors: Set<String> = []
+    @State private var arrival = SettingsAnchorArrival()
+    @State private var highlight: SettingsAnchorArrival.Target?
+
+    private var target: SettingsAnchorArrival.Target? {
+        item.map { .init(item: $0.id, anchor: $0.anchorID) }
+    }
 
     private var item: SettingDefinition? { itemID.flatMap { SettingsCatalog.byID[$0] } }
 
@@ -384,6 +416,7 @@ struct SettingsFocusedPage<Content: View>: View {
             content()
                 .disabled(fidelityRestricted)
                 .environment(\.settingsFocusedAnchor, item?.anchorID)
+                .environment(\.settingsAnchorHighlight, highlight?.anchor)
                 #if os(iOS)
                 .modifier(SettingsAnchorNavigationBarBackdrop(isAnchoredSubpage: page != nil && item != nil))
                 #endif
@@ -397,19 +430,46 @@ struct SettingsFocusedPage<Content: View>: View {
                             .background(.regularMaterial)
                     }
                 }
-                .task(id: itemID) {
-                    didLocate = false
-                    guard let item else { return }
+                .task(id: target) {
+                    let request = target
+                    arrival = SettingsAnchorArrival(target: request)
+                    highlight = nil
+                    guard let request else { return }
                     await Task.yield()
-                    proxy.scrollTo(item.anchorID, anchor: .center)
+                    guard !Task.isCancelled else { return }
+                    locate(request, using: proxy, canReveal: true)
                 }
                 .onPreferenceChange(SettingsAnchorPreference.self) { anchors in
-                    guard !didLocate, let item, anchors.contains(item.anchorID) else { return }
-                    didLocate = true
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-                        proxy.scrollTo(item.anchorID, anchor: .center)
-                    }
+                    mountedAnchors = anchors
+                    if let target { locate(target, using: proxy, canReveal: false) }
                 }
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting { arrival.finished = true }
+                }
+                .onDisappear {
+                    arrival = SettingsAnchorArrival()
+                    highlight = nil
+                }
+                .task(id: highlight) {
+                    guard let current = highlight else { return }
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    guard !Task.isCancelled, current == highlight else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { highlight = nil }
+                }
+        }
+    }
+
+    private func locate(_ request: SettingsAnchorArrival.Target, using proxy: ScrollViewProxy, canReveal: Bool) {
+        switch arrival.next(for: request, mounted: mountedAnchors, canReveal: canReveal) {
+        case .reveal:
+            proxy.scrollTo(request.anchor, anchor: .center)
+        case .align:
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                proxy.scrollTo(request.anchor, anchor: .center)
+            }
+            highlight = request
+        case nil:
+            break
         }
     }
 }

@@ -9,6 +9,7 @@ import Foundation
 public enum LibraryFindPolicy {
     public struct Query: Equatable, Sendable {
         public let words: [String]
+        fileprivate let needsPunctuationFolding: Bool
     }
 
     private static let comparisonOptions: String.CompareOptions = [
@@ -17,16 +18,32 @@ public enum LibraryFindPolicy {
 
     /// 空白（或只有空格）时返回 nil，表示不筛选。
     public static func query(_ raw: String) -> Query? {
-        let words = raw
-            .folding(options: comparisonOptions, locale: nil)
+        let words = foldingPunctuation(raw.folding(options: comparisonOptions, locale: nil))
             .split(whereSeparator: { $0.isWhitespace })
             .map(String.init)
-        return words.isEmpty ? nil : Query(words: words)
+        guard !words.isEmpty else { return nil }
+        let hasPunctuation = words.contains { $0.contains("'") || $0.contains("-") }
+        return Query(words: words, needsPunctuationFolding: hasPunctuation)
+    }
+
+    private static func foldingPunctuation(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { "‘’‐‑".unicodeScalars.contains($0) }) else { return text }
+        var result = String.UnicodeScalarView()
+        result.reserveCapacity(text.utf8.count)
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\u{2018}", "\u{2019}": result.append("'")
+            case "\u{2010}", "\u{2011}": result.append("-")
+            default: result.append(scalar)
+            }
+        }
+        return String(result)
     }
 
     public static func matches(_ query: Query, fields: [String?]) -> Bool {
-        query.words.allSatisfy { word in
-            fields.contains { $0?.range(of: word, options: comparisonOptions) != nil }
+        let candidates = query.needsPunctuationFolding ? fields.map { $0.map(foldingPunctuation) } : fields
+        return query.words.allSatisfy { word in
+            candidates.contains { $0?.range(of: word, options: comparisonOptions) != nil }
         }
     }
 

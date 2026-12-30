@@ -82,4 +82,19 @@ struct LibraryFindPolicyTests {
         #expect(Policy.matches(byAlbum, pending: entry))
         #expect(!Policy.matches(other, pending: entry))
     }
+
+    @Test func smartKeyboardPunctuationPreservesSymbolsAndWordBoundaries() throws {
+        let track = song(title: "Mira’s Café‑Blue", sourceArtists: ["Sky‐Fins", "Leaf+Wind"])
+        #expect(matches("mira's cafe-blue Sky-Fins +", track))
+        #expect(matches("ｍｉｒａ＇ｓ cafe－Ｂｌｕｅ", track))
+        #expect(matches("‘ -", track))
+        #expect(!matches("miras", track))
+        #expect(!matches("cafeblue", track))
+        #expect(!matches("cafe—blue", track))
+        #expect(!matches("leaf-wind", track))
+        #expect(!matches("leafwind", track))
+        let entry = PlaylistPendingEntry(title: "Old-Fins", artists: ["Bird's Glass"], album: nil)
+        let query = try #require(Policy.query("bird’s old‑fins"))
+        #expect(Policy.matches(query, pending: entry))
+    }
 }
