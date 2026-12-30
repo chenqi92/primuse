@@ -4,6 +4,38 @@ import simd
 
 @Suite("Vinyl pressing, gramophone era evolution, and turntable choreography")
 struct VinylPressingAndTurntableTests {
+    @Test("普通与沉浸舞台按显示像素绘制，预览、液态材质和发热时限制片元数")
+    func nativeDiscResolutionAndRenderBudget() {
+        func side(_ points: Double, scale: Double = 3, liquid: Bool = false,
+                  preview: Bool = false, hot: Bool = false) -> Int {
+            VinylRenderPolicy.drawableSide(points: points, scale: scale, liquid: liquid,
+                                           preview: preview, constrained: hot)
+        }
+        #expect(side(360 * 0.905) == 977)
+        #expect(side(320 * 0.9) == 864)
+        #expect(side(320, scale: 2) == 640)
+        #expect(side(180, preview: true) == 360)
+        #expect(side(350, liquid: true) > side(350, liquid: true, hot: true))
+        #expect(side(350, liquid: true) < side(350))
+        #expect(side(350, hot: true) <= 700)
+        #expect(side(1_024) <= 1_152)
+        #expect(side(.infinity) == 0)
+        #expect(side(250, scale: .nan) == 0)
+    }
+
+    @Test("全盘画胶与中央圆标按各自显示范围取图，超宽封面裁切不放大")
+    func coverSamplingBudget() {
+        let screen = VinylRenderPolicy.drawableSide(points: 480, scale: 3, liquid: false,
+                                                     preview: false, constrained: false)
+        let label = VinylRenderPolicy.coverSide(width: 2400, height: 2400, fullFace: false)
+        let full = VinylRenderPolicy.coverSide(width: 2400, height: 2400, fullFace: true)
+        #expect(label * 2 >= screen)
+        #expect(label < full)
+        #expect(full >= screen)
+        #expect(VinylRenderPolicy.coverSide(width: 900, height: 248, fullFace: true) == 248)
+        #expect(VinylRenderPolicy.coverSide(width: 100, height: 300, fullFace: false) == 100)
+    }
+
     @Test("同一张自带盘面图的专辑从自动切换到手选材质时保留歌曲标签")
     func explicitFinishesKeepSongArtwork() {
         let choices = VinylPressingStyle.sharedStyles.filter(\.acceptsDiscFace)

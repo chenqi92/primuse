@@ -25,7 +25,7 @@ nonisolated struct TurntableMaterial {
 
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 896
+            kCGImageSourceThumbnailMaxPixelSize: 1_254
         ] as CFDictionary
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options),
               let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
@@ -146,7 +146,7 @@ extension VinylMetalSharedAssets {
                           float t, float aa, texture2d<float> material) {
         constexpr sampler paper(filter::linear, mip_filter::linear, address::clamp_to_edge);
         float scale = mode == 12 ? 0.525 : 0.50;
-        float lod = log2(max(1.0, aa * scale * float(material.get_width())));
+        float lod = max(0.0, log2(aa * scale * float(material.get_width())) - 0.25);
         float3 paint = material.get_width() > 1
             ? material.sample(paper, 0.5 + local * scale, level(lod)).rgb
             : tint * (0.5 + 0.25 * dir.y);

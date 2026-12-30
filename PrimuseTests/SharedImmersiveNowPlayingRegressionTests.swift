@@ -11,6 +11,49 @@ import UIKit
 
 @MainActor
 final class SharedImmersiveNowPlayingRegressionTests: XCTestCase {
+    #if os(iOS)
+    func testImmersiveDiscDragLeavesTheMovingNeedleToTheArm() {
+        let bounds = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let layout = ImmersiveDiscLayout(
+            content: CGRect(x: 24, y: 84, width: 345, height: 648),
+            portrait: true, hasTonearm: true, spacing: 24
+        )
+        let home = CGPoint(x: 0.5, y: 0.5)
+        let moved = layout.translated(home, by: CGSize(width: 0, height: 42))
+        for (position, offset) in [(home, CGFloat.zero), (moved, 42)] {
+            let deck = layout.frame(at: position)
+            for playing in [false, true] {
+                let surface = ImmersiveSurfaceHitShape(deck: deck, isPlaying: playing).path(in: bounds)
+                let head = CGPoint(x: playing ? 245 : 295, y: (playing ? 304 : 327) + offset)
+                XCTAssertFalse(surface.contains(head))
+                XCTAssertFalse(surface.contains(CGPoint(x: 315, y: 180 + offset)))
+                XCTAssertTrue(surface.contains(CGPoint(x: 182, y: 261 + offset)))
+                XCTAssertTrue(surface.contains(CGPoint(x: 172, y: 550)))
+                XCTAssertTrue(ImmersiveSurfaceHitShape(deck: nil, isPlaying: playing).path(in: bounds).contains(head))
+            }
+        }
+    }
+
+    func testPausedDeckReturnsNeedleToRestAfterShortDragWithoutDisplayTicks() throws {
+        let view = ProMotionTonearmUIView(frame: CGRect(x: 0, y: 0, width: 342, height: 300))
+        func show(_ angle: Double?) {
+            view.apply(
+                stageSize: view.bounds.size, isPlaying: false, isSurfaceAwake: false,
+                isLiftedForSwitch: false, isLight: false, reduceMotion: false,
+                dragAngleDegrees: angle, parallaxOffset: .zero, pivotNormalized: CGPoint(x: 0.895, y: 0.185),
+                framesPerSecond: 60, progressProvider: { 0.5 }
+            )
+        }
+        show(nil)
+        let arm = try XCTUnwrap(view.subviews.compactMap { $0 as? UIImageView }.last)
+        let parked = arm.transform
+        show(8)
+        XCTAssertNotEqual(arm.transform, parked)
+        show(nil)
+        XCTAssertEqual(arm.transform, parked)
+    }
+    #endif
+
     // MARK: - SU-03: FrameRateGlassProbe / FrameRateMonitor
 
     #if os(iOS)

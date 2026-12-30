@@ -49,7 +49,7 @@ struct VinylMetalDiscView: View {
             seedPhase: phase,
             colorA: colA,
             colorB: colB,
-            wantsSpin: isSpinning && !isPausedForSwitch && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled,
+            wantsSpin: isSpinning && !isPausedForSwitch && !reduceMotion,
             spinPeriod: Float(max(1.2, spinPeriod)),
             bassProvider: bassProvider,
             fallbackBass: Float(fallbackBass),
@@ -408,7 +408,10 @@ final class VinylMetalCoordinator {
     private var seedPhase: Float = 0
     private var colorA = SIMD3<Float>(0.49, 0.30, 0.85)
     private var colorB = SIMD3<Float>(0.32, 0.50, 0.92)
-    private var wantsSpin = false
+    private var spinRequested = false
+    private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    private var hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+    private var wantsSpin: Bool { spinRequested && !lowPower }
     private var spinPeriod: Float = 20
     private var bassProvider: (@MainActor () -> CGFloat)?
     private var fallbackBass: Float = 0
@@ -458,10 +461,22 @@ final class VinylMetalCoordinator {
     }
 
     private func installAppObserversIfNeeded() {
-        #if !os(macOS)
         guard lifecycleObservers.isEmpty else { return }
-        isAppActive = UIApplication.shared.applicationState != .background
         let center = NotificationCenter.default
+        for name in [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] {
+            lifecycleObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+                    self.hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+                    if let link = self.displayLink { self.configureRate(link) }
+                    self.syncDisplayLinkState()
+                    self.submitCurrentFrameIfPaused()
+                }
+            })
+        }
+        #if !os(macOS)
+        isAppActive = UIApplication.shared.applicationState != .background
         for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
             lifecycleObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -513,27 +528,17 @@ final class VinylMetalCoordinator {
         guard let view = hostView, let metalLayer = view.metalLayer else { return false }
         let localSide = max(view.bounds.width, view.bounds.height)
         guard localSide > 2 else { return false }
-        let projectedSide: CGFloat = {
-            guard view.window != nil else { return localSide }
-            let rect = view.convert(view.bounds, to: nil)
-            let s = max(rect.width, rect.height)
-            return s > 2 ? min(localSide, s) : localSide
-        }()
-
         #if os(macOS)
-        let rawScale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-        let scale = min(max(rawScale, 1.0), 2.0)
-        let maxPixels = modeIndex == 5 ? 672 : 896
-        #elseif os(tvOS)
-        let scale: CGFloat = 1.5
-        let maxPixels = modeIndex == 5 ? 576 : 768
+        let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         #else
-        let scale = min(UIScreen.main.scale, 2.0)
-        let maxPixels = modeIndex == 5 ? 576 : 768
+        let scale = view.window?.windowScene?.screen.scale ?? view.traitCollection.displayScale
         #endif
-
-        metalLayer.contentsScale = scale
-        let pixelSide = min(maxPixels, max(4, Int((projectedSide * scale).rounded())))
+        let pixelSide = VinylRenderPolicy.drawableSide(
+            points: localSide, scale: scale, liquid: modeIndex == VinylPressingStyle.liquidCore.metalShaderIndex,
+            preview: stagePriority == .settingsPreview, constrained: lowPower || hot
+        )
+        guard pixelSide > 0 else { return false }
+        if metalLayer.contentsScale != scale { metalLayer.contentsScale = scale }
         guard pixelSide != lastDrawablePixelSide else { return false }
         lastDrawablePixelSide = pixelSide
         metalLayer.drawableSize = CGSize(width: pixelSide, height: pixelSide)
@@ -570,18 +575,13 @@ final class VinylMetalCoordinator {
     }
 
     private func configureRate(_ link: CADisplayLink) {
-        let rate: Float
-        if let framesPerSecond {
-            rate = Float(framesPerSecond)
-        } else {
-            #if os(macOS)
-            let maximum = ImmersiveDisplayRefresh.maximumFramesPerSecond
-            #else
-            let maximum = hostView?.window?.windowScene?.screen.maximumFramesPerSecond
-                ?? ImmersiveDisplayRefresh.maximumFramesPerSecond
-            #endif
-            rate = ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : Float(max(maximum, 60))
-        }
+        #if os(macOS)
+        let maximum = ImmersiveDisplayRefresh.maximumFramesPerSecond
+        #else
+        let maximum = hostView?.window?.windowScene?.screen.maximumFramesPerSecond ?? ImmersiveDisplayRefresh.maximumFramesPerSecond
+        #endif
+        let requested = framesPerSecond ?? max(maximum, 60)
+        let rate = Float(lowPower || hot ? min(60, requested) : requested)
         link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
     }
 
@@ -681,9 +681,8 @@ final class VinylMetalCoordinator {
             )
         }
 
-        let effectiveKey = coverKey.isEmpty
-            ? (cover.map { String(UInt(bitPattern: Unmanaged.passUnretained($0).toOpaque())) } ?? "")
-            : coverKey
+        let baseKey = coverKey.isEmpty ? (cover.map { String(UInt(bitPattern: Unmanaged.passUnretained($0).toOpaque())) } ?? "") : coverKey
+        let effectiveKey = fullFace ? "full-disc|" + baseKey : baseKey
 
         if cover !== currentCover || effectiveKey != currentCoverKey {
             uploadTask?.cancel()
@@ -698,8 +697,8 @@ final class VinylMetalCoordinator {
             }
         }
 
-        if self.wantsSpin != wantsSpin {
-            self.wantsSpin = wantsSpin
+        if spinRequested != wantsSpin {
+            spinRequested = wantsSpin
             needsStaticRedraw = true
         }
         syncDisplayLinkState()
@@ -707,6 +706,8 @@ final class VinylMetalCoordinator {
             submitCurrentFrameIfPaused()
         }
     }
+
+    private var fullFace: Bool { modeIndex == VinylPressingStyle.pictureDisc.metalShaderIndex }
 
     private func resolveOrUploadCover(_ image: CGImage, key: String) {
         guard let assets else { return }
@@ -721,8 +722,8 @@ final class VinylMetalCoordinator {
         }
 
         guard isAppActive else { return }
-        uploadTask = Task { [weak self] in
-            let prepared = await VinylMetalSharedAssets.prepareCoverPixels(image)
+        uploadTask = Task { [weak self, fullFace] in
+            let prepared = await VinylMetalSharedAssets.prepareCoverPixels(image, fullFace: fullFace)
             guard !Task.isCancelled, let self, let prepared, self.isAppActive,
                   self.currentCoverKey == key, self.currentCover === image else { return }
             guard let uploaded = VinylMetalForegroundGate.shared.withRenderPermit({
@@ -893,7 +894,7 @@ nonisolated final class VinylMetalSharedAssets: @unchecked Sendable {
     private let textureCacheLock = NSLock()
     private var coverCache: [String: UploadedCover] = [:] // crash-pattern: allow library-dict-property bounded 12-entry LRU cover MTLTexture cache
     private var coverLRUOrder: [String] = []
-    private static let maxCachedCovers = 12
+    private static let maxCachedPixels = 12 * 512 * 512
 
     private init?(device: MTLDevice) {
         do {
@@ -936,16 +937,17 @@ nonisolated final class VinylMetalSharedAssets: @unchecked Sendable {
             coverCache[key] = uploaded
             if let idx = coverLRUOrder.firstIndex(of: key) { coverLRUOrder.remove(at: idx) }
             coverLRUOrder.append(key)
-            while coverLRUOrder.count > Self.maxCachedCovers {
+            var pixels = coverCache.values.reduce(0) { $0 + $1.texture.width * $1.texture.height }
+            while coverLRUOrder.count > 12 || pixels > Self.maxCachedPixels {
                 let evicted = coverLRUOrder.removeFirst()
-                coverCache.removeValue(forKey: evicted)
+                if let old = coverCache.removeValue(forKey: evicted) { pixels -= old.texture.width * old.texture.height }
             }
         }
     }
 
     /// 后台纯 CPU 光栅化与宝石色提取，绝不在后台线程创建或提交 `MTLCommandBuffer`。
-    @concurrent static func prepareCoverPixels(_ image: CGImage) async -> PreparedCoverPixels? {
-        let side = min(512, max(image.width, image.height))
+    @concurrent static func prepareCoverPixels(_ image: CGImage, fullFace: Bool) async -> PreparedCoverPixels? {
+        let side = VinylRenderPolicy.coverSide(width: image.width, height: image.height, fullFace: fullFace)
         guard !Task.isCancelled, side > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         var data = Data(count: side * side * 4)
         var extracted: (SIMD3<Float>?, SIMD3<Float>?) = (nil, nil)
@@ -959,7 +961,7 @@ nonisolated final class VinylMetalSharedAssets: @unchecked Sendable {
             let factor = CGFloat(side) / CGFloat(min(image.width, image.height))
             let w = CGFloat(image.width) * factor
             let h = CGFloat(image.height) * factor
-            ctx.interpolationQuality = .medium
+            ctx.interpolationQuality = .high
             ctx.draw(image, in: CGRect(x: (CGFloat(side) - w) * 0.5, y: (CGFloat(side) - h) * 0.5, width: w, height: h))
             extracted = VinylPressingColors.sampleJewelPalette(
                 pixels: base.assumingMemoryBound(to: UInt8.self),

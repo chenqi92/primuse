@@ -74,6 +74,47 @@ struct ImmersiveDiscFace {
     }
 }
 
+#if os(tvOS)
+/// 电视端的动态封面独立于 Metal 盘面。立体唱台沿用舞台时钟，平面只刷新圆标。
+private struct TVVinylLabelRotation: ViewModifier {
+    let enabled: Bool
+    let spinning: Bool
+    let period: TimeInterval
+    let stageDate: Date?
+
+    @Environment(\.immersiveVinylFramesPerSecond) private var fps
+    @State private var restingAngle: Double = 0
+    @State private var startedAt: Date?
+
+    private func angle(at date: Date) -> Angle {
+        guard enabled else { return .zero }
+        let elapsed = startedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0
+        return .degrees(restingAngle + elapsed.truncatingRemainder(dividingBy: period) * 360 / period)
+    }
+
+    func body(content: Content) -> some View {
+        let running = enabled && spinning
+        Group {
+            if let stageDate {
+                content.rotationEffect(angle(at: stageDate))
+            } else {
+                TimelineView(.animation(minimumInterval: 1 / Double(fps ?? 60), paused: !running)) { frame in
+                    content.rotationEffect(angle(at: frame.date))
+                }
+            }
+        }
+        .onChange(of: running, initial: true) { _, active in
+            let now = Date.now
+            restingAngle = angle(at: now).degrees.truncatingRemainder(dividingBy: 360)
+            startedAt = active ? now : nil
+        }
+        .onChange(of: enabled) { _, enabled in
+            if !enabled { restingAngle = 0 }
+        }
+    }
+}
+#endif
+
 /// 盘面常驻，切歌退场使用轻量快照，避免重建 Metal 图层。
 struct ImmersiveStereoTurntableView<Artwork: View>: View {
     var track: ImmersiveStageTrack
@@ -89,7 +130,11 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
 
     @Environment(\.immersiveFrameRate) private var frameRate
     @Environment(\.immersiveMotionIntensity) private var motionIntensity
-    #if !os(tvOS)
+    #if os(tvOS)
+    @AppStorage(VinylPressingStyle.turntableCoverRotatesKey)
+    private var rotatesCover = VinylPressingStyle.turntableCoverRotatesByDefault
+    #else
+    private var rotatesCover: Bool { true }
     @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @Environment(SourceManager.self) private var sources: SourceManager?
     @State private var tonearmInteraction = TurntableTonearmInteraction()
@@ -338,7 +383,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                             .zIndex(1)
                     }
 
-                    activeMetalDiscLayer(current, diameter: vinylDiameter, tracksStageSpecular: true)
+                    activeMetalDiscLayer(current, diameter: vinylDiameter, stageDate: context.date)
                         .position(x: platterCenter.x + pose.parallaxX * 0.16, y: platterCenter.y - diameter * 0.006)
                         .zIndex(2)
 
@@ -473,7 +518,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                     .zIndex(0)
             }
 
-            activeMetalDiscLayer(platter, diameter: vinylDiameter, tracksStageSpecular: false)
+            activeMetalDiscLayer(platter, diameter: vinylDiameter, stageDate: nil)
                 .position(platterCenter)
                 .zIndex(1)
 
@@ -561,13 +606,13 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
 
     private func activeMetalDiscLayer(
         _ current: Platter, diameter: CGFloat,
-        tracksStageSpecular: Bool
+        stageDate: Date?
     ) -> some View {
         let seed = currentSeed
         let labelSide = diameter * 0.352
         let activeStyle = current.style
         let priority: VinylMetalStagePriority = diameter < 220 ? .settingsPreview : .immersiveModal
-        let specBox: VinylSpecularShiftBox? = tracksStageSpecular ? stageMotion.specularBox : nil
+        let specBox: VinylSpecularShiftBox? = stageDate != nil ? stageMotion.specularBox : nil
 
         return ZStack {
             if current.image == nil {
@@ -575,6 +620,14 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                     .id(current.track)
                     .frame(width: labelSide, height: labelSide)
                     .clipShape(Circle())
+                    #if os(tvOS)
+                    .modifier(TVVinylLabelRotation(
+                        enabled: rotatesCover && !reduceMotion,
+                        spinning: isSpinning && !isArmLiftedForSwitch,
+                        period: activeStyle.turntableSpinPeriod,
+                        stageDate: stageDate
+                    ))
+                    #endif
             }
 
             VinylMetalDiscView(
@@ -592,6 +645,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                 specularShiftBox: specBox,
                 coverImage: current.image,
                 coverCacheKey: current.key,
+                rotatesCover: rotatesCover,
                 reduceMotion: reduceMotion,
                 stagePriority: priority
             )

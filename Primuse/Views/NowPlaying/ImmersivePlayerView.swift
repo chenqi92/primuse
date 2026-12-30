@@ -203,18 +203,13 @@ struct ImmersivePlayerView: View {
             let measuredSafeArea = measuredSafeArea(geometry.safeAreaInsets)
             let safeArea = stageSafeArea(measuredSafeArea, size: geometry.size)
             let metrics = ImmersiveStageMetrics(
-                size: geometry.size,
-                safeArea: safeArea,
-                isHandheld: isPhoneIdiom,
-                isTablet: isTabletIdiom
+                size: geometry.size, safeArea: safeArea, isHandheld: isPhoneIdiom, isTablet: isTabletIdiom
             )
             // 控件按真实安全区排(顶上那排另外在遮挡那一侧让开),舞台内容可能被推到遮挡区下面。
             let chromeMetrics = ImmersiveStageMetrics(
-                size: geometry.size,
-                safeArea: measuredSafeArea,
-                isHandheld: isPhoneIdiom,
-                isTablet: isTabletIdiom
+                size: geometry.size, safeArea: measuredSafeArea, isHandheld: isPhoneIdiom, isTablet: isTabletIdiom
             )
+            let acceptsNeedle = presentationEffect.scene == .vinylDeck && discStyle == .vinyl && !isAmbientRest && !showsEffectPicker
 
             ZStack {
                 stage(metrics: metrics)
@@ -235,7 +230,11 @@ struct ImmersivePlayerView: View {
                     ))
 
                 Color.clear
-                    .contentShape(Rectangle())
+                    .contentShape(ImmersiveSurfaceHitShape(
+                        deck: acceptsNeedle ? ImmersiveDiscGeometry.layout(
+                            metrics: metrics, platform: .iOS, controlsInset: controlsInset(metrics), hasTonearm: true
+                        ).frame(at: discPosition.value) : nil, isPlaying: player.isPlaying
+                    ))
                     .gesture(
                         // 长按只在封面流里生效(打开这张专辑)；别的效果里它永远等不到时长，
                         // 手指一抬就让给点按，点按的手感不变。

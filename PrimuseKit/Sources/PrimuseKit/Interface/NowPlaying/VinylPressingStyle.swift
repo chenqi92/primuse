@@ -1,5 +1,30 @@
 import Foundation
 
+/// 只按盘面本身的尺寸分配绘制缓冲，悬浮舞台逐帧变化的透视投影不参与计算。
+public enum VinylRenderPolicy {
+    public static func drawableSide(
+        points: Double, scale: Double, liquid: Bool, preview: Bool, constrained: Bool
+    ) -> Int {
+        guard points.isFinite, points > 0, scale.isFinite, scale > 0 else { return 0 }
+        let limit: Double
+        if preview {
+            limit = 512
+        } else if constrained {
+            limit = liquid ? 576 : 768
+        } else {
+            // 液态胶每个片元还要计算液滴场、法线和折射。
+            limit = liquid ? 816 : 1_152
+        }
+        let density = preview || constrained ? min(scale, 2) : scale
+        return max(4, Int(min(limit, points * density).rounded()))
+    }
+
+    public static func coverSide(width: Int, height: Int, fullFace: Bool) -> Int {
+        // 方形居中裁切不能从短边放大出新的细节。
+        max(0, min(width, height, fullFace ? 1_152 : 576))
+    }
+}
+
 /// 普通唱盘、iPhone Duo 留声机与全屏沉浸黑胶使用的压盘材质。
 ///
 /// 键名不带点号，避免 `@AppStorage` 退化为监听整个 `UserDefaults` 变更通知。

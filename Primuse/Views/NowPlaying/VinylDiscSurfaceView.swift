@@ -691,7 +691,7 @@ extension VinylMetalSharedAssets {
             #ifdef PRIMUSE_TURNTABLE
             if (mode >= 7) {
                 float2 labelUV = 0.5 + pCover * (0.5 / labelR);
-                float3 inset = hasCover ? coverTex.sample(smp, labelUV).rgb
+                float3 inset = hasCover ? coverTex.sample(smp, labelUV, bias(-0.35f)).rgb
                                         : mix(colA * 0.12 + 0.06, colA * 0.50 + 0.14, 0.5 - p.y);
                 float collar = smoothstep(labelR - 1.6 * aa, labelR, r);
                 return float4(mix(inset, turntableCollar(dirP), collar), 1.0);
@@ -705,7 +705,7 @@ extension VinylMetalSharedAssets {
                 return float4(collarTint * cAlpha, cAlpha);
             }
             float2 labelUV = 0.5 + pCover * (0.5 / labelR);
-            float3 artRGB = coverTex.sample(smp, labelUV).rgb;
+            float3 artRGB = coverTex.sample(smp, labelUV, bias(-0.35f)).rgb;
             float paperShade = 0.94 + 0.09 * dot(-dirP, float2(0.557, 0.830));
             float sd = (r - 0.275) * 140.0;
             float stamperCrease = exp(-sd * sd);
@@ -765,7 +765,9 @@ extension VinylMetalSharedAssets {
         float grooveEnvelope = saturate(1.0 - trackGap * 0.72 - deadwax * 0.85 - leadIn * 0.96);
 
         float rotMod = pRot.x * 2.6 - pRot.y * 2.1;
-        float microGroove = sin(r * 1320.0 + rotMod) * 0.56
+        // 当细槽周期接近两个像素时只衰减高频分量，保留原有的低频纹路和反光。
+        float grooveDetail = 1.0 - smoothstep(0.0021, 0.0031, aa);
+        float microGroove = sin(r * 1320.0 + rotMod) * (0.56 * grooveDetail)
                           + sin(r * 520.0 - rot * 0.5) * 0.44;
         float grooveRelief = microGroove * grooveEnvelope;
         float spiralLeadOut = deadwax * smoothstep(0.90, 0.996, cos((r - 0.385) * 195.0 - rotMod * 1.4));
@@ -775,7 +777,7 @@ extension VinylMetalSharedAssets {
 
         if (isPicture) {
             float2 labelUV = 0.5 + pCover * 0.5;
-            bodyColor = coverTex.sample(smp, labelUV).rgb;
+            bodyColor = coverTex.sample(smp, labelUV, bias(-0.35f)).rgb;
             bodyAlpha = 0.985;
         } else if (mode == 1) {
             float shifted = fmod(rotAngle + seedPhase, 6.2831853);

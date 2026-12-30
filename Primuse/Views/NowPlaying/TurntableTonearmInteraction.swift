@@ -186,8 +186,8 @@ struct TurntableTonearmHitShape: Shape {
         let stroked = armLine.strokedPath(
             StrokeStyle(lineWidth: max(48, s * 0.184), lineCap: .round, lineJoin: .round)
         )
-        path.addPath(stroked)
-        return path
+        // 描边与圆角矩形的绕向可能相反，合并后支点重叠处也可命中。
+        return path.union(stroked)
     }
 }
 
@@ -207,6 +207,7 @@ struct TurntableTonearmGestureSurface: View {
     var onDiscPassthroughTap: (() -> Void)? = nil
 
     @State private var claimID = UUID()
+    @GestureState private var dragActive = false
 
     var body: some View {
         let activeAngle = interaction.dragAngleDegrees ?? restingArmAngle
@@ -233,6 +234,7 @@ struct TurntableTonearmGestureSurface: View {
                 }
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 6, coordinateSpace: .local)
+                        .updating($dragActive) { _, active, _ in active = true }
                         .onChanged { value in
                             guard isEnabled else { return }
                             if registersGlobalClaim {
@@ -263,6 +265,12 @@ struct TurntableTonearmGestureSurface: View {
                             )
                         }
                 )
+                .onChange(of: dragActive) { _, active in
+                    // 系统接管触摸时没有 onEnded，不应让唱针悬停或继续拦截切歌。
+                    guard !active, interaction.isDragging else { return }
+                    interaction.cancelDrag()
+                    if registersGlobalClaim { TurntableTonearmDragClaim.shared.isActivelyDragging = false }
+                }
                 .onAppear {
                     if registersGlobalClaim {
                         TurntableTonearmDragClaim.shared.updateRegion(
@@ -349,9 +357,24 @@ struct NowPlayingTurntableTonearmOverlay: View {
 #if os(iOS)
 import QuartzCore
 
-/// iOS 120Hz ProMotion 原生唱臂驱动（普通模式与沉浸立体模式共用）：
-/// 使用 `CADisplayLink`（`CAFrameRateRange(120, 120, 120)`）逐帧直接更新预渲染 `2x` 位图图层的旋转仿射矩阵，
-/// 彻底摆脱 SwiftUI `TimelineView(.animation)` 在 iPhone 上默认 60Hz 的刷新限制，零 SwiftUI `body` 重算且满 120fps 提交。
+/// 全屏手势层只在唱臂处穿透。和舞台内的手势层一样，把正方形靠唱台右边对齐。
+struct ImmersiveSurfaceHitShape: Shape {
+    let deck: CGRect?
+    let isPlaying: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let surface = Path(rect)
+        guard let deck, deck.height > 1 else { return surface }
+        let side = min(deck.width, deck.height)
+        let armFrame = CGRect(x: deck.maxX - side, y: deck.midY - side / 2, width: side, height: side)
+        let angle = TurntableChoreographyPolicy.tonearmAngleDegrees(
+            isPlaying: isPlaying, isLiftedForSwitch: false, playbackProgress: 0
+        )
+        return surface.subtracting(TurntableTonearmHitShape(angleDegrees: angle).path(in: armFrame))
+    }
+}
+
+/// 普通与沉浸唱盘共用的唱臂。只在尺寸或外观变化时重绘位图，播放时只更新图层变换。
 struct ProMotionTonearmRepresentable: UIViewRepresentable {
     let stageSize: CGSize
     let isPlaying: Bool
@@ -370,7 +393,8 @@ struct ProMotionTonearmRepresentable: UIViewRepresentable {
             stageSize: stageSize, isPlaying: isPlaying, isSurfaceAwake: isSurfaceAwake,
             isLiftedForSwitch: isLiftedForSwitch, isLight: isLight, reduceMotion: reduceMotion,
             dragAngleDegrees: dragAngleDegrees, parallaxOffset: parallaxOffset,
-            pivotNormalized: pivotNormalized, progressProvider: progressProvider
+            pivotNormalized: pivotNormalized, framesPerSecond: context.environment.immersiveVinylFramesPerSecond,
+            progressProvider: progressProvider
         )
         return view
     }
@@ -380,7 +404,8 @@ struct ProMotionTonearmRepresentable: UIViewRepresentable {
             stageSize: stageSize, isPlaying: isPlaying, isSurfaceAwake: isSurfaceAwake,
             isLiftedForSwitch: isLiftedForSwitch, isLight: isLight, reduceMotion: reduceMotion,
             dragAngleDegrees: dragAngleDegrees, parallaxOffset: parallaxOffset,
-            pivotNormalized: pivotNormalized, progressProvider: progressProvider
+            pivotNormalized: pivotNormalized, framesPerSecond: context.environment.immersiveVinylFramesPerSecond,
+            progressProvider: progressProvider
         )
     }
 
@@ -407,7 +432,9 @@ final class ProMotionTonearmUIView: UIView {
     private var displayLink: CADisplayLink?
     private var linkTarget: ProMotionTonearmLinkTarget?
 
+    private var requestedFPS: Int?
     private var renderedSize = CGSize.zero
+    private var renderedScale: CGFloat = 0
     private var pivotNormalized = CGPoint(x: 0.892, y: 0.195)
     private var isPlaying = false
     private var isSurfaceAwake = false
@@ -447,6 +474,10 @@ final class ProMotionTonearmUIView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window != nil, renderedSize != .zero, renderedScale != bitmapScale {
+            rebuildBitmapsAndLayout(stageSize: renderedSize, isLight: isLight)
+        }
+        if let displayLink { configureRate(displayLink) }
         syncLinkState()
     }
 
@@ -466,6 +497,7 @@ final class ProMotionTonearmUIView: UIView {
         dragAngleDegrees: Double?,
         parallaxOffset: CGSize,
         pivotNormalized: CGPoint,
+        framesPerSecond: Int?,
         progressProvider: @escaping @MainActor () -> Double
     ) {
         let clampedSize = CGSize(width: max(stageSize.width, 1), height: max(stageSize.height, 1))
@@ -481,15 +513,19 @@ final class ProMotionTonearmUIView: UIView {
         self.parallaxOffset = parallaxOffset
         self.pivotNormalized = pivotNormalized
         self.progressProvider = progressProvider
+        if requestedFPS != framesPerSecond {
+            requestedFPS = framesPerSecond
+            if let displayLink { configureRate(displayLink) }
+        }
 
         if abs(clampedSize.width - renderedSize.width) > 0.5
             || abs(clampedSize.height - renderedSize.height) > 0.5
-            || appearanceChanged {
+            || renderedScale != bitmapScale || appearanceChanged {
             rebuildBitmapsAndLayout(stageSize: clampedSize, isLight: isLight)
         }
 
         let target = computeTargetPose(at: CACurrentMediaTime(), includesMicroFloat: false)
-        if !initializedPose || reduceMotion || dragAngleDegrees != nil {
+        if !initializedPose || reduceMotion || dragAngleDegrees != nil || !isSurfaceAwake {
             initializedPose = true
             currentAngle = target.angle
             currentLift = target.lift
@@ -520,6 +556,17 @@ final class ProMotionTonearmUIView: UIView {
         return (base + micro, lift)
     }
 
+    private var bitmapScale: CGFloat {
+        window?.windowScene?.screen.scale ?? max(traitCollection.displayScale, 1)
+    }
+
+    private func configureRate(_ link: CADisplayLink) {
+        let maximum = window?.windowScene?.screen.maximumFramesPerSecond ?? ImmersiveDisplayRefresh.maximumFramesPerSecond
+        let limit = ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : maximum
+        let rate = Float(min(requestedFPS ?? maximum, limit))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+    }
+
     private func syncLinkState() {
         let target = computeTargetPose(at: CACurrentMediaTime(), includesMicroFloat: false)
         let settling = abs(currentAngle - target.angle) > 0.03 || abs(currentLift - target.lift) > 0.008
@@ -534,11 +581,7 @@ final class ProMotionTonearmUIView: UIView {
         if displayLink == nil {
             let proxy = ProMotionTonearmLinkTarget(self)
             let link = CADisplayLink(target: proxy, selector: #selector(ProMotionTonearmLinkTarget.tick(_:)))
-            let screenMax = window?.windowScene?.screen.maximumFramesPerSecond
-                ?? ImmersiveDisplayRefresh.maximumFramesPerSecond
-            let maxFPS = Float(max(screenMax, 60))
-            let rate: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : maxFPS
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+            configureRate(link)
             link.add(to: .main, forMode: .common)
             self.linkTarget = proxy
             self.displayLink = link
@@ -623,22 +666,23 @@ final class ProMotionTonearmUIView: UIView {
         restBorderMask.lineWidth = lw
         restBorderMask.strokeColor = UIColor.white.cgColor
 
-        shadowView.layer.anchorPoint = pivotNormalized
-        armView.layer.anchorPoint = pivotNormalized
-        shadowView.bounds = CGRect(origin: .zero, size: stageSize)
-        shadowView.center = pivot
-        armView.bounds = CGRect(origin: .zero, size: stageSize)
-        armView.center = pivot
-
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = min(UIScreen.main.scale, 2.0)
-        format.opaque = false
-
-        shadowView.image = UIGraphicsImageRenderer(size: stageSize, format: format).image { rctx in
-            Self.drawTonearmCG(in: rctx.cgContext, side: s, pivot: pivot, isShadow: true)
-        }
-        armView.image = UIGraphicsImageRenderer(size: stageSize, format: format).image { rctx in
-            Self.drawTonearmCG(in: rctx.cgContext, side: s, pivot: pivot, isShadow: false)
+        // 只缓存旋转轴附近的唱臂和唱头，避免两张全舞台透明图占用原生分辨率的带宽。
+        let rect = CGRect(x: pivot.x - s * 0.13, y: pivot.y - s * 0.10,
+                          width: s * 0.21, height: s * 0.73).insetBy(dx: -4, dy: -4).integral
+        let anchor = CGPoint(x: (pivot.x - rect.minX) / rect.width, y: (pivot.y - rect.minY) / rect.height)
+        renderedScale = bitmapScale
+        for view in [shadowView, armView] {
+            let isShadow = view === shadowView
+            view.layer.anchorPoint = anchor
+            view.bounds = CGRect(origin: .zero, size: rect.size)
+            view.layer.position = pivot
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = isShadow ? min(2, renderedScale) : renderedScale
+            format.opaque = false
+            view.image = UIGraphicsImageRenderer(size: rect.size, format: format).image { context in
+                context.cgContext.translateBy(x: -rect.minX, y: -rect.minY)
+                Self.drawTonearmCG(in: context.cgContext, side: s, pivot: pivot, isShadow: isShadow)
+            }
         }
     }
 

@@ -8,12 +8,14 @@ struct TVImmersiveDiscPanel: View {
     var onDismiss: () -> Void
     @AppStorage(ImmersiveVinylStereoPreferences.stereoStorageKey)
     private var stereoEnabled = ImmersiveVinylStereoPreferences.stereoEnabledByDefault
+    @AppStorage(VinylPressingStyle.turntableCoverRotatesKey)
+    private var rotatesCover = VinylPressingStyle.turntableCoverRotatesByDefault
     @AppStorage(VinylPressingStyle.storageKey)
     private var pressingRawValue = VinylPressingStyle.defaultValue.rawValue
     @FocusState private var focusedDiscAdjustment: DiscAdjustment?
 
     private enum DiscAdjustment: Hashable {
-        case vinyl, compactDisc, stereo, pressingCycle, left, right, up, down, reset, done
+        case vinyl, compactDisc, stereo, coverRotation, pressingCycle, left, right, up, down, reset, done
     }
 
     private var currentPressing: VinylPressingStyle {
@@ -48,6 +50,14 @@ struct TVImmersiveDiscPanel: View {
                                          symbol: stereoEnabled ? "checkmark.circle.fill" : "cube.transparent") {
                         stereoEnabled.toggle()
                     }
+                    discAdjustmentButton(.coverRotation, title: "vinyl_cover_rotates",
+                                         symbol: rotatesCover ? "checkmark.circle.fill" : "circle") {
+                        rotatesCover.toggle()
+                    }
+                    .accessibilityIdentifier("playerTurntableCoverRotatesToggle")
+                    .accessibilityValue(Text(rotatesCover
+                        ? PMString("ext.tv.sources.status.enabled")
+                        : PMString("ext.tv.sources.status.disabled")))
                     discAdjustmentButton(.pressingCycle, title: LocalizedStringKey(currentPressing.titleKey),
                                          symbol: currentPressing.symbolName) {
                         advancePressing()
