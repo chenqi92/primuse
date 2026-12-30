@@ -296,9 +296,13 @@ extension HomeRecentlyAddedSongsSection where Trailing == EmptyView {
 struct HomeRecentlyAddedSongsView: View {
     static let catalogScope: LibrarySongScope = .visibleMusic
 
-    static func listQuery(searchText: String = "") -> LibrarySongListQuery {
-        LibrarySongListQuery(
-            .sorted(.dateAdded, catalogScope),
+    static let limits = [50, 100, 500, 0]
+    @AppStorage("primuse.home.recentlyAddedSongs.limit") private var limit = 0
+
+    static func listQuery(searchText: String = "", limit: Int = 0) -> LibrarySongListQuery {
+        let limited = limit > 0 && limits.contains(limit)
+        return LibrarySongListQuery(
+            limited ? .newest(limit, catalogScope) : .sorted(.dateAdded, catalogScope),
             find: LibraryFindPolicy.query(searchText)
         )
     }
@@ -321,18 +325,25 @@ struct HomeRecentlyAddedSongsView: View {
     private struct ListKey: Equatable {
         let isReadable: Bool
         let find: LibraryFindPolicy.Query?
+        let limit: Int
+    }
+
+    private var matchingList: LibraryListModel<LibrarySongListQuery>? {
+        let expected = Self.listQuery(searchText: appliedSearchText, limit: limit)
+        guard let list, list.query.content == expected.content, list.query.find == expected.find else { return nil }
+        return list
     }
 
     private var listKey: ListKey {
         ListKey(
             isReadable: library.catalogHost?.revisions.isReadable == true,
-            find: LibraryFindPolicy.query(appliedSearchText)
+            find: LibraryFindPolicy.query(appliedSearchText), limit: limit
         )
     }
 
     var body: some View {
         ScrollView {
-            if let list {
+            if let list = matchingList {
                 if list.isLoading, list.count == 0 {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 200)
@@ -461,7 +472,26 @@ struct HomeRecentlyAddedSongsView: View {
 
     @ViewBuilder
     private func playbackButtons(titled: Bool) -> some View {
-        let count = list?.count ?? 0
+        let count = matchingList?.count ?? 0
+        Menu {
+            Picker("smart_limit", selection: $limit) {
+                ForEach(Self.limits, id: \.self) { value in
+                    if value == 0 { Text("smart_limit_placeholder").tag(value) }
+                    else { Text(value.formatted()).tag(value) }
+                }
+            }
+        } label: {
+            if limit > 0 {
+                Label(limit.formatted(), systemImage: "line.3.horizontal.decrease.circle.fill")
+                    .labelStyle(.titleAndIcon)
+            } else {
+                PMToolbarItemLabel("smart_limit", systemImage: "line.3.horizontal.decrease.circle", titled: titled)
+            }
+        }
+        .accessibilityLabel(Text("smart_limit"))
+        .accessibilityValue(limit == 0 ? Text("smart_limit_placeholder") : Text(limit.formatted()))
+        .accessibilityIdentifier("home.recentSongs.all.limit")
+
         Button { playAll(shuffled: true) } label: {
             PMToolbarItemLabel("shuffle", systemImage: "shuffle", titled: titled)
         }
@@ -506,7 +536,7 @@ struct HomeRecentlyAddedSongsView: View {
             list = nil
             return
         }
-        let query = Self.listQuery(searchText: appliedSearchText)
+        let query = Self.listQuery(searchText: appliedSearchText, limit: key.limit)
         if let current = list, current.query.content == query.content, current.query.find == query.find {
             return
         }
@@ -526,7 +556,7 @@ struct HomeRecentlyAddedSongsView: View {
     }
 
     private func withOrderedSongIDs(_ body: @escaping @MainActor ([String]) -> Void) {
-        guard let list, let reader = library.catalogHost?.reader else {
+        guard let list = matchingList, let reader = library.catalogHost?.reader else {
             LibraryReadFailureNotice.show()
             return
         }
@@ -537,6 +567,7 @@ struct HomeRecentlyAddedSongsView: View {
         }
         Task { @MainActor in
             let ids = try? await reader.songIDs(rowids: rowids, scope: Self.catalogScope)
+            guard matchingList === list else { return }
             LibraryReadFailureNotice.deliver(ids, body)
         }
     }

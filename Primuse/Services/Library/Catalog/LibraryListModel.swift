@@ -56,6 +56,7 @@ extension LibraryListQuery {
 struct LibrarySongListQuery: LibraryListQuery {
     enum Content: Sendable, Equatable {
         case sorted(LibrarySongSortOrder, LibrarySongScope)
+        case newest(Int, LibrarySongScope)
         case scope(LibrarySongScope)
         case album(String)
         case artist(String)
@@ -81,6 +82,8 @@ struct LibrarySongListQuery: LibraryListQuery {
     func fetchRows(_ catalog: LibraryCatalog) throws -> LibraryListRows {
         var list: LibraryRowList
         switch content {
+        case .newest(let limit, let scope):
+            list = try catalog.newestSongRowList(scope, limit: limit)
         case .sorted(let order, let scope):
             list = try catalog.songRowList(order: order, scope: scope, sourceRanking: sourceRanking)
         case .playCounts(let counts, let ascending, let scope):
@@ -113,7 +116,7 @@ struct LibrarySongListQuery: LibraryListQuery {
         if change.invalidatesEverything || change.changesMembership { return true }
         // 只改了内容:排序可能变,范围限定在源上时只看这个源。
         switch content {
-        case .sorted(_, let scope), .scope(let scope), .playCounts(_, _, let scope):
+        case .sorted(_, let scope), .newest(_, let scope), .scope(let scope), .playCounts(_, _, let scope):
             if let sourceID = scope.sourceID, let touched = change.touchedSourceIDs { return touched.contains(sourceID) }
             return !change.updatedRowids.isEmpty
         default:

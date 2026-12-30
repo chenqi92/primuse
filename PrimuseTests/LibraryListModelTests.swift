@@ -838,6 +838,35 @@ final class LibraryListModelTests: XCTestCase {
     }
 
     #if !SWIFT_PACKAGE
+    func testRecentLimitAppliesBeforeSearchAndToTheQueueRows() async throws {
+        var added = LibraryCatalogMirrorTests.makeSongs(105, prefix: "capped-recent")
+        for index in added.indices {
+            added[index].dateAdded = Date(timeIntervalSinceReferenceDate: 900_000_000 + Double(index))
+            added[index].title = [0, 55, 104].contains(index) ? "Sky Mirror" : "Cloud \(index)"
+        }
+        try write(added)
+        await host.mirror.waitUntilIdle()
+        await settleRevisions()
+        for (limit, count) in [(50, 50), (100, 100), (500, 162), (0, 162)] {
+            let model = LibraryListModel(query: HomeRecentlyAddedSongsView.listQuery(limit: limit),
+                                         reader: host.reader, revisions: host.revisions)
+            await model.reload()
+            XCTAssertEqual(model.count, count)
+            let positions = ContiguousArray((0..<model.count).compactMap { model.rowid(at: $0) })
+            let ids = try await host.reader.songIDs(rowids: positions, scope: .visibleMusic)
+            XCTAssertEqual(Array(ids.prefix(min(count, 105))), Array(added.reversed().prefix(count).map(\.id)))
+            model.deactivate()
+        }
+        let search = LibraryListModel(
+            query: HomeRecentlyAddedSongsView.listQuery(searchText: "Sky Mirror", limit: 50),
+            reader: host.reader, revisions: host.revisions)
+        await search.reload()
+        XCTAssertEqual(search.count, 2)
+        let tail = await search.waitForItem(at: 1)
+        XCTAssertEqual(tail?.id, added[55].id)
+        search.deactivate()
+    }
+
     func testHomeRecentlyAddedSongsListOrdersByDateAddedAndFiltersSearch() async throws {
         let baseDate = Date(timeIntervalSinceReferenceDate: 900_000_000)
         var olderRecent = LibraryCatalogMirrorTests.makeSongs(1, prefix: "recent-older")[0]
