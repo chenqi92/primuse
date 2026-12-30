@@ -42,7 +42,17 @@ final class RadioBatchImportModel {
     var destination: RadioBatchImportDestination = .ungrouped
     var showFolderNamePrompt = false
     var folderNameDraft = ""
-    var playlistURLString = ""
+    var playlistURLString = "" {
+        didSet {
+            guard entry == .url, playlistURLString != oldValue else { return }
+            cancelPlaylistFetch()
+            candidates = []
+            selection = []
+            fetchedPlaylistURL = nil
+            subscribesToList = false
+            errorMessage = nil
+        }
+    }
     var isFetchingPlaylist = false
     var insecurePlaylistHost: String?
     /// 当前结果表是从哪个清单地址取回的。只有「清单链接」这条路有它:粘贴和文件没有可以回头再取的地址,
@@ -54,6 +64,7 @@ final class RadioBatchImportModel {
     var showsPlaylistImport = false
     var showsPodcastImport = false
 
+    @ObservationIgnored private var fetchGeneration = 0
     @ObservationIgnored var playlistFetchTask: Task<Void, Never>?
     @ObservationIgnored var pasteDebounceTask: Task<Void, Never>?
     @ObservationIgnored var fileLoadTask: Task<Void, Never>?
@@ -157,8 +168,8 @@ extension RadioBatchImportModel {
     /// 换入口就清空上一批结果,还在读的文件也不要了,免得它的结果落到新入口里。
     func selectEntry(_ next: RadioBatchImportEntry) {
         guard entry != next else { return }
-        pasteDebounceTask?.cancel(); pasteDebounceTask = nil
-        fileLoadTask?.cancel(); fileLoadTask = nil
+        cancelTasks()
+        errorMessage = nil
         entry = next; candidates = []; selection = []; fetchedPlaylistURL = nil; subscribesToList = false
     }
 
@@ -179,8 +190,16 @@ extension RadioBatchImportModel {
         selection.formIntersection(Set(candidates.filter(isSelectable).map(\.id)))
     }
 
+    private func cancelPlaylistFetch() {
+        fetchGeneration &+= 1
+        playlistFetchTask?.cancel()
+        playlistFetchTask = nil
+        isFetchingPlaylist = false
+        insecurePlaylistHost = nil
+    }
+
     func cancelTasks() {
-        playlistFetchTask?.cancel(); playlistFetchTask = nil
+        cancelPlaylistFetch()
         pasteDebounceTask?.cancel(); pasteDebounceTask = nil
         fileLoadTask?.cancel(); fileLoadTask = nil
     }
@@ -308,17 +327,31 @@ extension RadioBatchImportModel {
     }
 
     func fetchPlaylist(existing: [RadioStation]) {
-        guard !isFetchingPlaylist else { return }
+        guard entry == .url, !isFetchingPlaylist else { return }
         let address = playlistURLString
         if routeOtherMedia(address) { return }
+        fetchGeneration &+= 1
+        let generation = fetchGeneration
         isFetchingPlaylist = true
+        errorMessage = nil
         playlistFetchTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.isFetchingPlaylist = false; self.playlistFetchTask = nil }
+            @MainActor func isCurrent() -> Bool {
+                !Task.isCancelled && self.fetchGeneration == generation
+                    && self.entry == .url && self.playlistURLString == address
+            }
+            defer {
+                if self.fetchGeneration == generation {
+                    self.isFetchingPlaylist = false
+                    self.playlistFetchTask = nil
+                }
+            }
+            guard isCurrent() else { return }
             do {
                 let result: RadioPlaylistDownloader.ImportResult
                 if let url = RadioImportParser.playlistURL(in: address) {
                     let document = try await RadioPlaylistDownloader.fetchDocument(url)
+                    guard isCurrent() else { return }
                     if self.routeOtherMedia(document.text, sourceURL: document.url) { return }
                     result = .init(
                         candidates: await Self.parse(document.text, existing: existing, baseURL: document.url),
@@ -331,13 +364,14 @@ extension RadioBatchImportModel {
                 } else {
                     let inputURL = MediaImportText.singleURL(in: address).map(MediaImportText.rawContentURL)?.absoluteString ?? address
                     let document = try await RadioPlaylistDownloader.fetchDocument(inputURL)
+                    guard isCurrent() else { return }
                     if self.routeOtherMedia(document.text, sourceURL: document.url) { return }
                     result = .init(
                         candidates: await Self.parse(document.text, existing: existing, baseURL: document.url),
                         subscriptionURL: MediaImportText.isHLS(document.text) ? nil : document.url.absoluteString
                     )
                 }
-                guard !Task.isCancelled, self.entry == .url, self.playlistURLString == address else { return }
+                guard isCurrent() else { return }
                 self.applyCandidates(result.candidates)
                 self.fetchedPlaylistURL = result.subscriptionURL
                 self.subscribesToList = false
@@ -347,6 +381,7 @@ extension RadioBatchImportModel {
             } catch is CancellationError {
                 return
             } catch let error as TrustedHTTPTransportError {
+                guard isCurrent() else { return }
                 // 明文 http 的清单地址跟电台流一样,得先问过用户再连。
                 guard case .permissionRequired(let host) = error else {
                     self.errorMessage = error.localizedDescription
@@ -354,6 +389,7 @@ extension RadioBatchImportModel {
                 }
                 self.insecurePlaylistHost = host
             } catch {
+                guard isCurrent() else { return }
                 self.errorMessage = error.localizedDescription
             }
         }

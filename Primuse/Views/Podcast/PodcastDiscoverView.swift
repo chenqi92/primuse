@@ -411,7 +411,10 @@ struct PodcastAddFeedView: View {
     var initialText = ""
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
-    @State private var isChecking = false
+    @State private var previewTask: Task<Void, Never>?
+    @State private var previewGeneration: UInt64 = 0
+    @State private var importing = false
+    private var isChecking: Bool { previewTask != nil || importing }
     @State private var errorMessage: String?
     @State private var previewURL: URL?
     @State private var previewDirectory: PodcastDirectoryShow?
@@ -524,7 +527,13 @@ struct PodcastAddFeedView: View {
             if text.isEmpty { text = initialText }
             focused = text.isEmpty
         }
-        .onChange(of: text) { _, _ in importEntries = [] }
+        .onChange(of: text) { _, _ in
+            cancelPreview()
+            importEntries = []
+            errorMessage = nil
+            pendingInsecureHost = nil
+        }
+        .onDisappear { cancelPreview() }
         .navigationDestination(item: $previewURL) { url in
             PodcastShowDetailView(source: .feed(url))
         }
@@ -535,6 +544,12 @@ struct PodcastAddFeedView: View {
         .alert("podcast_opml_import_title", isPresented: Binding(
             get: { importResult != nil }, set: { if !$0 { importResult = nil } }
         )) { Button("ok") { dismiss() } } message: { Text(importResult ?? "") }
+    }
+
+    private func cancelPreview() {
+        previewGeneration &+= 1
+        previewTask?.cancel()
+        previewTask = nil
     }
 
     private func check() {
@@ -550,35 +565,44 @@ struct PodcastAddFeedView: View {
             errorMessage = String(localized: "podcast_error_not_a_feed")
             return
         }
-        isChecking = true
+        previewGeneration &+= 1
+        let generation = previewGeneration
         errorMessage = nil
-        Task { @MainActor in
-            defer { isChecking = false }
+        previewTask = Task { @MainActor in
+            var isCurrent: Bool { !Task.isCancelled && generation == previewGeneration && input == text }
+            defer { if generation == previewGeneration { previewTask = nil } }
+            guard isCurrent else { return }
             do {
                 if ["opml", "txt"].contains(url.pathExtension.lowercased()),
                    case .fetched(let data, _, _, _) = try await PodcastNetwork.fetchFeed(url) {
+                    guard isCurrent else { return }
                     let entries = try PodcastOPML.parse(data)
-                    guard input == text else { return }
                     guard !entries.isEmpty else { throw PodcastOPML.Failure.notOPML }
                     importEntries = entries
                 } else if let id = PodcastFeedURL.appleDirectoryID(in: url.absoluteString) {
                     guard let directory = try await PodcastDirectoryService.shared.lookup(id) else {
                         throw PodcastStore.SubscribeError.notInDirectory
                     }
+                    guard isCurrent else { return }
                     _ = try await PodcastStore.shared.preview(directoryShow: directory)
-                    guard input == text else { return }
+                    guard isCurrent else { return }
                     previewDirectory = directory
                 } else {
+                    guard isCurrent else { return }
                     let show = try await PodcastStore.shared.preview(feedURL: url)
-                    guard input == text else { return }
+                    guard isCurrent else { return }
                     previewURL = show.feedURL
                 }
-            } catch PodcastNetwork.Failure.insecureHTTP(let host) {
-                pendingInsecureHost = host
-            } catch is PodcastOPML.Failure {
-                errorMessage = String(localized: "podcast_opml_invalid")
             } catch {
-                errorMessage = error.localizedDescription
+                guard isCurrent, !(error is CancellationError) else { return }
+                switch error {
+                case PodcastNetwork.Failure.insecureHTTP(let host):
+                    pendingInsecureHost = host
+                case is PodcastOPML.Failure:
+                    errorMessage = String(localized: "podcast_opml_invalid")
+                default:
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }
@@ -586,9 +610,9 @@ struct PodcastAddFeedView: View {
     private func subscribeImportedEntries() {
         guard !isChecking, !importEntries.isEmpty else { return }
         let entries = importEntries
-        isChecking = true
+        importing = true
         Task { @MainActor in
-            defer { isChecking = false }
+            defer { importing = false }
             let result = await PodcastStore.shared.importOPML(entries)
             importResult = String(format: String(localized: "podcast_opml_import_result %lld %lld"), result.added, result.failed)
         }

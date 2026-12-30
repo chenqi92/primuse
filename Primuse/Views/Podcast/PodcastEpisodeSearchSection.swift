@@ -40,6 +40,17 @@ struct PodcastEpisodeSearchResultsSection: View {
     }
 }
 
+struct PodcastEpisodeMatches {
+    let request: PodcastEpisodeSearchRequest
+    let episodes: [PodcastEpisode]
+
+    static func visible(_ result: Self?, for request: PodcastEpisodeSearchRequest?) -> [PodcastEpisode]? {
+        guard let request else { return [] }
+        guard let result, result.request == request else { return nil }
+        return result.episodes
+    }
+}
+
 /// 播客页「在本页里找」结果汇总：依次展示命中的本机节目、已订阅节目以及跨节目匹配的单集。
 /// 单集搜索经防抖与后台缓存索引单次算好后传入子视图，不在 `body` 中反复扫描或解析节目说明。
 struct PodcastLibrarySearchResults: View {
@@ -50,8 +61,7 @@ struct PodcastLibrarySearchResults: View {
     let organizes: Bool
 
     @Environment(MusicLibrary.self) private var library
-    @State private var matchedEpisodes: [PodcastEpisode] = []
-    @State private var completedSearchKey: PodcastEpisodeSearchRequest?
+    @State private var episodeResults: PodcastEpisodeMatches?
     @State private var searchEngine = PodcastEpisodeSearchEngine()
 
     private var store: PodcastStore { PodcastStore.shared }
@@ -61,11 +71,10 @@ struct PodcastLibrarySearchResults: View {
         let localMatches = PodcastLocalShowsSection.hasMatches(findQuery, in: library, catalogAnswer: localFindAnswer)
         let subscriptionMatches = !PodcastShowsGrid.shows(matching: findQuery, in: store.shows).isEmpty
         let request = store.episodeSearchRequest(query: findText)
-        let episodeMatches = !matchedEpisodes.isEmpty
-        let isWaitingForEpisodes = completedSearchKey != request
+        let matches = PodcastEpisodeMatches.visible(episodeResults, for: request)
 
         VStack(spacing: 0) {
-            if !subscriptionMatches && !localMatches && !episodeMatches && !isWaitingForEpisodes {
+            if !subscriptionMatches && !localMatches && matches?.isEmpty == true {
                 ContentUnavailableView.search(text: findText)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 40)
@@ -77,16 +86,19 @@ struct PodcastLibrarySearchResults: View {
                     if subscriptionMatches {
                         PodcastShowsGrid(navigation: navigation, findQuery: findQuery, organizes: organizes)
                     }
-                    if episodeMatches {
-                        PodcastEpisodeSearchResultsSection(navigation: navigation, matches: matchedEpisodes)
+                    if let matches {
+                        PodcastEpisodeSearchResultsSection(navigation: navigation, matches: matches)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
                     }
                 }
             }
         }
         .task(id: request) {
             guard let request else {
-                matchedEpisodes = []
-                completedSearchKey = nil
+                episodeResults = nil
                 await searchEngine.discardIndex()
                 return
             }
@@ -99,8 +111,7 @@ struct PodcastLibrarySearchResults: View {
                 request, limit: PodcastEpisodeSearchResultsSection.defaultLimit, using: searchEngine
             )
             guard !Task.isCancelled else { return }
-            matchedEpisodes = results
-            completedSearchKey = request
+            episodeResults = PodcastEpisodeMatches(request: request, episodes: results)
         }
         .releasesPodcastSearchIndex(searchEngine)
     }

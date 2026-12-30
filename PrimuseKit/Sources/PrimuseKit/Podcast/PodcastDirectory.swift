@@ -128,9 +128,9 @@ public enum PodcastDirectory {
         var seen = Set<Int>()
         return (payload.results ?? []).compactMap { item in
             guard item.kind == nil || item.kind == "podcast",
-                  let id = item.collectionId ?? item.trackId, seen.insert(id).inserted,
-                  let title = (item.collectionName ?? item.trackName)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !title.isEmpty else { return nil }
+                  let id = item.collectionId.flatMap({ $0 > 0 ? $0 : nil }) ?? item.trackId, id > 0,
+                  let title = PodcastText.nonEmpty(item.collectionName) ?? PodcastText.nonEmpty(item.trackName),
+                  seen.insert(id).inserted else { return nil }
             return PodcastDirectoryShow(
                 id: id,
                 title: title,
@@ -197,8 +197,8 @@ public enum PodcastDirectory {
         }
         var seen = Set<Int>()
         return (payload.feed?.entry ?? []).compactMap { entry in
-            guard let raw = entry.id?.attributes?["im:id"], let id = Int(raw), seen.insert(id).inserted,
-                  let title = entry.name?.label?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return nil }
+            guard let raw = entry.id?.attributes?["im:id"], let id = Int(PodcastText.trimmed(raw)), id > 0,
+                  let title = PodcastText.nonEmpty(entry.name?.label), seen.insert(id).inserted else { return nil }
             let image = entry.image?.max { lhs, rhs in
                 (Int(lhs.attributes?["height"] ?? "") ?? 0) < (Int(rhs.attributes?["height"] ?? "") ?? 0)
             }

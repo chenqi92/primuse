@@ -17,12 +17,16 @@ enum PodcastFormat {
 
     /// 一周内说「今天/昨天/星期三」,再早写日期,不是今年的带年份。
     static func date(_ date: Date?, now: Date = Date()) -> String? {
-        guard let date else { return nil }
+        let range = Date.distantPast...Date.distantFuture
+        guard let date, date.timeIntervalSinceReferenceDate.isFinite, now.timeIntervalSinceReferenceDate.isFinite,
+              range.contains(date), range.contains(now) else { return nil }
         let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return String(localized: "podcast_date_today") }
-        if calendar.isDateInYesterday(date) { return String(localized: "podcast_date_yesterday") }
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
-        if (0..<7).contains(days) {
+        let days = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)
+        ).day
+        if days == 0 { return String(localized: "podcast_date_today") }
+        if days == 1 { return String(localized: "podcast_date_yesterday") }
+        if let days, (2..<7).contains(days) {
             return date.formatted(.dateTime.weekday(.wide))
         }
         if calendar.isDate(date, equalTo: now, toGranularity: .year) {
@@ -33,9 +37,10 @@ enum PodcastFormat {
 
     /// 「1 小时 28 分」「48 分钟」。不到一分钟的按一分钟算。
     static func duration(_ seconds: TimeInterval?) -> String? {
-        guard let seconds, seconds.isFinite, seconds > 0 else { return nil }
-        let rounded = max(60, (seconds / 60).rounded() * 60)
-        return Duration.seconds(rounded).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+        guard let seconds, seconds > 0, let whole = Int64(exactly: seconds.rounded(.down)) else { return nil }
+        let minutes = max(1, whole / 60 + (whole % 60 >= 30 ? 1 : 0))
+        guard minutes <= Int64.max / 60 else { return nil }
+        return Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
     }
 
     static func remaining(_ seconds: TimeInterval) -> String {

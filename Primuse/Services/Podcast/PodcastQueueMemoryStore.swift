@@ -47,10 +47,8 @@ extension PodcastQueueMemoryStore {
             clear()
             return
         }
-        let clamped = min(max(0, currentIndex), items.count - 1)
-        let bounded = Array(items[clamped...].prefix(Self.maximumItems))
-        let next = Memory(items: bounded, currentIndex: 0, savedAt: now)
-        guard memory != next else { return }
+        guard let next = Self.normalized(items: items, currentIndex: currentIndex, savedAt: now),
+              memory != next else { return }
         memory = next
         persist(next)
     }
@@ -73,8 +71,18 @@ extension PodcastQueueMemoryStore {
 
     private static func load(from url: URL) -> Memory? {
         guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(Memory.self, from: data),
-              !decoded.items.isEmpty else { return nil }
-        return decoded
+              let decoded = try? JSONDecoder().decode(Memory.self, from: data) else { return nil }
+        return normalized(items: decoded.items, currentIndex: decoded.currentIndex, savedAt: decoded.savedAt)
+    }
+
+    private static func normalized(items: [Item], currentIndex: Int, savedAt: Date) -> Memory? {
+        guard !items.isEmpty, savedAt.timeIntervalSinceReferenceDate.isFinite else { return nil }
+        let start = min(max(0, currentIndex), items.count - 1)
+        let playable = items[start...].lazy.filter { item in
+            !item.id.unicodeScalars.allSatisfy(\.properties.isWhitespace)
+        }
+        let bounded = Array(playable.prefix(maximumItems))
+        guard !bounded.isEmpty else { return nil }
+        return Memory(items: bounded, currentIndex: 0, savedAt: savedAt)
     }
 }

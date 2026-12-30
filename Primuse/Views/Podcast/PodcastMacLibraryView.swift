@@ -18,7 +18,7 @@ struct MacPodcastLibraryView: View {
     @State private var search = PodcastDirectorySearch()
     @State private var page: Page = .library
     @State private var feedPreviewURL: URL?
-    @State private var matchedEpisodes: [PodcastEpisode] = []
+    @State private var episodeResults: PodcastEpisodeMatches?
     @State private var episodeSearchEngine = PodcastEpisodeSearchEngine()
     @FocusState private var searchFocused: Bool
 
@@ -42,7 +42,7 @@ struct MacPodcastLibraryView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView {
-                content
+                content(request: request)
                     .padding(.horizontal, 36)
                     .padding(.top, 4)
                     .padding(.bottom, 36)
@@ -235,7 +235,7 @@ struct MacPodcastLibraryView: View {
     // MARK: - Content
 
     @ViewBuilder
-    private var content: some View {
+    private func content(request: PodcastEpisodeSearchRequest?) -> some View {
         if isSearching {
             VStack(alignment: .leading, spacing: 28) {
                 // 先列已订阅里名字或作者对得上的, 再是播客目录里的搜索结果。
@@ -246,9 +246,13 @@ struct MacPodcastLibraryView: View {
                         PodcastShowsGrid(navigation: navigation, findQuery: findQuery, organizes: true)
                             .padding(.horizontal, -16)
                     }
-                    if !matchedEpisodes.isEmpty {
-                        PodcastEpisodeSearchResultsSection(navigation: navigation, matches: matchedEpisodes)
+                    if let matches = PodcastEpisodeMatches.visible(episodeResults, for: request) {
+                        PodcastEpisodeSearchResultsSection(navigation: navigation, matches: matches)
                             .padding(.horizontal, -16)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
                     }
                 }
                 MacPodcastSearchResults(search: search, openShow: openDirectoryShow) { feedPreviewURL = $0 }
@@ -278,7 +282,7 @@ struct MacPodcastLibraryView: View {
 
     private func runEpisodeSearch(_ request: PodcastEpisodeSearchRequest?) async {
         guard let request else {
-            matchedEpisodes = []
+            episodeResults = nil
             await episodeSearchEngine.discardIndex()
             return
         }
@@ -291,7 +295,7 @@ struct MacPodcastLibraryView: View {
             request, limit: PodcastEpisodeSearchResultsSection.defaultLimit, using: episodeSearchEngine
         )
         guard !Task.isCancelled else { return }
-        matchedEpisodes = results
+        episodeResults = PodcastEpisodeMatches(request: request, episodes: results)
     }
 }
 

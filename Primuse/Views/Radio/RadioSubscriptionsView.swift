@@ -418,13 +418,22 @@ struct RadioSubscriptionAddView: View {
     @State private var candidates: [RadioImportCandidate] = []
     @State private var selection: Set<RadioImportCandidate.ID> = []
     @State private var groupsAsFolders = false
-    @State private var isFetching = false
+    @State private var previewTask: Task<Void, Never>?
+    private var isFetching: Bool { previewTask != nil }
     @State private var errorMessage: String?
     @State private var insecureHost: String?
     @FocusState private var urlFieldFocused: Bool
 
-    private var trimmedURL: String {
-        urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var trimmedURL: String { urlString.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var addressInput: Binding<String> {
+        Binding(get: { urlString }, set: { value in
+            guard urlString != value else { return }
+            cancelPreview()
+            urlString = value
+            insecureHost = nil
+            if fetchedURL != nil { clearResults() }
+        })
     }
 
     private var existingSubscription: RadioSubscription? {
@@ -436,15 +445,10 @@ struct RadioSubscriptionAddView: View {
     @State private var uniqueValidEntryCount = 0
     @State private var libraryKeys: Set<String> = []
 
-    private var hasManifestGroups: Bool {
-        candidates.contains { $0.groupTitle != nil }
-    }
+    private var hasManifestGroups: Bool { candidates.contains { $0.groupTitle != nil } }
 
     private var canSubscribe: Bool {
-        fetchedURL != nil
-            && existingSubscription == nil
-            && uniqueValidEntryCount > 0
-            && !isFetching
+        fetchedURL != nil && existingSubscription == nil && uniqueValidEntryCount > 0 && !isFetching
     }
 
     var body: some View {
@@ -453,7 +457,7 @@ struct RadioSubscriptionAddView: View {
                 #if os(macOS)
                 // Mac: 地址框和「取回清单」排一行, 同一档高度; 表单里输入框的标题会变成左边多出来的标签, 不要。
                 HStack(spacing: 8) {
-                    TextField("", text: $urlString, prompt: Text(verbatim: "https://example.com/radio.m3u"))
+                    TextField("", text: addressInput, prompt: Text(verbatim: "https://example.com/radio.m3u"))
                         .labelsHidden()
                         .font(.system(.callout, design: .monospaced))
                         .autocorrectionDisabled()
@@ -465,9 +469,7 @@ struct RadioSubscriptionAddView: View {
                             .controlSize(.small)
                             .pmFadeTransition(motion: .control)
                     }
-                    Button {
-                        fetch()
-                    } label: {
+                    Button(action: fetch) {
                         Label("radio_batch_url_fetch", systemImage: "arrow.down.circle")
                     }
                     .buttonStyle(.macSheet)
@@ -475,7 +477,7 @@ struct RadioSubscriptionAddView: View {
                 }
                 #else
                 TextField(
-                    text: $urlString,
+                    text: addressInput,
                     prompt: Text(verbatim: "https://example.com/radio.m3u")
                 ) {
                     Text("radio_subscription_list_url")
@@ -490,9 +492,7 @@ struct RadioSubscriptionAddView: View {
                 .focused($urlFieldFocused)
                 .onSubmit { fetch() }
 
-                Button {
-                    fetch()
-                } label: {
+                Button(action: fetch) {
                     HStack {
                         Label("radio_batch_url_fetch", systemImage: "arrow.down.circle")
                         Spacer()
@@ -543,14 +543,8 @@ struct RadioSubscriptionAddView: View {
             }
         }
         #endif
-        .onChange(of: urlString) { _, _ in
-            // 结果表只对应取回它的那个地址；改了地址就收起旧结果，免得订阅错。
-            guard fetchedURL != nil else { return }
-            clearResults()
-        }
-        .onAppear {
-            if urlString.isEmpty { urlFieldFocused = true }
-        }
+        .onDisappear(perform: cancelPreview)
+        .onAppear { if urlString.isEmpty { urlFieldFocused = true } }
         .alert(
             String(localized: "radio_batch_error_title"),
             isPresented: Binding(
@@ -677,10 +671,8 @@ struct RadioSubscriptionAddView: View {
 
     private func statusText(_ candidate: RadioImportCandidate, libraryKeys: Set<String>) -> String? {
         switch candidate.status {
-        case .playable:
-            return nil
-        case .invalid:
-            return String(localized: "radio_batch_status_invalid")
+        case .playable: return nil
+        case .invalid: return String(localized: "radio_batch_status_invalid")
         case .duplicate:
             let inLibrary = RadioImportParser.streamIdentityKey(candidate.urlString)
                 .map { libraryKeys.contains($0) } == true
@@ -692,15 +684,21 @@ struct RadioSubscriptionAddView: View {
 
     // MARK: 动作
 
+    private func cancelPreview() {
+        previewTask?.cancel()
+        previewTask = nil
+    }
+
     private func fetch() {
         let address = trimmedURL
         guard !address.isEmpty, !isFetching else { return }
         urlFieldFocused = false
-        isFetching = true
-        Task {
-            defer { isFetching = false }
+        previewTask = Task { @MainActor in
+            defer { if !Task.isCancelled { previewTask = nil } }
+            guard !Task.isCancelled else { return }
             do {
                 let document = try await RadioPlaylistDownloader.fetchDocument(address)
+                guard !Task.isCancelled else { return }
                 let existing = stationsStore.stations
                 let (parsed, count, keys) = await Task.detached(priority: .userInitiated) {
                     let parsed = RadioImportParser.parse(document.text, existing: existing, baseURL: document.url)
@@ -723,15 +721,14 @@ struct RadioSubscriptionAddView: View {
                 // 清单自带分组时默认按它建文件夹，这是几百条的清单最省事的整理方式。
                 groupsAsFolders = parsed.contains { $0.groupTitle != nil }
                 fetchedURL = document.url.absoluteString
-            } catch let error as TrustedHTTPTransportError {
-                // 明文 http 的清单地址跟电台流一样，得先问过用户再连。
-                guard case .permissionRequired(let host) = error else {
-                    errorMessage = error.localizedDescription
-                    return
-                }
-                insecureHost = host
             } catch {
-                errorMessage = error.localizedDescription
+                guard !Task.isCancelled, address == trimmedURL, !(error is CancellationError),
+                      (error as? URLError)?.code != .cancelled else { return }
+                if let transport = error as? TrustedHTTPTransportError, case .permissionRequired(let host) = transport {
+                    insecureHost = host
+                } else {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }
