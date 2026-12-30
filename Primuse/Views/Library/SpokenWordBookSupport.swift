@@ -195,7 +195,17 @@ enum SpokenWordBookSupport {
     /// "Chapter 3 of 12" for the item playing (when the book is playing) or
     /// the one Continue starts from; nil for a single-item book or when every
     /// item is finished.
-    static func chapterPosition(_ book: SpokenWordBook, playingItemID: String? = nil) -> String? {
+    @MainActor
+    static func chapterPosition(
+        _ book: SpokenWordBook, playingItemID: String? = nil, defaults: UserDefaults = .standard
+    ) -> String? {
+        if let total = book.catalogChapterCount, total > 1 {
+            guard book.canContinue || playingItemID != nil else { return nil }
+            guard let anchor = ServerPagedBookResumeStore.anchor(forBookKey: book.id, defaults: defaults),
+                  playingItemID == nil || playingItemID == anchor.chapterSongID,
+                  let index = anchor.chapterIndex, (0..<total).contains(index) else { return chapterSummary(book) }
+            return String(format: String(localized: "spoken_word_chapter_position_format"), index + 1, total)
+        }
         guard book.chapterCount > 1,
               let itemID = SpokenWordNowListeningPolicy.chapterItemID(of: book, playingItemID: playingItemID),
               let index = book.items.firstIndex(where: { $0.id == itemID }) else { return nil }
@@ -210,26 +220,24 @@ enum SpokenWordBookSupport {
     static func subtitle(_ book: SpokenWordBook, authorOverride: String? = nil) -> String {
         var parts: [String] = []
         if let author = authorOverride ?? names(of: book).author { parts.append(author) }
-        if book.chapterCount > 1 {
-            parts.append(String(
-                format: String(localized: "spoken_word_book_progress_format"),
-                book.finishedCount,
-                book.chapterCount
-            ))
-        }
+        if let chapters = chapterSummary(book) { parts.append(chapters) }
         return parts.joined(separator: " · ")
+    }
+
+    private static func chapterSummary(_ book: SpokenWordBook) -> String? {
+        // 目录代表行的完成标记属于整本书，不能拿它推算已听完的章节数。
+        if let total = book.catalogChapterCount, total > 1 {
+            return String(format: String(localized: "spoken_word_chapter_count %lld"), total)
+        }
+        guard book.chapterCount > 1 else { return nil }
+        return String(format: String(localized: "spoken_word_book_progress_format"),
+                      book.finishedCount, book.chapterCount)
     }
 
     /// The header line under the author: chapter progress and total length.
     static func summary(_ book: SpokenWordBook) -> String {
         var parts: [String] = []
-        if book.chapterCount > 1 {
-            parts.append(String(
-                format: String(localized: "spoken_word_book_progress_format"),
-                book.finishedCount,
-                book.chapterCount
-            ))
-        }
+        if let chapters = chapterSummary(book) { parts.append(chapters) }
         if book.totalDuration > 0 {
             parts.append(ChapterTimeFormatter.string(from: book.totalDuration))
         }

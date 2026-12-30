@@ -294,6 +294,9 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     func scanSongs(from path: String) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
         try await connect()
         let libraries = try await scannedLibraries()
+        recentItems.removeAll()
+        catalogLayout = nil
+        progressReader = AudiobookshelfProgressReader()
         observedLibraries = libraries.map(\.descriptor)
         return AsyncThrowingStream { continuation in
             let producer = Task {

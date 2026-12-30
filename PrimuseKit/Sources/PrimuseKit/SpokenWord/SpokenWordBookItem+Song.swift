@@ -34,6 +34,9 @@ extension SpokenWordBookItem {
             serverBookKey = "songloft:\(song.sourceID):\(playlist)"
         } else if let serverBook = ServerPagedBookReference.fromAnyPath(sourceID: song.sourceID, filePath: song.filePath) {
             serverBookKey = serverBook.serverBookKey
+            if ServerPagedBookReference.fromCatalogEntry(sourceID: song.sourceID, filePath: song.filePath) != nil {
+                catalogChapterCount = song.contentMetadata?.embeddedChapterCount
+            }
         }
     }
 

@@ -149,6 +149,37 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(songCount(rig), 1, "on-demand paged chapters stay out of the persistent library catalog")
     }
 
+    func testNewWalkRefreshesBothCachedListingAndPreviouslyOpenedBook() async throws {
+        await server.addLibrary(id: "lib-books", name: "Books", mediaType: "book", items: [
+            .init(id: "SERIAL", tracks: 50, title: "星塔")
+        ])
+        let rig = try makeRig("abs-append")
+        let reference = ServerPagedBookReference(provider: .audiobookshelf, sourceID: rig.source.id, itemID: "SERIAL")
+        let suite = "abs-shelf-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        ServerPagedBookResumeStore.record(bookKey: reference.serverBookKey, chapterSongID: "playing",
+                                          chapterIndex: 37, defaults: defaults)
+        for count in [50, 338] {
+            if count != 50 { await server.setTracks(of: "SERIAL", to: count) }
+            let listing = try await rig.connector.songCatalogPage(from: "/", offset: 0)
+            XCTAssertEqual(listing.songs.count, 1)
+            let song = try XCTUnwrap(listing.songs.first?.song)
+            let book = try XCTUnwrap(SpokenWordBookGrouping.books(from: [.init(song: song)]).first)
+            XCTAssertEqual(book.catalogChapterCount, count)
+            XCTAssertTrue(SpokenWordBookSupport.summary(book).contains(String(count)))
+            XCTAssertEqual(
+                SpokenWordBookSupport.chapterPosition(book, playingItemID: "playing", defaults: defaults),
+                String(format: String(localized: "spoken_word_chapter_position_format"), 38, count)
+            )
+            let page = try await rig.connector.fetchBookChapterPage(reference: reference, offset: 0, limit: 50)
+            XCTAssertEqual(page.totalCount, count)
+            XCTAssertEqual(page.songs.count, 50)
+        }
+        let last = try await rig.connector.fetchBookChapterPage(reference: reference, offset: 300, limit: 50)
+        XCTAssertEqual(last.songs.last?.trackNumber, 338)
+    }
+
     func testLegacyExpandedChaptersFoldIntoBookEntriesInOneScanWithoutMassDisappearanceHold() async throws {
         await server.addLibrary(id: "lib-books", name: "Books", mediaType: "book", items: [
             .init(id: "B1", tracks: 40), .init(id: "B2", tracks: 40), .init(id: "B3", tracks: 40),

@@ -236,6 +236,7 @@ public enum ServerPagedBookResumeStore {
 
     private static let defaultsKey = "primuse.spokenWord.pagedBookResumeAnchors.v1"
     private static let maxEntries = 512
+    @MainActor private static var cached: (data: Data, anchors: [String: Anchor])?
 
     @MainActor
     public static func anchor(forBookKey bookKey: String, defaults: UserDefaults = .standard) -> Anchor? {
@@ -266,15 +267,17 @@ public enum ServerPagedBookResumeStore {
         }
         if let data = try? JSONEncoder().encode(all) {
             defaults.set(data, forKey: defaultsKey)
+            cached = (data, all)
         }
     }
 
     @MainActor
     private static func loadAll(from defaults: UserDefaults) -> [String: Anchor] {
-        guard let data = defaults.data(forKey: defaultsKey),
-              let decoded = try? JSONDecoder().decode([String: Anchor].self, from: data) else {
-            return [:]
-        }
+        // 「继续收听」同时绘制多本书，只在保存内容改变时解码一次。
+        guard let data = defaults.data(forKey: defaultsKey) else { return [:] }
+        if let cached, cached.data == data { return cached.anchors }
+        guard let decoded = try? JSONDecoder().decode([String: Anchor].self, from: data) else { return [:] }
+        cached = (data, decoded)
         return decoded
     }
 }

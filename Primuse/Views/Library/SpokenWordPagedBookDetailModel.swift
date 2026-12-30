@@ -8,6 +8,7 @@ import SwiftUI
 @Observable
 final class SpokenWordPagedBookDetailModel {
     private(set) var activeReference: ServerPagedBookReference?
+    @ObservationIgnored private var catalogChapterCount: Int?
     private(set) var windowStartOffset: Int = 0
     private(set) var nextOffset: Int?
     private(set) var totalCount: Int = 0
@@ -36,13 +37,17 @@ extension SpokenWordPagedBookDetailModel {
 
     var hasLoadedChapters: Bool { !loadedSongs.isEmpty }
 
-    func prepareIfNeeded(for reference: ServerPagedBookReference, sourceManager: SourceManager) {
-        if activeReference == reference, (hasLoadedChapters || isLoadingInitial) {
+    func prepareIfNeeded(
+        for reference: ServerPagedBookReference, catalogChapterCount: Int? = nil, sourceManager: SourceManager
+    ) {
+        if activeReference == reference, self.catalogChapterCount == catalogChapterCount,
+           hasLoadedChapters || isLoadingInitial {
             return
         }
         loadTask?.cancel()
         moreTask?.cancel()
         activeReference = reference
+        self.catalogChapterCount = catalogChapterCount
         loadedSongs = []
         embeddedChapters = []
         nextOffset = nil
@@ -445,13 +450,19 @@ struct SpokenWordPagedBookDetailSection<Header: View>: View {
                 .pmExtendsUnderVerticalBar()
             }
         }
-        .task(id: reference) {
+        .task(id: CatalogKey(reference: reference, count: catalogBook.catalogChapterCount)) {
             pendingJump = nil
-            model.prepareIfNeeded(for: reference, sourceManager: sourceManager)
+            model.prepareIfNeeded(for: reference, catalogChapterCount: catalogBook.catalogChapterCount,
+                                  sourceManager: sourceManager)
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseSpokenWordDidChange)) { _ in
             progressRevision &+= 1
         }
+    }
+
+    private struct CatalogKey: Equatable {
+        let reference: ServerPagedBookReference
+        let count: Int?
     }
 
     private enum Jump: Hashable {

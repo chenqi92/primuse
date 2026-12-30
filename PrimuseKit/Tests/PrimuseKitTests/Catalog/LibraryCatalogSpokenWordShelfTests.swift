@@ -3,6 +3,41 @@ import XCTest
 @testable import PrimuseKit
 
 final class LibraryCatalogSpokenWordShelfTests: XCTestCase {
+    func testRescanningServerBookRefreshesShelfAndStartupTotalWithoutExpandingChapters() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        try catalog.setGroupingConfiguration(.init(unknownArtist: LibraryGroupingDifferentialTests.unknownArtist))
+        var originalStructure: SpokenWordShelfStartupSnapshot.Structure?
+        for count in [50, 338] {
+            let row = try XCTUnwrap(AudiobookshelfCatalogItem(json: [
+                "id": "novel", "mediaType": "book",
+                "media": ["metadata": ["title": "星塔"], "duration": 36_000.0, "numTracks": count] as [String: Any]
+            ]))
+            var song = row.catalogBookEntrySong(sourceID: "abs", libraryID: "books")
+            song.genre = "Audiobook"
+            try catalog.apply(upserts: [song])
+            var index = try catalog.spokenWordShelf().index
+            XCTAssertEqual(index.books.count, 1)
+            XCTAssertEqual(index.books, SpokenWordBookGrouping.books(from: [.init(song: song)]))
+            index.update([song.id: .init(position: 3_600, duration: 36_000, updatedAt: Date())])
+            let book = try XCTUnwrap(index.books.first)
+            XCTAssertEqual(book.catalogChapterCount, count)
+            XCTAssertEqual(book.items.count, 1)
+            XCTAssertEqual(book.fractionComplete, 0.1, accuracy: 0.0001)
+            XCTAssertTrue(book.canContinue)
+            let snapshot = SpokenWordShelfStartupSnapshot(
+                sourceIDs: ["abs"], books: [.init(book: book, isArchived: false, cover: .init(song: song))]
+            )
+            if let originalStructure { XCTAssertNotEqual(snapshot.structure, originalStructure) }
+            originalStructure = snapshot.structure
+            let restored = try XCTUnwrap(SpokenWordShelfStartupSnapshot.decode(snapshot.encoded())?.books.first?.makeBook())
+            XCTAssertEqual(restored.catalogChapterCount, count)
+            XCTAssertEqual(restored.items.count, 1)
+            index.update([song.id: .init(finishedAt: Date())])
+            XCTAssertTrue(index.books.first?.isFinished == true)
+        }
+    }
+
     func testEditedTitleSurvivesFilenameNumberingAndServerOverlay() throws {
         let temporary = try TemporaryCatalog()
         let catalog = temporary.catalog

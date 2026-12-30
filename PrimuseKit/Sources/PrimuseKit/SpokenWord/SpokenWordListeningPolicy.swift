@@ -200,6 +200,7 @@ public enum SpokenWordChapterSleepPolicy {
 /// list.
 public struct SpokenWordBookItem: Hashable, Sendable {
     var serverBookKey: String?
+    var catalogChapterCount: Int?
     var hasUserEditedMetadata = false
     public var id: String
     public var title: String
@@ -295,6 +296,12 @@ public struct SpokenWordBook: SpokenWordShelfBook, Hashable, Sendable {
 
     /// 远程长书的 items 仅供目录和播放队列使用，书上的统计覆盖所有章节。
     public internal(set) var pagedProgress: ServerPagedBookProgress?
+    /// 书架的服务端代表行只有整书进度，不能把目录报告的章数当作可逐章操作的条目数。
+    public var catalogChapterCount: Int? {
+        guard pagedProgress == nil, items.count == 1, let count = items.first?.catalogChapterCount,
+              count > 0 else { return nil }
+        return count
+    }
     public var chapterCount: Int { pagedProgress?.totalCount ?? items.count }
     public var finishedCount: Int { pagedProgress?.finishedCount ?? items.filter(\.isFinished).count }
     public var totalDuration: TimeInterval { pagedProgress?.totalDuration ?? items.reduce(0) { $0 + max(0, $1.duration) } }

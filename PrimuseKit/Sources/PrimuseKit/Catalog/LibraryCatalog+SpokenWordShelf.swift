@@ -236,6 +236,7 @@ extension LibraryCatalog {
                               OR instr(coalesce(s.albumTitle, ''), char(65533)) > 0
                               OR instr(coalesce(s.albumArtistName, ''), char(65533)) > 0
                               OR instr(s.filePath, char(65533)) > 0
+                              OR instr(s.filePath, '/catalog/') > 0
                             THEN s.extra ELSE NULL END, s.flags
                 FROM song s
                 JOIN source src ON src.key = s.sourceKey
@@ -304,6 +305,11 @@ extension LibraryCatalog {
             item.hasUserEditedMetadata = (row[17] as Int) & LibraryCatalogSongFlags.userEdited != 0
             if let serverBook = ServerPagedBookReference.fromAnyPath(sourceID: sourceID, filePath: filePath) {
                 item.serverBookKey = serverBook.serverBookKey
+                if let blob = row.dataNoCopy(atIndex: 16),
+                   ServerPagedBookReference.fromCatalogEntry(sourceID: sourceID, filePath: filePath) != nil {
+                    var extra = ExtraReader(blob)
+                    item.catalogChapterCount = try LibraryCatalogSongCodec.decodeEmbeddedChapterCount(&extra)
+                }
             }
             let entry = SpokenWordBookGrouping.PreplacedItem(
                 item: item, bookID: placedBookID, displayTitle: displayTitle, bookTitle: bookTitle

@@ -18,6 +18,11 @@ struct AudiobookshelfCatalogLayout: Sendable {
 
     func block(_ key: AudiobookshelfCatalogBlockKey) -> [AudiobookshelfCatalogItem]? { blocks[key] }
 
+    mutating func forgetAllBlocks() {
+        blocks.removeAll()
+        blockOrder.removeAll()
+    }
+
     mutating func remember(_ rows: [AudiobookshelfCatalogItem], for key: AudiobookshelfCatalogBlockKey) {
         blocks[key] = rows
         blockOrder.removeAll { $0 == key }
@@ -74,6 +79,9 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         let started = ContinuousClock.now
         var layout = try await currentCatalogLayout()
         if offset == 0 {
+            // 原书追加音轨不会改变库的条目数和最新入库项，不能沿用上一轮的清单与已展开详情。
+            layout.forgetAllBlocks()
+            recentItems.removeAll()
             progressReader = AudiobookshelfProgressReader()
             unreadBooks.replace(with: [])
         }

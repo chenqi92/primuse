@@ -8,7 +8,7 @@ import Foundation
 /// 留下来的书在页面上落在和真实书架一样的位置。只在本机, 和曲库的启动缓存放在一起。
 public struct SpokenWordShelfStartupSnapshot: Codable, Sendable, Equatable {
     /// 字段变了就加一。读到别的版本当没有快照。
-    public static let formatVersion = 1
+    public static let formatVersion = 2
 
     /// 书封: 第一章的封面引用, 封面缓存凭它就能找到图, 不用等曲库。
     public struct Cover: Codable, Sendable, Hashable {
@@ -52,6 +52,7 @@ public struct SpokenWordShelfStartupSnapshot: Codable, Sendable, Equatable {
         public var title: String
         public var author: String?
         public var chapterCount: Int
+        private var catalogChapterCount: Int?
         public var finishedCount: Int
         public var totalDuration: TimeInterval
         /// 每一章的时长都知道: 进度按时长算, 也算得出还剩多久。
@@ -72,6 +73,7 @@ public struct SpokenWordShelfStartupSnapshot: Codable, Sendable, Equatable {
             title = SpokenWordNaming.title(of: book)
             author = book.author
             chapterCount = book.chapterCount
+            catalogChapterCount = book.catalogChapterCount
             finishedCount = book.finishedCount
             totalDuration = book.totalDuration
             durationsKnown = book.items.allSatisfy { $0.duration > 0 }
@@ -167,7 +169,7 @@ public struct SpokenWordShelfStartupSnapshot: Codable, Sendable, Equatable {
             let sourceID = cover?.sourceID ?? ""
             let items = (0..<count).map { index -> SpokenWordBookItem in
                 let isResume = index == resume
-                return SpokenWordBookItem(
+                var item = SpokenWordBookItem(
                     id: isResume ? (resumeItemID ?? Self.placeholderItemID(bookID: id, index: index))
                         : Self.placeholderItemID(bookID: id, index: index),
                     title: "",
@@ -177,6 +179,8 @@ public struct SpokenWordShelfStartupSnapshot: Codable, Sendable, Equatable {
                     positionUpdatedAt: isResume && resumePosition != nil ? lastListenedAt : nil,
                     finishedAt: finished[index] ? finishedAt : nil
                 )
+                item.catalogChapterCount = catalogChapterCount
+                return item
             }
             return SpokenWordBook(
                 id: id,
@@ -206,7 +210,7 @@ public struct SpokenWordShelfStartupSnapshot: Codable, Sendable, Equatable {
         }
 
         var structure: Structure {
-            Structure(id: id, title: title, author: author, chapterCount: chapterCount,
+            Structure(id: id, title: title, author: author, chapterCount: catalogChapterCount ?? chapterCount,
                       isArchived: isArchived, isFinished: isFinished, isInProgress: isInProgress, cover: cover)
         }
     }
