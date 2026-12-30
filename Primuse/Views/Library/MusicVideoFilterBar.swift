@@ -26,12 +26,12 @@ struct MusicVideoFilterBar: View {
     @ViewBuilder
     private var menus: some View {
         if options?.offersStyles ?? true {
-            MusicVideoFilterMenu(options: options?.styles ?? [], selection: $filter.style)
-                .accessibilityIdentifier("library.musicVideos.style")
+            MusicVideoFilterMenu(options: options?.styles ?? [], selection: $filter.style,
+                                 identifier: "library.musicVideos.style")
         }
         if options?.offersRegions ?? true {
-            MusicVideoFilterMenu(options: options?.regions ?? [], selection: $filter.region)
-                .accessibilityIdentifier("library.musicVideos.region")
+            MusicVideoFilterMenu(options: options?.regions ?? [], selection: $filter.region,
+                                 identifier: "library.musicVideos.region")
         }
     }
 }
@@ -39,6 +39,7 @@ struct MusicVideoFilterBar: View {
 private struct MusicVideoFilterMenu<Value: MusicVideoFilterValue>: View {
     let options: [MusicVideoFilterOptions.Option<Value>]
     @Binding var selection: MusicVideoFilter.Choice<Value>
+    let identifier: String
 
     private static func text(_ key: String) -> String { String(localized: String.LocalizationValue(key)) }
 
@@ -47,6 +48,32 @@ private struct MusicVideoFilterMenu<Value: MusicVideoFilterValue>: View {
     private var title: String { Self.text(isActive ? selection.titleKey : Value.menuTitleKey) }
 
     var body: some View {
+        HStack(spacing: 2) {
+            menu.accessibilityIdentifier(identifier)
+            if isActive {
+                let active = selection
+                let label = [Self.text("radio_filter_clear"), Self.text(Value.menuTitleKey)].joined(separator: " ")
+                Button {
+                    guard selection == active, active != .any else { return }
+                    selection = .any
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 32, minHeight: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(options.isEmpty)
+                .accessibilityLabel(Text(verbatim: label))
+                .accessibilityIdentifier(identifier + ".clear")
+                #if os(macOS)
+                .help(Text(verbatim: label))
+                #endif
+            }
+        }
+    }
+
+    private var menu: some View {
         Menu {
             Picker(Self.text(Value.menuTitleKey), selection: $selection) {
                 ForEach(options, id: \.choice) { option in

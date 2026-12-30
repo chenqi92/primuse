@@ -37,12 +37,13 @@ public enum LibrarySectionRailLayoutPolicy {
     public static func layout(available: Double, itemCount: Int) -> Layout? {
         guard itemCount > 0, available.isFinite else { return nil }
         let usable = available - 2 * inset
+        guard usable >= minimumPitch else { return nil }
         let evenPitch = (usable / Double(itemCount)).rounded(.down)
         if evenPitch >= minimumPitch {
             return Layout(pitch: min(preferredPitch, evenPitch), visibleCount: itemCount, itemCount: itemCount)
         }
-        let visible = Int((usable / minimumPitch).rounded(.down))
-        guard visible >= min(itemCount, minimumVisibleCount) else { return nil }
+        guard let visible = Int(exactly: (usable / minimumPitch).rounded(.down)),
+              visible >= min(itemCount, minimumVisibleCount) else { return nil }
         let pitch = min(preferredPitch, (usable / Double(visible)).rounded(.down))
         return Layout(pitch: pitch, visibleCount: visible, itemCount: itemCount)
     }
@@ -50,7 +51,7 @@ public enum LibrarySectionRailLayoutPolicy {
     /// 要滑时把选中的那格停在露出那几格的中间(偶数格时偏上),靠头靠尾时贴边。
     /// 返回露在最上面的是第几格。
     public static func firstVisibleIndex(selectedIndex: Int?, layout: Layout) -> Int {
-        guard layout.scrolls, let selectedIndex else { return 0 }
+        guard layout.scrolls, layout.visibleCount > 0, let selectedIndex, selectedIndex > 0 else { return 0 }
         let centered = selectedIndex - (layout.visibleCount - 1) / 2
         return min(max(0, centered), layout.itemCount - layout.visibleCount)
     }
@@ -112,20 +113,24 @@ public enum LibrarySectionRailProbePolicy {
         var runStart: Double?
         var runEnd: Double?
         func closeRun() {
-            if let start = runStart, let end = runEnd, end - start > (best?.height ?? 0) {
+            if let start = runStart, let end = runEnd, (end - start).isFinite, end - start > (best?.height ?? 0) {
                 best = Span(minY: start, maxY: end)
             }
             runStart = nil
             runEnd = nil
         }
+        var previousY: Double?
         for sample in samples {
-            switch sample.hit {
-            case .overlay:
-                return .covered
-            case .pageContent:
+            if sample.hit == .overlay { return .covered }
+            guard sample.y.isFinite, previousY.map({ sample.y > $0 }) ?? true else {
+                closeRun()
+                continue
+            }
+            previousY = sample.y
+            if sample.hit == .pageContent {
                 if runStart == nil { runStart = sample.y }
                 runEnd = sample.y
-            case .chrome, .occluded:
+            } else {
                 closeRun()
             }
         }

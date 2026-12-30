@@ -19,7 +19,8 @@ struct HomeTopArtistsAllView: View {
     @State private var period: HomeListeningPeriod = .all
     @State private var rows: [HomeTopArtistsRanking.Row] = []
     @State private var scopeNote: String = ""
-    @State private var isLoading = true
+    @State private var searchText = ""
+    @State private var loadedPeriod: HomeListeningPeriod?
 
     private struct Request: Equatable {
         let period: HomeListeningPeriod
@@ -56,12 +57,23 @@ struct HomeTopArtistsAllView: View {
         HomeFreeformText.string("home_freeform_feed_topArtists")
     }
 
+    private var filteredRows: [HomeTopArtistsRanking.Row] {
+        guard loadedPeriod == period else { return [] }
+        guard let query = LibraryFindPolicy.query(searchText) else { return rows }
+        return rows.filter { LibraryFindPolicy.matches(query, fields: [$0.displayName, $0.title]) }
+    }
+
     var body: some View {
+        let request = currentRequest
+        let matches = filteredRows
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
-                content
-                if !scopeNote.isEmpty, !rows.isEmpty {
+                #if os(macOS)
+                MacLibraryFindField(text: $searchText, prompt: "filter_artists_placeholder", width: 180)
+                #endif
+                content(matches)
+                if !scopeNote.isEmpty, !matches.isEmpty {
                     Text(verbatim: scopeNote)
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
@@ -71,10 +83,11 @@ struct HomeTopArtistsAllView: View {
             .padding(.top, 12)
             .padding(.bottom, Self.bottomPadding)
         }
-        .task(id: currentRequest) {
-            await load(currentRequest)
+        .task(id: request) {
+            await load(request)
         }
         #if os(iOS)
+        .libraryPageFind(text: $searchText, prompt: "filter_artists_placeholder")
         .navigationTitle(pageTitle)
         .navigationBarTitleDisplayMode(.inline)
         #else
@@ -132,8 +145,8 @@ struct HomeTopArtistsAllView: View {
     }
 
     @ViewBuilder
-    private var content: some View {
-        if isLoading && rows.isEmpty {
+    private func content(_ matches: [HomeTopArtistsRanking.Row]) -> some View {
+        if loadedPeriod != period {
             ProgressView()
                 .frame(maxWidth: .infinity, minHeight: 200)
         } else if rows.isEmpty {
@@ -142,11 +155,13 @@ struct HomeTopArtistsAllView: View {
                 descriptionKey: "stats_empty_desc",
                 systemImage: "music.mic"
             )
+        } else if matches.isEmpty {
+            ContentUnavailableView.search(text: searchText)
         } else {
             LazyVStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                ForEach(Array(matches.enumerated()), id: \.element.id) { index, row in
                     rowEntry(row)
-                    if index < rows.count - 1 {
+                    if index < matches.count - 1 {
                         Divider().padding(.leading, 94)
                     }
                 }
@@ -292,7 +307,6 @@ struct HomeTopArtistsAllView: View {
     }
 
     private func load(_ request: Request) async {
-        isLoading = rows.isEmpty
         let loaded = await HomeTopArtistsRanking.loadRows(
             period: request.period,
             limit: Self.pageLimit,
@@ -301,13 +315,15 @@ struct HomeTopArtistsAllView: View {
             library: library,
             historyStore: historyStore
         )
-        guard !Task.isCancelled, currentRequest == request, let loaded else {
-            if !Task.isCancelled { isLoading = false }
-            return
+        guard !Task.isCancelled, currentRequest == request else { return }
+        if let loaded {
+            rows = loaded.rows
+            scopeNote = loaded.scopeNote
+        } else if loadedPeriod != request.period {
+            rows = []
+            scopeNote = ""
         }
-        rows = loaded.rows
-        scopeNote = loaded.scopeNote
-        isLoading = false
+        loadedPeriod = request.period
     }
 }
 

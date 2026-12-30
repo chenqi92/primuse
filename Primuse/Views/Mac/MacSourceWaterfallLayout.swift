@@ -9,8 +9,41 @@ struct MacSourceWaterfallLayout: Layout {
     /// 每次都把每张卡量一遍的话,进音乐源页那一帧光量卡片就要几十毫秒。卡片内容一变
     /// (扫描进度、开关)SwiftUI 会先调 `updateCache`,这里随之清空重排。
     struct Cache {
-        var width: CGFloat?
+        private static let dimensionLimit: CGFloat = 1_000_000
+        var size: CGSize = .zero
+        var minimum: CGFloat = 0
+        var gap: CGFloat = 0
         var frames: [CGRect] = []
+
+        mutating func measure(width proposal: CGFloat?, minimum: CGFloat, gap: CGFloat, count: Int,
+                              height: (Int, CGFloat) -> CGFloat) {
+            let minimum = Self.dimension(minimum, fallback: 440)
+            let gap = gap.isFinite ? min(max(gap, 0), Self.dimensionLimit) : 0
+            let width = Self.dimension(proposal ?? minimum, fallback: minimum)
+            guard size.width != width || self.minimum != minimum || self.gap != gap || frames.count != count else { return }
+            self.minimum = minimum
+            self.gap = gap
+            size = CGSize(width: width, height: 0)
+            frames.removeAll(keepingCapacity: true)
+            frames.reserveCapacity(count)
+            let columns = max(1, Int((width + gap) / (minimum + gap)))
+            let columnWidth = max(1, (width - CGFloat(columns - 1) * gap) / CGFloat(columns))
+            var nextY = [CGFloat](repeating: 0, count: min(columns, count))
+            for index in 0..<count {
+                // 扫描进度改变卡片高度时，只推动同列下方的卡片。
+                let column = index % columns
+                let measured = height(index, columnWidth)
+                let frame = CGRect(x: CGFloat(column) * (columnWidth + gap), y: nextY[column],
+                                   width: columnWidth, height: measured.isFinite ? min(max(measured, 0), Self.dimensionLimit) : 0)
+                nextY[column] = frame.maxY + gap
+                frames.append(frame)
+                size.height = max(size.height, frame.maxY)
+            }
+        }
+
+        private static func dimension(_ value: CGFloat, fallback: CGFloat) -> CGFloat {
+            value.isFinite ? min(max(value, 1), Self.dimensionLimit) : fallback
+        }
     }
 
     func makeCache(subviews: Subviews) -> Cache { Cache() }
@@ -20,16 +53,14 @@ struct MacSourceWaterfallLayout: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        let proposedWidth = proposal.width ?? minimumColumnWidth
-        let width = proposedWidth.isFinite ? max(proposedWidth, 1) : minimumColumnWidth
-        let frames = cardFrames(width: width, subviews: subviews, cache: &cache)
-        return CGSize(width: width, height: frames.map(\.maxY).max() ?? 0)
+        measure(width: proposal.width, subviews: subviews, cache: &cache)
+        return cache.size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-        let frames = cardFrames(width: bounds.width, subviews: subviews, cache: &cache)
+        measure(width: bounds.width, subviews: subviews, cache: &cache)
         for (index, subview) in subviews.enumerated() {
-            let frame = frames[index]
+            let frame = cache.frames[index]
             subview.place(
                 at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                 anchor: .topLeading,
@@ -38,26 +69,9 @@ struct MacSourceWaterfallLayout: Layout {
         }
     }
 
-    private func cardFrames(width: CGFloat, subviews: Subviews, cache: inout Cache) -> [CGRect] {
-        if cache.width == width, cache.frames.count == subviews.count { return cache.frames }
-        let frames = cardFrames(width: width, subviews: subviews)
-        cache = Cache(width: width, frames: frames)
-        return frames
-    }
-
-    private func cardFrames(width: CGFloat, subviews: Subviews) -> [CGRect] {
-        let columns = max(1, Int((width + spacing) / (minimumColumnWidth + spacing)))
-        let columnWidth = max(1, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
-        var nextY = [CGFloat](repeating: 0, count: columns)
-
-        return subviews.enumerated().map { index, subview in
-            // 保持列归属，扫描状态改变高度时只推动同列卡片，避免操作按钮跨列跳动。
-            let column = index % columns
-            let height = subview.sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height
-            let frame = CGRect(x: CGFloat(column) * (columnWidth + spacing),
-                               y: nextY[column], width: columnWidth, height: height)
-            nextY[column] = frame.maxY + spacing
-            return frame
+    private func measure(width: CGFloat?, subviews: Subviews, cache: inout Cache) {
+        cache.measure(width: width, minimum: minimumColumnWidth, gap: spacing, count: subviews.count) { index, width in
+            subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         }
     }
 }

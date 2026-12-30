@@ -104,7 +104,7 @@ struct AmbientSoundBoard: View {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                         ForEach(group.songIDs, id: \.self) { songID in
                             if let song = songsByID[songID] {
-                                card(song, queue: group.songIDs.compactMap { songsByID[$0] })
+                                card(song) { group.songIDs.compactMap { songsByID[$0] } }
                             }
                         }
                     }
@@ -430,7 +430,7 @@ struct AmbientSoundBoard: View {
 
     // MARK: 声音卡
 
-    private func card(_ song: Song, queue: [Song]) -> some View {
+    private func card(_ song: Song, queue: @escaping () -> [Song]) -> some View {
         let isCurrent = player.currentSong?.id == song.id
         let isSelected = selectedSongIDs.contains(song.id)
         return Button {
@@ -441,7 +441,7 @@ struct AmbientSoundBoard: View {
             } else {
                 AmbientSoundPlayback.play(
                     song,
-                    among: queue,
+                    among: queue(),
                     player: player,
                     timerMinutes: quickTimerMinutes > 0 ? quickTimerMinutes : nil
                 )
@@ -463,7 +463,7 @@ struct AmbientSoundBoard: View {
                     if isCurrent {
                         player.togglePlayPause()
                     } else {
-                        AmbientSoundPlayback.play(song, among: queue, player: player, timerMinutes: nil)
+                        AmbientSoundPlayback.play(song, among: queue(), player: player, timerMinutes: nil)
                     }
                 } label: {
                     if isCurrent && player.isPlaying {

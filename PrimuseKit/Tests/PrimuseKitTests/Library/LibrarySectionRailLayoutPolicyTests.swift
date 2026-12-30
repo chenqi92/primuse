@@ -161,3 +161,29 @@ struct LibrarySectionRailProbePolicyTests {
         #expect(Policy.reading(samples { $0 < 500 ? .chrome : .pageContent }) == .span(.init(minY: 500, maxY: 676)))
     }
 }
+
+extension LibrarySectionRailLayoutPolicyTests {
+    @Test("极端高度与过期的分类序号不会越界")
+    func extremeDimensionsAndSelection() throws {
+        #expect(Policy.layout(available: -.greatestFiniteMagnitude, itemCount: 6) == nil)
+        #expect(Policy.layout(available: .greatestFiniteMagnitude, itemCount: .max)?.pitch == 38)
+        let layout = try #require(Policy.layout(available: 128, itemCount: .max))
+        #expect(layout.visibleCount == 4)
+        #expect(Policy.firstVisibleIndex(selectedIndex: .min, layout: layout) == 0)
+        #expect(Policy.firstVisibleIndex(selectedIndex: .max, layout: layout) == Int.max - 4)
+    }
+}
+
+extension LibrarySectionRailProbePolicyTests {
+    @Test("跳回旧坐标、读数缺失都中断连续区间，遮挡优先")
+    func invalidSamplesSplitTheSpan() {
+        func read(_ ys: [Double]) -> Policy.Reading {
+            Policy.reading(ys.map { .init(y: $0, hit: .pageContent) })
+        }
+        #expect(read([0, 4, .nan, 12, 16, 20]) == .span(.init(minY: 12, maxY: 20)))
+        #expect(read([20, 24, -100, 28, 32]) == .span(.init(minY: 20, maxY: 24)))
+        #expect(read([20, 20, .infinity]) == .unavailable)
+        #expect(read([-.greatestFiniteMagnitude, .greatestFiniteMagnitude]) == .unavailable)
+        #expect(Policy.reading([.init(y: .nan, hit: .overlay)]) == .covered)
+    }
+}
