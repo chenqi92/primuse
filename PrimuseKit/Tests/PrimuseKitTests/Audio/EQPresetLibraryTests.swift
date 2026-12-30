@@ -249,6 +249,59 @@ struct EQPresetLibraryTests {
         ) == "homepod.2")
     }
 
+    @Test func currentOutputFollowsTheOnlyAirPlayReceiverDuringRouteChanges() {
+        let move = EQOutputDevice(id: "receiver", name: "Sound Move-6997", kind: .airPlay)
+        let tv = EQOutputDevice(id: "screen", name: "Apple TV", kind: .airPlay)
+        let snapshots = [[speaker], [speaker, move], [move], [speaker, tv], [speaker], []]
+        #expect(snapshots.map { EQOutputDevice.currentRouteOutput($0)?.playerSymbolName }
+            == [nil, "hifispeaker", "hifispeaker", "appletv", nil, nil])
+        #expect(EQOutputDevice.currentRouteOutput([speaker, move, tv]) == speaker)
+        #expect(EQOutputDevice.currentRouteOutput([speaker, buds, move]) == speaker)
+        #expect(EQOutputDevice.currentRouteOutput([dac, move]) == dac)
+    }
+
+    @Test func genericAirPlayPortsUseOnlyPositiveSpeakerEvidence() throws {
+        let selected = EQOutputDevice.airPlayRouteName("AirPlay", dataSource: "Sound Move‑6997")
+        #expect(EQOutputDevice(id: "port", name: selected, kind: .airPlay).playerSymbolName == "hifispeaker")
+        #expect(EQOutputDevice.airPlayRouteName("Apple TV", dataSource: selected) == "Apple TV")
+        let localized = EQOutputDevice.airPlayRouteName("隔空播放", dataSource: "小米 Sound Move-6997")
+        #expect(EQOutputDevice(id: "port", name: localized, kind: .airPlay).playerSymbolName == "hifispeaker")
+        #expect(EQOutputDevice(id: "AirPlay:Sound Move-6997", name: "AirPlay", kind: .airPlay).playerSymbolName == "hifispeaker")
+        #expect(EQOutputDevice(id: "AirPlay", name: "AirPlay", kind: .airPlay).playerSymbolName == "airplayaudio")
+        #expect(EQOutputDevice(id: "room", name: "Sound Move-6997 + TV", kind: .airPlay).playerSymbolName == "airplayaudio")
+
+        let device = EQOutputDevice(id: "38:7C:76:5E:11:26-airplay", name: "AirPlay", kind: .airPlay)
+        let raop = try #require(EQOutputDevice.airPlayEndpoint(
+            serviceType: "_raop._tcp", serviceName: "387C765E1126@Sound Move-6997", txt: [:]
+        ))
+        #expect(device.matchingAirPlayBonjourSymbol(in: [raop], portUID: device.id) == "hifispeaker")
+        #expect(device.matchingAirPlayBonjourSymbol(in: [raop], portUID: "unrelated") == nil)
+        #expect(EQOutputDevice.airPlayBonjourSymbol(
+            model: "Xiaomi Sound Move", features: "0x81", serviceName: "Room"
+        ) == "hifispeaker")
+    }
+
+    @MainActor
+    @Test func lateBonjourResultCannotReplaceCurrentSpeakerOrUserChoice() throws {
+        let suite = "AirPlayGlyphs.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let glyphs = BluetoothOutputGlyphs(defaults: defaults)
+        let old = EQOutputDevice(id: "first", name: "Room", kind: .airPlay)
+        let move = EQOutputDevice(id: "second", name: "Sound Move-6997", kind: .airPlay)
+        glyphs.updateOutput(old, portUID: old.id)
+        glyphs.updateOutput(move, portUID: move.id)
+        glyphs.recordAirPlayBonjourSymbol("tv", for: move, portUID: move.id)
+        #expect(move.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: glyphs) == "hifispeaker")
+        glyphs.selectAirPlay(.tv, for: move)
+        glyphs.recordAirPlayBonjourSymbol("homepod", for: old, portUID: old.id)
+        #expect(glyphs.airPlaySelection(for: move) == .tv)
+        #expect(move.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: glyphs) == "tv")
+        glyphs.updateOutput(nil, portUID: nil)
+        glyphs.recordAirPlayBonjourSymbol("homepod", for: move, portUID: move.id)
+        #expect(glyphs.airPlayBonjourSymbol(for: move) == nil)
+    }
+
     @MainActor
     @Test func airPlayGlyphsPersistBonjourModelsAndAllowManualGenericOverrideForUnidentifiedTargets() throws {
         let suite = "AirPlayGlyphs.\(UUID())"

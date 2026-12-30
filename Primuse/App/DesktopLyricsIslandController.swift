@@ -57,6 +57,8 @@ final class DesktopLyricsIslandState {
     var isDuet = false
     /// `lyrics` 属于哪首歌。
     var lyricsSongID: String?
+    /// 面板收起期间也可能从整曲切到串烧，再次打开时从原文重排。
+    var lyricsSource: MacPlaybackLyricsSource?
     var currentIndex: Int = -1
 
     init(metrics: DesktopLyricsIslandMetrics) {
@@ -865,6 +867,7 @@ final class DesktopLyricsIslandController {
                 snapshot.expanded = expanded
                 snapshot.activity = activityName.flatMap(Self.debugActivity(named:))
                 snapshot.updateLyrics(state.lyrics, songID: state.lyricsSongID)
+                snapshot.lyricsSource = state.lyricsSource
                 snapshot.currentIndex = state.currentIndex
                 let size = metrics.panelSize
                 let content = ZStack(alignment: .top) {

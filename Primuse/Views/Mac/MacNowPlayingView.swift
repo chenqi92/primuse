@@ -520,11 +520,13 @@ struct MacNowPlayingView: View {
                 }
             }
         }
-        .onChange(of: lyricsFontScale) { _, _ in
-            CloudKVSSync.shared.markChanged(key: CloudKVSKey.lyricsFontScale)
-        }
-        .onChange(of: lyricsTranslationFontScale) { _, _ in
-            CloudKVSSync.shared.markChanged(key: CloudKVSKey.lyricsTranslationFontScale)
+        .onChange(of: lyricsFontScale) { _, _ in CloudKVSSync.shared.markChanged(key: CloudKVSKey.lyricsFontScale) }
+        .onChange(of: lyricsTranslationFontScale) { _, _ in CloudKVSSync.shared.markChanged(key: CloudKVSKey.lyricsTranslationFontScale) }
+        .onChange(of: player.currentSong.flatMap(CueTrackLyricsTimelinePolicy.medleySliceSegment(for:))) { _, _ in
+            guard let commentSongID, commentSongID == player.currentSong?.id else { return }
+            romanizedLyrics = []
+            installLyrics(loadedLyrics)
+            _ = updateIndex(time: player.currentTime, animated: false)
         }
         .onChange(of: LyricsTranslationSettingsStore.shared.showsBundledTranslations) { _, _ in installLyrics(loadedLyrics) }
         .onChange(of: LyricsTranslationSettingsStore.shared.targetLanguageCode) { _, _ in installLyrics(loadedLyrics) }
@@ -787,9 +789,7 @@ struct MacNowPlayingView: View {
                             }
 
                         // 窗口版和全屏双栏都给:全屏双栏里点它,画面从左栏铺满整屏。
-                        Button {
-                            enterMusicVideoFullScreen()
-                        } label: {
+                        Button(action: enterMusicVideoFullScreen) {
                             circleIcon("arrow.up.left.and.arrow.down.right")
                         }
                         .buttonStyle(.plain)

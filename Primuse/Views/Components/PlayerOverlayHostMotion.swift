@@ -237,8 +237,10 @@ final class PlayerOverlayMorphStageView: UIView {
             }
         }
 
+        applyArtworkFlight(geometry)
+        let surface = geometry.surfaceOpacity(hasFlyingArtwork: flightArtwork != nil)
         if let hostedContentView {
-            let contentAlpha = CGFloat(geometry.contentOpacity)
+            let contentAlpha = CGFloat(surface.content)
             if abs(hostedContentView.alpha - contentAlpha) > 0.001 {
                 hostedContentView.alpha = contentAlpha
             }
@@ -262,7 +264,7 @@ final class PlayerOverlayMorphStageView: UIView {
             }
         }
 
-        let overallAlpha = CGFloat(geometry.overallOpacity)
+        let overallAlpha = CGFloat(surface.overall)
         if abs(alpha - overallAlpha) > 0.001 {
             alpha = overallAlpha
         }
@@ -276,7 +278,6 @@ final class PlayerOverlayMorphStageView: UIView {
             grabberOpacity = geometry.grabberOpacity
             for grabber in grabbers.allObjects { grabber.alpha = grabberOpacity }
         }
-        applyArtworkFlight(geometry)
         carryStrip(geometry, restingAt: capsule, around: cardClipView, isCoverInFlight: flightArtwork != nil, isIdle: isIdle)
         // 卡片只改变祖先图层的变换，播放键本身不一定重新布局。
         if isIdle { FrameRateHUDWindow.clampIntoScene() }

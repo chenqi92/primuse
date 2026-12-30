@@ -7,6 +7,23 @@ import XCTest
 /// 只有正在唱的那句逐字亮,以及逐字时间用不上时照旧整句亮。歌词都是编的。
 @MainActor
 final class NowPlayingLyricPreviewTests: XCTestCase {
+    func testFirstLyricDragKeepsPriorityOverLateLoadingAndPlaybackTicks() async {
+        let presentation = NowPlayingLyricsPresentation()
+        XCTAssertTrue(PlayerCoveredSettlePolicy.beginHiddenLayout(presentation, isVisible: false, mounted: false))
+        presentation.isVisible = true
+        await presentation.prepareHiddenRows(count: 120)
+        XCTAssertNil(presentation.hiddenRowLimit)
+        XCTAssertFalse(PlayerCoveredSettlePolicy.beginHiddenLayout(presentation, isVisible: false, mounted: false))
+        presentation.isVisible = false
+        XCTAssertFalse(PlayerCoveredSettlePolicy.beginHiddenLayout(presentation, isVisible: false, mounted: true))
+        XCTAssertEqual(presentation.rowCount(for: 120), 120)
+        let canSnap = PlayerCoveredSettlePolicy.allowsLyricSnap
+        XCTAssertFalse(canSnap(true, false, 12, 3))
+        XCTAssertFalse(canSnap(false, true, 12, 3))
+        XCTAssertFalse(canSnap(false, false, 0.5, 3))
+        XCTAssertTrue(canSnap(false, false, 3, 3))
+    }
+
     private var lookahead: TimeInterval { NowPlayingLyricPreviewWordTiming.lookahead }
     /// 和 `NowPlayingLyricPreview` 换句用的提前量一致。
     private var previewLookahead: TimeInterval { 0.25 }

@@ -28,7 +28,7 @@ struct MacMiniPlayerView: View {
     @State private var lyricsLoadRevision: UInt = 0
     /// 最近一次真正跑完的歌词加载对应的世代。跟当前世代不一致就说明还在加载。
     @State private var settledLyricsIdentity: LyricsLoadTaskIdentity?
-    @State private var pendingLyricsOverride: PendingLyricsOverride?
+    @State private var lyricsSource: MacPlaybackLyricsSource?
     @State private var lastManualLyricsScroll = Date.distantPast
     /// 触控板、滚轮正在滚歌词(`onScrollPhaseChange` 报的阶段)。只在事件里读写, body 不读。
     @State private var isScrollingLyricsByHand = false
@@ -97,7 +97,7 @@ struct MacMiniPlayerView: View {
         .task(id: lyricsLoadTaskIdentity) {
             let identity = lyricsLoadTaskIdentity
             if !identity.isActive {
-                pendingLyricsOverride = nil
+                lyricsSource = nil
             } else {
                 await refreshLyrics()
             }
@@ -114,15 +114,16 @@ struct MacMiniPlayerView: View {
             if isLive, bottomMode != .none { bottomMode = .none }
         }
         .onCachedLyricsChanged(songID: isLyricsActive ? player.currentSong?.id : nil) { songID, lines in
-            pendingLyricsOverride = PendingLyricsOverride(songID: songID, lyrics: LyricsTrackSelectionStore.shared.presentingDisplayLines(SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: player.currentSong), forSongID: songID))
+            guard let song = player.currentSong, song.id == songID else { return }
+            lyricsSource = MacPlaybackLyricsSource(song: song, lines: lines)
             lyricsLoadRevision &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseLyricsDidChange)) { note in
             guard isLyricsActive,
                   let songID = note.object as? String,
-                  songID == player.currentSong?.id else { return }
-            pendingLyricsOverride = (note.userInfo?["lyrics"] as? [LyricLine]).map {
-                PendingLyricsOverride(songID: songID, lyrics: $0)
+                  let song = player.currentSong, songID == song.id else { return }
+            lyricsSource = (note.userInfo?["lyrics"] as? [LyricLine]).map {
+                MacPlaybackLyricsSource(song: song, lines: $0)
             }
             lyricsLoadRevision &+= 1
         }
@@ -706,20 +707,15 @@ struct MacMiniPlayerView: View {
 
     private struct LyricsLoadTaskIdentity: Hashable {
         let isActive: Bool
-        let songID: String?
+        let playback: CueTrackLyricsTimelinePolicy.PlaybackIdentity?
         let revision: UInt
-    }
-
-    private struct PendingLyricsOverride {
-        let songID: String
-        let lyrics: [LyricLine]
     }
 
     private var lyricsLoadTaskIdentity: LyricsLoadTaskIdentity {
         let active = isLyricsActive
         return LyricsLoadTaskIdentity(
             isActive: active,
-            songID: active ? player.currentSong?.id : nil,
+            playback: active ? player.currentSong.map(CueTrackLyricsTimelinePolicy.PlaybackIdentity.init) : nil,
             revision: active ? (lyricsLoadRevision &+ LyricsTrackSelectionStore.shared.displayRevision()) : 0
         )
     }
@@ -815,29 +811,26 @@ struct MacMiniPlayerView: View {
     }
 
     private func refreshLyrics() async {
-        if let pendingLyricsOverride,
-           pendingLyricsOverride.songID == player.currentSong?.id {
-            self.pendingLyricsOverride = nil
-            lyricsDocument = PlayerLyricsDocument(pendingLyricsOverride.lyrics)
+        if let projected = lyricsSource?.presenting(for: player.currentSong) {
+            lyricsDocument = PlayerLyricsDocument(projected)
             _ = updateIndex(time: player.currentTime)
             return
         }
-        pendingLyricsOverride = nil
-        await reloadLyrics()
-    }
-
-    private func reloadLyrics() async {
+        lyricsSource = nil
         guard let song = player.currentSong else {
             lyricsDocument = PlayerLyricsDocument([]); currentIndex = -1; return
         }
         lyricsDocument = PlayerLyricsDocument([]); currentIndex = -1
-        let loaded = await LyricsLoader.loadForDisplay(
+        let identity = lyricsLoadTaskIdentity
+        let loaded = await LyricsLoader.load(
             for: song,
             sourceManager: sourceManager,
             sourceType: sourcesStore.source(id: song.sourceID)?.type
         )
-        guard !Task.isCancelled, player.currentSong?.id == song.id else { return }
-        lyricsDocument = PlayerLyricsDocument(loaded)
+        guard !Task.isCancelled, lyricsLoadTaskIdentity == identity else { return }
+        let source = MacPlaybackLyricsSource(song: song, lines: loaded)
+        lyricsSource = source
+        lyricsDocument = PlayerLyricsDocument(source.presenting(for: song) ?? [])
         _ = updateIndex(time: player.currentTime)
     }
 

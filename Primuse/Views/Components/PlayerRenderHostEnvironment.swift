@@ -23,6 +23,19 @@ struct PlayerLyricsTint: DynamicProperty {
 }
 
 enum PlayerCoveredSettlePolicy {
+    /// 开始拖动后，初次定位和后台回来的对齐任务都可能晚于手指到达。
+    static func allowsLyricSnap(browsing: Bool, pinching: Bool, timeSinceDrag: TimeInterval = .infinity,
+                                gracePeriod: TimeInterval = 0) -> Bool {
+        !browsing && !pinching && timeSinceDrag >= gracePeriod
+    }
+
+    @MainActor static func beginHiddenLayout(_ presentation: NowPlayingLyricsPresentation?,
+                                             isVisible: Bool, mounted: Bool) -> Bool {
+        guard !Task.isCancelled, !mounted, !(presentation?.isVisible ?? isVisible) else { return false }
+        presentation?.hiddenRowLimit = 0
+        return true
+    }
+
     // 后台曲库任务超时后允许继续交付，隐藏歌词可以等到真正空闲。用户切到歌词时由可见任务直接接管。
     @MainActor static func waitForHiddenLyrics(
         thermalState: () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState }
@@ -78,7 +91,7 @@ struct LyricsRowStack<Content: View>: View {
 @MainActor
 final class LyricRowRenderPass: @MainActor Equatable {
     struct Inputs: Equatable {
-        let browsing: Bool
+        // 拖动带来的透明度、虚化与交接变化由各行的 LyricRowPackedVisualState 决定。
         let pinching: Bool
         let scale: Double
         let companionScale: Double

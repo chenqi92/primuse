@@ -7,6 +7,26 @@ struct PlayerOverlayMorphGeometryTests {
     private let container = CGSize(width: 390, height: 844)
     private let capsule = CGRect(x: 16, y: 694, width: 358, height: 56)
 
+    @Test("没有独立封面时连续交接，不露空底；有独立封面时沿用原来的飞行节奏")
+    func closingWithoutArtworkDoesNotCoverTheThumbnailWithAnEmptyCard() {
+        for hasProbe in [false, true] {
+            var previous: Double = 0
+            for step in 0...100 {
+                let pose = PlayerOverlayMorphGeometry(progress: CGFloat(step) / 100, offset: .zero,
+                    capsule: capsule, container: container, hasCapsuleArtwork: hasProbe)
+                let opacity = pose.surfaceOpacity(hasFlyingArtwork: false)
+                #expect(opacity.content == 1)
+                #expect(opacity.overall >= previous && opacity.overall - previous < 0.04)
+                if step == 0 { #expect(opacity.overall == 0) }
+                if step == 20 { #expect(opacity.overall > 0.3 && opacity.overall < 0.6) }
+                if step == 100 { #expect(opacity.overall == 1) }
+                let flight = pose.surfaceOpacity(hasFlyingArtwork: true)
+                #expect(flight.content == pose.contentOpacity && flight.overall == pose.overallOpacity)
+                previous = opacity.overall
+            }
+        }
+    }
+
     @Test("Duo 横握时底部留白的回弹不改变整页高度，拖动仍然跟手")
     func expandedPhoneKeepsPlayerAtWindowHeight() {
         let window = CGSize(width: 951, height: 669)

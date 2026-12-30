@@ -448,7 +448,7 @@ private extension Character {
 /// 分轨文件也可能是早先编辑器按整个文件的时间轴另存出来的，名字都靠不住。
 public enum CueTrackLyricsTimelinePolicy {
     /// 一轨在整个文件里的时间窗。`end` 为 nil 是最后一轨，往后都算它的。
-    public struct Segment: Equatable, Sendable {
+    public struct Segment: Hashable, Sendable {
         public var start: TimeInterval
         public var end: TimeInterval?
         public var duration: TimeInterval
@@ -457,6 +457,20 @@ public enum CueTrackLyricsTimelinePolicy {
             self.start = start
             self.end = end
             self.duration = duration
+        }
+    }
+
+    /// 串烧和整曲共用同一份歌词文件，但显示时对应不同的时间轴。
+    /// 文件时长的探测修正不会改变时间轴，播放片段的起止点才会。
+    public struct PlaybackIdentity: Hashable, Sendable {
+        public let songID: String
+        public let lyricsFileName: String?
+        public let slice: Segment?
+
+        public init(_ song: Song) {
+            songID = song.id
+            lyricsFileName = song.lyricsFileName
+            slice = CueTrackLyricsTimelinePolicy.medleySliceSegment(for: song)
         }
     }
 

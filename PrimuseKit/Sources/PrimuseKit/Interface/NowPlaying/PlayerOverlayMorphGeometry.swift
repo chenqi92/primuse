@@ -236,6 +236,12 @@ public struct PlayerOverlayMorphGeometry {
         recessionCornerRadius = 26 * depth
     }
 
+    /// 贴边大图和歌词页没有独立飞行的封面。内容与卡片一起淡出，避免最后只剩底色遮住迷你条。
+    public func surfaceOpacity(hasFlyingArtwork: Bool) -> (content: Double, overall: Double) {
+        guard !isFullWidthSheet, !hasFlyingArtwork else { return (contentOpacity, overallOpacity) }
+        return (1, min(overallOpacity, Double(Self.smoothstep(sheetExpansion / 0.42))))
+    }
+
     /// 拖动时封面留在卡片中线。松手后从当前姿态转向缩略图，向下甩时先延续纵向速度。
     /// 全宽迷你条那套：封面在卡片里从大图位收向顶边那条迷你条上的缩略图，两头都跟着卡片走，拖着时停在原位、原大。
     public func artworkFlightFrame(source: CGRect, destination target: CGRect) -> CGRect {

@@ -57,7 +57,7 @@ final class AirPlayBonjourModelResolver {
             browsers[serviceType] = browser
             browser.stateUpdateHandler = { [weak self, weak browser] state in
                 Task { @MainActor in
-                    guard let self, self.browsers[serviceType] === browser else { return }
+                    guard let self, let browser, self.browsers[serviceType] === browser else { return }
                     switch state {
                     // 网络短时不可用时保留浏览器，仍受本轮六秒超时约束。
                     case .failed:
@@ -70,7 +70,7 @@ final class AirPlayBonjourModelResolver {
             browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
                 let parsed = Self.parseResults(results, serviceType: serviceType)
                 Task { @MainActor in
-                    guard let self, self.browsers[serviceType] === browser else { return }
+                    guard let self, let browser, self.browsers[serviceType] === browser else { return }
                     self.endpointsByType[serviceType] = parsed
                     self.evaluateCurrentEndpoints(triggeredBy: serviceType)
                 }
@@ -144,12 +144,14 @@ final class AirPlayBonjourModelResolver {
         serviceType: String
     ) -> [EQOutputDevice.AirPlayBonjourEndpoint] {
         results.compactMap { result in
-            guard case let .service(name: serviceName, type: type, domain: _, interface: _) = result.endpoint,
-                  case let .bonjour(txtRecord) = result.metadata else { return nil }
+            guard case let .service(name: serviceName, type: type, domain: _, interface: _) = result.endpoint else { return nil }
+            // 有些 RAOP 服务只有「硬件地址@设备名」，也能和当前音频端口精确对应。
+            let txt: [String: String]
+            if case let .bonjour(record) = result.metadata { txt = record.dictionary } else { txt = [:] }
             return EQOutputDevice.airPlayEndpoint(
                 serviceType: type.isEmpty ? serviceType : type,
                 serviceName: serviceName,
-                txt: txtRecord.dictionary
+                txt: txt
             )
         }
     }

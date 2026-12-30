@@ -1,8 +1,37 @@
 import AVFoundation
 import Foundation
 import PrimuseKit
+#if os(iOS)
+import AVKit
+import UIKit
+#endif
 #if os(macOS)
 import CoreAudio
+#endif
+
+#if os(iOS)
+/// 在同一种输出之间切换，选择器可能比音频会话先更新。只在打开期间短时复查，收起时再核对一次。
+@MainActor
+final class AirPlayPickerRouteObserver: NSObject, AVRoutePickerViewDelegate {
+    static let shared = AirPlayPickerRouteObserver()
+    fileprivate static let changed = Notification.Name("primuseAirPlayPickerPresentationChanged")
+    fileprivate private(set) weak var presented: AVRoutePickerView?
+
+    nonisolated func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+        Task { @MainActor in
+            presented = routePickerView
+            NotificationCenter.default.post(name: Self.changed, object: nil)
+        }
+    }
+
+    nonisolated func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+        Task { @MainActor in
+            guard presented === routePickerView else { return }
+            presented = nil
+            NotificationCenter.default.post(name: Self.changed, object: nil)
+        }
+    }
+}
 #endif
 
 extension Notification.Name {
@@ -19,6 +48,10 @@ final class EQOutputDeviceMonitor {
     private(set) var currentDevice: EQOutputDevice?
 
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+    #if os(iOS)
+    private var routeCheck: Task<Void, Never>?
+    private var observedPortUID: String?
+    #endif
     #if os(macOS)
     private let resolveDeviceID: @MainActor () -> AudioDeviceID?
     nonisolated(unsafe) private var hardwareListeners: [(objectID: AudioObjectID, block: AudioObjectPropertyListenerBlock, address: AudioObjectPropertyAddress)] = []
@@ -38,12 +71,19 @@ final class EQOutputDeviceMonitor {
     #else
     init(onChange: @escaping @MainActor (EQOutputDevice?) -> Void) {
         self.onChange = onChange
+        #if os(iOS)
+        currentDevice = readDevice()
+        #else
         currentDevice = Self.readDevice()
+        #endif
         installObservers()
     }
     #endif
 
     deinit {
+        #if os(iOS)
+        routeCheck?.cancel()
+        #endif
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -61,11 +101,13 @@ final class EQOutputDeviceMonitor {
     }
 
     /// 重新读一次输出设备;身份没变(只是同一台设备的路由抖动)就不回调。
-    func refresh() {
+    func refresh(recheck: Bool = false) {
         #if os(macOS)
         let deviceID = resolveDeviceID()
         observeDevice(deviceID)
         let device = Self.readDevice(deviceID)
+        #elseif os(iOS)
+        let device = readDevice(recheck: recheck)
         #else
         let device = Self.readDevice()
         #endif
@@ -76,13 +118,14 @@ final class EQOutputDeviceMonitor {
 
     private func installObservers() {
         #if os(iOS)
-        observers.append(NotificationCenter.default.addObserver(
-            forName: AVAudioSession.routeChangeNotification,
-            object: AVAudioSession.sharedInstance(),
-            queue: nil
-        ) { @Sendable [weak self] _ in
-            Task { @MainActor [weak self] in self?.refresh() }
-        })
+        for name in [AVAudioSession.routeChangeNotification, AVAudioSession.mediaServicesWereResetNotification,
+                     UIApplication.didBecomeActiveNotification, AirPlayPickerRouteObserver.changed] {
+            observers.append(NotificationCenter.default.addObserver(
+                forName: name, object: nil, queue: nil
+            ) { @Sendable [weak self] _ in
+                Task { @MainActor [weak self] in self?.routeDidChange() }
+            })
+        }
         #elseif os(macOS)
         observers.append(NotificationCenter.default.addObserver(
             forName: .primuseAudioOutputSelectionDidChange,
@@ -115,7 +158,21 @@ final class EQOutputDeviceMonitor {
     }
 
     #if os(iOS)
-    private static func readDevice() -> EQOutputDevice? {
+    private func routeDidChange() {
+        routeCheck?.cancel()
+        refresh()
+        routeCheck = Task { @MainActor [weak self] in
+            // 通知到达时仍可能读到旧的扬声器，或只有通用端口名。只读最新快照，不重放通知中的旧路由。
+            for attempt in 0..<16 {
+                guard attempt < 2 || AirPlayPickerRouteObserver.shared.presented != nil else { break }
+                do { try await Task.sleep(for: .milliseconds(attempt == 0 ? 300 : 700)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.refresh(recheck: true)
+            }
+        }
+    }
+
+    private func readDevice(recheck: Bool = false) -> EQOutputDevice? {
         #if DEBUG
         if let name = ProcessInfo.processInfo.environment["PRIMUSE_EQ_TEST_USB_OUTPUT"] {
             BluetoothOutputGlyphs.shared.updateOutput(nil, portUID: nil)
@@ -124,8 +181,10 @@ final class EQOutputDeviceMonitor {
         }
         #endif
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-        let device = outputs.first.map { outputDevice($0) }
-        let portUID = singlePortUID(outputs)
+        let device = EQOutputDevice.currentRouteOutput(outputs.map { Self.outputDevice($0) })
+        let portUID = Self.singlePortUID(outputs)
+        if recheck, device == currentDevice, portUID == observedPortUID { return device }
+        observedPortUID = portUID
         BluetoothOutputGlyphs.shared.updateOutput(device, portUID: portUID)
         AirPlayBonjourModelResolver.shared.updateOutput(device, portUID: portUID)
         return device
@@ -164,7 +223,10 @@ final class EQOutputDeviceMonitor {
         }
         let uid = port.uid.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = uid.isEmpty ? "\(port.portType.rawValue)|\(port.portName)" : uid
-        return EQOutputDevice(id: id, name: port.portName, kind: kind)
+        let name = kind == .airPlay
+            ? EQOutputDevice.airPlayRouteName(port.portName, dataSource: port.selectedDataSource?.dataSourceName)
+            : port.portName
+        return EQOutputDevice(id: id, name: name, kind: kind)
     }
 
     private static func kind(of port: AVAudioSession.Port) -> EQOutputDevice.Kind {

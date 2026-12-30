@@ -56,6 +56,27 @@ final class SongCommentServiceTests: XCTestCase {
 
     // MARK: - Service: Fallback, Caching, Pinning, Pagination, Probe
 
+    @MainActor
+    func testReturningToCommentsSharesTheInFlightPageButRefreshAndSongChangesDoNot() throws {
+        let host = "comments-\(UUID().uuidString.lowercased()).local"
+        let network = makeMockSession(host: host) { _ in (200, Data(), [:]) }
+        let session = SongCommentsSession(service: SongCommentService(session: network))
+        let store = CommentAPIServerStore(defaults: makeDefaults(), registersCloudSync: false)
+        XCTAssertTrue(store.add(name: "Fixture", address: "https://\(host)/feed", authorization: nil, isEnabled: true))
+        let query = SongCommentQuery(song: sampleSong())
+        defer { session.cancel() }
+        XCTAssertTrue(session.load(query: query, store: store))
+        XCTAssertFalse(session.load(query: query, store: store))
+        XCTAssertTrue(session.load(query: query, store: store, forceRefresh: true))
+        var other = sampleSong()
+        other.id = "second-song"
+        let next = SongCommentQuery(song: other)
+        XCTAssertTrue(session.load(query: next, store: store))
+        XCTAssertFalse(session.load(query: next, store: store))
+        session.cancel()
+        XCTAssertTrue(session.load(query: next, store: store))
+    }
+
     func testSequentialFallbackCachingAndPreferredServerPinning() async throws {
         let host = "comments-\(UUID().uuidString.lowercased()).local"
         let recorder = CommentRequestRecorder()

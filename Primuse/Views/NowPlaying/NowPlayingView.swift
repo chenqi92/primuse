@@ -5061,17 +5061,13 @@ struct NowPlayingView: View {
         }
         // 换上新歌词,或问源结束(没问到也算结论):记下这一条有没有文字。
         .onChange(of: lyricsRevision) { _, _ in rememberSpokenWordTextPresence() }
-        .onChange(of: LyricsTranslationSettingsStore.shared.showsBundledTranslations) { _, _ in
-            presentBundledTranslationVisibility()
-            lyricsRevision &+= 1
-        }
-        .onChange(of: LyricsTrackSelectionStore.shared.selectionRevision) { _, _ in
-            presentBundledTranslationVisibility()
-            lyricsRevision &+= 1
-        }
-        .onChange(of: LyricsTranslationSettingsStore.shared.targetLanguageCode) { _, _ in
-            presentBundledTranslationVisibility()
-            lyricsRevision &+= 1
+        .onChange(of: LyricsTranslationSettingsStore.shared.showsBundledTranslations) { _, _ in refreshTranscriptOffset() }
+        .onChange(of: LyricsTrackSelectionStore.shared.selectionRevision) { _, _ in refreshTranscriptOffset() }
+        .onChange(of: LyricsTranslationSettingsStore.shared.targetLanguageCode) { _, _ in refreshTranscriptOffset() }
+        .onChange(of: player.currentSong.flatMap(CueTrackLyricsTimelinePolicy.medleySliceSegment(for:))) { _, _ in
+            guard let lyricsSongID, lyricsSongID == player.currentSong?.id else { return }
+            romanizedLyricsDocument = PlayerLyricsDocument([])
+            refreshTranscriptOffset()
         }
         .onChange(of: simulatesWordLyrics) { _, _ in refreshRomanizedLyrics() }
         .onChange(of: player.currentItemIsSpokenWord) { _, _ in refreshRomanizedLyrics() }
@@ -15529,6 +15525,7 @@ private struct SystemRoutePicker: UIViewRepresentable {
 
     func makeUIView(context: Context) -> AVRoutePickerView {
         let v = AVRoutePickerView()
+        v.delegate = AirPlayPickerRouteObserver.shared
         v.prioritizesVideoDevices = false
         applyAppearance(to: v)
         return v
@@ -17467,8 +17464,9 @@ struct LyricsScrollView: View, @MainActor Equatable {
                     return
                 }
                 suppressedAnimatedTarget = nil
-                guard isLyricsSceneActive, !isRestoringVisualPosition, !isPinchingLyrics, let target,
-                      Date().timeIntervalSince(lastUserScrollTime) >= Self.manualScrollGracePeriod else { return }
+                guard isLyricsSceneActive, !isRestoringVisualPosition, let target,
+                      PlayerCoveredSettlePolicy.allowsLyricSnap(browsing: isManuallyBrowsingLyrics, pinching: isPinchingLyrics,
+                        timeSinceDrag: Date().timeIntervalSince(lastUserScrollTime), gracePeriod: Self.manualScrollGracePeriod) else { return }
                 scroll(to: target, proxy: proxy, animated: animatesOnlyWhilePlaying ? player.isPlaying : true)
                 recordAlignedScrollState(target: target, viewportSize: viewportSize)
             },
@@ -17490,7 +17488,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
 
     /// 后台换句或 `willEnterForeground` / 场景恢复首帧同步无动画对齐当前句，消除切回或锁屏解锁时的旧句停留与追赶跳变。
     private func snapScrollPositionImmediate(proxy: ScrollViewProxy, viewportSize: CGSize) {
-        guard !isPinchingLyrics, (presentation?.isFollowingPlayback ?? true) || preparesHiddenPosition else { return }
+        guard PlayerCoveredSettlePolicy.allowsLyricSnap(browsing: isManuallyBrowsingLyrics, pinching: isPinchingLyrics),
+              (presentation?.isFollowingPlayback ?? true) || preparesHiddenPosition else { return }
         isRestoringVisualPosition = true
         defer { isRestoringVisualPosition = false }
         let target = updateCurrentLine(disableAnimations: true)
@@ -17505,7 +17504,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             await presentation.prepareHiddenRows(count: lyrics.count, usesLazyRows: usesLazyRows)
             return
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, PlayerCoveredSettlePolicy.allowsLyricSnap(browsing: isManuallyBrowsingLyrics, pinching: isPinchingLyrics) else { return }
         isRestoringVisualPosition = true
         defer { isRestoringVisualPosition = false }
         let target = updateCurrentLine(disableAnimations: true)
@@ -18039,7 +18038,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
     private func makeRowPass() -> LyricRowRenderPass {
         let _ = playbackSnapshotRevision
         return LyricRowRenderPass(source: self, inputs: .init(
-            browsing: isManuallyBrowsingLyrics,
             pinching: isPinchingLyrics,
             scale: effectiveLyricsScale, companionScale: effectiveCompanionScale, typeface: lyricsTypeface,
             alignment: lyricsAlignment, direction: lyricLayoutDirection, motion: lyricsMotion,
@@ -18088,7 +18086,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
         #endif
     }
 
-    private struct LyricRowEntry: Identifiable {
+    private nonisolated struct LyricRowEntry: Identifiable, Sendable {
         let index: Int
         let line: LyricLine
         var id: LyricsScrollTarget { .line(id: line.id) }
@@ -18102,7 +18100,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
         activity: @escaping (Int) -> RowActivity
     ) -> some View {
         let end = presentation?.rowCount(for: lyrics.count) ?? lyrics.count
-        let entries = (0..<end).map { LyricRowEntry(index: $0, line: lyrics[$0]) }
+        let entries = (0..<end).lazy.map { @Sendable [lyrics] in LyricRowEntry(index: $0, line: lyrics[$0]) }
         let widthBits = (Double(textWidth) + 0).bitPattern
         if usesLazyRows {
             let placeholderBits = (Double(lazyRowPlaceholderHeight) + 0).bitPattern
@@ -19745,8 +19743,8 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
         .task(id: preparing) {
             guard preparing else { return }
             await PlayerCoveredSettlePolicy.waitForHiddenLyrics()
-            guard !Task.isCancelled, prewarmMotion?.isHeld == false else { return }
-            presentation?.hiddenRowLimit = 0
+            guard prewarmMotion?.isHeld == false, PlayerCoveredSettlePolicy.beginHiddenLayout(
+                presentation, isVisible: isVisible, mounted: hasMountedContent) else { return }
             hasMountedContent = true
         }
         .onChange(of: [viewport, resolved], initial: true) { _, _ in

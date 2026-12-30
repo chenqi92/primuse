@@ -28,7 +28,6 @@ struct DesktopLyricsIslandView: View {
     @Environment(\.lyricsTypeface) private var lyricsTypeface
 
     @State private var lyricsLoadRevision: UInt = 0
-    @State private var pendingLyricsOverride: PendingLyricsOverride?
     @State private var libraryActions = NowPlayingLibraryActions()
 
     /// 与浮动桌面歌词共用颜色设置：用户挑了颜色就用它，否则在墨黑底上用白字。
@@ -51,14 +50,15 @@ struct DesktopLyricsIslandView: View {
                 DesktopLyricsTimeObserver { updateIndex(time: $0) }
             }
             .onCachedLyricsChanged(songID: player.isLiveRadio ? nil : player.currentSong?.id) { songID, lines in
-            pendingLyricsOverride = PendingLyricsOverride(songID: songID, lyrics: LyricsTrackSelectionStore.shared.presentingDisplayLines(SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: player.currentSong), forSongID: songID))
-            lyricsLoadRevision &+= 1
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseLyricsDidChange)) { note in
+                guard let song = player.currentSong, song.id == songID else { return }
+                state.lyricsSource = MacPlaybackLyricsSource(song: song, lines: lines)
+                lyricsLoadRevision &+= 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .primuseLyricsDidChange)) { note in
                 guard let songID = note.object as? String,
-                      songID == player.currentSong?.id else { return }
-                pendingLyricsOverride = (note.userInfo?["lyrics"] as? [LyricLine]).map {
-                    PendingLyricsOverride(songID: songID, lyrics: $0)
+                      let song = player.currentSong, songID == song.id else { return }
+                state.lyricsSource = (note.userInfo?["lyrics"] as? [LyricLine]).map {
+                    MacPlaybackLyricsSource(song: song, lines: $0)
                 }
                 lyricsLoadRevision &+= 1
             }
@@ -799,61 +799,45 @@ struct DesktopLyricsIslandView: View {
     }
 
     private struct LyricsLoadTaskIdentity: Hashable {
-        let songID: String?
+        let playback: CueTrackLyricsTimelinePolicy.PlaybackIdentity?
         let isLiveRadio: Bool
         let revision: UInt
     }
 
-    private struct PendingLyricsOverride {
-        let songID: String
-        let lyrics: [LyricLine]
-    }
-
     private var lyricsLoadTaskIdentity: LyricsLoadTaskIdentity {
         LyricsLoadTaskIdentity(
-            songID: player.currentSong?.id,
+            playback: player.currentSong.map(CueTrackLyricsTimelinePolicy.PlaybackIdentity.init),
             isLiveRadio: player.isLiveRadio,
             revision: lyricsLoadRevision &+ LyricsTrackSelectionStore.shared.displayRevision()
         )
     }
 
     private func refreshLyrics() async {
-        if let pendingLyricsOverride,
-           pendingLyricsOverride.songID == player.currentSong?.id {
-            self.pendingLyricsOverride = nil
-            state.updateLyrics(pendingLyricsOverride.lyrics, songID: pendingLyricsOverride.songID)
-            updateIndex(time: player.currentTime)
-            return
-        }
-        pendingLyricsOverride = nil
-        // 面板重建（再次上岛）时同一首歌的歌词已经在状态里，不必清空重读 ——
-        // 否则会先闪一下歌名再换回歌词。歌词被改过会带着新的修订号进来，照常重读。
-        if lyricsLoadTaskIdentity.revision == 0,
-           let songID = player.currentSong?.id,
-           state.lyricsSongID == songID,
-           !player.isLiveRadio {
-            updateIndex(time: player.currentTime)
-            return
-        }
-        await reloadLyrics()
-    }
-
-    private func reloadLyrics() async {
         // 直播电台没有歌词可跟。
         guard let song = player.currentSong, !player.isLiveRadio else {
+            state.lyricsSource = nil
             state.updateLyrics([], songID: nil)
             state.currentIndex = -1
             return
         }
+        if let projected = state.lyricsSource?.presenting(for: song) {
+            state.updateLyrics(projected, songID: song.id)
+            updateIndex(time: player.currentTime)
+            return
+        }
+        state.lyricsSource = nil
+        let identity = lyricsLoadTaskIdentity
         state.updateLyrics([], songID: nil)
         state.currentIndex = -1
-        let loaded = await LyricsLoader.loadForDisplay(
+        let loaded = await LyricsLoader.load(
             for: song,
             sourceManager: sourceManager,
             sourceType: sourcesStore.source(id: song.sourceID)?.type
         )
-        guard !Task.isCancelled, player.currentSong?.id == song.id else { return }
-        state.updateLyrics(loaded, songID: song.id)
+        guard !Task.isCancelled, lyricsLoadTaskIdentity == identity else { return }
+        let source = MacPlaybackLyricsSource(song: song, lines: loaded)
+        state.lyricsSource = source
+        state.updateLyrics(source.presenting(for: song) ?? [], songID: song.id)
         updateIndex(time: player.currentTime)
     }
 

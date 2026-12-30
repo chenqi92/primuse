@@ -654,7 +654,10 @@ public enum WordLyricsLiveMergePolicy {
                   let oldSyllables = oldLine.syllables, !oldSyllables.isEmpty,
                   let newSyllables = newLine.syllables, !newSyllables.isEmpty,
                   let oldStart = oldSyllables.first?.start,
-                  let oldEnd = oldSyllables.last?.end else {
+                  let oldEnd = oldSyllables.last?.end,
+                  let newStart = newSyllables.first?.start, let newEnd = newSyllables.last?.end,
+                  // A medley can retain every line ID while shifting the whole timeline.
+                  oldStart < newEnd, newStart < oldEnd else {
                 continue
             }
             // Only freeze the single line currently mid-flight; upcoming lines upgrade immediately.

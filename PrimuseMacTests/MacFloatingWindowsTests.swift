@@ -287,6 +287,38 @@ final class MacFloatingWindowsTests: XCTestCase {
         XCTAssertTrue(afterEnd.isEmpty)
     }
 
+    func testFloatingWordLyricsReprojectFromTheOriginalDocumentAcrossPlaybackModes() throws {
+        let full = Song(id: UUID().uuidString, title: "纸港", duration: 180, fileFormat: .flac,
+                        filePath: "/songs/paper.flac", sourceID: "test")
+        let lines = [
+            LyricLine(timestamp: 5, text: "初晴", endTimestamp: 7),
+            LyricLine(timestamp: 62, text: "纸帆", syllables: [
+                .init(text: "纸", start: 62, end: 62.5), .init(text: "帆", start: 62.5, end: 63)
+            ], endTimestamp: 63),
+            LyricLine(timestamp: 80, text: "过桥", endTimestamp: 82)
+        ]
+        let source = MacPlaybackLyricsSource(song: full, lines: lines)
+        let player = AppServices.shared.playerService
+        player.medleySongIDs.insert(full.id)
+        defer { player.medleySongIDs.remove(full.id) }
+        var slice = full
+        slice.cueStartTime = 60
+        slice.cueEndTime = 70
+        slice.duration = 10
+        let displayed = try XCTUnwrap(source.presenting(for: slice))
+        XCTAssertEqual(displayed.map(\.timestamp), [2])
+        XCTAssertEqual(displayed.first?.syllables?.map(\.start), [2, 2.5])
+        let restored = try XCTUnwrap(source.presenting(for: full))
+        XCTAssertEqual(restored.map(\.timestamp), [5, 62, 80])
+        XCTAssertEqual(restored.first(where: { $0.id == lines[1].id })?.syllables?.last?.end, 63)
+        slice.lyricsFileName = "new.elrc"
+        XCTAssertNil(source.presenting(for: slice))
+        let next = Song(id: UUID().uuidString, title: "晴川", duration: 180, fileFormat: .flac,
+                        filePath: "/songs/bridge.flac", sourceID: "test")
+        XCTAssertNil(source.presenting(for: next))
+        XCTAssertNil(source.presenting(for: nil))
+    }
+
     func testIslandStateCachesDuetFlagOnLyricsUpdate() {
         let metrics = DesktopLyricsIslandMetrics.resolve(for: DesktopLyricsIslandScreen(
             frame: CGRect(x: 0, y: 0, width: 1440, height: 900),

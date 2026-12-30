@@ -483,6 +483,27 @@ struct WordLyricsAlignmentTests {
         #expect(merged[1] == newLines[1])
     }
 
+    @Test("A playing word follows the new time origin when switching Full and Medley in either direction")
+    func switchingPlaybackWindowDoesNotFreezeTheOldSyllables() {
+        let full = [LyricLine(id: "verse", timestamp: 62, text: "纸帆", syllables: [
+            .init(text: "纸", start: 62, end: 62.5), .init(text: "帆", start: 62.5, end: 63),
+        ], endTimestamp: 63)]
+        let slice = CueTrackLyricsTimelinePolicy.presenting(
+            full, in: .init(start: 60, end: 70, duration: 10), assumingWholeFile: true
+        )
+        #expect(slice.first?.id == full.first?.id)
+        #expect(slice.first?.syllables?.map(\.start) == [2, 2.5])
+        let entering = WordLyricsLiveMergePolicy.merge(
+            displayed: full, updated: slice, playbackTime: 62.3, isPlaying: true
+        )
+        #expect(entering == slice)
+        let leaving = WordLyricsLiveMergePolicy.merge(
+            displayed: entering, updated: full, playbackTime: 2.3, isPlaying: true
+        )
+        #expect(leaving == full)
+        #expect(leaving.first?.syllables?.map(\.start) == [62, 62.5])
+    }
+
     @Test func hidingCompanionsDuringAWordKeepsOnlyThePreviousWordTiming() {
         let old = LyricLine(id: "paper", timestamp: 2, text: "纸帆", syllables: [
             .init(text: "纸", start: 2, end: 2.8), .init(text: "帆", start: 2.8, end: 3),

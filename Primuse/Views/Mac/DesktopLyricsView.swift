@@ -2,6 +2,25 @@
 import SwiftUI
 import PrimuseKit
 
+/// 播放片段改变只需要重排原始歌词。异步读回、缓存通知和手动换词都保留整首时间轴。
+struct MacPlaybackLyricsSource {
+    let songID: String
+    let fileName: String?
+    let lines: [LyricLine]
+
+    init(song: Song, lines: [LyricLine]) {
+        songID = song.id
+        fileName = song.lyricsFileName
+        self.lines = lines
+    }
+
+    @MainActor func presenting(for song: Song?) -> [LyricLine]? {
+        guard let song, song.id == songID, song.lyricsFileName == fileName else { return nil }
+        let timed = SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: song)
+        return LyricsTrackSelectionStore.shared.presentingDisplayLines(timed, forSongID: songID)
+    }
+}
+
 /// Floating overlay that highlights the active lyric line with the line
 /// after it as a smaller hint. Fits inside a borderless transparent NSPanel
 /// pinned to the screen — see `DesktopLyricsWindowController`.
@@ -47,7 +66,7 @@ struct DesktopLyricsView: View {
     @State private var lyricsLoadRevision: UInt = 0
     /// 最近一次真正跑完的歌词加载对应的世代。跟当前世代不一致就说明还在加载(和迷你播放器同一个做法)。
     @State private var settledLyricsIdentity: LyricsLoadTaskIdentity?
-    @State private var pendingLyricsOverride: PendingLyricsOverride?
+    @State private var lyricsSource: MacPlaybackLyricsSource?
     @State private var colorPaletteShown = false
     @State private var settingsShown = false
     @State private var showsClickThroughNotice = false
@@ -278,15 +297,16 @@ struct DesktopLyricsView: View {
             }
         }
         .onCachedLyricsChanged(songID: player.isLiveRadio ? nil : player.currentSong?.id) { songID, lines in
-            pendingLyricsOverride = PendingLyricsOverride(songID: songID, lyrics: LyricsTrackSelectionStore.shared.presentingDisplayLines(SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: player.currentSong), forSongID: songID))
+            guard let song = player.currentSong, song.id == songID else { return }
+            lyricsSource = MacPlaybackLyricsSource(song: song, lines: lines)
             lyricsLoadRevision &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseLyricsDidChange)) { note in
             guard !player.isLiveRadio,
                   let songID = note.object as? String,
-                  songID == player.currentSong?.id else { return }
-            pendingLyricsOverride = (note.userInfo?["lyrics"] as? [LyricLine]).map {
-                PendingLyricsOverride(songID: songID, lyrics: $0)
+                  let song = player.currentSong, songID == song.id else { return }
+            lyricsSource = (note.userInfo?["lyrics"] as? [LyricLine]).map {
+                MacPlaybackLyricsSource(song: song, lines: $0)
             }
             lyricsLoadRevision &+= 1
         }
@@ -873,19 +893,14 @@ struct DesktopLyricsView: View {
     }
 
     private struct LyricsLoadTaskIdentity: Hashable {
-        let songID: String?
+        let playback: CueTrackLyricsTimelinePolicy.PlaybackIdentity?
         let isLiveRadio: Bool
         let revision: UInt
     }
 
-    private struct PendingLyricsOverride {
-        let songID: String
-        let lyrics: [LyricLine]
-    }
-
     private var lyricsLoadTaskIdentity: LyricsLoadTaskIdentity {
         LyricsLoadTaskIdentity(
-            songID: player.isLiveRadio ? nil : player.currentSong?.id,
+            playback: player.isLiveRadio ? nil : player.currentSong.map(CueTrackLyricsTimelinePolicy.PlaybackIdentity.init),
             isLiveRadio: player.isLiveRadio,
             revision: lyricsLoadRevision &+ LyricsTrackSelectionStore.shared.displayRevision()
         )
@@ -897,41 +912,32 @@ struct DesktopLyricsView: View {
     }
 
     private func refreshLyrics() async {
-        guard !player.isLiveRadio else {
-            pendingLyricsOverride = nil
+        guard let song = player.currentSong, !player.isLiveRadio else {
+            lyricsSource = nil
             lyricsDocument = PlayerLyricsDocument([])
             currentIndex = -1
             if !activeStructuredBackgroundLines.isEmpty { activeStructuredBackgroundLines = [] }
             return
         }
-        if let pendingLyricsOverride,
-           pendingLyricsOverride.songID == player.currentSong?.id {
-            self.pendingLyricsOverride = nil
-            lyricsDocument = PlayerLyricsDocument(pendingLyricsOverride.lyrics)
+        if let projected = lyricsSource?.presenting(for: song) {
+            lyricsDocument = PlayerLyricsDocument(projected)
             _ = updateIndex(time: player.currentTime)
             return
         }
-        pendingLyricsOverride = nil
-        await reloadLyrics()
-    }
-
-    private func reloadLyrics() async {
-        guard let song = player.currentSong, !player.isLiveRadio else {
-            lyricsDocument = PlayerLyricsDocument([])
-            currentIndex = -1
-            if !activeStructuredBackgroundLines.isEmpty { activeStructuredBackgroundLines = [] }
-            return
-        }
+        lyricsSource = nil
+        let identity = lyricsLoadTaskIdentity
         lyricsDocument = PlayerLyricsDocument([])
         currentIndex = -1
         if !activeStructuredBackgroundLines.isEmpty { activeStructuredBackgroundLines = [] }
-        let loaded = await LyricsLoader.loadForDisplay(
+        let loaded = await LyricsLoader.load(
             for: song,
             sourceManager: sourceManager,
             sourceType: sourcesStore.source(id: song.sourceID)?.type
         )
-        guard !Task.isCancelled, player.currentSong?.id == song.id else { return }
-        lyricsDocument = PlayerLyricsDocument(loaded)
+        guard !Task.isCancelled, lyricsLoadTaskIdentity == identity else { return }
+        let source = MacPlaybackLyricsSource(song: song, lines: loaded)
+        lyricsSource = source
+        lyricsDocument = PlayerLyricsDocument(source.presenting(for: song) ?? [])
         _ = updateIndex(time: player.currentTime)
     }
 

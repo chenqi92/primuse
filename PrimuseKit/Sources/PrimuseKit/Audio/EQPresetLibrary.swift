@@ -29,6 +29,26 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
     /// iPhone 的扬声器与听筒是同一台设备的两个出口,合成一个身份。
     public static let builtInID = "builtin"
 
+    /// 切换过程中本机端口可能仍排在第一位。只有唯一外接输出是 AirPlay 时，才可以确定目标设备。
+    public static func currentRouteOutput(_ outputs: [Self]) -> Self? {
+        guard outputs.first?.kind == .builtInSpeaker, outputs.count > 1 else { return outputs.first }
+        let external = outputs.filter { $0.kind != .builtInSpeaker }
+        guard external.count == 1, external.first?.kind == .airPlay else { return outputs.first }
+        return external.first
+    }
+
+    public static func airPlayRouteName(_ portName: String, dataSource: String?) -> String {
+        let name = portName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isGenericAirPlayName(name),
+              let source = dataSource?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !isGenericAirPlayName(source) else { return name }
+        return source
+    }
+
+    private static func isGenericAirPlayName(_ name: String) -> Bool {
+        name.isEmpty || name.wholeMatch(of: /(?i:AirPlay(?:\s+Output)?|隔空播放)/) != nil
+    }
+
     /// 普通蓝牙设备在播放页的默认图标形态（仅影响非 Apple / 非 Beats 的普通蓝牙设备，
     /// 不改写 AirPods / Beats / HomePod 等受限品牌符号的匹配边界）。
     /// 原始值存在设置里并经 iCloud 同步，只能往后加；老版本读到不认识的值按自动处理。
@@ -128,11 +148,9 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
     private static func isAirPlaySpeakerName(_ name: String) -> Bool {
         if speakerWords.contains(where: name.contains) { return true }
         guard name.contains("move") else { return false }
-        // Sound Move 出厂名称会附带设备号，局域网不可用时仍可识别。
-        return name.range(
-            of: #"^\s*(?:xiaomi[ _-]*)?sound[ _-]*move(?:[ _-]+[0-9a-f]{4,12})?\s*$"#,
-            options: .regularExpression
-        ) != nil
+        // 同一台 Sound Move 的路由名、端口标识和 Bonjour 实例名可能使用不同的空格与连字符。
+        let move = #/\s*(?:airplay[:|/ ]+)?(?:(?:xiaomi|小米)[\s_\p{Pd}]*)?sound[\s_\p{Pd}]*move(?:[\s_\p{Pd}]+[0-9a-f]{4,12})?(?:\s+\([0-9]+\))?\s*/#
+        return name.wholeMatch(of: move) != nil
     }
 
     private static let firstPartyAirPlaySymbols: Set<String> = [
@@ -167,6 +185,8 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
             if let manual = deviceGlyphs.airPlaySelection(for: self), manual != .automatic {
                 return manual.previewSymbolName
             }
+            // 旧缓存可能仅凭视频能力把明确的音箱型号判成了电视。
+            if fallback == "hifispeaker", bonjour == "tv" { return fallback }
             if let bonjour {
                 return bonjour
             }
@@ -192,6 +212,7 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
             if lowered.contains("homepod") { return "homepod" }
             if lowered.contains("apple tv") || lowered.contains("appletv") { return "appletv" }
             if Self.isAirPlaySpeakerName(lowered) { return "hifispeaker" }
+            if Self.isGenericAirPlayName(lowered), Self.isAirPlaySpeakerName(id.lowercased()) { return "hifispeaker" }
             return "airplayaudio"
         case .headphones, .bluetooth:
             if let airPodsSymbol = Self.automaticAirPodsSymbol(loweredName: lowered) {
@@ -240,7 +261,10 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
     ) -> String? {
         let lowerModel = model?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         let trimmedFeatures = features?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !lowerModel.isEmpty || !trimmedFeatures.isEmpty else { return nil }
+        let lowerName = serviceName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lowerModel.isEmpty || !trimmedFeatures.isEmpty else {
+            return isAirPlaySpeakerName(lowerName) ? "hifispeaker" : nil
+        }
 
         let isStereoPair = groupID?.trimmingCharacters(in: .whitespacesAndNewlines).contains("+") == true
         if lowerModel.hasPrefix("audioaccessory5,") {
@@ -252,14 +276,13 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
         if lowerModel.hasPrefix("appletv") {
             return "appletv"
         }
-        let lowerName = serviceName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if isMacAirPlayModel(lowerModel) {
             if lowerModel.hasPrefix("macbook") || lowerName.contains("macbook") {
                 return "laptopcomputer"
             }
             return "desktopcomputer"
         }
-        if lowerModel.hasPrefix("airport") {
+        if lowerModel.hasPrefix("airport") || isAirPlaySpeakerName(lowerModel) {
             return "hifispeaker"
         }
         if let hasVideoOrScreen = airPlayFeaturesSupportsVideoOrScreen(trimmedFeatures) {
@@ -564,10 +587,9 @@ extension BluetoothOutputGlyphs {
     public func recordAirPlayBonjourSymbol(_ symbol: String, for device: EQOutputDevice, portUID: String?) {
         guard device.kind == .airPlay,
               EQOutputDevice.allowedAirPlayBonjourSymbols.contains(symbol) else { return }
-        if currentAirPlay?.device != device {
-            updateOutput(device, portUID: portUID)
-        }
-        guard let output = currentAirPlay, output.device == device else { return }
+        // 浏览回调可能晚于路由切换；只有音频会话才能改变当前输出。
+        guard let output = currentAirPlay, output.device == device,
+              (Self.reliableUID(portUID, matching: device) != nil) == (output.bonjourKey != nil) else { return }
         if let bonjourKey = output.bonjourKey {
             defaults.set(symbol, forKey: bonjourKey)
         }

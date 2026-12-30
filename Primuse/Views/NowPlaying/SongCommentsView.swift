@@ -32,6 +32,7 @@ final class SongCommentsSession {
     @ObservationIgnored private var nextPage = 2
     @ObservationIgnored private var nextCursor: String?
     @ObservationIgnored private var loadedRequestSignature: RequestSignature?
+    @ObservationIgnored private var loadingSignature: RequestSignature?
     @ObservationIgnored private var fetchTask: Task<Void, Never>?
     @ObservationIgnored private var loadMoreTask: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -113,6 +114,7 @@ extension SongCommentsSession {
     func cancel() {
         fetchTask?.cancel()
         fetchTask = nil
+        loadingSignature = nil
         loadMoreTask?.cancel()
         loadMoreTask = nil
     }
@@ -132,23 +134,25 @@ extension SongCommentsSession {
     }
 
     /// 加载或刷新第一页评论。相同签名且非强制刷新时不重复请求。
+    /// 转轮尚未稳定就再次回到同一面时，复用首屏任务。返回是否发起了新请求。
+    @discardableResult
     func load(
         query: SongCommentQuery?,
         store: CommentAPIServerStore,
         forceRefresh: Bool = false
-    ) {
+    ) -> Bool {
         guard let query else {
             cancel()
             resetContent(phase: .empty)
             loadedRequestSignature = nil
-            return
+            return false
         }
         let enabledServers = store.enabledServers
         guard !enabledServers.isEmpty else {
             cancel()
             resetContent(phase: .failed(String(localized: "comments_server_none")))
             loadedRequestSignature = nil
-            return
+            return false
         }
         if let selectedServerID, !enabledServers.contains(where: { $0.id == selectedServerID }) {
             self.selectedServerID = nil
@@ -160,11 +164,13 @@ extension SongCommentsSession {
             sort: sort,
             storeRevision: store.revision
         )
-        if !forceRefresh, signature == loadedRequestSignature, phase == .loaded || phase == .empty {
-            return
+        if !forceRefresh {
+            if loadingSignature == signature { return false }
+            if signature == loadedRequestSignature, phase == .loaded || phase == .empty { return false }
         }
 
         fetchTask?.cancel()
+        loadingSignature = signature
         loadMoreTask?.cancel()
         isLoadingMore = false
         loadMoreError = nil
@@ -186,6 +192,8 @@ extension SongCommentsSession {
         let preferredID = selectedServerID
         let targetService = service
         fetchTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self?.loadingSignature = nil } }
             do {
                 let result = try await targetService.fetchFirstPage(
                     query: query,
@@ -219,6 +227,7 @@ extension SongCommentsSession {
                 self.phase = .failed(error.localizedDescription)
             }
         }
+        return true
     }
 
     func loadMore(query: SongCommentQuery?) {

@@ -547,6 +547,26 @@ struct CueTrackLyricsTimelinePolicyTests {
         }
     }
 
+    @Test("Changing a medley window invalidates the playing timeline even when the ID and duration match")
+    func sameSongPlaybackIdentity() {
+        let full = Song(id: "one", title: "Paper harbor", duration: 180, fileFormat: .flac,
+                        filePath: "/songs/one.flac", sourceID: "nas")
+        var opening = full
+        opening.cueStartTime = 60
+        opening.cueEndTime = 70
+        opening.duration = 10
+        var later = opening
+        later.cueStartTime = 120
+        later.cueEndTime = 130
+        var corrected = full
+        corrected.duration = 182
+        #expect(Policy.PlaybackIdentity(full) != Policy.PlaybackIdentity(opening))
+        #expect(Policy.PlaybackIdentity(opening) != Policy.PlaybackIdentity(later))
+        #expect(Policy.PlaybackIdentity(full) == Policy.PlaybackIdentity(corrected))
+        corrected.lyricsFileName = "replacement.elrc"
+        #expect(Policy.PlaybackIdentity(full) != Policy.PlaybackIdentity(corrected))
+    }
+
     @Test("Plain unsynchronized text and songs that are not CUE tracks pass through")
     func passThrough() {
         let plain = [LyricLine(timestamp: 0, text: "one", isSynchronized: false),

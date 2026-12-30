@@ -1288,10 +1288,10 @@ final class AudioPlayerService {
     }
 
     private func prepareLyricsForSystemSurfaces(previousSong: Song?) {
-        let previousIdentity = previousSong.map { ($0.id, $0.lyricsFileName) }
-        let currentIdentity = currentSong.map { ($0.id, $0.lyricsFileName) }
-        guard previousIdentity?.0 != currentIdentity?.0
-                || previousIdentity?.1 != currentIdentity?.1 else { return }
+        // 同一首从串烧切回整曲时，旧任务仍可能带着片段内的时间戳返回。
+        let previousIdentity = previousSong.map(CueTrackLyricsTimelinePolicy.PlaybackIdentity.init)
+        let currentIdentity = currentSong.map(CueTrackLyricsTimelinePolicy.PlaybackIdentity.init)
+        guard previousIdentity != currentIdentity else { return }
 
         resetSystemLyricsState()
         refreshInstalledLyricsWidgetDemand()

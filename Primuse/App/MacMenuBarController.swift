@@ -92,8 +92,8 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
     private var lastKnownCompactWithIsland: Bool
     /// 只保留带时间戳的行：纯文本歌词没有可跟的播放位置。
     private var lyrics: [LyricLine] = []
-    private var lyricsSongID: String?
-    private var lyricsFileName: String?
+    private var lyricsIdentity: CueTrackLyricsTimelinePolicy.PlaybackIdentity?
+    private var lyricsSource: MacPlaybackLyricsSource?
     private var lyricsDisplayRevision: UInt = 0
     private let lyricsCacheObserver = LyricsCacheObserver()
     private var lyricsTask: Task<Void, Never>?
@@ -452,8 +452,8 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         lyricTimeTrackingGeneration &+= 1
         isTrackingLyricTime = false
         lyrics = []
-        lyricsSongID = nil
-        lyricsFileName = nil
+        lyricsIdentity = nil
+        lyricsSource = nil
         lyricsDisplayRevision = 0
         activeLyricIndex = nil
     }
@@ -462,32 +462,37 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         let player = AppServices.shared.playerService
         guard lyricsEnabled, let song, !player.isLiveRadio else {
             lyricsCacheObserver.select(songID: nil) { _, _ in }
-            if lyricsSongID != nil || lyricsTask != nil || isTrackingLyricTime { resetLyrics() }
+            if lyricsIdentity != nil || lyricsTask != nil || isTrackingLyricTime { resetLyrics() }
             return
         }
-        lyricsCacheObserver.select(songID: song.id) { [weak self] _, lines in
-            guard let self, self.lyricsEnabled else { return }
+        lyricsCacheObserver.select(songID: song.id) { [weak self] songID, lines in
+            guard let self, self.lyricsEnabled,
+                  let current = AppServices.shared.playerService.currentSong, current.id == songID else { return }
             self.lyricsTask?.cancel()
             self.lyricsTask = nil
-            // 和首次加载(loadForDisplay)同一份显示时间轴:CUE 分轨、按这首的偏移(#426)与音译/轨道选择。
-            self.lyrics = Self.synchronizedMenuBarLyrics(
-                from: lines,
-                for: AppServices.shared.playerService.currentSong
-            )
+            self.lyricsSource = MacPlaybackLyricsSource(song: current, lines: lines)
+            self.lyrics = Self.synchronizedMenuBarLyrics(from: lines, for: current)
             self.updateLyricLine()
             self.observeLyricTime()
         }
         let currentDisplayRevision = LyricsTrackSelectionStore.shared.displayRevision()
-        guard lyricsSongID != song.id
-            || lyricsFileName != song.lyricsFileName
+        let identity = CueTrackLyricsTimelinePolicy.PlaybackIdentity(song)
+        guard lyricsIdentity != identity
             || lyricsDisplayRevision != currentDisplayRevision else { return }
+        let existing = lyricsSource
         resetLyrics()
-        lyricsSongID = song.id
-        lyricsFileName = song.lyricsFileName
+        lyricsIdentity = identity
         lyricsDisplayRevision = currentDisplayRevision
+        if let projected = existing?.presenting(for: song) {
+            lyricsSource = existing
+            lyrics = projected.filter(\.isSynchronized)
+            updateLyricLine()
+            observeLyricTime()
+            return
+        }
         let services = AppServices.shared
         lyricsTask = Task { @MainActor [weak self] in
-            let loaded = await LyricsLoader.loadForDisplay(
+            let loaded = await LyricsLoader.load(
                 for: song,
                 sourceManager: services.sourceManager,
                 sourceType: services.sourcesStore.source(id: song.sourceID)?.type
@@ -495,9 +500,11 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
             guard !Task.isCancelled,
                   let self,
                   self.lyricsEnabled,
-                  self.lyricsSongID == song.id else { return }
+                  self.lyricsIdentity == identity,
+                  services.playerService.currentSong.map(CueTrackLyricsTimelinePolicy.PlaybackIdentity.init) == identity else { return }
             self.lyricsTask = nil
-            self.lyrics = loaded.filter { $0.isSynchronized }
+            self.lyricsSource = MacPlaybackLyricsSource(song: song, lines: loaded)
+            self.lyrics = Self.synchronizedMenuBarLyrics(from: loaded, for: song)
             self.updateLyricLine()
             self.observeLyricTime()
         }
@@ -528,7 +535,7 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         let player = AppServices.shared.playerService
         guard lyricsEnabled,
               !lyrics.isEmpty,
-              lyricsSongID == player.currentSong?.id else { return }
+              lyricsIdentity == player.currentSong.map(CueTrackLyricsTimelinePolicy.PlaybackIdentity.init) else { return }
         let index = LyricPlaybackPositionPolicy.activeLineIndex(
             in: lyrics,
             at: player.currentTime
@@ -543,7 +550,7 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         guard lyricsEnabled,
               let index = activeLyricIndex,
               lyrics.indices.contains(index),
-              lyricsSongID == AppServices.shared.playerService.currentSong?.id else { return nil }
+              lyricsIdentity == AppServices.shared.playerService.currentSong.map(CueTrackLyricsTimelinePolicy.PlaybackIdentity.init) else { return nil }
         let text = lyrics[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
     }
