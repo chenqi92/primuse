@@ -434,20 +434,39 @@ private struct SpokenWordContentsList: View, Equatable {
         _ = store.positions.count
         _ = store.finishedAt.count
         let rows = player.spokenWordContentsRows()
-        let initial = SpokenWordContentsPolicy.initialRowIndex(
-            in: rows,
-            resumeItemID: player.currentSpokenWordBook?.resumeItemID
-        )
-        return VStack(alignment: .leading, spacing: 0) {
-            if let summary = bookSummaryLine {
-                Text(verbatim: summary)
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(palette?.secondary ?? Color.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        let currentID = SpokenWordContentsPolicy.currentChapterLocatorID(in: rows)
+        let summary = bookSummaryLine
+        return ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 0) {
+                if summary != nil || currentID != nil {
+                    HStack(spacing: 8) {
+                        if let summary {
+                            Text(verbatim: summary)
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(palette?.secondary ?? Color.secondary)
+                                .padding(.vertical, 10)
+                        }
+                        Spacer(minLength: 0)
+                        if let currentID {
+                            Button {
+                                pmWithAnimation(.list) { proxy.scrollTo(currentID, anchor: .center) }
+                            } label: {
+                                Label(String(localized: "spoken_word_player_current_part"), systemImage: "scope")
+                                    .labelStyle(.iconOnly)
+                                    #if os(iOS)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    #endif
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(palette?.accent ?? spokenContentsSheetAccent)
+                            #if os(macOS)
+                            .help(String(localized: "spoken_word_player_current_part"))
+                            #endif
+                        }
+                    }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-            }
-            ScrollViewReader { proxy in
+                }
                 List {
                     ForEach(rows) { row in
                         Button {
@@ -477,7 +496,10 @@ private struct SpokenWordContentsList: View, Equatable {
                 .listStyle(.plain)
                 .scrollContentBackground(SpokenWordContentsView.listScrollContentBackgroundVisibility(isSheet: isSheet))
                 .onAppear {
-                    guard let initial, rows.indices.contains(initial) else { return }
+                    guard let initial = SpokenWordContentsPolicy.initialRowIndex(
+                        in: rows,
+                        resumeItemID: player.currentSpokenWordBook?.resumeItemID
+                    ), rows.indices.contains(initial) else { return }
                     proxy.scrollTo(rows[initial].id, anchor: .center)
                 }
             }

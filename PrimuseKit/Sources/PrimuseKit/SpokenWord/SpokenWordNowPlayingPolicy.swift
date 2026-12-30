@@ -443,6 +443,12 @@ public enum SpokenWordContentsPolicy {
         }
     }
 
+    /// A playing chapter follows its parent file. Never jump to an inactive resume point.
+    public static func currentChapterLocatorID(in rows: [SpokenWordContentsRow]) -> String? {
+        guard rows.count > 6 else { return nil }
+        return rows.last(where: \.isCurrent)?.id
+    }
+
     /// Index of the row to scroll to when the list opens: the one playing,
     /// else where the book resumes, else the top.
     public static func initialRowIndex(

@@ -6,6 +6,16 @@ import Foundation
 /// 只比「最后一次动它」的时间:比本机最后一次动当前这一条更晚的那些里取最新的一条,
 /// 它是听完的就接它的下一条。别处先听的、本机后来又选回来的,本机那次更晚,不换。
 public enum SpokenWordBookFollowPolicy {
+    /// 续播时先按暂停位置识别服务端回传的同一进度。等回复的几秒里，
+    /// 本机可能已经往前播了，或按智能回退从更早的位置接着听。
+    public static func shouldRepositionCurrentItem(
+        pausedPosition: TimeInterval?,
+        serverPosition: TimeInterval
+    ) -> Bool {
+        guard let pausedPosition else { return true }
+        return abs(serverPosition - pausedPosition) > 2
+    }
+
     public struct Record: Equatable, Sendable {
         public let itemID: String
         /// 最后一次动这一条时是把它听完了(而不是停在中间)。

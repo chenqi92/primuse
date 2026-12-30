@@ -126,12 +126,32 @@ public enum SpokenTranscriptImportMatcher {
         }
         var claimed: Set<Int> = []
 
+        enum Lookup {
+            case unseen, unique(Int), ambiguous
+        }
         for rule in [Rule.fileName, .languageTagged, .title, .number, .episodeNumber] {
+            if assigned.count + skipped.count == files.count { break }
+            var pending: [(Int, String)] = []
+            var lookup: [String: Lookup] = [:]
+            for index in files.indices where assigned[index] == nil && skipped[index] == nil {
+                guard let key = fileKey(files[index].name, rule: rule) else { continue }
+                pending.append((index, key))
+                lookup[key] = .unseen
+            }
+            guard !pending.isEmpty else { continue }
+            // 已配对的章节也参与判重，避免把歧义文件误配给剩下的一章。
+            for index in tracks.indices {
+                for key in trackKeys(tracks[index], rule: rule) {
+                    switch lookup[key] {
+                    case .unseen: lookup[key] = .unique(index)
+                    case .unique(let other) where other != index: lookup[key] = .ambiguous
+                    default: break
+                    }
+                }
+            }
             var claims: [Int: [Int]] = [:]
-            for fileIndex in files.indices where assigned[fileIndex] == nil && skipped[fileIndex] == nil {
-                guard let key = fileKey(files[fileIndex].name, rule: rule) else { continue }
-                let candidates = tracks.indices.filter { trackKeys(tracks[$0], rule: rule).contains(key) }
-                guard candidates.count == 1, let trackIndex = candidates.first else { continue }
+            for (fileIndex, key) in pending {
+                guard case .unique(let trackIndex) = lookup[key] else { continue }
                 if claimed.contains(trackIndex) {
                     skipped[fileIndex] = .duplicate
                 } else {

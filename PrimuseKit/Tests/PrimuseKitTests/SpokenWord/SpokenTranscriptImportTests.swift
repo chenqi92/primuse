@@ -108,3 +108,25 @@ struct SpokenTranscriptImportTests {
         #expect(SpokenTranscriptImportPolicy.decodeTranscriptText(gbData)?.contains("第一期：播客文字稿测试") == true)
     }
 }
+
+extension SpokenTranscriptImportTests {
+    @Test func claimedTracksStillKeepWeakerKeysAmbiguous() {
+        typealias M = SpokenTranscriptImportMatcher
+        let tracks = [M.Track(id: "a", fileName: "lake.mp3", title: "Evening"),
+                      M.Track(id: "b", fileName: "dune.mp3", title: "Evening")]
+        let files = [M.File(name: "Lake.srt", level: .line), M.File(name: "Evening.vtt", level: .line)]
+        let result = M.match(files: files, tracks: tracks)
+        #expect(result.matches == [.init(fileIndex: 0, trackID: "a", rule: .fileName)])
+        #expect(result.skipped == [.init(fileIndex: 1, reason: .noTrack)])
+    }
+
+    @Test func reversedBatchKeepsChapterOrderAndOriginalFileIndices() {
+        typealias M = SpokenTranscriptImportMatcher
+        let tracks = (0..<320).map { M.Track(id: String($0), fileName: "Coast_\($0).mp3", title: "Chapter") }
+        let files = (0..<320).reversed().map { M.File(name: "coast \($0).srt", level: .line) }
+        let result = M.match(files: files, tracks: tracks)
+        #expect(result.matches.map(\.trackID) == tracks.map(\.id))
+        #expect(result.matches.map(\.fileIndex) == Array(files.indices.reversed()))
+        #expect(result.skipped.isEmpty)
+    }
+}

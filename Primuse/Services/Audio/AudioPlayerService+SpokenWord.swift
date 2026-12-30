@@ -175,6 +175,7 @@ extension AudioPlayerService {
         guard let manager = sourceManager else { return }
         let songID = song.id
         let followsServer = pendingSpokenWordSeekOverride?.songID != songID
+        let pausedPosition = resuming ? currentTime : nil
         let anchor = resuming ? (resumePoint ?? currentTime) : (spokenWordResumeTarget(for: song) ?? 0)
         serverSpokenWordStateTask?.cancel()
         let requestID = UUID()
@@ -204,13 +205,12 @@ extension AudioPlayerService {
                     duration: progress.duration,
                     isFinished: progress.isFinished,
                     updatedAt: progress.updatedAt, audiobookshelf: AudiobookshelfAPIProtocol.trackReference(from: song.filePath) != nil
+               ), SpokenWordBookFollowPolicy.shouldRepositionCurrentItem(
+                    pausedPosition: pausedPosition, serverPosition: progress.position
                ) {
-                // 服务端更新:时钟还没走起来就重新上膛,首个 tick 跳过去。
-                // 听完的一条也可能带着重听的位置,有位置就跳。
                 if self.spokenWordHeardPosition < 2, self.spokenWordResumeTarget(for: song) != nil {
                     self.pendingSpokenWordResumeSongID = songID
                 }
-                // 已经从本机记的旧位置开播了:还停在那附近就改从服务端的位置续。
                 if followsServer {
                     self.pendingServerSpokenWordResume = (songID, anchor)
                     self.applySyncedSpokenWordPosition(for: song)
@@ -293,7 +293,7 @@ extension AudioPlayerService {
 
     /// 续播时整本书取回来的进度:当前这一条之外的也记进本机,书架和「在听」跟着更新。
     private func adoptServerSpokenWordBookProgress(_ records: [ServerListeningProgress], around song: Song, requestID: UUID) async {
-        guard !records.isEmpty else { return }
+        guard records.contains(where: { $0.songPath != song.filePath }) else { return }
         let bookID = spokenWordBookID(for: song)
         guard let members = catalogBookMembers(of: song, bookID: bookID) else { return }
         let idsByPath = Dictionary(

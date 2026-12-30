@@ -99,6 +99,7 @@ public enum SpokenChapterGeneration {
     public static func windows(_ input: [Line], maximumCharacters: Int = 12_000,
                                maximumSeconds: TimeInterval = 30 * 60, maximumLines: Int = 240) -> [Window] {
         let limit = max(256, maximumCharacters)
+        let rowLimit = max(1, maximumLines)
         var lines: [Line] = []
         for line in input {
             var text = line.text[...]
@@ -114,15 +115,27 @@ public enum SpokenChapterGeneration {
         var cursor = 0
         while cursor < lines.count {
             let start = cursor
-            var count = 0
-            while cursor < lines.count {
-                let next = lines[cursor]
-                if cursor > start && (count + next.text.count > limit || cursor - start >= max(1, maximumLines)
-                    || next.start - lines[start].start >= maximumSeconds) { break }
-                count += next.text.count; cursor += 1
+            var count = lines[start].text.count
+            cursor += 1
+
+            // 至少保留一条新内容，再从近到远补上下文，所有行共用同一份预算。
+            var contextStart = start
+            while contextStart > max(0, start - 2), cursor - contextStart < rowLimit {
+                let previous = lines[contextStart - 1]
+                let size = previous.text.count
+                guard size <= limit - count,
+                      lines[start].start - previous.start < maximumSeconds else { break }
+                count += size
+                contextStart -= 1
             }
-            // Context belongs to the previous window and cannot create duplicate boundaries.
-            let contextStart = max(0, start - 2)
+            while cursor < lines.count, cursor - contextStart < rowLimit {
+                let next = lines[cursor]
+                let size = next.text.count
+                guard size <= limit - count,
+                      next.start - lines[contextStart].start < maximumSeconds else { break }
+                count += size
+                cursor += 1
+            }
             result.append(Window(lines: Array(lines[contextStart..<cursor]),
                                  ownedIDs: Set(lines[start..<cursor].map(\.id))))
         }

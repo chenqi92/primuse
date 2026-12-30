@@ -13,6 +13,21 @@ struct SpokenWordBookFollowPolicyTests {
         .init(itemID: id, isFinished: finished, updatedAt: date)
     }
 
+    @Test("A delayed acknowledgement of the pause must not undo playback progress or smart rewind")
+    func resumeIgnoresAcknowledgedPause() {
+        let paused: TimeInterval = 600
+        let afterRewind = SpokenWordSmartRewindPolicy.resumePosition(from: paused, away: 60, limit: 30)
+        #expect(afterRewind == 595)
+        for serverPosition in [paused, paused - 0.5, paused + 0.5] {
+            #expect(!SpokenWordBookFollowPolicy.shouldRepositionCurrentItem(
+                pausedPosition: paused, serverPosition: serverPosition
+            ))
+        }
+        #expect(SpokenWordBookFollowPolicy.shouldRepositionCurrentItem(pausedPosition: paused, serverPosition: 45))
+        #expect(SpokenWordBookFollowPolicy.shouldRepositionCurrentItem(pausedPosition: paused, serverPosition: 780))
+        #expect(SpokenWordBookFollowPolicy.shouldRepositionCurrentItem(pausedPosition: nil, serverPosition: paused))
+    }
+
     @Test("A chapter heard elsewhere after this device last touched its chapter wins")
     func newerChapterElsewhere() {
         let target = SpokenWordBookFollowPolicy.target(
