@@ -22,8 +22,8 @@ struct PlaylistSongAdditionSheet: View {
     @State private var segment = Segment.songs
     @State private var openGroup: PlaylistSongPickerGroup?
     @State private var search = ""
-    @State private var ready = false
-    @State private var saving = false
+    @State private var loadedMembership: Membership?
+    @State private var requestedSave: Membership?
     @State private var notice: Notice?
 
     private var playlist: Playlist? { library.playlist(id: playlistID) }
@@ -31,6 +31,20 @@ struct PlaylistSongAdditionSheet: View {
         PlaylistSongAdditionTarget.resolve(playlist, sources: sourcesStore?.sources ?? [])
     }
     private var scope: LibrarySongScope { target?.scope ?? .visibleMusic }
+
+    private struct Membership: Equatable {
+        let playlistID: String
+        let destination: PlaylistSongAdditionTarget
+        let version: MusicLibrary.PlaylistContentVersion
+    }
+
+    private var membership: Membership? {
+        guard let target else { return nil }
+        return Membership(playlistID: playlistID, destination: target, version: library.playlistContentVersion)
+    }
+
+    private var ready: Bool { loadedMembership != nil && loadedMembership == membership }
+    private var saving: Bool { requestedSave != nil }
 
     var body: some View {
         layout
@@ -52,17 +66,20 @@ struct PlaylistSongAdditionSheet: View {
             .onChange(of: target, initial: true) { _, target in
                 if target == nil { dismiss() }
             }
-            .task(id: library.playlistContentVersion) {
+            .task(id: membership) {
+                guard !Task.isCancelled else { return }
+                loadedMembership = nil
+                guard let request = membership else { return }
                 let members = library.rawSongIDs(forPlaylist: playlistID)
                 // 在这台设备上移出服务器歌单的几首还在服务器上,允许再挑回来。
                 let hidden = library.locallyRemovedMirrorSongs(in: playlistID)
                 let existing = await Task.detached(priority: .userInitiated) { Set(members).subtracting(hidden) }.value
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, request == membership else { return }
                 draft.updateExisting(existing)
-                ready = true
+                loadedMembership = request
             }
-            .task(id: saving) {
-                if saving { await save() }
+            .task(id: requestedSave) {
+                if let requestedSave { await save(requestedSave) }
             }
     }
 
@@ -76,13 +93,18 @@ struct PlaylistSongAdditionSheet: View {
 
     /// 正在往服务器写时也能取消:还没发出去的不再发,已经写进去的照样回到歌单里(`ServerPlaylistAppendService`)。
     private func cancel() {
-        saving = false
+        requestedSave = nil
         dismiss()
     }
 
-    private func save() async {
+    private func save(_ request: Membership) async {
+        guard !Task.isCancelled, request == requestedSave else { return }
+        guard request == loadedMembership, request == membership, !draft.ids.isEmpty else {
+            requestedSave = nil
+            return
+        }
         do {
-            guard case .server(let sourceID)? = target else {
+            guard case .server(let sourceID) = request.destination else {
                 try await draft.append(to: playlistID, in: library)
                 dismiss()
                 return
@@ -93,13 +115,13 @@ struct PlaylistSongAdditionSheet: View {
                 sourcesStore: sourcesStore, sourceManager: sourceManager
             )
             guard outcome.skipped > 0, !Task.isCancelled else { return dismiss() }
-            saving = false
+            requestedSave = nil
             notice = .partial(outcome)
         } catch {
             // 不管为什么停下都要放开面板,不然这一页再也点不动。自己取消的不用再说。
             let cancelled = Task.isCancelled
-            let isServer = target?.sourceID != nil
-            saving = false
+            let isServer = request.destination.sourceID != nil
+            requestedSave = nil
             guard !cancelled else { return }
             notice = isServer ? .serverFailure(SourceErrorPresentation.userFacingDescription(error)) : .localFailure
         }
@@ -185,7 +207,8 @@ struct PlaylistSongAdditionSheet: View {
 
     private var confirm: some View {
         Button {
-            saving = true
+            guard !saving, ready, !draft.ids.isEmpty else { return }
+            requestedSave = loadedMembership
         } label: {
             if saving { ProgressView().controlSize(.small) }
             else if draft.ids.isEmpty { Text("add") }

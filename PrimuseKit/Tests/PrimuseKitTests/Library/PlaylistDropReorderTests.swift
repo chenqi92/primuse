@@ -29,3 +29,13 @@ struct PlaylistDropReorderTests {
         #expect(PlaylistDropReorder.order(list, moving: ["a"], onto: "missing", after: false) == nil)
     }
 }
+
+extension PlaylistDropReorderTests {
+    @Test func ambiguousRowsCannotMoveMultipleCopiesByAccident() {
+        let ids = ["a", "b", "a", "c", "d"]
+        #expect(PlaylistDropReorder.order(ids, moving: ["a"], onto: "d", after: true) == nil)
+        #expect(PlaylistDropReorder.order(ids, moving: ["d"], onto: "a", after: false) == nil)
+        let moved = PlaylistDropReorder.order(ids, moving: ["d", "c", "d"], onto: "b", after: false)
+        #expect(moved == ["a", "c", "d", "b", "a"])
+    }
+}

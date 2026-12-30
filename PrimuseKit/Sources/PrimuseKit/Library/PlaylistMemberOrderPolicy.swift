@@ -46,8 +46,10 @@ public enum PlaylistMemberOrderPolicy {
         let listed = listedOrder.filter { members.contains($0) && listedIDs.insert($0).inserted }
         guard !listed.isEmpty else { return memberIDs }
         var next = listed.makeIterator()
-        return memberIDs.compactMap { id in
-            listedIDs.contains(id) ? next.next() : id
+        // 面板按 id 展示一行，原歌单中同一首的后续副本仍占原位。
+        return memberIDs.map { id in
+            guard listedIDs.remove(id) != nil else { return id }
+            return next.next() ?? id
         }
     }
 

@@ -87,23 +87,42 @@ struct PlaylistSongPickerGroupPage: View {
     @Binding var draft: PlaylistSongAdditionDraft
     let ready: Bool
     @State private var search = ""
-    @State private var listing = PlaylistSongPickerListing()
-    @State private var members: ContiguousArray<Int32>?
-
-    /// 歌单成员什么时候重新换成行号:歌单改过,或者目录整份重来过(行号可能换了)。曲库平常的增改不算,
-    /// 不然扫描时整张歌单会被反复查。
-    private struct MembersKey: Equatable {
-        let membership: UInt64
-        let rebuilds: UInt64
+    private struct ListingID: Hashable {
+        let library: ObjectIdentifier
+        let kind: PlaylistSongPickerGroup.Kind
+        let entityID: String
+        let scope: LibrarySongScope
+        let membership: UInt64?
+        let rebuild: UInt64?
     }
 
-    private var membersKey: MembersKey? {
-        guard group.membersTarget != nil else { return nil }
-        _ = library.playlistSongIDs
-        return MembersKey(
-            membership: library.playlistMembershipRevision, rebuilds: library.catalogHost?.revisions.everything ?? 0
+    private var identity: ListingID {
+        let usesMembers = group.membersTarget != nil
+        if usesMembers { _ = library.playlistSongIDs }
+        return ListingID(
+            library: ObjectIdentifier(library), kind: group.kind, entityID: group.entityID, scope: scope,
+            membership: usesMembers ? library.playlistMembershipRevision : nil,
+            rebuild: library.catalogHost?.revisions.everything
         )
     }
+
+    var body: some View {
+        PlaylistSongPickerGroupContent(
+            library: library, group: group, scope: scope, draft: $draft, ready: ready, search: $search
+        )
+        .id(identity)
+    }
+}
+
+private struct PlaylistSongPickerGroupContent: View {
+    let library: MusicLibrary
+    let group: PlaylistSongPickerGroup
+    let scope: LibrarySongScope
+    @Binding var draft: PlaylistSongAdditionDraft
+    let ready: Bool
+    @Binding var search: String
+    @State private var listing = PlaylistSongPickerListing()
+    @State private var members: ContiguousArray<Int32>?
 
     private var catalogGroup: LibrarySongPickerGroup? {
         switch group.kind {
@@ -129,8 +148,8 @@ struct PlaylistSongPickerGroupPage: View {
                 Spacer()
             }
         }
-        .task(id: membersKey) {
-            guard membersKey != nil else { return }
+        .task {
+            guard group.membersTarget != nil else { return }
             let rows = await library.untilTheCatalogAnswers {
                 await PlaylistSongPickerListing.memberRows(of: group, scope: scope, library: library)
             }
@@ -152,8 +171,9 @@ struct PlaylistSongPickerGroupPage: View {
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             Spacer(minLength: 12)
-            if let action = listing.action(search: search, draft: draft) {
+            if let rows = listing.rows, let action = listing.action(search: search, draft: draft) {
                 Button(action == .deselect ? "deselect_all_short" : "select_all") {
+                    guard ready, listing.rows == rows, listing.action(search: search, draft: draft) == action else { return }
                     listing.apply(action, to: &draft)
                 }
                 .disabled(action == .unavailable || !ready)

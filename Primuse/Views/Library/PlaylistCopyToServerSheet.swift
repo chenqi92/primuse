@@ -32,7 +32,7 @@ struct PlaylistCopyToServerSheet: View {
     @State private var selectedIDs: [String]
     @State private var isChoosing: Bool
     @State private var plans: [ServerPlaylistCopyPlan] = []
-    @State private var isMatching = false
+    @State private var readyPlan: PlanTrigger?
     @State private var includesProbable = false
     /// 只复制一个歌单时用户选的去向; nil = 按同名自动决定。
     @State private var chosenDestination: ServerPlaylistCopyPolicy.Destination?
@@ -65,9 +65,15 @@ struct PlaylistCopyToServerSheet: View {
         let selectedIDs: [String]
     }
 
+    private var planTrigger: PlanTrigger {
+        PlanTrigger(targetSourceID: target?.id, isChoosing: isChoosing, selectedIDs: selectedIDs)
+    }
+
     var body: some View {
         content
-            .task(id: PlanTrigger(targetSourceID: targetSourceID, isChoosing: isChoosing, selectedIDs: selectedIDs)) {
+            .task(id: planTrigger) {
+                guard !Task.isCancelled else { return }
+                readyPlan = nil
                 guard targetSourceID != nil else {
                     targetSourceID = targets.first?.id
                     return
@@ -201,7 +207,16 @@ struct PlaylistCopyToServerSheet: View {
     }
 
     private func destination(for plan: ServerPlaylistCopyPlan) -> Destination {
-        if isSingle, let chosenDestination { return chosenDestination }
+        if isSingle, let chosenDestination {
+            switch chosenDestination {
+            case .append(let id) where !writablePlaylists.contains(where: { $0.id == id }):
+                return .needsServerPlaylist
+            case .create where !canCreate:
+                return .needsServerPlaylist
+            default:
+                return chosenDestination
+            }
+        }
         guard let target else { return .needsServerPlaylist }
         return ServerPlaylistCopyService.destination(forName: plan.name, target: target, library: library)
     }
@@ -231,7 +246,8 @@ struct PlaylistCopyToServerSheet: View {
     }
 
     private var canStartCopy: Bool {
-        !isChoosing && !isMatching && !isCopying && outcomes == nil && target != nil && !copyablePlans.isEmpty
+        !isChoosing && !isCopying && outcomes == nil && target != nil
+            && readyPlan == planTrigger && !copyablePlans.isEmpty
     }
 
     private var confirmTitle: String {
@@ -285,16 +301,13 @@ struct PlaylistCopyToServerSheet: View {
             plans = []
             return
         }
-        let requested = target.id
-        isMatching = true
+        let request = planTrigger
         chosenDestination = nil
-        let requestedIDs = selectedIDs
-        let rebuilt = await ServerPlaylistCopyService.plans(for: requestedIDs, target: target, library: library)
-        // 对照途中换了服务器或改了勾选: 这一份作废, 由新的那一轮接手。
-        guard targetSourceID == requested, selectedIDs == requestedIDs, !isChoosing else { return }
+        let rebuilt = await ServerPlaylistCopyService.plans(for: request.selectedIDs, target: target, library: library)
+        guard !Task.isCancelled, request == planTrigger, !isChoosing else { return }
         plans = rebuilt
         if isSingle, newPlaylistName.isEmpty, let plan = rebuilt.first { newPlaylistName = plan.name }
-        isMatching = false
+        readyPlan = request
     }
 
     // MARK: - Copy
@@ -406,7 +419,7 @@ struct PlaylistCopyToServerSheet: View {
             if let id = linkablePlaylistID, let sourcesStore {
                 PlaylistServerLinksSection(playlistID: id, sources: sourcesStore.sources)
             }
-            if isMatching {
+            if readyPlan != planTrigger, target != nil {
                 Section {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -518,7 +531,8 @@ struct PlaylistCopyToServerSheet: View {
             Picker("server_playlist_copy_destination", selection: destinationBinding) {
                 if canCreate {
                     Text("new_playlist").tag(Destination.create)
-                } else if writablePlaylists.isEmpty || destinationBinding.wrappedValue == .needsServerPlaylist {
+                }
+                if (!canCreate && writablePlaylists.isEmpty) || destinationBinding.wrappedValue == .needsServerPlaylist {
                     Text("server_playlist_copy_choose").tag(Destination.needsServerPlaylist)
                 }
                 ForEach(writablePlaylists) { playlist in

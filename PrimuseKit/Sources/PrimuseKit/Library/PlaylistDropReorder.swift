@@ -12,11 +12,25 @@ public enum PlaylistDropReorder {
         after: Bool
     ) -> [String]? {
         let moving = Set(moving)
-        guard !moving.isEmpty, !moving.contains(target),
-              moving.isSubset(of: Set(current)) else { return nil }
-        let moved = current.filter { moving.contains($0) }
-        var rest = current.filter { !moving.contains($0) }
-        guard let targetIndex = rest.firstIndex(of: target) else { return nil }
+        guard !moving.isEmpty, !moving.contains(target) else { return nil }
+        // 拖放只带标识，无法区分同一首的多个位置；不涉及的重复项仍按原顺序保留。
+        var remaining = moving
+        var moved: [String] = []
+        var rest: [String] = []
+        var targetIndex: Int?
+        for id in current {
+            if moving.contains(id) {
+                guard remaining.remove(id) != nil else { return nil }
+                moved.append(id)
+            } else {
+                if id == target {
+                    guard targetIndex == nil else { return nil }
+                    targetIndex = rest.count
+                }
+                rest.append(id)
+            }
+        }
+        guard remaining.isEmpty, let targetIndex else { return nil }
         rest.insert(contentsOf: moved, at: after ? targetIndex + 1 : targetIndex)
         return rest == current ? nil : rest
     }

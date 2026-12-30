@@ -329,11 +329,21 @@ struct HomePlaylistSelectionView: View {
             if selection.references.isEmpty {
                 Text("home_playlists_none_message").foregroundStyle(.secondary)
             }
-            ForEach(listed) { entry in
-                row(entry, isChosen: true)
+            ForEach(Array(listed.enumerated()), id: \.element.id) { index, entry in
+                if shown.count > 1 {
+                    row(entry, isChosen: true)
+                        .accessibilityValue(Text(verbatim: "\((index + 1).formatted()) / \(shown.count.formatted())"))
+                        .accessibilityAdjustableAction { direction in
+                            let next = index + (direction == .increment ? 1 : -1)
+                            guard shown.indices.contains(next) else { return }
+                            move(shown, from: IndexSet(integer: index), to: next > index ? next + 1 : next)
+                        }
+                } else {
+                    row(entry, isChosen: true)
+                }
             }
             .onMove { source, destination in
-                update { $0.move(listed: shown, fromOffsets: source, toOffset: destination) }
+                move(shown, from: source, to: destination)
             }
             if !missing.isEmpty {
                 missingRow(missing)
@@ -353,6 +363,20 @@ struct HomePlaylistSelectionView: View {
                 }
             }
         }
+    }
+
+    private func move(_ shown: [String], from source: IndexSet, to destination: Int) {
+        guard library.isReady, LibraryFindPolicy.query(searchText) == nil,
+              !source.isEmpty, source.allSatisfy(shown.indices.contains),
+              (0...shown.count).contains(destination) else { return }
+        let hidden = PlaylistHiddenState.shared
+        let latest = HomePlaylistSelection.decode(rawValue)
+        guard latest.scope == .chosen else { return }
+        let visible = latest.resolve(
+            playlists: hidden.visible(library.playlistsForDisplay), smartPlaylists: hidden.visible(library.smartPlaylists)
+        )
+        guard visible.map(\.reference) == shown else { return }
+        update { $0.move(listed: shown, fromOffsets: source, toOffset: destination) }
     }
 
     /// 选中了却列不出来的,留着等它们回来。真不要了点下面的键,先问一句:这份选择随 iCloud 同步,

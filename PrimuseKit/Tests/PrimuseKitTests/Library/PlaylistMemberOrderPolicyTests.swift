@@ -81,6 +81,26 @@ struct PlaylistMemberOrderPolicyTests {
         #expect(empty == members)
     }
 
+    @Test func reorderPreservesImportedDuplicatesAndUnlistedPositions() {
+        let order = ["b", "missing", "b", "a"]
+        let original = ["a", "hidden", "a", "b", "b"]
+        #expect(PlaylistMemberOrderPolicy.reordered(original, listedOrder: order) == ["b", "hidden", "a", "a", "b"])
+        var lists: [[String]] = [[]]
+        for _ in 0..<5 {
+            lists = lists.flatMap { ids in ["a", "b", "hidden"].map { ids + [$0] } }
+            for ids in lists {
+                let result = PlaylistMemberOrderPolicy.reordered(ids, listedOrder: order)
+                #expect(result.sorted() == ids.sorted())
+                let slots = ["b", "a"].compactMap { ids.firstIndex(of: $0) }.sorted()
+                guard result.count == ids.count else { continue }
+                #expect(slots.map { result[$0] } == ["b", "a"].filter { ids.contains($0) })
+                for index in ids.indices where !slots.contains(index) {
+                    #expect(result[index] == ids[index])
+                }
+            }
+        }
+    }
+
     @Test("A server favorites refresh keeps the songs that stay liked where they are")
     func serverRefreshKeepsPositions() {
         // s1、s2 是这个源的歌，用户把 s2 置顶过；l1、l2 是本机或别的源的歌。

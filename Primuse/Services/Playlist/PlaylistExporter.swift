@@ -70,17 +70,14 @@ enum PlaylistExporter {
         csvTrailingRows: [PlaylistCSVExport.Row] = [],
         batches: (_ visit: ([Song]) -> Bool) -> Bool
     ) throws -> URL {
-        let safeName = sanitizeFileName(playlist.name)
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(safeName).\(format.fileExtension)")
-        try? FileManager.default.removeItem(at: url)
+        let staging = PlaylistExportStaging(title: playlist.name, fileExtension: format.fileExtension)
+        let url = staging.file
+        try staging.createDirectory()
+        var succeeded = false
+        defer { if !succeeded { try? FileManager.default.removeItem(at: staging.directory) } }
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
         let handle = try FileHandle(forWritingTo: url)
-        var succeeded = false
-        defer {
-            try? handle.close()
-            if !succeeded { try? FileManager.default.removeItem(at: url) }
-        }
+        defer { try? handle.close() }
         var failure: Error?
         func write(_ text: String) {
             guard failure == nil else { return }
@@ -261,11 +258,15 @@ enum PlaylistExporter {
 
     /// 按给好的行写 CSV(歌与置灰占位已经按歌单里的先后排好)。
     static func exportCSV(playlist: Playlist, rows: [PlaylistCSVExport.Row]) throws -> URL {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(sanitizeFileName(playlist.name)).\(Format.csv.fileExtension)")
-        try? FileManager.default.removeItem(at: url)
-        try PlaylistCSVExport.document(rows).write(to: url, options: .atomic)
-        return url
+        let staging = PlaylistExportStaging(title: playlist.name, fileExtension: Format.csv.fileExtension)
+        try staging.createDirectory()
+        do {
+            try PlaylistCSVExport.document(rows).write(to: staging.file, options: .atomic)
+            return staging.file
+        } catch {
+            try? FileManager.default.removeItem(at: staging.directory)
+            throw error
+        }
     }
 
     static func csvRow(for song: Song, isrc: String?) -> PlaylistCSVExport.Row {
@@ -353,13 +354,34 @@ enum PlaylistExporter {
         }
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+}
 
-    /// 把歌单名压成合法文件名 — 去掉文件系统不喜欢的字符 + 截断到 80 字符。
-    private static func sanitizeFileName(_ raw: String) -> String {
-        let illegal = CharacterSet(charactersIn: "/\\:?*\"<>|\0")
-        let cleaned = raw.unicodeScalars.map { illegal.contains($0) ? "_" : Character($0) }
-        let str = String(cleaned).trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmed = str.isEmpty ? "playlist" : str
-        return String(trimmed.prefix(80))
+/// 每次分享有自己的临时目录。即使清理文件名后重名，也不会覆盖仍在使用的分享。
+struct PlaylistExportStaging {
+    let directory: URL
+    let file: URL
+
+    init(title: String, fileExtension: String, root: URL = FileManager.default.temporaryDirectory, id: UUID = UUID()) {
+        directory = root.appendingPathComponent(id.uuidString, isDirectory: true)
+        let suffix = "." + fileExtension
+        let illegal = CharacterSet(charactersIn: "/\\:?*\"<>|").union(.newlines)
+        let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))
+        var stem = ""
+        var remaining = 255 - suffix.utf8.count
+        for character in title.trimmingCharacters(in: trim).prefix(80) {
+            let replace = character.unicodeScalars.contains {
+                illegal.contains($0) || $0.properties.generalCategory == .control || $0.properties.isBidiControl
+            }
+            let part = replace ? "_" : String(character)
+            guard part.utf8.count <= remaining else { break }
+            stem += part
+            remaining -= part.utf8.count
+        }
+        stem = stem.trimmingCharacters(in: trim)
+        file = directory.appendingPathComponent((stem.isEmpty ? "playlist" : stem) + suffix)
+    }
+
+    func createDirectory() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     }
 }

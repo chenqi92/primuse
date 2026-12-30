@@ -875,28 +875,26 @@ public enum ExternalPlaylistTextParser {
 
     public static func parse(_ text: String, order: Order = .titleFirst) -> [ExternalPlaylistTrack] {
         var tracks: [ExternalPlaylistTrack] = []
+        let trim = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\u{FEFF}"))
         for rawLine in text.split(whereSeparator: \.isNewline) {
             guard tracks.count < maximumLines else { break }
-            var line = rawLine.trimmingCharacters(in: .whitespaces)
-            line = strippedNumbering(line)
-            guard !line.isEmpty, !line.hasPrefix("#") else { continue }
-            // 表格粘贴：制表符分列时前两列就是两个字段。
-            if line.contains("\t") {
-                let columns = line.components(separatedBy: "\t")
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
-                    .filter { !$0.isEmpty }
-                if columns.count >= 2 {
-                    tracks.append(track(first: columns[0], second: columns[1], order: order))
-                    continue
-                }
+            let cells = rawLine.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            let line = strippedNumbering(cells[0].trimmingCharacters(in: trim))
+            guard !line.hasPrefix("#") else { continue }
+            if cells.count >= 2 {
+                let second = cells[1].trimmingCharacters(in: trim)
+                let entry = track(first: line, second: second, order: order)
+                if !entry.title.isEmpty { tracks.append(entry) }
+                continue
             }
+            guard !line.isEmpty else { continue }
             if let (first, second) = split(line, order: order) {
                 tracks.append(track(first: first, second: second, order: order))
             } else {
                 tracks.append(ExternalPlaylistTrack(title: line, artists: []))
             }
         }
-        return tracks.filter { !$0.title.isEmpty }
+        return tracks
     }
 
     private static let separators = [" - ", " – ", " — ", " － ", "－", " -", "- "]

@@ -31,3 +31,32 @@ final class PlaylistCSVExporterTests: XCTestCase {
         XCTAssertEqual(PlaylistExporter.Format.csv.mimeType, "text/csv")
     }
 }
+
+final class PlaylistExportNameTests: XCTestCase {
+    private func share(_ title: String, _ ext: String = "csv", _ serial: Int = 1) -> URL {
+        PlaylistExportStaging(
+            title: title, fileExtension: ext, root: URL(fileURLWithPath: "/fixture", isDirectory: true),
+            id: UUID(uuidString: "00000000-0000-0000-0000-00000000000\(serial)")!
+        ).file
+    }
+
+    func testSimultaneousSharesKeepReadableNamesInTheirOwnDirectories() {
+        let a = share("Blue/Moon")
+        let b = share("Blue:Moon", "csv", 2)
+        let c = share("Blue/Moon", "csv", 3)
+        XCTAssertEqual(a.lastPathComponent, "Blue_Moon.csv")
+        XCTAssertEqual(a.lastPathComponent, b.lastPathComponent)
+        XCTAssertEqual(Set([a, b, c]).count, 3)
+        XCTAssertEqual(share("  ..N\night\u{0}Sky...  ", "json").lastPathComponent, "N_ight_Sky.json")
+        XCTAssertEqual(share(" \t.. \n").lastPathComponent, "playlist.csv")
+    }
+
+    func testLeafReservesExtensionWithoutSplittingACharacter() {
+        let family = "👨‍👩‍👧‍👦"
+        let leaf = share(String(repeating: family, count: 20), "m3u8").lastPathComponent
+        XCTAssertEqual(leaf, String(repeating: family, count: 10) + ".m3u8")
+        XCTAssertEqual(leaf.utf8.count, 255)
+        XCTAssertEqual(share("X" + String(repeating: "\u{301}", count: 200)).lastPathComponent, "playlist.csv")
+        XCTAssertEqual(share(String(repeating: "A", count: 90)).deletingPathExtension().lastPathComponent.count, 80)
+    }
+}
