@@ -1112,9 +1112,11 @@ final class AudioPlayerService {
         }
         #if os(iOS)
         observeCarAudioRouteState()
-        observeAudioSessionMixingSetting()
+        // 控制中心可以在写入偏好后立即发下一条指令，音频会话和增益必须在写入返回前就绪。
+        playbackSettings.audioSessionMixingDidChange = { [weak self] in self?.applyAudioSessionMixing() }
+        playbackSettings.applicationVolumeSettingDidChange = { [weak self] in self?.applyApplicationVolumeSetting() }
+        applyAudioSessionMixing()
         applyApplicationVolumeSetting()
-        observeApplicationVolumeSetting()
         observeNowPlayingPresentationSettings()
         observeLockScreenLyricsChanges()
         observeWidgetLyricsDemand()
@@ -1142,10 +1144,6 @@ final class AudioPlayerService {
 
         // Defer heavy system registrations to avoid blocking first frame
         Task { @MainActor [weak self] in
-            #if os(iOS)
-            // 类别第一次配好之前先把混音偏好交过去, 一开始就是用户选的那种。
-            self?.applyAudioSessionMixing()
-            #endif
             AudioSessionManager.shared.prepareForPlayback()
             self?.installRemoteCommandsIfNeeded()
             self?.setupAudioSessionCallbacks()
@@ -3246,18 +3244,6 @@ extension AudioPlayerService {
         )
     }
 
-    private func observeAudioSessionMixingSetting() {
-        withObservationTracking {
-            _ = playbackSettings.mixesWithOtherAudio
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.applyAudioSessionMixing()
-                self.observeAudioSessionMixingSetting()
-            }
-        }
-    }
-
     /// 播放页的音量条此刻调不调应用内音量(#463)。Apple Music 歌曲由系统播放器出声、投放时声音在
     /// 远端设备上, 这一级增益都管不到, 那时仍是系统音量条。
     var showsApplicationVolume: Bool {
@@ -3271,19 +3257,6 @@ extension AudioPlayerService {
         guard let volume = audioEngine.setApplicationVolumeEnabled(enabled) else { return }
         radioPlaybackController.setVolume(volume)
         activeSystemMediaPlayer?.volume = volume
-    }
-
-    private func observeApplicationVolumeSetting() {
-        withObservationTracking {
-            _ = playbackSettings.applicationVolumeEnabled
-            _ = playbackSettings.outputMode
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.applyApplicationVolumeSetting()
-                self.observeApplicationVolumeSetting()
-            }
-        }
     }
 
     private func observeCarAudioRouteState() {

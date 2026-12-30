@@ -450,7 +450,12 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
 @MainActor
 @Observable
 final class PlaybackSettingsStore {
-    var outputMode: AudioOutputMode { didSet { persist() } }
+    var outputMode: AudioOutputMode {
+        didSet {
+            persist()
+            if outputMode != oldValue { applicationVolumeSettingDidChange?() }
+        }
+    }
     var dsdPlaybackMode: DSDPlaybackMode { didSet { persist() } }
     var gaplessEnabled: Bool {
         didSet {
@@ -613,8 +618,18 @@ final class PlaybackSettingsStore {
     var coreAudioDirectHALEnabled: Bool { didSet { persist() } }
     var highFidelityDirectDSPOptIn: Bool { didSet { persist() } }
     var exclusiveOutputInEffectsOptIn: Bool { didSet { persist() } }
-    var mixesWithOtherAudio: Bool { didSet { persist() } }
-    var applicationVolumeEnabled: Bool { didSet { persist() } }
+    var mixesWithOtherAudio: Bool {
+        didSet {
+            persist()
+            if mixesWithOtherAudio != oldValue { audioSessionMixingDidChange?() }
+        }
+    }
+    var applicationVolumeEnabled: Bool {
+        didSet {
+            persist()
+            if applicationVolumeEnabled != oldValue { applicationVolumeSettingDidChange?() }
+        }
+    }
 
     // Compressor / Limiter
     var effectChainEnabled: Bool { didSet { persist() } }
@@ -638,6 +653,8 @@ final class PlaybackSettingsStore {
     var suppressPersist = false
     @ObservationIgnored var savedIndependentPlaybackRate: Float = 1.0
     @ObservationIgnored var audioCacheEnabledDidChange: ((Bool) -> Void)?
+    @ObservationIgnored var audioSessionMixingDidChange: (() -> Void)?
+    @ObservationIgnored var applicationVolumeSettingDidChange: (() -> Void)?
 
     init(defaults: UserDefaults = .standard, cloudSync: CloudKVSSync = .shared) {
         self.defaults = defaults

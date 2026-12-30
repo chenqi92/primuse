@@ -380,6 +380,48 @@ final class AudioEngineVolumeTests: XCTestCase {
     }
 
     @MainActor
+    func testLiveMixingAndAppVolumeReachTheSessionAndMixerBeforeTheNextCommand() throws {
+        try withDefaults { defaults in
+            let manager = AudioSessionManager.shared
+            let mixing = manager.mixesWithOthersRequested
+            let carPlay = manager.isCarPlayActive
+            defer { manager.setMixingPreference(requested: mixing, carPlayActive: carPlay) }
+            manager.setMixingPreference(requested: false, carPlayActive: false)
+            manager.prepareForPlayback()
+            defaults.set(Float(0.25), forKey: "primuse_volume")
+            let player = volumeControlPlayer(defaults: defaults, enabled: false)
+            defer { player.audioEngine.stop() }
+            try player.audioEngine.configure(outputMode: .effects, isDSDCarrier: false)
+            let mixer = try XCTUnwrap(player.audioEngine.effectsMainMixer)
+            let session = AVAudioSession.sharedInstance()
+            XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
+            XCTAssertEqual(mixer.outputVolume, 1)
+
+            player.playbackSettings.mixesWithOtherAudio = true
+            player.playbackSettings.applicationVolumeEnabled = true
+            XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers))
+            XCTAssertTrue(player.showsApplicationVolume)
+            XCTAssertEqual(mixer.outputVolume, 0.25, accuracy: 0.0001)
+            player.adjustAppVolumeFromControlCenter(increase: false)
+            XCTAssertEqual(mixer.outputVolume, 0.2025, accuracy: 0.0001)
+
+            player.playbackSettings.mixesWithOtherAudio = false
+            XCTAssertFalse(session.categoryOptions.contains(.mixWithOthers))
+            XCTAssertEqual(mixer.outputVolume, 0.2025, accuracy: 0.0001)
+            player.playbackSettings.outputMode = .highFidelity
+            XCTAssertFalse(player.showsApplicationVolume)
+            XCTAssertEqual(mixer.outputVolume, 1)
+            player.playbackSettings.outputMode = .effects
+            XCTAssertTrue(player.showsApplicationVolume)
+            XCTAssertEqual(mixer.outputVolume, 0.2025, accuracy: 0.0001)
+            player.playbackSettings.applicationVolumeEnabled = false
+            XCTAssertFalse(player.showsApplicationVolume)
+            XCTAssertEqual(mixer.outputVolume, 1)
+            XCTAssertEqual(defaults.float(forKey: "primuse_volume"), 0.2025, accuracy: 0.0001)
+        }
+    }
+
+    @MainActor
     func testControlCenterPreferencesRoundTripWithPlaybackSettings() async throws {
         let suite = "audio-preference-controls-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -408,10 +450,12 @@ final class AudioEngineVolumeTests: XCTestCase {
 
         _ = try await PrimuseSetMixWithOthersIntent(value: true).perform()
         XCTAssertTrue(player.playbackSettings.mixesWithOtherAudio)
+        XCTAssertTrue(session.mixesWithOthersRequested)
         XCTAssertTrue(mix.enabled(in: defaults))
         XCTAssertFalse(volume.enabled(in: defaults))
         XCTAssertNil(AppVolumeControlState.percent(in: defaults))
         _ = try await PrimuseSetAppVolumeIntent(value: true).perform()
+        XCTAssertEqual(AppVolumeControlState.percent(in: defaults), 50)
         _ = try await PrimuseSetAppVolumeIntent(value: true).perform()
         XCTAssertTrue(player.playbackSettings.applicationVolumeEnabled)
         XCTAssertTrue(volume.enabled(in: defaults))
