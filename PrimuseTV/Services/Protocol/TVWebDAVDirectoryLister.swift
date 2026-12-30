@@ -5,7 +5,8 @@ import PrimuseKit
 /// Owns directory transport so status and Retry-After reach the shared quota
 /// before an HTTP failure is converted into a scanner-facing error.
 actor TVWebDAVDirectoryLister: TVDirectoryLister {
-    private let baseURL: URL
+    private var baseURL: URL
+    private var routeRepair: WebDAVRouteRepair?
     private let session: URLSession
     private let authorization: String?
     private let quota: RequestQuota
@@ -16,7 +17,7 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
     /// 服务器无故回过 401 之后一次只列一个目录;nil = 照常并发。
     private var turns: WebDAVDirectoryListingTurns?
 
-    init?(source: MusicSource, credential: SourceCredential?,
+    init?(source: MusicSource, credential: SourceCredential?, routeRepair: WebDAVRouteRepair? = nil,
           sessionConfiguration: @Sendable () -> URLSessionConfiguration = { .ephemeral },
           quotaRegistry: RequestQuotaRegistry = .shared, timing: RequestExecutor.Timing = .init()) {
         guard source.type == .webdav || source.type == .infiniCloud else { return nil }
@@ -33,6 +34,7 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
         guard let url = components.url,
               let quota = WebDAVDirectoryRequestPolicy.quota(url: url, username: username) else { return nil }
         baseURL = url
+        self.routeRepair = routeRepair
         self.quota = quota
         registry = quotaRegistry
         self.timing = timing
@@ -54,6 +56,23 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
     deinit { session.invalidateAndCancel() }
 
     func list(_ path: String) async throws -> [TVDirEntry] {
+        let root = baseURL
+        do {
+            return try await readDirectory(path, baseURL: root)
+        } catch let failure as RemoteDirectoryHTTPStatusError {
+            // 电视可能从上次选定的子目录开始扫描。已经列成功过的线路不因某个子目录被拒而改根目录。
+            guard failure.statusCode == 405, !failure.isRateLimited, !hasListed || path == "/",
+                  let routeRepair else { throw failure }
+            let trial = try await routeRepair.trialURL(from: root)
+            let entries = try await readDirectory(path, baseURL: trial, requireCollection: true)
+            try await routeRepair.commit()
+            baseURL = trial
+            self.routeRepair = nil
+            return entries
+        }
+    }
+
+    private func readDirectory(_ path: String, baseURL: URL, requireCollection: Bool = false) async throws -> [TVDirEntry] {
         try Task.checkCancellation()
         let normalized = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let relative = RemotePathScopePolicy(rootPath: "/")
@@ -69,15 +88,11 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
         request.setValue("1", forHTTPHeaderField: "Depth")
         request.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.setValue(authorization, forHTTPHeaderField: "Authorization")
-        request.httpBody = Data("""
-        <?xml version="1.0" encoding="utf-8"?>
-        <D:propfind xmlns:D="DAV:"><D:prop><D:displayname/><D:resourcetype/>
-        <D:getcontentlength/><D:getlastmodified/><D:getetag/></D:prop></D:propfind>
-        """.utf8)
+        request.httpBody = WebDAVMultistatusParser.directoryProperties
         let data = try await admittedDirectoryData(for: request, path: path)
         try Task.checkCancellation()
         let policy = WebDAVPathPolicy(basePath: baseURL.path)
-        let entries = try WebDAVMultistatusParser.parse(data).listedEntries(in: path) { href in
+        let entries = try WebDAVMultistatusParser.parse(data).listedEntries(in: path, requireCollection: requireCollection) { href in
             policy.sourcePath(forHref: href, baseURL: baseURL, requestURL: url) == relative
         }
         return entries.compactMap { entry -> TVDirEntry? in

@@ -8,6 +8,80 @@ import XCTest
 
 final class TVWebDAVDirectoryQuotaTests: XCTestCase {
     @MainActor
+    func testSavedConnectionChecksTheDirectoryEvenWithSongsAndDraftCannotChangeIt() async throws {
+        let server = try TVWebDAVHTTPServer { request in
+            request.url?.path == "/" ? (405, [:], Data()) : TVDirectoryQuotaFixture.listing(request)
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: directory.lastPathComponent))
+        defer {
+            server.stop()
+            defaults.removePersistentDomain(forName: directory.lastPathComponent)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let port = try await server.start()
+        let source = MusicSource(name: "DAV", type: .webdav, host: "127.0.0.1", port: Int(port), useSsl: false, authType: .none)
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        try sources.addDurably(source)
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+        let store = TVStore(sourcesStore: sources, library: library, defaults: defaults,
+                            sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+        library.addSongs([Song(id: UUID().uuidString, title: "Song", albumTitle: "Album", artistName: "Artist",
+                               duration: 240, fileFormat: .flac, filePath: "/Music/song.flac", sourceID: source.id)])
+        await library.waitForPendingIndex()
+        _ = await store.testConnection(source: source, password: nil)
+        XCTAssertNil(sources.source(id: source.id)?.basePath)
+        _ = await store.testConnection(forSourceID: source.id)
+        XCTAssertEqual(sources.source(id: source.id)?.basePath, "/dav")
+        XCTAssertEqual(server.requests.compactMap { $0.httpMethod }, ["PROPFIND", "PROPFIND", "PROPFIND"])
+        XCTAssertEqual(server.requests.compactMap { $0.url?.path }, ["/", "/", "/dav"])
+    }
+
+    @MainActor
+    func testSwitchingFromLANToPublicRepairsOnlyThePublicPathAndKeepsSelection() async throws {
+        let lan = try TVWebDAVHTTPServer { TVDirectoryQuotaFixture.listing($0) }
+        let remote = try TVWebDAVHTTPServer { request in
+            request.url?.path == "/proxy/Music" ? (405, [:], Data()) : TVDirectoryQuotaFixture.listing(request)
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            lan.stop()
+            remote.stop()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let localPort = try await lan.start()
+        let publicPort = try await remote.start()
+        let source = MusicSource(name: "DAV", type: .webdav, connectionConfiguration: .init(
+            localEndpoint: .init(host: "127.0.0.1", port: Int(localPort), useSsl: false),
+            publicEndpoint: .init(host: "127.0.0.1", port: Int(publicPort), useSsl: false, pathPrefix: "/proxy"),
+            selectedRoute: .localAddress
+        )).projectingPreferredConnectionForLegacy()
+        let store = SourcesStore(storageDirectoryURL: directory)
+        try store.addDurably(source)
+        let scanner = TVSourceScanner()
+        scanner.webDAVSourceStore = store
+        let local = try XCTUnwrap(scanner.makeLister(source: source, credential: nil))
+        _ = try await local.list("/Music")
+        XCTAssertTrue(remote.requests.isEmpty)
+        try store.updateDurably(source.id) {
+            $0.connectionConfiguration?.selectedRoute = .publicAddress
+            $0 = $0.projectingPreferredConnectionForLegacy()
+        }
+        let pinned = try XCTUnwrap(store.source(id: source.id))
+        let external = try XCTUnwrap(scanner.makeLister(source: pinned, credential: nil))
+        _ = try await external.list("/Music")
+        _ = try await external.list("/Albums")
+        let saved = try XCTUnwrap(SourcesStore(storageDirectoryURL: directory).source(id: source.id))
+        XCTAssertEqual(saved.connectionConfiguration?.localEndpoint, source.connectionConfiguration?.localEndpoint)
+        XCTAssertEqual(saved.connectionConfiguration?.selectedRoute, .publicAddress)
+        XCTAssertEqual(saved.connectionConfiguration?.publicEndpoint?.pathPrefix, "/proxy/dav")
+        XCTAssertEqual(saved.basePath, "/proxy/dav")
+        XCTAssertEqual(lan.requests.compactMap { $0.url?.path }, ["/Music"])
+        XCTAssertEqual(remote.requests.compactMap { $0.url?.path }, ["/proxy/Music", "/proxy/dav/Music", "/proxy/dav/Albums"])
+    }
+
+    @MainActor
     func testScannerUsesPinnedWebDAVLineAndFindsThirdLivePortInAutomaticMode() async throws {
         let first = try TVWebDAVHTTPServer { TVDirectoryQuotaFixture.listing($0) }
         let second = try TVWebDAVHTTPServer { _ in (503, [:], Data()) }

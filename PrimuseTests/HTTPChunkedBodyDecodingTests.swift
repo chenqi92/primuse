@@ -340,7 +340,7 @@ final class PlainHTTPClientExchangeTests: XCTestCase {
 }
 
 /// Loopback server that answers each request with the next scripted behaviour.
-private final class ScriptedHTTPServer: @unchecked Sendable {
+final class ScriptedHTTPServer: @unchecked Sendable {
     enum Behaviour: Sendable {
         /// Reads the request, then closes without sending a byte.
         case closeWithoutReply

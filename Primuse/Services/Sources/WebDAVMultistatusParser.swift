@@ -77,8 +77,9 @@ struct WebDAVMultistatusParseResult: Sendable {
     /// 它自己那一条没读出来就报错,和整个请求回同一个状态码时一样;当成空文件夹的话,里面的歌会全被当成删掉了。
     /// 里面某一项没读出来不让整个文件夹算没列到:有的服务器上一直有不让读的子文件夹,那样永远扫不完。这样的子文件夹
     /// (地址以 `/` 结尾)照样列出来,扫描接着单独列它,真不让读就跳过它、里面的歌留着;文件当成大小未知,整项被拒绝的不列。
-    func listedEntries(in path: String, isDirectory: (_ href: String) -> Bool) throws -> [WebDAVMultistatusEntry] {
-        guard entries.contains(where: { isDirectory($0.href) }) else {
+    func listedEntries(in path: String, requireCollection: Bool = false,
+                       isDirectory: (_ href: String) -> Bool) throws -> [WebDAVMultistatusEntry] {
+        guard entries.contains(where: { (!requireCollection || $0.isDirectory) && isDirectory($0.href) }) else {
             throw Self.failure(ofDirectory: path, reason: failedEntries.first { isDirectory($0.href) }?.reason)
         }
         return entries + failedEntries.compactMap { failed in
@@ -105,6 +106,21 @@ struct WebDAVMultistatusParseResult: Sendable {
 }
 
 final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
+    static let directoryProperties = Data(
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <D:propfind xmlns:D="DAV:">
+          <D:prop>
+            <D:displayname/>
+            <D:resourcetype/>
+            <D:getcontentlength/>
+            <D:getlastmodified/>
+            <D:getetag/>
+          </D:prop>
+        </D:propfind>
+        """.utf8
+    )
+
     fileprivate static let invalidResponse = "Invalid WebDAV multistatus response"
     fileprivate static let missingResource = "WebDAV directory response did not describe the requested resource"
 

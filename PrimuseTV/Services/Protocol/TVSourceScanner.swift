@@ -1000,6 +1000,7 @@ final class TVSourceScanner {
         TVServerCatalogConnectorFactory.make(source: source, credential: credential)
     }
     @ObservationIgnored var isTestingDraft = false
+    @ObservationIgnored weak var webDAVSourceStore: SourcesStore?
     @ObservationIgnored private var metadataScheduler: MetadataReadScheduler<Int, TVMetadataEnrichmentResult>?
     /// 读标签阶段每 100 首打一行耗时拆分(见 `logScanReadWindow`)。
     @ObservationIgnored private var scanReadWindow = TVScanReadStatistics()
@@ -1151,9 +1152,7 @@ extension TVSourceScanner {
                     return TVRoutedDirectoryListerCandidate(kind: candidate.kind, endpoint: nil, lister: lister)
                 }
                 let routedSource = source.applyingConnectionCandidate(candidate)
-                guard let lister = makeSingleLister(source: routedSource, credential: credential) else {
-                    return nil
-                }
+                guard let lister = makeSingleLister(source: routedSource, credential: credential, webDAVRoute: candidate.kind) else { return nil }
                 return TVRoutedDirectoryListerCandidate(kind: candidate.kind, endpoint: candidate.endpoint, lister: lister)
             }
             guard candidates.isEmpty == false else { return nil }
@@ -1163,8 +1162,7 @@ extension TVSourceScanner {
     }
 
     func makeSingleLister(
-        source: MusicSource,
-        credential: SourceCredential?
+        source: MusicSource, credential: SourceCredential?, webDAVRoute: SourceConnectionCandidateKind? = nil
     ) -> TVDirectoryLister? {
         let persistence: SourceLoginSessionStore.Persistence = isTestingDraft ? .none : .localKeychain
         switch source.type {
@@ -1196,7 +1194,9 @@ extension TVSourceScanner {
         case .qnap:
             return TVQnapLister(source: source, credential: credential)
         case .webdav, .infiniCloud:
-            return TVWebDAVDirectoryLister(source: source, credential: credential)
+            let repair = WebDAVRouteRepair(source: source, route: webDAVRoute,
+                                           store: isTestingDraft ? nil : webDAVSourceStore)
+            return TVWebDAVDirectoryLister(source: source, credential: credential, routeRepair: repair)
         case .openList: // 与 iPhone、Mac 同一个连接器:登录、令牌、翻页与文件夹密码三端同码。
             return TVConnectorLister(connector: OpenListSource(source: source, password: credential?.password ?? "", username: credential?.username, isDraft: isTestingDraft))
         case .ftp:

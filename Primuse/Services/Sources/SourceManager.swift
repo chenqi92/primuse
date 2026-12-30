@@ -3650,6 +3650,7 @@ final class SourceManager {
     /// Connector lifecycle and scope validation are internal bookkeeping. Directory
     /// browser views resolve a connector while SwiftUI is evaluating `body`; tracking
     /// these mutations would invalidate that same body and create a render loop.
+    @ObservationIgnored weak var webDAVSourceStore: SourcesStore?
     @ObservationIgnored private let connectorFactory: ((MusicSource) -> any MusicSourceConnector)?
     @ObservationIgnored private var connectors: [String: any MusicSourceConnector] = [:]
     @ObservationIgnored private var connectorScopeFingerprints: [String: String] = [:]
@@ -4260,7 +4261,7 @@ extension SourceManager {
             // Validate the original source's credential scope, then pin this
             // temporary connector to exactly one route without publishing it.
             build = RoutedConnectorBuild(
-                connector: directConnector(for: source.applyingConnectionCandidate(diagnosticCandidate)),
+                connector: directConnector(for: source.applyingConnectionCandidate(diagnosticCandidate), webDAVRoute: diagnosticCandidate.kind),
                 routeOwner: nil
             )
         } else {
@@ -4426,7 +4427,8 @@ extension SourceManager {
         return RoutedConnectorBuild(connector: connector, routeOwner: routeOwner)
     }
 
-    func directConnector(for source: MusicSource, draft: SourceDraftCredentials? = nil) -> any MusicSourceConnector {
+    func directConnector(for source: MusicSource, draft: SourceDraftCredentials? = nil,
+                         webDAVRoute: SourceConnectionCandidateKind? = nil) -> any MusicSourceConnector {
         if let connectorFactory { return connectorFactory(source) }
         func protectedConnector(_ build: (String) -> any MusicSourceConnector) -> any MusicSourceConnector {
             if let draft { return build(draft.secret) }
@@ -4473,14 +4475,12 @@ extension SourceManager {
         case .webdav, .infiniCloud:
             connector = protectedConnector { password in
                 WebDAVSource(
-                    sourceID: source.id,
-                    host: source.host ?? "",
-                    port: source.port,
-                    useSsl: source.useSsl,
-                    basePath: source.basePath,
-                    username: source.username ?? "",
-                    password: password,
-                    alternateTLSValidationHostname: source.alternateTLSValidationHostname
+                    sourceID: source.id, host: source.host ?? "", port: source.port,
+                    useSsl: source.useSsl, basePath: source.basePath,
+                    username: source.username ?? "", password: password,
+                    alternateTLSValidationHostname: source.alternateTLSValidationHostname,
+                    routeRepair: WebDAVRouteRepair(source: source, route: webDAVRoute,
+                                                   store: draft == nil ? webDAVSourceStore : nil)
                 )
             }
         case .openList:
@@ -7223,7 +7223,7 @@ extension SourceManager {
             resolvedLegacyAudioCacheNames[sourceID] = nil
             forgetLegacyAudioCacheLookups(sourceID: sourceID)
 
-            if let connector = connectors.removeValue(forKey: sourceID) {
+            if let connector = connectors.removeValue(forKey: sourceID), WebDAVRouteRepair.committingSourceID != sourceID {
                 retireConnectorAsynchronously(connector)
             }
             connectorScopeFingerprints[sourceID] = nil

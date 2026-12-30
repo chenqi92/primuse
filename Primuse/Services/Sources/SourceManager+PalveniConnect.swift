@@ -37,7 +37,9 @@ extension SourceManager {
         draft: SourceDraftCredentials? = nil,
         ports: any PalveniConnectDiagnosticEndpointOpening = PalveniConnectEndpointPool.shared
     ) -> RoutedConnectorCandidate {
-        let placeholder = directConnector(for: source.applyingConnectionCandidate(candidate), draft: draft)
+        let placeholder = directConnector(
+            for: source.applyingConnectionCandidate(candidate), draft: draft, webDAVRoute: candidate.kind
+        )
         guard candidate.kind == .palveniConnect, let binding = source.usablePalveniConnectBinding else {
             let unavailableResolve: (@Sendable () async throws -> any MusicSourceConnector)? =
                 candidate.kind == .palveniConnect

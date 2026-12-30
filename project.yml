@@ -495,6 +495,7 @@ targets:
       - path: PrimuseTests/RemoteMediaHTTPErrorTests.swift
       - path: PrimuseTests/PlexSignInQuotaTests.swift
       - path: PrimuseTests/WebDAVDirectoryQuotaTests.swift
+      - path: PrimuseTests/WebDAVRouteRepairTests.swift
       - path: PrimuseTests/Wave1CloudWebDAVIncrementalScanTests.swift
       - path: PrimuseTests/LastFmSimilarQuotaTests.swift
       - path: PrimuseTests/ArtistMetadataStoreTests.swift
@@ -1077,6 +1078,7 @@ targets:
       - path: Primuse/Services/Sources/PagedSongCatalogPage.swift
       - path: Primuse/Services/Sources/ServerSearchProtocols.swift
       - path: Primuse/Services/Sources/WebDAVMultistatusParser.swift
+      - path: Primuse/Services/Sources/WebDAVRouteRepair.swift
       - path: Primuse/Services/Sources/LibNFSSession.swift
       - path: Primuse/Services/Sources/SourceErrors.swift
       - path: Primuse/Utilities/Extensions/URL+AudioFormat.swift

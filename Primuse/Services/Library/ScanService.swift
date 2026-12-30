@@ -1005,16 +1005,13 @@ extension ScanService {
             MainActor.assumeIsolated {
                 self.finishStartupStateLoading()
                 for sourceID in sourceIDs {
-                    if cameFromRemote,
-                       let source = changedSources[sourceID],
+                    if cameFromRemote, let source = changedSources[sourceID],
                        self.scanScopeIsCurrent(for: source) {
                         continue
                     }
                     self.sourceWasRepaired(sourceID)
                     let wasScanning = self.activeTasks[sourceID] != nil
-                    if wasScanning {
-                        self.cancelScan(for: sourceID)
-                    }
+                    if wasScanning { self.cancelScan(for: sourceID) }
                     guard let previous = previousSources[sourceID], let current = changedSources[sourceID] else {
                         self.removeCheckpoint(for: sourceID)
                         self.invalidateSyncState(for: sourceID)
@@ -1030,6 +1027,9 @@ extension ScanService {
                     }
                     if !self.carrySyncStateAcrossContentNeutralEdit(previous: previous, current: current) {
                         self.invalidateSyncState(for: sourceID)
+                    }
+                    if wasScanning, WebDAVRouteRepair.committingSourceID == sourceID {
+                        Task { @MainActor [weak self] in self?.contentNeutralEditResumeHandler?(sourceID) }
                     }
                 }
             }

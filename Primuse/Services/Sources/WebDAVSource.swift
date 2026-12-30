@@ -14,7 +14,8 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     private let host: String
     private let port: Int?
     private let useSsl: Bool
-    let basePath: String?
+    private(set) var basePath: String?
+    private let routeRepair: WebDAVRouteRepair?
     let username: String
     private let password: String
     private let alternateTLSValidationHostname: String?
@@ -61,6 +62,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         username: String,
         password: String,
         alternateTLSValidationHostname: String? = nil,
+        routeRepair: WebDAVRouteRepair? = nil,
         mutationSession: URLSession? = nil,
         sessionConfiguration: @escaping @Sendable () -> URLSessionConfiguration = { .default },
         quotaRegistry: RequestQuotaRegistry = .shared,
@@ -75,6 +77,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         self.port = port
         self.useSsl = useSsl
         self.basePath = basePath
+        self.routeRepair = routeRepair
         self.username = username
         self.password = password
         self.alternateTLSValidationHostname = alternateTLSValidationHostname
@@ -1353,8 +1356,31 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         depth: String = "1",
         overrideSession: URLSession? = nil
     ) async throws -> [RemoteFileItem] {
-        let baseURL = try serverURL()
-        var directoryURL = try fileURL(for: path)
+        let generation = connectionGeneration
+        let root = try serverURL()
+        do {
+            return try await readDirectory(
+                at: path, baseURL: root, depth: depth, overrideSession: overrideSession,
+                completedRateLimitWaits: completedRateLimitWaits, separatesUnauthorized: separatesUnauthorized
+            )
+        } catch let failure as RemoteDirectoryHTTPStatusError {
+            guard failure.statusCode == 405, !failure.isRateLimited, path == "/", overrideSession == nil,
+                  let routeRepair, basePath != routeRepair.pathPrefix else { throw failure }
+            let trial = try await routeRepair.trialURL(from: root)
+            guard connectionGeneration == generation else { throw CancellationError() }
+            let entries = try await readDirectory(at: path, baseURL: trial, depth: depth, requireCollection: true)
+            guard connectionGeneration == generation else { throw CancellationError() }
+            try await routeRepair.commit()
+            basePath = routeRepair.pathPrefix
+            return entries
+        }
+    }
+
+    private func readDirectory(
+        at path: String, baseURL: URL, depth: String, overrideSession: URLSession? = nil,
+        completedRateLimitWaits: Int = 0, separatesUnauthorized: Bool = false, requireCollection: Bool = false
+    ) async throws -> [RemoteFileItem] {
+        var directoryURL = try fileURL(for: path, relativeTo: baseURL)
         if !directoryURL.absoluteString.hasSuffix("/") {
             directoryURL = URL(string: directoryURL.absoluteString + "/") ?? directoryURL
         }
@@ -1364,20 +1390,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         )
         request.setValue(depth, forHTTPHeaderField: "Depth")
         request.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data(
-            """
-            <?xml version="1.0" encoding="utf-8"?>
-            <D:propfind xmlns:D="DAV:">
-              <D:prop>
-                <D:displayname/>
-                <D:resourcetype/>
-                <D:getcontentlength/>
-                <D:getlastmodified/>
-                <D:getetag/>
-              </D:prop>
-            </D:propfind>
-            """.utf8
-        )
+        request.httpBody = WebDAVMultistatusParser.directoryProperties
         guard let quota = WebDAVDirectoryRequestPolicy.quota(url: directoryURL, username: username) else {
             throw URLError(.badURL)
         }
@@ -1423,7 +1436,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             throw SourceError.connectionFailed("Invalid WebDAV directory path")
         }
 
-        let entries = try WebDAVMultistatusParser.parse(data).listedEntries(in: path) { href in
+        let entries = try WebDAVMultistatusParser.parse(data).listedEntries(in: path, requireCollection: requireCollection) { href in
             sourcePath(forWebDAVHref: href, baseURL: baseURL, requestURL: directoryURL) == currentSourcePath
         }
         let items = entries.compactMap { entry -> RemoteFileItem? in
@@ -1554,20 +1567,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         var request = try makeWebDAVRequest(url: resourceURL, method: "PROPFIND")
         request.setValue("0", forHTTPHeaderField: "Depth")
         request.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data(
-            """
-            <?xml version="1.0" encoding="utf-8"?>
-            <D:propfind xmlns:D="DAV:">
-              <D:prop>
-                <D:displayname/>
-                <D:resourcetype/>
-                <D:getcontentlength/>
-                <D:getlastmodified/>
-                <D:getetag/>
-              </D:prop>
-            </D:propfind>
-            """.utf8
-        )
+        request.httpBody = WebDAVMultistatusParser.directoryProperties
         let (data, response) = try await mutationData(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw EmbeddedMetadataWritebackSourceError.invalidResponse
@@ -1910,8 +1910,8 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         )
     }
 
-    func fileURL(for path: String) throws -> URL {
-        var url = try serverURL()
+    func fileURL(for path: String, relativeTo root: URL? = nil) throws -> URL {
+        var url = try root ?? serverURL()
         let relative = sourceRelativePath(path)
         for component in relative.split(separator: "/") {
             url.appendPathComponent(String(component), isDirectory: false)

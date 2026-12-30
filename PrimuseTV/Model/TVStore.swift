@@ -812,9 +812,9 @@ final class TVStore {
         self.library.updateCatalogSourceNames(Dictionary(
             initialSources.sources.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }
         ))
+        scanner.webDAVSourceStore = initialSources
         scanner.readingEnvironment = { [weak self] offline in
-            .current(playbackActive: self?.isPlaying == true || self?.isLoading == true,
-                     offlineSource: offline)
+            .current(playbackActive: self?.isPlaying == true || self?.isLoading == true, offlineSource: offline)
         }
         engine.onEnded = { [weak self] in self?.handlePlaybackEnded() }
         engine.onFailure = { [weak self] message in
@@ -2681,12 +2681,11 @@ extension TVStore {
         } else if let username = source.username, !username.isEmpty {
             credential.username = username
         }
-        return await testConnection(source: source, credential: credential)
+        return await testConnection(source: source, credential: credential, isDraft: true)
     }
 
     private func testConnection(
-        source: MusicSource,
-        credential cred: SourceCredential
+        source: MusicSource, credential cred: SourceCredential, isDraft: Bool = false
     ) async -> String {
         let id = source.id
         if source.type == .fnMusic {
@@ -2782,8 +2781,9 @@ extension TVStore {
                 return TVSourceErrorText.message(error: error)
             }
         }
-        guard let song = await firstLibrarySong(ofSourceID: id) else {
-            if let lister = scanner.makeLister(source: source, credential: cred) {
+        guard source.type != .webdav, let song = await firstLibrarySong(ofSourceID: id) else {
+            let directoryScanner = isDraft && source.type == .webdav ? TVSourceScanner() : scanner
+            if let lister = directoryScanner.makeLister(source: source, credential: cred) {
                 do {
                     _ = try await lister.list("/")
                     return PMString("ext.tv.test.connectedPrefix") + (source.host ?? PMString("ext.tv.test.resolved"))

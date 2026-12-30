@@ -859,7 +859,7 @@ final class WebDAVDirectoryQuotaTests: XCTestCase {
     }
 }
 
-private final class DirectoryQuotaFixture: @unchecked Sendable {
+final class DirectoryQuotaFixture: @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) -> (Int, [String: String], Data)?
     let id = UUID().uuidString
     let clock = DirectoryQuotaClock()
@@ -919,7 +919,7 @@ private final class DirectoryAttemptCounter: @unchecked Sendable {
     func next() -> Int { lock.withLock { value += 1; return value } }
 }
 
-private final class DirectoryQuotaProtocol: URLProtocol {
+final class DirectoryQuotaProtocol: URLProtocol {
     private let completionLock = NSLock()
     private var finished = false
     private static let lock = NSLock()
@@ -950,7 +950,7 @@ private final class DirectoryQuotaProtocol: URLProtocol {
     override func stopLoading() { completionLock.withLock { finished = true } }
 }
 
-private final class DirectoryQuotaClock: @unchecked Sendable {
+final class DirectoryQuotaClock: @unchecked Sendable {
     private let lock = NSLock()
     private var instant: TimeInterval = 0
     private var sleepers: [UUID: (TimeInterval, CheckedContinuation<Void, Error>)] = [:]
