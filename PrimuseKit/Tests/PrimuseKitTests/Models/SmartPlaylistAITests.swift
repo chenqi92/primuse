@@ -4,6 +4,24 @@ import Testing
 
 @Suite("AI smart playlist persistence")
 struct SmartPlaylistAITests {
+    @Test func editorialDescriptionSurvivesRegenerationAndCanBeCleared() throws {
+        let original = AISmartPlaylistConfiguration().appending(prompt: "Night drive", selections: [])
+        var smart = SmartPlaylist(name: "Radio", aiConfiguration: original)
+        func roundTrip(_ value: SmartPlaylist) throws -> SmartPlaylist {
+            try JSONDecoder().decode(SmartPlaylist.self, from: JSONEncoder().encode(value))
+        }
+        #expect(try roundTrip(smart).displayDescription == "Night drive")
+        smart.descriptionText = "After the last light"
+        smart.aiConfiguration = original.appending(prompt: "More jazz", selections: [])
+        #expect(try roundTrip(smart).displayDescription == "After the last light")
+        smart.descriptionText = ""
+        let cleared = try roundTrip(smart)
+        #expect(cleared.displayDescription.isEmpty)
+        #expect(cleared.aiConfiguration?.lastPrompt == "More jazz")
+        smart.descriptionText = nil
+        #expect(try roundTrip(smart).displayDescription == "More jazz")
+    }
+
     @Test func editingSceneReplacesSongsAndRoundTripsThePrompt() throws {
         let old = selection(songID: "old", filePath: "/old.flac")
         let new = selection(songID: "new", filePath: "/new.flac")

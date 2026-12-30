@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "За схемою";
 "home_freeform_play_button_show" = "Показати";
 "home_freeform_play_button_hide" = "Приховати";
+
+"home_freeform_style_editorial" = "У центрі уваги";
+"home_editorial_hint" = "Додайте опис у меню картки самостійно або за допомогою ШІ. Без опису залишиться звичайна обкладинка.";
+"home_editorial_ai" = "Опис із треками від ШІ";
+"home_editorial_start" = "Почніть із «%@»";
+"home_editorial_pair" = "Від «%@» до «%@»";
+"home_editorial_tv" = "Додайте опис, щоб він з’явився поруч з обкладинкою.";

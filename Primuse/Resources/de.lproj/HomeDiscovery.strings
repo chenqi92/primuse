@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "Wie Vorlage";
 "home_freeform_play_button_show" = "Einblenden";
 "home_freeform_play_button_hide" = "Ausblenden";
+
+"home_freeform_style_editorial" = "Im Fokus";
+"home_editorial_hint" = "Schreibe über das Kartenmenü einen Kurztext oder lass ihn von KI ausfüllen. Ohne Text bleibt das einfache Cover.";
+"home_editorial_ai" = "Kurztext mit KI-Titelauswahl";
+"home_editorial_start" = "Zum Einstieg „%@“";
+"home_editorial_pair" = "Von „%@“ bis „%@“";
+"home_editorial_tv" = "Mit einem Kurztext erscheint Text neben dem Cover.";

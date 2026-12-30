@@ -19,7 +19,9 @@ extension SmartPlaylistDetailView {
     }
 
     func playlistSummary(_ smart: SmartPlaylist) -> String {
+        if let description = smart.descriptionText, !description.isEmpty { return description }
         if smart.effectiveKind == .ai {
+            if smart.descriptionText == "" { return String(localized: "ai_smart_playlists_section") }
             guard let prompt = smart.aiConfiguration?.lastPrompt, !prompt.isEmpty else {
                 return String(localized: "ai_smart_playlists_section")
             }

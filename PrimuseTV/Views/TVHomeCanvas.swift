@@ -554,7 +554,7 @@ private struct TVHomeSlice: View {
                 .padding(.horizontal, 20).padding(.vertical, 26)
             }
             .frame(height: cellHeight + 52)
-        case .horizontalList, .coverCarousel, .artistCards, .heroBanner, .collageCard:
+        case .horizontalList, .coverCarousel, .artistCards, .heroBanner, .collageCard, .editorial:
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHGrid(rows: Array(repeating: GridItem(.fixed(cellHeight), spacing: 22),
                                       count: min(items.count, max(1, block.rowCount))), spacing: 26) {
@@ -586,6 +586,7 @@ private struct TVHomeSlice: View {
     private var cellHeight: CGFloat {
         switch block.displayStyle {
         case .horizontalList: 112
+        case .editorial: cover + 148
         case .coverCarousel, .depthCarousel, .artistCards: cover + 96
         case .collageCard: cover + 136
         default: cover + 40
@@ -670,6 +671,7 @@ private struct TVHomeCoverTilt: ViewModifier {
 }
 
 private struct TVHomeCell: View {
+    @Environment(TVStore.self) private var store
     let item: TVHomeItem
     let block: HomeFreeformBlock
     let cover: CGFloat
@@ -684,8 +686,35 @@ private struct TVHomeCell: View {
         return block.iconName ?? "music.note"
     }
 
+    private var excerpt: String? {
+        let library = store.library
+        switch item {
+        case .album(let album):
+            let artist = album.artist == String(localized: "unknown_artist") ? "" : album.artist
+            let subject = LibraryInsightSubject.album(title: album.title, artist: artist, year: album.year, genres: [], tracks: [])
+            return HomeEditorialCopy.excerpt(for: subject, library: library, title: item.title)
+        case .playlist(let list):
+            if list.kind == .smart {
+                guard let smart = library.allSmartPlaylists.first(where: { $0.id == list.id && !$0.isDeleted }) else { return nil }
+                return HomeEditorialCopy.excerpt(for: smart)
+            }
+            return HomeEditorialCopy.excerpt(library.playlist(id: list.id)?.descriptionText, title: item.title)
+        default: return nil
+        }
+    }
+
     @ViewBuilder var body: some View {
         switch block.displayStyle {
+        case .editorial:
+            if let excerpt {
+                HomeEditorialCard(title: item.title, detail: item.subtitle, excerpt: excerpt,
+                                  tint: tint, side: cover + 58, artwork: artwork)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    artwork(cover)
+                    caption
+                }.frame(width: cover, alignment: .leading)
+            }
         case .colorBlocks:
             TVHomeColorTile(title: item.title, subtitle: item.subtitle, icon: icon, tint: tint)
         case .coverCarousel, .depthCarousel, .artistCards, .coverGrid:

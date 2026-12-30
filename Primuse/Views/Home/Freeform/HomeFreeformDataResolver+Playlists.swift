@@ -266,8 +266,8 @@ extension HomeFreeformDataResolver {
         case .slice(_, let ids):
             return ids
         case .playlist(let playlist, _):
-            let removed = library.locallyRemovedMirrorSongs(in: playlist.id)
-            return Array(library.songIDs(forPlaylist: playlist.id).filter { !removed.contains($0) }.prefix(maxPlayableQueueIDs))
+            guard let members = await library.playlistMemberIDsOffTheMain(playlist.id) else { return [] }
+            return await library.visiblePlaylistPrefix(members, limit: maxPlayableQueueIDs) ?? []
         case .smartPlaylist(let smart, _):
             let ids = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: PlayHistoryStore.shared)
             return Array(ids.prefix(maxPlayableQueueIDs))

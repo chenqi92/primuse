@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "ตามเค้าโครง";
 "home_freeform_play_button_show" = "แสดง";
 "home_freeform_play_button_hide" = "ซ่อน";
+
+"home_freeform_style_editorial" = "ไฮไลต์";
+"home_editorial_hint" = "เขียนคำแนะนำในเมนูการ์ดหรือใช้ AI ช่วยเขียน เว้นว่างไว้เพื่อแสดงปกแบบปกติ";
+"home_editorial_ai" = "สร้างคำแนะนำจากเพลงที่ AI เลือก";
+"home_editorial_start" = "เริ่มฟังจาก “%@”";
+"home_editorial_pair" = "จาก “%@” ถึง “%@”";
+"home_editorial_tv" = "เพิ่มคำแนะนำเพื่อแสดงข้างปก";

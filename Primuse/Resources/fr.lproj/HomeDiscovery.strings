@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "Selon la disposition";
 "home_freeform_play_button_show" = "Afficher";
 "home_freeform_play_button_hide" = "Masquer";
+
+"home_freeform_style_editorial" = "À la une";
+"home_editorial_hint" = "Dans le menu de la carte, écrivez une présentation ou utilisez l’IA. Laissez ce champ vide pour garder la pochette simple.";
+"home_editorial_ai" = "Créer une intro avec la sélection IA";
+"home_editorial_start" = "Pour commencer, « %@ »";
+"home_editorial_pair" = "De « %@ » à « %@ »";
+"home_editorial_tv" = "Ajoutez une présentation pour l’afficher à côté de la pochette.";

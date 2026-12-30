@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "Według układu";
 "home_freeform_play_button_show" = "Pokaż";
 "home_freeform_play_button_hide" = "Ukryj";
+
+"home_freeform_style_editorial" = "Wyróżnione";
+"home_editorial_hint" = "W menu karty dodaj opis lub użyj AI. Puste pole pozostawi zwykłą okładkę.";
+"home_editorial_ai" = "Opis z utworami wybranymi przez AI";
+"home_editorial_start" = "Zacznij od „%@”";
+"home_editorial_pair" = "Od „%@” do „%@”";
+"home_editorial_tv" = "Dodaj opis, aby pojawił się obok okładki.";

@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "По схеме";
 "home_freeform_play_button_show" = "Показать";
 "home_freeform_play_button_hide" = "Скрыть";
+
+"home_freeform_style_editorial" = "В центре внимания";
+"home_editorial_hint" = "Добавьте описание в меню карточки вручную или с помощью ИИ. Без описания останется обычная обложка.";
+"home_editorial_ai" = "Описание с треками от ИИ";
+"home_editorial_start" = "Начните с «%@»";
+"home_editorial_pair" = "От «%@» до «%@»";
+"home_editorial_tv" = "Добавьте описание, чтобы оно появилось рядом с обложкой.";

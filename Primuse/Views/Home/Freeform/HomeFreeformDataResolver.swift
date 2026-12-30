@@ -60,6 +60,9 @@ enum HomeFreeformDataResolver {
         let icon = defaultIcon(for: block)
         let limit = max(1, block.itemLimit)
 
+        if block.displayStyle == .editorial, let entry = editorialEntry(for: block.source) {
+            return await resolveCuratedGroup(block: block, title: title, icon: icon, entries: [entry], limit: 1, library: library)
+        }
         switch block.source {
         case .classicWidget:
             return HomeFreeformResolvedBlock(
@@ -147,6 +150,18 @@ enum HomeFreeformDataResolver {
                 block: block, feed: feed, title: title, icon: icon, limit: limit,
                 library: library, snapshot: snapshot, books: books, radioStore: radioStore
             )
+        }
+    }
+
+    private static func editorialEntry(for source: HomeFreeformBlockSource) -> HomeFreeformCuratedEntry? {
+        switch source {
+        case .playlist(let id, let name):
+            .init(id: "playlist:\(id)", kind: .playlist, targetID: id, title: name)
+        case .smartPlaylist(let id, let name, .summaryCard):
+            .init(id: "smart:\(id)", kind: .smartPlaylist, targetID: id, title: name)
+        case .artist(let id, let name, .summaryCard):
+            .init(id: "artist:\(id)", kind: .artist, targetID: id, title: name)
+        default: nil
         }
     }
 
@@ -526,7 +541,7 @@ enum HomeFreeformDataResolver {
                 }
             }
             #endif
-            let items: [HomeFreeformCardItem] = playlistTiles.prefix(limit).map { tile in
+            var items: [HomeFreeformCardItem] = playlistTiles.prefix(limit).map { tile in
                 let countText = LibraryCountText.songs(tile.songCount)
                 return HomeFreeformCardItem(
                     id: "playlist:\(tile.playlist.id)", title: tile.playlist.name,
@@ -535,9 +550,31 @@ enum HomeFreeformDataResolver {
                     payload: .playlist(tile.playlist, songCount: tile.songCount)
                 )
             }
+            var count = playlistTiles.count
+            if block.displayStyle == .editorial {
+                let hidden = PlaylistHiddenState.shared
+                let lists = library.allSmartPlaylists.lazy.filter { smart in
+                    !smart.isDeleted && !hidden.isHidden(PlaylistGrouping.reference(id: smart.id, smart: true))
+                }
+                // 普通歌单保持原先的相对顺序，只在前缀内按更新时间插入智能歌单。
+                for smart in lists.prefix(limit) {
+                    let summary = HomePlaylistEntry.smartSummary(smart)
+                    let card = HomeFreeformCardItem(
+                        id: "smart:\(smart.id)", title: smart.name, subtitle: summary, badge: summary, tintHex: block.tintHex,
+                        symbolName: smart.effectiveKind == .ai ? "sparkles" : "slider.horizontal.3", coverSongs: [],
+                        payload: .smartPlaylist(smart, songCount: smart.aiConfiguration?.selections.count ?? 0))
+                    let slot = items.firstIndex { item in
+                        guard case .playlist(let regular, _) = item.payload else { return false }
+                        return regular.updatedAt < smart.updatedAt
+                    } ?? items.count
+                    items.insert(card, at: slot)
+                    count += 1
+                }
+                items = Array(items.prefix(limit))
+            }
             return HomeFreeformResolvedBlock(
                 headerTitle: title, headerSubtitle: block.subtitle, iconName: icon, tintHex: block.tintHex,
-                items: items, playableSongIDs: [], totalCount: playlistTiles.count,
+                items: items, playableSongIDs: [], totalCount: count,
                 builtinDestination: .playlists, viewAllSlice: nil
             )
 

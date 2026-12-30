@@ -504,6 +504,11 @@ public struct SmartPlaylist: Codable, Identifiable, Hashable, Sendable {
     public var kind: SmartPlaylistKind?
     /// Present only for AI playlists. Rule playlists keep this nil.
     public var aiConfiguration: AISmartPlaylistConfiguration?
+    /// nil 跟随最近一次选歌描述，空串表示用户已主动清空简介。
+    public var descriptionText: String?
+    public var displayDescription: String {
+        descriptionText ?? (effectiveKind == .ai ? aiConfiguration?.lastPrompt : nil) ?? ""
+    }
     /// 匹配上限 (nil = 不限)。命中超过此数时按 sortField 截断。
     public var limit: Int?
     public var sortField: SmartPlaylistSortField
@@ -558,6 +563,7 @@ public struct SmartPlaylist: Codable, Identifiable, Hashable, Sendable {
         case groupCombinator
         case kind
         case aiConfiguration
+        case descriptionText
         case limit
         case sortField
         case sortDirection
@@ -580,6 +586,7 @@ public struct SmartPlaylist: Codable, Identifiable, Hashable, Sendable {
         self.groupCombinator = try container.decodeIfPresent(SmartPlaylistCombinator.self, forKey: .groupCombinator)
         self.kind = try container.decodeIfPresent(SmartPlaylistKind.self, forKey: .kind)
         self.aiConfiguration = try container.decodeIfPresent(AISmartPlaylistConfiguration.self, forKey: .aiConfiguration)
+        descriptionText = try container.decodeIfPresent(String.self, forKey: .descriptionText)
         self.limit = try container.decodeIfPresent(Int.self, forKey: .limit)
         self.sortField = try container.decodeIfPresent(SmartPlaylistSortField.self, forKey: .sortField) ?? .dateAdded
         self.sortDirection = try container.decodeIfPresent(SmartPlaylistSortDirection.self, forKey: .sortDirection) ?? .descending
@@ -601,6 +608,7 @@ public struct SmartPlaylist: Codable, Identifiable, Hashable, Sendable {
         try container.encodeIfPresent(groupCombinator, forKey: .groupCombinator)
         try container.encodeIfPresent(kind, forKey: .kind)
         try container.encodeIfPresent(aiConfiguration, forKey: .aiConfiguration)
+        try container.encodeIfPresent(descriptionText, forKey: .descriptionText)
         try container.encodeIfPresent(limit, forKey: .limit)
         try container.encode(sortField, forKey: .sortField)
         try container.encode(sortDirection, forKey: .sortDirection)

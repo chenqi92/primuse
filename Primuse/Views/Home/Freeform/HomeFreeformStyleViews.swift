@@ -72,6 +72,19 @@ struct HomeFreeformStyleSchematic: View {
                     }
                 }
 
+            case .editorial:
+                HStack(spacing: 3) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Capsule().fill(secondaryFill).frame(width: 11, height: 2)
+                        Capsule().fill(fill).frame(height: 4)
+                        Capsule().fill(fill).frame(width: 15, height: 4)
+                        Capsule().fill(secondaryFill).frame(height: 2)
+                        Capsule().fill(secondaryFill).frame(height: 2)
+                    }
+                    RoundedRectangle(cornerRadius: 3).fill(fill).frame(width: 22, height: 26)
+                }
+                .padding(3)
+                .background(secondaryFill.opacity(0.25), in: .rect(cornerRadius: 4))
             case .depthCarousel:
                 HStack(spacing: -3) {
                     ForEach(-1...1, id: \.self) { position in
@@ -198,6 +211,8 @@ struct HomeFreeformArtworkThumb: View {
                 playlistEntryArtwork(.playlist(playlist))
             } else if case .smartPlaylist(let smart, _) = item.payload {
                 playlistEntryArtwork(.smart(smart))
+            } else if case .album(let album) = item.payload, item.coverSongs.isEmpty, !fillsProposedSize {
+                AlbumArtworkView(album: album, size: size, cornerRadius: cornerRadius)
             } else if prefersCollage, item.coverSongs.count >= 4 {
                 collageGrid
             } else if let first = item.coverSongs.first {
@@ -336,6 +351,8 @@ struct HomeFreeformSectionStyleRenderer: View {
             horizontalListView
         case .coverCarousel:
             coverCarouselView
+        case .editorial:
+            editorialView
         case .depthCarousel:
             depthCarouselView
         case .coverGrid:

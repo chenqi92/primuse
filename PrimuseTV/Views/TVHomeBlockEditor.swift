@@ -258,11 +258,14 @@ struct TVHomeBlockEditor: View {
                             }
                         }
                         option("home_freeform_section_style", Texts.string(style.titleKey)) {
-                            ForEach(HomeFreeformPolicy.supportedStyles(for: block.source)) { choice in
+                            ForEach(HomeFreeformPolicy.supportedStyles(for: block.source, showsPlaylistSongs: block.showsPlaylistSongs)) { choice in
                                 Button(Texts.string(choice.titleKey)) {
                                     if style != choice { TVHomeLayout.setStyle(choice, on: &block) }
                                 }
                             }
+                        }
+                        if style == .editorial {
+                            Text(Texts.string("home_editorial_tv")).tvFont(.caption).foregroundStyle(TVColor.textMuted)
                         }
                         if TVHomeLayout.granularity(block.source) != .summaryCard {
                             number(String(localized: "home_count_label"), value: $block.itemLimit, range: limits)

@@ -117,6 +117,25 @@ final class HomeUnfoldedPhoneTests: XCTestCase {
         try await assertCarouselWidth(172)
     }
 
+    func testEditorialAlbumChangesWidthOnlyWhenItHasAnIntroduction() async throws {
+        let scheme = HomeFreeformScheme(id: "fixture", name: "Fixture", blocks: [
+            HomeFreeformBlock(id: "albums", displayStyle: .editorial, source: .dynamicFeed(.recentlyAddedAlbums)),
+        ])
+        let workspace = HomeFreeformWorkspace(activeMode: .freeform(schemeID: scheme.id), schemes: [scheme])
+        defaults.set(workspace.encoded(), forKey: HomeFreeformWorkspace.storageKey)
+        let subject = LibraryInsightSubject.album(title: Self.titles[1], artist: "Fixture Artist", year: nil,
+                                                   genres: [], tracks: [])
+        let store = LibraryInsightStore.shared
+        defer { unmount() }
+        try await show(.home, on: Self.inner)
+        try await assertCarouselWidth(172)
+        store.saveEdit(subject, summary: "An evening by the river", tags: [], aiDraft: nil, library: library)
+        // 相邻两张的中心距扣除间隔，等于一张普通封面与一张图文卡的平均宽度。
+        try await assertCarouselWidth((172 + 344) / 2)
+        store.remove(subject, library: library)
+        try await assertCarouselWidth(172)
+    }
+
     /// 可访问区域只包住图片和文字，量相邻两张卡的中心距，扣掉横排间隔。
     private func assertCarouselWidth(_ expected: CGFloat, file: StaticString = #filePath, line: UInt = #line) async throws {
         var width: CGFloat = 0

@@ -156,7 +156,7 @@ public enum HomeGridPolicy {
             case .compactHeight, .wide: return fitting(isSingle ? 300 : 165, spacing: 10, on: canvas)
             case .pad: return fitting(isSingle ? 250 : 220, spacing: 10, on: canvas)
             }
-        case .verticalList, .horizontalList, .coverCarousel, .depthCarousel, .heroBanner, .collageCard, .artistCards:
+        case .verticalList, .horizontalList, .coverCarousel, .depthCarousel, .editorial, .heroBanner, .collageCard, .artistCards:
             return nil
         }
     }

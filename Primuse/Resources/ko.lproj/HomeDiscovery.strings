@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "레이아웃 따름";
 "home_freeform_play_button_show" = "표시";
 "home_freeform_play_button_hide" = "숨기기";
+
+"home_freeform_style_editorial" = "스포트라이트";
+"home_editorial_hint" = "카드 메뉴에서 소개를 직접 작성하거나 AI로 채우세요. 비워 두면 기본 표지가 표시됩니다.";
+"home_editorial_ai" = "AI가 고른 곡으로 소개 만들기";
+"home_editorial_start" = "‘%@’부터 들어 보세요";
+"home_editorial_pair" = "‘%@’부터 ‘%@’까지";
+"home_editorial_tv" = "소개를 추가하면 표지 옆에 표시됩니다.";

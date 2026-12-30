@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "اتباع التخطيط";
 "home_freeform_play_button_show" = "إظهار";
 "home_freeform_play_button_hide" = "إخفاء";
+
+"home_freeform_style_editorial" = "تحت الأضواء";
+"home_editorial_hint" = "اكتب نبذة من قائمة البطاقة أو استخدم الذكاء الاصطناعي. اتركها فارغة لعرض الغلاف العادي.";
+"home_editorial_ai" = "إنشاء نبذة باختيارات الذكاء الاصطناعي";
+"home_editorial_start" = "ابدأ بـ «%@»";
+"home_editorial_pair" = "من «%@» إلى «%@»";
+"home_editorial_tv" = "أضف نبذة لعرضها بجوار الغلاف.";

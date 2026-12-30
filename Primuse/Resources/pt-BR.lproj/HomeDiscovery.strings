@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "Seguir layout";
 "home_freeform_play_button_show" = "Mostrar";
 "home_freeform_play_button_hide" = "Ocultar";
+
+"home_freeform_style_editorial" = "Destaques";
+"home_editorial_hint" = "No menu do cartão, escreva uma apresentação ou use a IA. Deixe em branco para manter a capa simples.";
+"home_editorial_ai" = "Criar texto com faixas escolhidas pela IA";
+"home_editorial_start" = "Comece por “%@”";
+"home_editorial_pair" = "De “%@” a “%@”";
+"home_editorial_tv" = "Adicione uma apresentação para exibi-la ao lado da capa.";

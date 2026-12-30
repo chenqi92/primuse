@@ -7,7 +7,7 @@ import PrimuseKit
 /// 用的是环境里那份首页模型，不是新建一个 —— 编辑时看到的必须就是用户首页的
 /// 真实内容和真实快照，另起一份会显示出不一样的东西。
 ///
-/// 右上角三样：方案切换（默认首页与各套自由排版按名字切换）、调整顺序、自定义（当前方案的设置与新建方案）。
+/// 顶部三项操作：方案切换（默认首页与各套自由排版按名字切换）、调整顺序、自定义（当前方案的设置与新建方案）。
 /// 长按编辑页里的任意区块也会打开调整顺序面板，并定位到那一块。
 struct HomeInterfaceEditor: View {
     // 可选取值：环境里没有首页模型时（理论上不会发生，设置页就挂在首页那棵树
@@ -23,6 +23,7 @@ struct HomeInterfaceEditor: View {
     @Environment(\.pmHeightClass) private var heightClass
     @Environment(\.pmIsPhoneIdiom) private var isPhoneIdiom
     @Environment(\.pmWindowCanvasSize) private var windowCanvasSize
+    @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     /// 自由排版编辑页滚动区的尺寸,和首页量的是同一块地方。
     @State private var editorCanvasSize: CGSize = .zero
     @State private var showsCustomizeSheet = false
@@ -36,6 +37,8 @@ struct HomeInterfaceEditor: View {
 
     var body: some View {
         let workspace = freeformWorkspace
+        // 展开时系统会给尾侧工具再留出一列，挤窄预览，编辑器算出的列数和默认条目数也会跟着变。
+        let inlineTools = verticalBarEdge != nil && canvasTraits.isUnfoldedPhone
         // 顶栏和几张面板挂在这一层外面，换方案时只换里面的页面。不用 Group：它的修饰符是分给里面每一种页面的，
         // 换一次页面，顶栏上那颗菜单、正开着的面板都可能跟着重建。
         ZStack {
@@ -57,24 +60,21 @@ struct HomeInterfaceEditor: View {
         .navigationTitle("interface_editor_home")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                HomeFreeformSchemeMenuButton(workspaceRawValue: $freeformRawValue)
-
-                Button {
-                    arrangeRequest = HomeArrangeSheetRequest(focusedID: nil)
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
+            if !inlineTools {
+                ToolbarItemGroup(placement: .topBarTrailing) { editorActions }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if inlineTools {
+                HStack(spacing: 4) {
+                    Spacer()
+                    editorActions
                 }
-                .accessibilityLabel(Text(HomeFreeformText.string("home_arrange_title")))
-                .accessibilityIdentifier("interfaceEditor.home.arrange")
-
-                Button {
-                    showsCustomizeSheet = true
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                }
-                .accessibilityLabel(Text(HomeFreeformText.string("home_freeform_customize")))
-                .accessibilityIdentifier("interfaceEditor.home.customize")
+                .buttonStyle(.borderless)
+                .controlSize(.large)
+                .padding(.horizontal, 20)
+                .frame(minHeight: 44)
+                .background(.bar)
             }
         }
         .sheet(isPresented: $showsCustomizeSheet) {
@@ -92,6 +92,29 @@ struct HomeInterfaceEditor: View {
                 mutateScheme(request.schemeID) { $0.replaceBlock(saved) }
             }
         }
+    }
+
+    @ViewBuilder
+    private var editorActions: some View {
+        HomeFreeformSchemeMenuButton(workspaceRawValue: $freeformRawValue)
+
+        Button {
+            arrangeRequest = HomeArrangeSheetRequest(focusedID: nil)
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(HomeFreeformText.string("home_arrange_title")))
+        .accessibilityIdentifier("interfaceEditor.home.arrange")
+
+        Button {
+            showsCustomizeSheet = true
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(HomeFreeformText.string("home_freeform_customize")))
+        .accessibilityIdentifier("interfaceEditor.home.customize")
     }
 
     /// 自由排版的预览按首页同一套判断取尺寸档位、排法与网格列数,才和真首页一个样。

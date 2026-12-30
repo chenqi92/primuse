@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "跟隨方案";
 "home_freeform_play_button_show" = "顯示";
 "home_freeform_play_button_hide" = "隱藏";
+
+"home_freeform_style_editorial" = "圖文精選";
+"home_editorial_hint" = "在卡片選單選擇「簡介」，自己寫或用 AI 填寫。留空時顯示一般封面。";
+"home_editorial_ai" = "AI 選曲寫導語";
+"home_editorial_start" = "從《%@》聽起";
+"home_editorial_pair" = "從《%@》聽到《%@》";
+"home_editorial_tv" = "加入簡介後，封面旁會顯示文字。";

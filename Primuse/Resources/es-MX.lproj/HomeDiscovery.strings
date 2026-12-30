@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "Seguir diseño";
 "home_freeform_play_button_show" = "Mostrar";
 "home_freeform_play_button_hide" = "Ocultar";
+
+"home_freeform_style_editorial" = "Destacados";
+"home_editorial_hint" = "Escribe una introducción en el menú de la tarjeta o usa la IA. Déjala en blanco para ver la portada sencilla.";
+"home_editorial_ai" = "Crear introducción con selecciones de IA";
+"home_editorial_start" = "Empieza con «%@»";
+"home_editorial_pair" = "De «%@» a «%@»";
+"home_editorial_tv" = "Agrega una introducción para verla junto a la portada.";

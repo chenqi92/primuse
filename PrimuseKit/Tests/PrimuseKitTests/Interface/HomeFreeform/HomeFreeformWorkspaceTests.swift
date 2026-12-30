@@ -51,6 +51,27 @@ struct HomeFreeformWorkspaceTests {
         #expect(!workspace.isFreeformActive)
     }
 
+    @Test func editorialOnlyAppearsForItemsWithAnIntroduction() throws {
+        let playlists = HomeFreeformBlockSource.curatedGroup(entries: [
+            .init(kind: .playlist, targetID: "one", title: "One"),
+            .init(kind: .smartPlaylist, targetID: "two", title: "Two"),
+        ])
+        for source in [playlists, .dynamicFeed(.allPlaylists), .dynamicFeed(.topArtists), .dynamicFeed(.recentlyAddedAlbums),
+                       .artist(artistID: "a", artistName: "A", granularity: .albums)] {
+            let block = HomeFreeformBlock(displayStyle: .editorial, itemLimit: 99, rowCount: 2, source: source)
+            #expect(block.displayStyle == .editorial)
+            #expect(block.rowCount == 1)
+            #expect(block.itemLimit == 20)
+            #expect(try JSONDecoder().decode(HomeFreeformBlock.self, from: JSONEncoder().encode(block)) == block)
+        }
+        #expect(!HomeFreeformPolicy.supportedStyles(for: playlists, showsPlaylistSongs: true).contains(.editorial))
+        #expect(!HomeFreeformPolicy.supportedStyles(for: .dynamicFeed(.recentlyAddedSongs)).contains(.editorial))
+        let mixed = HomeFreeformBlock(displayStyle: .editorial, showsPlaylistSongs: true, source: playlists)
+        #expect(mixed.displayStyle != .editorial)
+        #expect(mixed.showsPlaylistSongs)
+        #expect(HomeFreeformBlock(source: .dynamicFeed(.allPlaylists)).displayStyle == .coverCarousel)
+    }
+
     @Test func mixedPlaylistOrderAndCarouselSurviveSaving() throws {
         let source = HomeFreeformBlockSource.curatedGroup(entries: [
             .init(id: "a", kind: .playlist, targetID: "one", title: "A"),
@@ -87,7 +108,7 @@ struct HomeFreeformWorkspaceTests {
 
     @Test("Regional display styles clamp rows, columns, and item limits")
     func displayStylePolicyClamping() {
-        #expect(HomeFreeformDisplayStyle.allCases.count == 10)
+        #expect(HomeFreeformDisplayStyle.allCases.count == 11)
 
         var mandopop = HomeFreeformPreset.mandopop.makeBlock(localizedTitle: { $0.rawValue })
         #expect(mandopop.displayStyle == .compactCards)

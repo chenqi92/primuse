@@ -219,6 +219,7 @@ extension TVStore {
             return resolved
         case .playlist(let id, _), .smartPlaylist(let id, _, _):
             guard let playlist = playlists.first(where: { $0.id == id }) else { return [] }
+            if block.displayStyle == .editorial { return [.playlist(playlist)] }
             let members = try await homePlaylistIDs(playlist, limit: limit)
             guard let songs = await library.visibleSongsOffTheMain(ids: members, limit: limit) else {
                 throw LibraryCatalogReaderError.unavailable

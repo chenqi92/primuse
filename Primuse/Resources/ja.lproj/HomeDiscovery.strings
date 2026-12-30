@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "レイアウトに従う";
 "home_freeform_play_button_show" = "表示";
 "home_freeform_play_button_hide" = "非表示";
+
+"home_freeform_style_editorial" = "ピックアップ";
+"home_editorial_hint" = "カードのメニューから紹介文を入力するか、AI で作成できます。空欄のままにすると通常のカバーが表示されます。";
+"home_editorial_ai" = "AI の選曲で紹介文を作成";
+"home_editorial_start" = "「%@」から聴く";
+"home_editorial_pair" = "「%@」から「%@」まで";
+"home_editorial_tv" = "紹介文を追加するとカバーの横に表示されます。";

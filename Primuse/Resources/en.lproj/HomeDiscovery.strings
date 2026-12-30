@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "Follow Layout";
 "home_freeform_play_button_show" = "Show";
 "home_freeform_play_button_hide" = "Hide";
+
+"home_freeform_style_editorial" = "Spotlight";
+"home_editorial_hint" = "Use the card menu to write an intro or fill it in with AI. Leave it blank for a plain cover.";
+"home_editorial_ai" = "Create intro with AI picks";
+"home_editorial_start" = "Start with “%@”";
+"home_editorial_pair" = "From “%@” to “%@”";
+"home_editorial_tv" = "Add an intro to show text beside the cover.";

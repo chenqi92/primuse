@@ -146,7 +146,7 @@ struct HomeFreeformBlockEditorSheet: View {
     @ViewBuilder
     private var stylePickerSection: some View {
         let activeSource = effectiveSource
-        let supported = HomeFreeformPolicy.supportedStyles(for: activeSource)
+        let supported = HomeFreeformPolicy.supportedStyles(for: activeSource, showsPlaylistSongs: sourceTab == .playlistGroup && showsPlaylistSongs)
         if !supported.isEmpty {
             Section(HomeFreeformText.string("home_freeform_section_style")) {
                 // crash-pattern: allow lazy-grid-in-list 最多九种样式、一次就排完,不会来回估高
@@ -186,10 +186,8 @@ struct HomeFreeformBlockEditorSheet: View {
                     }
                 }
                 .padding(.vertical, 4)
-                if displayStyle == .artistCards {
-                    HomeArtistStylePicker(cardsOnly: true)
-                        .padding(.vertical, 2)
-                }
+                if displayStyle == .artistCards { HomeArtistStylePicker(cardsOnly: true).padding(.vertical, 2) }
+                if displayStyle == .editorial { HomeEditorialHint() }
             }
         }
     }
@@ -536,7 +534,7 @@ struct HomeFreeformBlockEditorSheet: View {
             }
             .pickerStyle(.segmented).accessibilityIdentifier("home.freeform.playlistContents")
             .onChange(of: showsPlaylistSongs) { _, songs in
-                if songs && initialBlock == nil { selectStyle(.horizontalList) }
+                if songs && (initialBlock == nil || displayStyle == .editorial) { selectStyle(.horizontalList) }
             }
         }
         HomeFreeformPlaylistGroupPickerSections(

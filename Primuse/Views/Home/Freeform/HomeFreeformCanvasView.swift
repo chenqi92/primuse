@@ -275,7 +275,7 @@ struct HomeFreeformCanvasView: View {
     }
 
     private func blockEditBar(_ block: HomeFreeformBlock, shownColumns: Int?) -> some View {
-        let supportedStyles = HomeFreeformPolicy.supportedStyles(for: block.source)
+        let supportedStyles = HomeFreeformPolicy.supportedStyles(for: block.source, showsPlaylistSongs: block.showsPlaylistSongs)
         let limitRange = HomeFreeformPolicy.itemLimitRange(for: block.displayStyle)
         let blockIndex = scheme.blocks.firstIndex(where: { $0.id == block.id }) ?? 0
 
@@ -374,6 +374,7 @@ struct HomeFreeformCanvasView: View {
                     blockStyleControlsRow(block, styles: supportedStyles, limitRange: limitRange, shownColumns: shownColumns, showsLabels: false)
                 }
                 if block.displayStyle == .artistCards { HomeArtistStylePicker(cardsOnly: true) }
+                if block.displayStyle == .editorial { HomeEditorialHint() }
             }
         }
         .padding(.horizontal, horizontalInset)
@@ -670,7 +671,7 @@ struct HomeFreeformBlockSectionView: View {
     private var loadingBlockPlaceholder: some View {
         let placeholderHeight: CGFloat = {
             switch block.displayStyle {
-            case .heroBanner, .collageCard: return 156
+            case .heroBanner, .collageCard, .editorial: return 156
             case .coverCarousel, .depthCarousel, .coverGrid, .artistCards: return 148
             case .verticalList, .horizontalList: return 120
             case .colorBlocks, .compactCards: return 92

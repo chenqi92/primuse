@@ -26,6 +26,7 @@ struct SmartPlaylistEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var name: String
+    @State private var descriptionText: String
     @State private var ruleGroups: [SmartPlaylistRuleGroup]
     @State private var sortField: SmartPlaylistSortField
     @State private var sortDirection: SmartPlaylistSortDirection
@@ -41,6 +42,7 @@ struct SmartPlaylistEditorView: View {
 
     init(existing: SmartPlaylist?, onCreate: ((SmartPlaylist) -> Void)? = nil) {
         self.existing = existing
+        _descriptionText = State(initialValue: existing?.displayDescription ?? "")
         self.onCreate = onCreate
         if let existing {
             let initialGroups = existing.effectiveRuleGroups
@@ -82,6 +84,7 @@ struct SmartPlaylistEditorView: View {
             Form {
                 Section {
                     TextField("smart_playlist_name", text: $name)
+                    TextField("playlist_description_optional", text: $descriptionText, axis: .vertical).lineLimit(1...4)
                 }
 
                 if ruleGroups.count >= 2 {
@@ -184,6 +187,8 @@ struct SmartPlaylistEditorView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     macSmartTopRow
+                    TextField("playlist_description_optional", text: $descriptionText, axis: .vertical)
+                        .lineLimit(1...4).macSheetField().padding(.bottom, 12)
                     macRulesCard
                     macSortInlineCard
                     macLivePreviewCard
@@ -394,6 +399,7 @@ struct SmartPlaylistEditorView: View {
         smart.sortDirection = sortDirection
         smart.limit = Self.parsedPositiveLimit(from: limitText)
         smart.kind = .rules
+        smart.descriptionText = PlaylistDescriptionPolicy.normalized(descriptionText)
         smart.aiConfiguration = nil
         return smart
     }

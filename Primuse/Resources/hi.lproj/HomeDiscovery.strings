@@ -188,3 +188,10 @@
 "home_freeform_play_button_follow_scheme" = "लेआउट के अनुसार";
 "home_freeform_play_button_show" = "दिखाएँ";
 "home_freeform_play_button_hide" = "छिपाएँ";
+
+"home_freeform_style_editorial" = "खास पेशकश";
+"home_editorial_hint" = "कार्ड मेन्यू से परिचय लिखें या AI की मदद लें। खाली छोड़ने पर सामान्य कवर दिखेगा।";
+"home_editorial_ai" = "AI के चुने गानों से परिचय बनाएँ";
+"home_editorial_start" = "“%@” से शुरू करें";
+"home_editorial_pair" = "“%@” से “%@” तक";
+"home_editorial_tv" = "कवर के पास दिखाने के लिए परिचय जोड़ें।";

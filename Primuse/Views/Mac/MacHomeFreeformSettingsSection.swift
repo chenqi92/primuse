@@ -49,6 +49,7 @@ struct MacHomeFreeformBlocksSettingsGroup: View {
             MacSTGroup {
                 MacSTRow(
                     scheme.name,
+                    hint: scheme.blocks.contains { $0.displayStyle == .editorial } ? HomeFreeformText.string("home_editorial_hint") : nil,
                     divider: false
                 ) {
                     MacSTButton(
@@ -62,7 +63,7 @@ struct MacHomeFreeformBlocksSettingsGroup: View {
                 ForEach(Array(scheme.blocks.enumerated()), id: \.element.id) { index, block in
                     MacSTRow(HomeFreeformDataResolver.defaultTitle(for: block)) {
                         HStack(spacing: 8) {
-                            let styles = HomeFreeformPolicy.supportedStyles(for: block.source)
+                            let styles = HomeFreeformPolicy.supportedStyles(for: block.source, showsPlaylistSongs: block.showsPlaylistSongs)
                             if !styles.isEmpty {
                                 Menu {
                                     ForEach(styles) { style in

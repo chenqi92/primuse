@@ -49,6 +49,7 @@ public enum HomeFreeformDisplayStyle: String, Codable, CaseIterable, Identifiabl
     /// 横向封面卡:正方形封面卡横向滚动,支持 1–2 行与大小两档封面尺寸。
     case coverCarousel
     case depthCarousel
+    case editorial
     /// 封面网格:2–3 列正方形封面纵向铺开成唱片墙。
     case coverGrid
     /// 焦点大卡:置顶或穿插的宽幅主视觉横幅/翻页大卡,带氛围底色与一键播放/随机胶囊。
@@ -69,6 +70,7 @@ public enum HomeFreeformDisplayStyle: String, Codable, CaseIterable, Identifiabl
         case .horizontalList: "list.bullet.below.rectangle"
         case .coverCarousel: "square.grid.2x2"
         case .depthCarousel: "rectangle.on.rectangle.angled"
+        case .editorial: "text.below.photo"
         case .coverGrid: "square.grid.3x2.fill"
         case .heroBanner: "photo.artframe"
         case .collageCard: "square.split.2x2.fill"
@@ -513,7 +515,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
         self.isVisible = isVisible
         self.showsHeader = showsHeader
         self.headerPlayButton = headerPlayButton
-        let resolvedStyle = HomeFreeformPolicy.resolvedStyle(displayStyle, for: source)
+        let resolvedStyle = HomeFreeformPolicy.resolvedStyle(displayStyle, for: source, showsPlaylistSongs: showsPlaylistSongs)
         self.displayStyle = resolvedStyle
         self.itemLimit = HomeFreeformPolicy.clampedItemLimit(itemLimit, style: resolvedStyle)
         self.rowCount = HomeFreeformPolicy.clampedRowCount(rowCount, style: resolvedStyle)

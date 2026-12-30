@@ -1210,6 +1210,7 @@ targets:
       - path: Primuse/Views/Components/ArtistCommonsPortraitView.swift
       - path: Primuse/Views/Settings/ArtistFanartSettingsView.swift
       - path: Primuse/Views/Library/LibraryInsightAddMenu.swift
+      - path: Primuse/Views/Home/HomeEditorialCard.swift
       - path: Primuse/Views/Library/ArtistSelections
       - path: Primuse/Services/Discovery/LastFmSimilarAPI.swift
       - path: Primuse/Services/Discovery/SimilarArtistsService.swift

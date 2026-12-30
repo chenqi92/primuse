@@ -15,6 +15,95 @@ final class HomeFreeformPlaylistGroupTests: LibraryReleasedTwinTestCase {
         try await super.tearDown()
     }
 
+    func testEditorialDraftUsesOnlySelectedPlaylistTracks() throws {
+        let songs = (0..<50).map { index in
+            Song(id: "p\(index)", title: "Track \(index)", artistName: "Artist \(index)",
+                 fileFormat: .mp3, filePath: "/private/\(index).mp3", sourceID: "Local")
+        }
+        let request = try XCTUnwrap(PlaylistIntroduction.request(name: "Night", songs: songs))
+        XCTAssertEqual(request.candidates.count, 36)
+        XCTAssertTrue(request.preferences.isEmpty)
+        let invalid = AIRecommendationSelection(songID: "outside", reason: "Unknown")
+        XCTAssertNil(PlaylistIntroduction.draft(request: request, plan: .init(summary: "Unknown", selections: [invalid])))
+        let first = AIRecommendationSelection(songID: "p9", reason: "Private reason")
+        let next = AIRecommendationSelection(songID: "p5", reason: "Another reason")
+        let plan = AIRecommendationPlan(selections: [invalid, first, first, next])
+        let draft = try XCTUnwrap(PlaylistIntroduction.draft(request: request, plan: plan))
+        let annotated = AIRecommendationPlan(summary: " Quiet evenings ", selections: [next])
+        XCTAssertEqual(PlaylistIntroduction.draft(request: request, plan: annotated), "Quiet evenings")
+        XCTAssertTrue(draft.contains("Track 9"))
+        XCTAssertTrue(draft.contains("Track 5"))
+        XCTAssertFalse(draft.contains("reason"))
+        XCTAssertNil(HomeEditorialCopy.excerpt(" \n ", title: "Night"))
+        XCTAssertNil(HomeEditorialCopy.excerpt(" Night ", title: "Night"))
+        XCTAssertEqual(HomeEditorialCopy.excerpt(" After \n dark ", title: "Night"), "After dark")
+    }
+
+    func testEditorialResolvesPlaylistCardInsteadOfItsMemberSongs() async throws {
+        let songs = Self.fixture(prefix: "editorial")
+        let (library, _) = try makeTwin("editorial", songs: songs)
+        let list = library.createPlaylist(name: "Orbit", descriptionText: "Late night")
+        library.add(songIDs: [songs[0].id], toPlaylist: list.id)
+        await library.waitForCatalogMirror()
+        _ = await library.playlistsOffTheMain()
+        let block = HomeFreeformBlock(displayStyle: .editorial, source: .playlist(playlistID: list.id, playlistName: "Orbit"))
+        let resolved = await HomeFreeformDataResolver.resolve(block: block, library: library,
+            snapshot: HomeFreeformSnapshotContext(), books: nil, radioStore: RadioStationsStore())
+        let item = try XCTUnwrap(resolved.items.first)
+        guard case .playlist(let shown, _) = item.payload else { return XCTFail("Expected playlist") }
+        XCTAssertEqual(shown.descriptionText, "Late night")
+        XCTAssertEqual(resolved.playableSongIDs, [songs[0].id])
+        let smart = SmartPlaylist(name: "Drift", aiConfiguration: AISmartPlaylistConfiguration()
+            .appending(prompt: "Quiet evenings", selections: []))
+        library.saveSmartPlaylist(smart)
+        let shelf = HomeFreeformBlock(displayStyle: .editorial, source: .dynamicFeed(.allPlaylists))
+        let mixed = await HomeFreeformDataResolver.resolve(block: shelf, library: library,
+            snapshot: HomeFreeformSnapshotContext(), books: nil, radioStore: RadioStationsStore())
+        guard let smartCard = mixed.items.first, case .smartPlaylist(let saved, _) = smartCard.payload else {
+            return XCTFail("AI playlist missing")
+        }
+        XCTAssertEqual(HomeEditorialCopy.excerpt(for: saved), "Quiet evenings")
+        let subject = LibraryInsightSubject.artist(name: "Echo", genres: [], albums: [], tracks: [])
+        let store = LibraryInsightStore.shared
+        XCTAssertNil(HomeEditorialCopy.excerpt(for: subject, library: library, title: "Echo"))
+        store.saveEdit(subject, summary: "First record", tags: [], aiDraft: nil, library: library)
+        XCTAssertEqual(HomeEditorialCopy.excerpt(for: subject, library: library, title: "Echo"), "First record")
+        store.remove(subject, library: library)
+        XCTAssertNil(HomeEditorialCopy.excerpt(for: subject, library: library, title: "Echo"))
+    }
+
+    func testEditorialTypeFitsTheShelfAndGrowsForAccessibility() throws {
+        func render(_ type: DynamicTypeSize, _ scheme: ColorScheme, side: CGFloat) throws -> UIImage {
+            let title = scheme == .dark ? "Nightfall · 夜航电台精选集" : "夜航电台"
+            let view = HomeEditorialCard(title: title, detail: "24 首歌曲",
+                excerpt: "沿着河岸的灯火，从柔和的钢琴听到午夜的萨克斯。", tint: .indigo, side: side) { width in
+                ZStack {
+                    LinearGradient(colors: [.indigo, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "moon.stars.fill").font(.largeTitle).foregroundStyle(.yellow)
+                }
+                .frame(width: width, height: width)
+                .clipShape(.rect(cornerRadius: 9))
+            }
+            .environment(\.colorScheme, scheme)
+            .environment(\.dynamicTypeSize, type)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 3
+            let image = try XCTUnwrap(renderer.uiImage)
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Editorial-\(type)-\(scheme)-\(Int(side))"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            return image
+        }
+        let narrow = try render(.large, .light, side: 148)
+        let wide = try render(.large, .dark, side: 172)
+        let large = try render(.accessibility2, .light, side: 148)
+        XCTAssertLessThanOrEqual(narrow.size.width, 296)
+        XCTAssertGreaterThan(wide.size.width, narrow.size.width)
+        XCTAssertEqual(large.size.width, narrow.size.width)
+        XCTAssertGreaterThan(large.size.height, narrow.size.height)
+    }
+
     func testLikedSongsUsesTheSourceEvenWhenHomeBlocksShareATitle() {
         let title = HomeFreeformText.presetTitle(.favorites)
         func destination(_ group: SmartPlaylistRuleGroup) -> HomeFreeformSliceDestination {

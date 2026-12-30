@@ -231,6 +231,7 @@ struct AIPlaylistEditorView: View {
     @Environment(\.locale) private var locale
 
     @State private var name = ""
+    @State private var descriptionOverride: String?
     @State private var prompt = ""
     @State private var songCountText = String(AISmartPlaylistConfiguration.defaultGenerationSongCount)
     @State private var generatedPrompt = ""
@@ -285,8 +286,16 @@ struct AIPlaylistEditorView: View {
             && intelligence.isPersonalizedRecommendationsConfigured
     }
 
+    private var descriptionOnly: Bool {
+        guard let existing, recommendation.orderedSongIDs.isEmpty else { return false }
+        return normalizedPrompt == (isListeningScene ? existing.aiConfiguration?.lastPrompt ?? "" : "")
+            && requestedSongCount == existing.aiConfiguration?.effectiveGenerationSongCount
+            && descriptionOverride != nil && descriptionOverride != existing.displayDescription
+    }
+
     private var canSave: Bool {
         guard !isGenerating, let requestedSongCount else { return false }
+        if descriptionOnly { return true }
         if !recommendation.orderedSongIDs.isEmpty {
             return normalizedPrompt == generatedPrompt && requestedSongCount == generatedSongCount
                 && recommendation.orderedSongIDs.contains { library.visibleSong(id: $0) != nil }
@@ -297,7 +306,7 @@ struct AIPlaylistEditorView: View {
     }
 
     private var commitTitle: String {
-        if isListeningScene { return String(localized: "save") }
+        if isListeningScene || descriptionOnly { return String(localized: "save") }
         if isEditing {
             return String(
                 format: String(localized: "ai_playlist_add_count_format"),
@@ -313,6 +322,14 @@ struct AIPlaylistEditorView: View {
                 Section("ai_playlist_name_section") {
                     TextField("ai_playlist_name_placeholder", text: $name)
                         .accessibilityIdentifier("aiPlaylistNameField")
+                    if isEditing || !recommendation.orderedSongIDs.isEmpty {
+                        TextField("playlist_description_optional", text: Binding(
+                            get: { descriptionOverride ?? (recommendation.orderedSongIDs.isEmpty ? existing?.displayDescription ?? "" : generatedPrompt) },
+                            set: { descriptionOverride = $0 }
+                        ), axis: .vertical)
+                        .lineLimit(1...4)
+                        .accessibilityIdentifier("aiPlaylistDescriptionField")
+                    }
                 }
 
                 if isEditing && !isListeningScene {
@@ -532,6 +549,7 @@ struct AIPlaylistEditorView: View {
         guard !didLoadInitialState else { return }
         didLoadInitialState = true
         name = existing?.name ?? initialName
+        descriptionOverride = existing?.descriptionText
         let count = existing?.aiConfiguration?.effectiveGenerationSongCount
             ?? AISmartPlaylistConfiguration.defaultGenerationSongCount
         songCountText = count.formatted(.number.grouping(.never).locale(locale))
@@ -605,6 +623,15 @@ struct AIPlaylistEditorView: View {
 
     private func save() {
         guard canSave, let requestedSongCount else { return }
+        if descriptionOnly, let existing {
+            guard var current = library.allSmartPlaylists.first(where: { !$0.isDeleted && $0.id == existing.id }) else { return }
+            current.descriptionText = descriptionOverride.map(PlaylistDescriptionPolicy.normalized)
+            let newName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !newName.isEmpty, newName != existing.name { current.name = newName }
+            library.saveSmartPlaylist(current)
+            dismiss()
+            return
+        }
         let additions = generatedSongs.map { song in
             AISmartPlaylistSelection(
                 identity: library.portableSongIdentity(for: song),
@@ -628,6 +655,7 @@ struct AIPlaylistEditorView: View {
         smart.name = trimmedName.isEmpty ? defaultName(from: normalizedPrompt) : trimmedName
         smart.kind = .ai
         smart.aiConfiguration = configuration
+        smart.descriptionText = descriptionOverride.map(PlaylistDescriptionPolicy.normalized)
         // Older app versions ignore the AI payload and interpret an empty rule
         // set as "all songs". Keep one impossible source rule so a synced AI
         // playlist stays empty there instead of exposing the whole library.

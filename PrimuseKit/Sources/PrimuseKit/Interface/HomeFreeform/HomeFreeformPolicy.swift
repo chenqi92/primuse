@@ -14,12 +14,30 @@ public enum HomeFreeformPolicy {
     /// 每种数据源支持的展示形态。
     ///
     /// 原生复合组件(`classicWidget`)自带专属视图,不切换卡片形态;其余数据源均可自由选择展示方案,「常听艺人」另有人像卡片。
-    public static func supportedStyles(for source: HomeFreeformBlockSource) -> [HomeFreeformDisplayStyle] {
+    public static func supportedStyles(for source: HomeFreeformBlockSource, showsPlaylistSongs: Bool = false) -> [HomeFreeformDisplayStyle] {
         var styles = standardStyles(for: source)
         if styles.contains(.verticalList), let index = styles.firstIndex(of: .coverCarousel) {
             styles.insert(.depthCarousel, at: index + 1)
         }
+        if supportsEditorial(source, showsPlaylistSongs: showsPlaylistSongs), let index = styles.firstIndex(of: .coverCarousel) {
+            styles.insert(.editorial, at: index + 1)
+        }
         return styles
+    }
+
+    private static func supportsEditorial(_ source: HomeFreeformBlockSource, showsPlaylistSongs: Bool) -> Bool {
+        switch source {
+        case .dynamicFeed(.recentlyAddedAlbums), .dynamicFeed(.topArtists), .dynamicFeed(.allPlaylists),
+             .dynamicFeed(.favorites), .playlist, .artist(_, _, .summaryCard), .smartPlaylist(_, _, .summaryCard),
+             .customRule(_, .albums, _), .genre(_, _, .albums), .tagValue(_, _, .albums),
+             .smartPlaylist(_, _, .albums), .folder(_, _, .albums), .artist(_, _, .albums):
+            true
+        case .curatedGroup(let entries):
+            !showsPlaylistSongs && (entries.isEmpty || entries.contains {
+                [.playlist, .smartPlaylist, .album, .artist].contains($0.kind)
+            })
+        default: false
+        }
     }
 
     private static func standardStyles(for source: HomeFreeformBlockSource) -> [HomeFreeformDisplayStyle] {
@@ -64,9 +82,9 @@ public enum HomeFreeformPolicy {
 
     public static func resolvedStyle(
         _ style: HomeFreeformDisplayStyle?,
-        for source: HomeFreeformBlockSource
+        for source: HomeFreeformBlockSource, showsPlaylistSongs: Bool = false
     ) -> HomeFreeformDisplayStyle {
-        let supported = supportedStyles(for: source)
+        let supported = supportedStyles(for: source, showsPlaylistSongs: showsPlaylistSongs)
         guard !supported.isEmpty else { return style ?? .verticalList }
         if let style, supported.contains(style) {
             return style
@@ -119,6 +137,7 @@ public enum HomeFreeformPolicy {
     public static func itemLimitRange(for style: HomeFreeformDisplayStyle) -> ClosedRange<Int> {
         switch style {
         case .heroBanner: 1...8
+        case .editorial: 1...20
         case .collageCard: 1...8
         case .verticalList: 3...20
         case .horizontalList: 4...32
@@ -134,6 +153,7 @@ public enum HomeFreeformPolicy {
     public static func defaultItemLimit(for style: HomeFreeformDisplayStyle) -> Int {
         switch style {
         case .heroBanner: 3
+        case .editorial: 8
         case .collageCard: 4
         case .verticalList: 6
         case .horizontalList: 12
@@ -151,7 +171,7 @@ public enum HomeFreeformPolicy {
 
     public static func supportsCoverSize(_ style: HomeFreeformDisplayStyle) -> Bool {
         switch style {
-        case .coverCarousel, .depthCarousel, .artistCards, .heroBanner, .collageCard: true
+        case .coverCarousel, .depthCarousel, .editorial, .artistCards, .heroBanner, .collageCard: true
         default: false
         }
     }
@@ -586,7 +606,8 @@ public extension HomeFreeformScheme {
     mutating func updateBlock(id: String, _ mutation: (inout HomeFreeformBlock) -> Void) {
         guard let index = blocks.firstIndex(where: { $0.id == id }) else { return }
         mutation(&blocks[index])
-        let resolvedStyle = HomeFreeformPolicy.resolvedStyle(blocks[index].displayStyle, for: blocks[index].source)
+        let resolvedStyle = HomeFreeformPolicy.resolvedStyle(blocks[index].displayStyle, for: blocks[index].source,
+                                                           showsPlaylistSongs: blocks[index].showsPlaylistSongs)
         blocks[index].displayStyle = resolvedStyle
         blocks[index].itemLimit = HomeFreeformPolicy.clampedItemLimit(blocks[index].itemLimit, style: resolvedStyle)
         blocks[index].rowCount = HomeFreeformPolicy.clampedRowCount(blocks[index].rowCount, style: resolvedStyle)
@@ -645,7 +666,7 @@ public extension HomeFreeformScheme {
 
     mutating func advanceBlockStyle(id: String) {
         updateBlock(id: id) { block in
-            let options = HomeFreeformPolicy.supportedStyles(for: block.source)
+            let options = HomeFreeformPolicy.supportedStyles(for: block.source, showsPlaylistSongs: block.showsPlaylistSongs)
             guard options.count > 1 else { return }
             let nextIndex = ((options.firstIndex(of: block.displayStyle) ?? 0) + 1) % options.count
             let nextStyle = options[nextIndex]
