@@ -264,6 +264,39 @@ final class PodcastRequestQuotaTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    @MainActor
+    func testProbeTracksTheEnclosureWhenAnEpisodeChangesSource() async throws {
+        let cache = PodcastEnclosureProbeCache()
+        let firstURL = try XCTUnwrap(URL(string: "https://fixture.invalid/one"))
+        let secondURL = try XCTUnwrap(URL(string: "https://fixture.invalid/two"))
+        let probe: @Sendable (URL) async -> PodcastNetwork.EnclosureProbe? = { url in
+            .init(finalURL: url, totalLength: 160, supportsRange: true, probedAt: Date())
+        }
+        let first = cache.resolve(episodeID: "episode", enclosure: firstURL, prober: probe)
+        let second = cache.resolve(episodeID: "episode", enclosure: secondURL, prober: probe)
+        let old = await first.value
+        let replacement = await second.value
+        XCTAssertEqual(old?.finalURL, firstURL)
+        XCTAssertEqual(replacement?.finalURL, secondURL)
+        XCTAssertEqual(cache.probe(forEpisodeID: "episode")?.finalURL, secondURL)
+        let replay = await cache.resolve(episodeID: "episode", enclosure: firstURL, prober: probe).value
+        XCTAssertEqual(replay?.finalURL, firstURL)
+    }
+
+    @MainActor
+    func testInvalidatedProbeCannotRefillTheCache() async throws {
+        let cache = PodcastEnclosureProbeCache()
+        let enclosure = try XCTUnwrap(URL(string: "https://fixture.invalid/episode"))
+        let old = cache.resolve(episodeID: "episode", enclosure: enclosure) { url in
+            .init(finalURL: url, totalLength: 80, supportsRange: true, probedAt: Date())
+        }
+        cache.invalidate(episodeID: "episode")
+        let result = await old.value
+        XCTAssertEqual(result?.totalLength, 80)
+        XCTAssertFalse(cache.isProbing(episodeID: "episode"))
+        XCTAssertNil(cache.lastProbe(forEpisodeID: "episode"))
+    }
+
     /// 探不到的不记:下次再要会重新探。过了有效期的结果起播不再用,但正在放的这一集还能接着用它的地址。
     @MainActor
     func testFailedProbeIsNotCachedAndExpiredProbeOnlyServesTheCurrentStream() async throws {

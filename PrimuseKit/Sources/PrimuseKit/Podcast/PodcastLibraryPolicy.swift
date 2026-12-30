@@ -173,15 +173,17 @@ public enum PodcastEpisodeFilter: String, Codable, CaseIterable, Sendable {
 
 public enum PodcastEpisodeSearchPolicy {
     public static func tokens(from query: String) -> [String] {
-        query
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(whereSeparator: \.isWhitespace)
-            .map { normalized(String($0)) }
-            .filter { !$0.isEmpty }
+        var seen = Set<String>()
+        return normalized(query).split(whereSeparator: \.isWhitespace).compactMap { part in
+            let token = String(part)
+            return seen.insert(token).inserted ? token : nil
+        }
     }
 
     public static func normalized(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+        guard folded.contains("\u{200B}") || folded.contains("\u{FEFF}") else { return folded }
+        return folded.replacingOccurrences(of: "\u{200B}", with: " ").replacingOccurrences(of: "\u{FEFF}", with: " ")
     }
 }
 

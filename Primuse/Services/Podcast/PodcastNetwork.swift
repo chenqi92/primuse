@@ -272,7 +272,14 @@ enum PodcastTranscriptLoader {
 /// 找到的按单集记住,重播、详情页再要不用再联网;没取到(网络失败)的不记,下次再试。
 @MainActor
 enum PodcastChapterLoader {
-    private static var known: [String: [MediaChapter]] = [:]
+    private struct Source: Hashable {
+        let episodeID: String
+        let enclosure: URL
+        let chaptersURL: URL?
+        let local: URL?
+    }
+
+    private static var known: [Source: [MediaChapter]] = [:]
 
     /// `readsRemoteFile` 为 false 时不去要在线音频的文件头:详情页只是翻看,不为章节花流量。
     /// 下载过的单集照样读本机文件。
@@ -280,17 +287,26 @@ enum PodcastChapterLoader {
         if !episode.chapters.isEmpty {
             return episode.chapters.map(\.mediaChapter)
         }
-        if let found = known[episode.id] { return found }
-        if let chaptersURL = episode.chaptersURL {
+        guard !Task.isCancelled else { return [] }
+        let source = Source(
+            episodeID: episode.id, enclosure: episode.enclosureURL, chaptersURL: episode.chaptersURL,
+            local: PodcastDownloadStore.shared.localURL(for: episode.id)
+        )
+        if let found = known[source] {
+            // 空结果只代表音频中没有章节，节目说明和时长可能已经更新。
+            return found.isEmpty ? PodcastShowNotes.chapters(from: episode.showNotes, duration: episode.duration) : found
+        }
+        if let chaptersURL = source.chaptersURL {
             let listed = await PodcastNetwork.chapters(from: chaptersURL)
                 .map(\.mediaChapter)
+            guard !Task.isCancelled else { return [] }
             if !listed.isEmpty {
-                remember(listed, for: episode.id)
+                remember(listed, for: source)
                 return listed
             }
         }
         let embedded: [MediaChapter]?
-        if let local = PodcastDownloadStore.shared.localURL(for: episode.id) {
+        if let local = source.local {
             embedded = await Task.detached(priority: .utility) {
                 MediaChapter.embeddedChapters(inLocalFile: local)
             }.value
@@ -299,6 +315,7 @@ enum PodcastChapterLoader {
             // 探过、明确不认 Range 的地址,要文件头就等于把整集下下来。
             let probe = await PodcastEnclosureProbeCache.shared
                 .resolve(episodeID: episode.id, enclosure: episode.enclosureURL).value
+            guard !Task.isCancelled else { return [] }
             if probe?.supportsRange == false {
                 embedded = []
             } else {
@@ -307,29 +324,28 @@ enum PodcastChapterLoader {
         } else {
             embedded = nil
         }
+        guard !Task.isCancelled else { return [] }
         if let embedded, !embedded.isEmpty {
-            remember(embedded, for: episode.id)
+            remember(embedded, for: source)
             plog("🎙️ Chapters: \(embedded.count) marks in the audio file of '\(episode.title)'")
             return embedded
         }
         let synthesized = PodcastShowNotes.chapters(from: episode.showNotes, duration: episode.duration)
         if !synthesized.isEmpty {
-            if embedded != nil && episode.chaptersURL == nil {
-                remember(synthesized, for: episode.id)
-            }
             plog("🎙️ Chapters: \(synthesized.count) synthesized from show notes of '\(episode.title)'")
-            return synthesized
         }
         // feed 指了 JSON 却拿回空的,可能只是这次没取到:文件里也没有时不记,下次两样都再试。
-        if embedded != nil, episode.chaptersURL == nil {
-            remember([], for: episode.id)
+        if embedded != nil, source.chaptersURL == nil, known[source] == nil {
+            remember([], for: source)
         }
-        return []
+        return synthesized
     }
 
-    private static func remember(_ chapters: [MediaChapter], for episodeID: String) {
-        if known.count >= 300 { known.removeAll(keepingCapacity: true) }
-        known[episodeID] = chapters
+    private static func remember(_ chapters: [MediaChapter], for source: Source) {
+        if known.count >= 300, known[source] == nil, let key = known.keys.first {
+            known.removeValue(forKey: key)
+        }
+        known[source] = chapters
     }
 }
 

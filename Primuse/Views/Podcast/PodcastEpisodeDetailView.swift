@@ -15,9 +15,13 @@ struct PodcastEpisodeDetailView: View {
     @State private var pendingInsecureHost: String?
     @State private var pendingSeek: TimeInterval?
     @State private var pushedShowID: String?
-    @State private var feedChapters: [PodcastChapter] = []
-    /// 节目说明排好的版。在后台排一次,别跟着播放进度每拍重排。
-    @State private var notesBlocks: [PodcastShowNotes.Block] = []
+    private struct NotesKey: Equatable {
+        let id: String
+        let text: String
+    }
+
+    @State private var loadedChapters: (key: PodcastEpisode, chapters: [PodcastChapter])?
+    @State private var renderedNotes: (key: NotesKey, blocks: [PodcastShowNotes.Block])?
 
     private var store: PodcastStore { PodcastStore.shared }
     private var tint: Color { ListeningSpace.podcast.tint }
@@ -71,6 +75,8 @@ struct PodcastEpisodeDetailView: View {
     private func content(_ episode: PodcastEpisode, show: PodcastShow) -> some View {
         let isCurrent = player.currentSong?.id == episode.id
         let chapters = chapters(for: episode, isCurrent: isCurrent)
+        let notesKey = NotesKey(id: episode.id, text: episode.showNotes ?? "")
+        let notesBlocks = renderedNotes?.key == notesKey ? renderedNotes?.blocks ?? [] : []
         // 从这一集放起,和节目页的列表一样按收听顺序接着放(连续播放开着时)。
         let continuing = Array(PodcastEpisodeListPolicy.continuation(
             from: episode.id,
@@ -110,15 +116,21 @@ struct PodcastEpisodeDetailView: View {
         #if os(iOS)
         .navigationTitle(episode.title)
         #endif
-        .task(id: episode.id) {
-            let notes = episode.showNotes ?? ""
-            notesBlocks = await Task.detached(priority: .userInitiated) {
-                PodcastShowNotes.blocks(from: notes)
+        .task(id: notesKey) {
+            guard renderedNotes?.key != notesKey, !Task.isCancelled else { return }
+            let parsed = await Task.detached(priority: .userInitiated) {
+                PodcastShowNotes.blocks(from: notesKey.text)
             }.value
-            guard episode.chapters.isEmpty else { return }
+            guard !Task.isCancelled else { return }
+            renderedNotes = (notesKey, parsed)
+        }
+        .task(id: episode) {
+            guard episode.chapters.isEmpty, !Task.isCancelled else { return }
             // 只是翻看:在线的不为章节去要文件头,下载过的读本机文件。
-            feedChapters = await PodcastChapterLoader.chapters(for: episode, readsRemoteFile: false)
+            let chapters = await PodcastChapterLoader.chapters(for: episode, readsRemoteFile: false)
                 .map { PodcastChapter(start: $0.startTime, title: $0.title, url: $0.webURL, imageURL: $0.imageURL) }
+            guard !Task.isCancelled else { return }
+            loadedChapters = (episode, chapters)
         }
         .podcastInsecureHTTPAlert(host: $pendingInsecureHost, onCancel: { pendingSeek = nil }) {
             PodcastPlaybackLauncher.play(episode, continuing: continuing, from: pendingSeek, player: player) { _ in }
@@ -176,7 +188,9 @@ struct PodcastEpisodeDetailView: View {
 
     private func chapters(for episode: PodcastEpisode, isCurrent: Bool) -> [PodcastChapter] {
         if !episode.chapters.isEmpty { return episode.chapters }
-        if !feedChapters.isEmpty { return feedChapters }
+        if let loadedChapters, loadedChapters.key == episode, !loadedChapters.chapters.isEmpty {
+            return loadedChapters.chapters
+        }
         // 正在放、从文件里读出了章节(下载好的 m4a)。
         if isCurrent, !player.spokenWordChapters.isEmpty {
             return player.spokenWordChapters.map {

@@ -94,3 +94,24 @@ public struct PodcastEpisodeSearchIndex: Sendable, Equatable {
         Set(matchingEpisodeIDs(query: query, limit: entries.count) { $0.showID == showID })
     }
 }
+
+/// A history search keeps listening order and only uses the episode and show labels.
+public struct PodcastHistoryFilter: Sendable {
+    private let words: [String]
+
+    public init(_ query: String) {
+        words = PodcastEpisodeSearchPolicy.tokens(from: query)
+    }
+
+    public var isActive: Bool { !words.isEmpty }
+
+    public func matches(title: String, subtitle: String?, showTitle: String) -> Bool {
+        guard isActive else { return true }
+        let text = PodcastEpisodeSearchPolicy.normalized([title, subtitle ?? "", showTitle].joined(separator: " "))
+        return words.allSatisfy { text.contains($0) }
+    }
+
+    public static func visibleSelection(_ selected: Set<String>, in visibleIDs: [String]) -> Set<String> {
+        selected.intersection(visibleIDs)
+    }
+}

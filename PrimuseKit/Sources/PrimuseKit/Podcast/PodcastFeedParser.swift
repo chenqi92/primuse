@@ -239,15 +239,8 @@ public enum PodcastFeedParser {
 
     /// `itunes:duration`:`H:MM:SS`、`MM:SS`、纯秒数(可带小数)。0 和读不懂的当没写。
     public static func duration(from raw: String?) -> TimeInterval? {
-        guard let raw = PodcastText.nonEmpty(raw) else { return nil }
-        let parts = raw.split(separator: ":", omittingEmptySubsequences: false)
-        guard (1...3).contains(parts.count) else { return nil }
-        var total: Double = 0
-        for part in parts {
-            guard let value = Double(PodcastText.trimmed(String(part))), value >= 0, value.isFinite else { return nil }
-            total = total * 60 + value
-        }
-        return total > 0 ? total : nil
+        guard let value = chapterStart(from: raw), value > 0 else { return nil }
+        return value
     }
 
     /// psc 章节的 `start`:`HH:MM:SS.mmm`、`MM:SS`、秒数。
@@ -257,10 +250,10 @@ public enum PodcastFeedParser {
         guard (1...3).contains(parts.count) else { return nil }
         var total: Double = 0
         for part in parts {
-            guard let value = Double(part), value >= 0, value.isFinite else { return nil }
+            guard let value = Double(PodcastText.trimmed(String(part))), value >= 0, value.isFinite else { return nil }
             total = total * 60 + value
         }
-        return total
+        return total.isFinite ? total : nil
     }
 
     /// RFC 822 日期的各种写法(星期写错、两位年份、没有秒、时区缩写),再退到 ISO 8601。

@@ -4,6 +4,16 @@ import SwiftUI
 struct PodcastListeningHistoryView: View {
     let navigation: PodcastNavigationModel
 
+    var body: some View {
+        PodcastHistoryContent(navigation: navigation, history: PodcastStore.shared.listeningHistory())
+    }
+}
+
+private struct PodcastHistoryContent: View {
+    let navigation: PodcastNavigationModel
+    let history: [PodcastListeningHistoryEntry]
+
+    @State private var query = ""
     @State private var isSelecting = false
     @State private var selectedIDs: Set<String> = []
 
@@ -11,12 +21,19 @@ struct PodcastListeningHistoryView: View {
     private var tint: Color { ListeningSpace.podcast.tint }
 
     var body: some View {
-        let entries = store.listeningHistory()
+        let filter = PodcastHistoryFilter(query)
+        let entries = filter.isActive ? history.filter {
+            filter.matches(title: $0.episode.title, subtitle: $0.episode.subtitle, showTitle: $0.showTitle)
+        } : history
         Group {
-            if entries.isEmpty {
+            if history.isEmpty {
                 emptyState
             } else {
                 historyList(entries)
+                    #if os(iOS)
+                    .scrollDismissesKeyboard(.immediately)
+                    .searchable(text: $query, prompt: Text("podcast_search_episodes_prompt"))
+                    #endif
             }
         }
         #if os(iOS)
@@ -25,8 +42,7 @@ struct PodcastListeningHistoryView: View {
         .toolbar { iosToolbar(entries: entries) }
         #endif
         .onChange(of: entries.map(\.id)) { _, validIDs in
-            let validSet = Set(validIDs)
-            selectedIDs.formIntersection(validSet)
+            selectedIDs = PodcastHistoryFilter.visibleSelection(selectedIDs, in: validIDs)
             if validIDs.isEmpty { isSelecting = false }
         }
     }
@@ -50,7 +66,13 @@ struct PodcastListeningHistoryView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 #if os(macOS)
                 macHeader(entries: entries)
+                MacLibraryFindField(text: $query, prompt: "podcast_search_episodes_prompt",
+                                    width: nil, accessibilityIdentifier: "podcast.history.search")
+                    .padding(.bottom, 12)
                 #endif
+                if entries.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
                 ForEach(entries) { entry in
                     row(entry)
                     Divider()

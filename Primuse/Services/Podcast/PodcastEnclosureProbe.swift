@@ -141,24 +141,35 @@ extension PodcastNetwork {
 }
 
 /// 起播前探过的音频文件,按单集记住(默认半小时,签名地址按它的有效期):重播、拖动、断流恢复都不用再探。
-/// 同一集正在探时,后来要的都等这一次,不另起一条跳转链。
+/// 同一集同一音频地址只探一次；订阅源更换地址后，旧任务只给原来的等待者返回结果。
 @MainActor
 final class PodcastEnclosureProbeCache {
     static let shared = PodcastEnclosureProbeCache()
 
-    private var probes: [String: PodcastNetwork.EnclosureProbe] = [:]
-    private var inFlight: [String: Task<PodcastNetwork.EnclosureProbe?, Never>] = [:]
+    private struct Cached {
+        let enclosure: URL?
+        let probe: PodcastNetwork.EnclosureProbe
+    }
+
+    private struct Flight {
+        let token: UUID
+        let enclosure: URL
+        let task: Task<PodcastNetwork.EnclosureProbe?, Never>
+    }
+
+    private var probes: [String: Cached] = [:]
+    private var inFlight: [String: Flight] = [:]
 
     /// 还在有效期里的结果。起播、预取据此决定要不要再探。
     func probe(forEpisodeID id: String, now: Date = Date()) -> PodcastNetwork.EnclosureProbe? {
-        guard let probe = probes[id], now < probe.usableUntil else { return nil }
+        guard let probe = probes[id]?.probe, now < probe.usableUntil else { return nil }
         return probe
     }
 
     /// 记着的最后一次结果,过了有效期也给:正在放的这一集拖动、断流恢复要接着用起播时的地址,
     /// 退回 feed 里的统计地址反而要把整条跳转链再跟一遍。
     func lastProbe(forEpisodeID id: String) -> PodcastNetwork.EnclosureProbe? {
-        probes[id]
+        probes[id]?.probe
     }
 
     func isProbing(episodeID id: String) -> Bool {
@@ -166,15 +177,22 @@ final class PodcastEnclosureProbeCache {
     }
 
     func store(_ probe: PodcastNetwork.EnclosureProbe, forEpisodeID id: String) {
-        probes[id] = probe
+        let source = inFlight[id]?.enclosure ?? probes[id]?.enclosure
+        inFlight[id] = nil
+        remember(probe, id: id, enclosure: source)
+    }
+
+    private func remember(_ probe: PodcastNetwork.EnclosureProbe, id: String, enclosure: URL?) {
+        probes[id] = Cached(enclosure: enclosure, probe: probe)
         if probes.count > 200 {
             let now = Date()
-            probes = probes.filter { $0.value.usableUntil > now }
+            probes = probes.filter { $0.value.probe.usableUntil > now }
         }
     }
 
     func invalidate(episodeID id: String) {
         probes.removeValue(forKey: id)
+        inFlight.removeValue(forKey: id)
     }
 
     /// 有效的结果直接给;正在探就等那一次;都没有才发起。探到的自己记下,探不到的不记(下次再试)。
@@ -183,18 +201,23 @@ final class PodcastEnclosureProbeCache {
         enclosure: URL,
         prober: @escaping @Sendable (URL) async -> PodcastNetwork.EnclosureProbe? = { await PodcastNetwork.probeEnclosure($0) }
     ) -> Task<PodcastNetwork.EnclosureProbe?, Never> {
-        if let known = self.probe(forEpisodeID: id) {
+        if let running = inFlight[id], running.enclosure == enclosure { return running.task }
+        if let previous = probes[id]?.enclosure, previous != enclosure {
+            probes[id] = nil
+        }
+        if let known = probe(forEpisodeID: id) {
+            if probes[id]?.enclosure == nil { remember(known, id: id, enclosure: enclosure) }
             return Task { () -> PodcastNetwork.EnclosureProbe? in known }
         }
-        if let running = inFlight[id] { return running }
+        let token = UUID()
         let task = Task { @MainActor [weak self] () -> PodcastNetwork.EnclosureProbe? in
             let result = await prober(enclosure)
-            guard let self else { return result }
+            guard let self, self.inFlight[id]?.token == token else { return result }
             self.inFlight[id] = nil
-            if let result { self.store(result, forEpisodeID: id) }
+            if let result { self.remember(result, id: id, enclosure: enclosure) }
             return result
         }
-        inFlight[id] = task
+        inFlight[id] = Flight(token: token, enclosure: enclosure, task: task)
         return task
     }
 }

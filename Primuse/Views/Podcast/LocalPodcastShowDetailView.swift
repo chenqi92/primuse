@@ -39,6 +39,7 @@ struct LocalPodcastShowDetailView: View {
         let isUnloadedPaged = pagedReference != nil && pagedModel.loadedSongs.isEmpty
         let ordered = isUnloadedPaged ? [] : LocalPodcastEpisodeListPolicy.ordered(activeBook.items, settings: settings)
         let visible = ordered.filter { settings.filter.includes($0) }
+        let loadedCount = pagedModel.loadedSongs.count
         let songsByID = Dictionary(activeSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         List {
             Section {
@@ -93,16 +94,39 @@ struct LocalPodcastShowDetailView: View {
                 ForEach(Array(visible.enumerated()), id: \.element.id) { idx, item in
                     row(item, song: songsByID[item.id], ordered: ordered, settings: settings)
                         .onAppear {
-                            if pagedReference != nil {
-                                pagedModel.loadNextPageIfNeeded(appearingIndex: idx, sourceManager: sourceManager)
+                            if pagedReference != nil, loadedCount == pagedModel.loadedSongs.count {
+                                // 分页模型按未筛选的总数判断是否快到底，保留这一行到可见末尾的距离。
+                                let position = max(0, loadedCount - visible.count) + idx
+                                pagedModel.loadNextPageIfNeeded(appearingIndex: position, sourceManager: sourceManager)
                             }
                         }
                 }
-                if pagedModel.isLoadingMore {
+                if pagedModel.isLoadingMore || (pagedModel.isLoadingInitial && !isUnloadedPaged) {
                     ProgressView()
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 12)
                         .listRowSeparator(.hidden)
+                } else if pagedReference != nil, !isUnloadedPaged, pagedModel.loadErrorMessage != nil {
+                    Button("retry") { pagedModel.retry(sourceManager: sourceManager) }
+                        .frame(maxWidth: .infinity)
+                        .listRowSeparator(.hidden)
+                } else if pagedReference != nil, visible.count < loadedCount,
+                          let offset = pagedModel.nextOffset, offset < pagedModel.totalCount {
+                    let range = ServerBookChapterPage.PageRange(
+                        offset: offset, count: min(SpokenWordPagedBookDetailModel.pageSize, pagedModel.totalCount - offset)
+                    )
+                    Button {
+                        pagedModel.selectRange(range, sourceManager: sourceManager)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(verbatim: range.label).monospacedDigit()
+                            Image(systemName: "chevron.forward")
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(Text(verbatim: range.chapterTitle))
+                    .listRowSeparator(.hidden)
                 }
             }
         }

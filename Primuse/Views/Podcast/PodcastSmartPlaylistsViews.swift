@@ -346,6 +346,7 @@ struct PodcastSmartPlaylistEditorSheet: View {
     @State private var maxDurationMinutes: Int?
     @State private var showScopeMode: PodcastSmartPlaylist.ShowScopeMode
     @State private var selectedShowIDs: Set<String>
+    @State private var showQuery = ""
     @State private var priorityShowIDs: [String]
 
     private var podcastStore: PodcastStore { PodcastStore.shared }
@@ -457,8 +458,27 @@ struct PodcastSmartPlaylistEditorSheet: View {
                             Text("podcast_smart_shows_include").tag(PodcastSmartPlaylist.ShowScopeMode.include)
                             Text("podcast_smart_shows_exclude").tag(PodcastSmartPlaylist.ShowScopeMode.exclude)
                         }
-                        if showScopeMode != .all {
-                            ForEach(shows) { show in
+                        .onChange(of: showScopeMode) { _, _ in showQuery = "" }
+                        if showScopeMode != .all && !shows.isEmpty {
+                            HStack {
+                                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                                TextField("podcast_search_prompt", text: $showQuery)
+                                    .textFieldStyle(.plain)
+                                    .autocorrectionDisabled()
+                                if !showQuery.isEmpty {
+                                    Button { showQuery = "" } label: {
+                                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(Text("a11y_clear_search"))
+                                }
+                            }
+                            let search = PodcastHistoryFilter(showQuery)
+                            let matches = search.isActive ? shows.filter {
+                                search.matches(title: $0.title, subtitle: $0.author, showTitle: "")
+                            } : shows
+                            if matches.isEmpty { Text("no_results").foregroundStyle(.secondary) }
+                            ForEach(matches) { show in
                                 let included = selectedShowIDs.contains(show.id)
                                 Button {
                                     if included { selectedShowIDs.remove(show.id) } else { selectedShowIDs.insert(show.id) }
@@ -473,6 +493,7 @@ struct PodcastSmartPlaylistEditorSheet: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityAddTraits(included ? .isSelected : [])
                             }
                         }
                     }
