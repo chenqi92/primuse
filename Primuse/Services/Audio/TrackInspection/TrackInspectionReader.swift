@@ -5,7 +5,9 @@ import PrimuseKit
 /// Read a complete local item through a private decoder. There is no player
 /// tap, cache write, stream request or ReplayGain preparation on this path.
 enum TrackInspectionReader {
-    private static let lane = DispatchQueue(label: "com.welape.primuse.track-inspection", qos: .background)
+    // The listener is waiting for this panel. Background timer coalescing can turn
+    // each brief CPU-budget rest into a long stall. Keep the serial lane and pacing.
+    private static let lane = DispatchQueue(label: "com.welape.primuse.track-inspection", qos: .userInitiated)
     private static let fastOverviewBlockFrames = 2048
     private static let fastOverviewTargetBlocks = 384
     typealias Progress = @Sendable (Double) -> Void
@@ -20,7 +22,7 @@ enum TrackInspectionReader {
             // A previous inspection may be thermally suspended on the serial lane.
             // Cancelling this waiter must not require its work item to start first.
             let (responses, completion) = AsyncStream<Result<TrackInspection, Error>>.makeStream()
-            let work = DispatchWorkItem(qos: .background, flags: .enforceQoS) {
+            let work = DispatchWorkItem(qos: .userInitiated, flags: .enforceQoS) {
                 completion.yield(Result {
                     try budget.check()
                     let range = try FileRange(source)

@@ -6,14 +6,14 @@ import XCTest
 
 @MainActor
 final class TrackInspectionReaderTests: XCTestCase {
-    private func fixture() throws -> (Song, URL) {
+    private func fixture(seconds: Int = 3) throws -> (Song, URL) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("inspection-\(UUID()).wav")
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000))
         let data = try XCTUnwrap(buffer.floatChannelData)
         buffer.frameLength = 48000
         let file = try AVAudioFile(forWriting: url, settings: format.settings)
-        for second in 0..<3 {
+        for second in 0..<seconds {
             for i in 0..<48000 {
                 let level = second == 1 ? 0.2 : 0.9
                 let value = Float(level * sin(2 * .pi * 1000 * Double(i) / 48000))
@@ -53,6 +53,40 @@ final class TrackInspectionReaderTests: XCTestCase {
         let result = try await TrackInspectionReader.inspect(url: url, song: song, budget: .init(dutyCycle: 1))
         XCTAssertEqual(result.duration, 3, accuracy: 1 / 48000)
         XCTAssertEqual(try XCTUnwrap(result.samplePeakDBFS), 20 * log10(0.9), accuracy: 0.02)
+    }
+
+    func testRequestedOverviewAndPreciseStatsStayResponsiveOffMain() async throws {
+        var (song, url) = try fixture(seconds: 24)
+        defer { try? FileManager.default.removeItem(at: url) }
+        song.duration = 24
+        song.cueStartTime = nil
+        song.cueEndTime = nil
+        for mode in [TrackInspection.Mode.fastOverview, .fullPrecision] {
+            let overview = mode == .fastOverview
+            let started = ContinuousClock.now
+            let (reports, writer) = AsyncStream<Double>.makeStream()
+            let result = try await TrackInspectionReader.inspect(
+                url: url, song: song, mode: mode, budget: .init(dutyCycle: overview ? 0.65 : 0.25)
+            ) { fraction in
+                XCTAssertFalse(Thread.isMainThread)
+                XCTAssertNotEqual(qos_class_self(), QOS_CLASS_BACKGROUND)
+                writer.yield(fraction)
+            }
+            writer.finish()
+            var last = -1.0
+            for await fraction in reports {
+                XCTAssertGreaterThanOrEqual(fraction, last)
+                last = fraction
+            }
+            XCTAssertGreaterThan(last, 0)
+            XCTAssertEqual(result.duration, 24, accuracy: 0.0001)
+            XCTAssertEqual(result.isFastOverview, overview)
+            XCTAssertEqual(result.integratedLUFS == nil, overview)
+            XCTAssertEqual(result.truePeakDBTP == nil, overview)
+            XCTAssertEqual(result.spectrum.count, result.waveform.count * 128)
+            XCTAssertEqual(try XCTUnwrap(result.samplePeakDBFS), 20 * log10(0.9), accuracy: 0.02)
+            print("[inspection] \(mode) for 24 s stereo: \(started.duration(to: .now))")
+        }
     }
 
     func testNoRemoteReadOrIncompleteResult() async throws {
