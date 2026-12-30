@@ -105,9 +105,9 @@ public enum ISOBaseMediaChapterParser {
             .first(where: { $0.type == "moov" }) else { return [] }
         // `chpl` is preferred when present: it is self-contained, while the
         // chapter track needs the sample table to agree with the media data.
-        let nero = neroChapters(in: data, moov: moov)
-        if !nero.isEmpty { return sanitized(nero) }
-        return sanitized(quickTimeChapters(in: data, moov: moov))
+        let nero = sanitized(neroChapters(in: data, moov: moov))
+        if !nero.isEmpty { return nero }
+        return quickTimeChapters(in: data, moov: moov)
     }
 
     /// How many marks `chapters(in:)` would find, from `moov` alone: reading
@@ -117,9 +117,14 @@ public enum ISOBaseMediaChapterParser {
     public static func chapterCount(in data: Data) -> Int? {
         guard let moov = atoms(in: data, range: data.startIndex..<data.endIndex)
             .first(where: { $0.type == "moov" }) else { return nil }
-        let nero = neroChapters(in: data, moov: moov)
-        if !nero.isEmpty { return sanitized(nero).count }
+        let nero = sanitized(neroChapters(in: data, moov: moov))
+        if !nero.isEmpty { return nero.count }
         return quickTimeChapterStartCount(in: data, moov: moov)
+    }
+
+    private static func millisecond(_ time: TimeInterval) -> Int64? {
+        guard time.isFinite, time >= 0 else { return nil }
+        return Int64(exactly: (time * 1000).rounded())
     }
 
     /// Drops marks that carry no title, orders them, and removes the duplicate
@@ -127,9 +132,12 @@ public enum ISOBaseMediaChapterParser {
     static func sanitized(_ chapters: [MediaChapter]) -> [MediaChapter] {
         var seenStarts = Set<Int64>()
         return chapters
-            .filter { $0.startTime.isFinite && $0.startTime >= 0 && !$0.title.isEmpty }
+            .filter { $0.startTime.isFinite && $0.startTime >= 0 && !$0.title.allSatisfy(\.isWhitespace) }
             .sorted { $0.startTime < $1.startTime }
-            .filter { seenStarts.insert(Int64(($0.startTime * 1000).rounded())).inserted }
+            .filter {
+                guard let start = millisecond($0.startTime) else { return false }
+                return seenStarts.insert(start).inserted
+            }
     }
 
     // MARK: - Nero chpl
@@ -179,7 +187,7 @@ public enum ISOBaseMediaChapterParser {
 
     private static func quickTimeChapters(in data: Data, moov: Atom) -> [MediaChapter] {
         for track in chapterTracks(in: data, moov: moov) {
-            let chapters = textTrackChapters(track: track, in: data)
+            let chapters = sanitized(textTrackChapters(track: track, in: data))
             if !chapters.isEmpty { return chapters }
         }
         return []
@@ -222,7 +230,7 @@ public enum ISOBaseMediaChapterParser {
                     .first(where: { $0.type == "stbl" }) else { continue }
             var starts = Set<Int64>()
             for start in sampleStartTimes(stbl: stbl, in: data, timescale: timescale) {
-                starts.insert(Int64((start * 1000).rounded()))
+                if let mark = millisecond(start) { starts.insert(mark) }
             }
             if !starts.isEmpty { return starts.count }
         }

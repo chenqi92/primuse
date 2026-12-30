@@ -15,14 +15,16 @@ public enum AudiobookOfflinePolicy {
     /// 只有歌单保持的照旧等播放停下来。听书一听就是几个小时,等「没在播放」的空当几乎等不到;
     /// 书的码率低,和正在播的抢带宽的余地小。同一首既在歌单里又在开着的书里时算书的。
     public static func downloadsDuringPlayback(ownerIDs: Set<String>) -> Bool {
-        ownerIDs.contains { $0.hasPrefix(ownerPrefix) }
+        ownerIDs.contains { owner in
+            owner.hasPrefix(ownerPrefix) && owner.dropFirst(ownerPrefix.count).contains { !$0.isWhitespace }
+        }
     }
 
     /// `ownerID(forBook:)` 反过来;歌单 id 返回 nil。
     public static func bookID(fromOwnerID ownerID: String) -> String? {
         guard ownerID.hasPrefix(ownerPrefix) else { return nil }
         let bookID = String(ownerID.dropFirst(ownerPrefix.count))
-        return bookID.isEmpty ? nil : bookID
+        return bookID.contains { !$0.isWhitespace } ? bookID : nil
     }
 
     /// 一本开着「保持离线」的书:开的时候的书名(离线下载清单里写「由哪本书保持」),
@@ -42,7 +44,15 @@ public enum AudiobookOfflinePolicy {
     /// 刚启动还没分组,或这本书一时分不出来时,用记下的那一份——不然这段空当里
     /// 整本书会被当成不再保持,已下好的文件被放回普通缓存。
     public static func members(current: [String], remembered: [String]) -> [String] {
-        current.isEmpty ? remembered : current
+        let current = usableIDs(current)
+        return current.isEmpty ? usableIDs(remembered) : current
+    }
+
+    private static func usableIDs(_ ids: [String]) -> [String] {
+        var seen: Set<String> = []
+        return ids.filter { id in
+            id.contains { !$0.isWhitespace } && seen.insert(id).inserted
+        }
     }
 
     /// 一章能不能下:能下、本来就在本机上(本机文件夹里的原文件),还是源不支持(Apple Music 等)。
@@ -80,7 +90,7 @@ public enum AudiobookOfflinePolicy {
 
     /// 能下的章节里有几章已经离线。同一章重复出现只算一次。
     public static func progress(downloadableIDs: [String], downloadedIDs: Set<String>) -> Progress {
-        let unique = Set(downloadableIDs)
+        let unique = Set(downloadableIDs.lazy.filter { id in id.contains { !$0.isWhitespace } })
         return Progress(downloaded: unique.intersection(downloadedIDs).count, total: unique.count)
     }
 
@@ -94,11 +104,25 @@ public enum AudiobookOfflinePolicy {
 
     // MARK: 存取
 
+    private struct StoredBook: Decodable {
+        let record: Record?
+
+        init(from decoder: Decoder) throws {
+            record = try? Record(from: decoder)
+        }
+    }
+
     public static func decode(_ data: Data?) -> [String: Record] {
-        guard let data, let records = try? JSONDecoder().decode([String: Record].self, from: data) else {
+        guard let data, let records = try? JSONDecoder().decode([String: StoredBook].self, from: data) else {
             return [:]
         }
-        return records.filter { !$0.key.isEmpty }
+        var restored: [String: Record] = [:]
+        for (key, stored) in records where key.contains(where: { !$0.isWhitespace }) {
+            guard var book = stored.record else { continue }
+            book.songIDs = usableIDs(book.songIDs)
+            restored[key] = book
+        }
+        return restored
     }
 
     public static func encode(_ records: [String: Record]) -> Data? {

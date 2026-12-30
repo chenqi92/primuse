@@ -89,6 +89,7 @@ private struct SpokenWordChapterOrderMenuStyle: ViewModifier {
 struct SpokenWordChapterReorderTarget: Identifiable {
     let bookID: String
     let title: String
+    let chapterIDs: [String]
     /// 只给排序页显示、拖动用,存下来的只有 id:标题换成了书页上的章节名,曲库里的不动。
     let songs: [Song] // crash-pattern: allow library-array-property bounded chapters of a single audiobook being reordered
 
@@ -98,6 +99,7 @@ struct SpokenWordChapterReorderTarget: Identifiable {
     init(book: SpokenWordBook, songs: [Song], library: MusicLibrary? = nil) {
         let library = library ?? AppServices.shared.musicLibrary
         bookID = book.id
+        chapterIDs = book.items.map(\.id)
         title = SpokenWordBookSupport.title(of: book)
         let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let names = SpokenWordNaming.chapters(of: book, saved: { library.generatedChapters(for: $0) })
@@ -120,7 +122,10 @@ struct SpokenWordChapterReorderSheet: View {
             hintKey: "spoken_word_reorder_hint",
             songs: target.songs
         ) { songs in
-            SpokenWordChapterOrderStore.shared.saveCustomOrder(songs.map(\.id), for: target.bookID)
+            guard let order = SpokenWordChapterOrderPolicy.mergingDraft(
+                songs.map(\.id), visible: target.songs.map(\.id), all: target.chapterIDs
+            ) else { return }
+            SpokenWordChapterOrderStore.shared.saveCustomOrder(order, for: target.bookID)
         }
     }
 }

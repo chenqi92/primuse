@@ -200,6 +200,21 @@ struct SpokenWordSmartRewindPolicyTests {
         #expect(SpokenWordSmartRewindPolicy.resumePosition(from: 600, away: 2, limit: 30) == 600)
     }
 
+    @Test func restoredLimitsAndPositionsStayInBounds() {
+        typealias Policy = SpokenWordSmartRewindPolicy
+        #expect(Policy.clampedLimit(.min) == 15 && Policy.clampedLimit(.max) == 300)
+        #expect(Policy.clampedLimit(45) == 30 && Policy.clampedLimit(90) == 60)
+        for seconds in -5...305 {
+            let value = Policy.clampedLimit(seconds)
+            #expect(Policy.limitChoices.contains(value) && value <= Policy.clampedLimit(seconds + 1))
+        }
+        for invalid in [Double.infinity, -.infinity, .nan, -0.1] {
+            #expect(Policy.resumePosition(from: invalid, away: 1, limit: 15) == 0)
+            #expect(Policy.resumePosition(from: 10, away: 1, limit: 15, floor: invalid, triggeredBySleepTimer: true) == 0)
+        }
+        #expect(Policy.resumePosition(from: 20, away: 600, limit: 30, floor: 25) == 20)
+    }
+
     @Test("A stored limit outside the choices snaps to the nearest one")
     func clampsStoredLimit() {
         #expect(SpokenWordSmartRewindPolicy.clampedLimit(30) == 30)

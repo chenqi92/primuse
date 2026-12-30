@@ -64,6 +64,34 @@ struct AudiobookOfflinePolicyTests {
         #expect(!AudiobookOfflinePolicy.showsProgressLine(isEnabled: false, progress: partial))
     }
 
+    @Test func mixedBookRecordsKeepIntactOfflineBooks() throws {
+        let data = Data("""
+        {
+            " b ": {"title":"白桦岛","songIDs":[" s ","","s"," s "]},
+            "   ": {"title":"晨风","songIDs":["b"]},
+            "pending": {"title":"傍晚","songIDs":[]},
+            "broken": {"title":"碎云","songIDs":["a",12]},
+            "other": null
+        }
+        """.utf8)
+        let valid = AudiobookOfflinePolicy.decode(data)
+        #expect(valid == [
+            " b ": .init(title: "白桦岛", songIDs: [" s ", "s"]),
+            "pending": .init(title: "傍晚", songIDs: [])
+        ])
+        let encoded = try #require(AudiobookOfflinePolicy.encode(valid))
+        #expect(AudiobookOfflinePolicy.decode(encoded) == valid)
+    }
+
+    @Test func unfinishedGroupingAndBlankOwnersDoNotChangeDownloadPriority() {
+        typealias Policy = AudiobookOfflinePolicy
+        #expect(!Policy.downloadsDuringPlayback(ownerIDs: ["book:", "book:  ", "playlist"]))
+        #expect(Policy.bookID(fromOwnerID: "book: \n") == nil)
+        #expect(Policy.members(current: ["  "], remembered: ["b", "a", "b"]) == ["b", "a"])
+        #expect(Policy.members(current: ["a", "", "a", "b"], remembered: ["c"]) == ["a", "b"])
+        #expect(Policy.progress(downloadableIDs: [" ", "a", "a"], downloadedIDs: ["a"]) == .init(downloaded: 1, total: 1))
+    }
+
     @Test("Records survive encoding and junk reads as none")
     func records() throws {
         let records = [

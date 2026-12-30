@@ -13,10 +13,21 @@ public struct SpokenWordSleepChapter: Equatable, Sendable, Identifiable {
     }
 
     public static func choices(songID: String, title: String, chapters: [MediaChapter]) -> [Self] {
-        guard !chapters.isEmpty else { return [Self(songID: songID, title: title)] }
-        return chapters.enumerated().map { index, chapter in
-            Self(songID: songID, title: SpokenWordNaming.mark(at: index, in: chapters)?.title ?? title, startTime: chapter.startTime,
-                 endTime: chapter.endTime ?? (index + 1 < chapters.count ? chapters[index + 1].startTime : nil))
+        var seen = Set<TimeInterval>()
+        let marks = chapters.filter { mark in
+            mark.startTime.isFinite && mark.startTime >= 0 && seen.insert(mark.startTime).inserted
+        }.sorted { $0.startTime < $1.startTime }
+        guard !marks.isEmpty else { return [Self(songID: songID, title: title)] }
+        return marks.enumerated().map { index, chapter in
+            let next = index + 1 < marks.count ? marks[index + 1].startTime : nil
+            let end: TimeInterval?
+            if let explicit = chapter.endTime, explicit.isFinite, explicit > chapter.startTime {
+                end = min(explicit, next ?? explicit)
+            } else {
+                end = next
+            }
+            return Self(songID: songID, title: SpokenWordNaming.mark(at: index, in: marks)?.title ?? title,
+                        startTime: chapter.startTime, endTime: end)
         }
     }
 }
@@ -29,7 +40,8 @@ public struct SpokenWordSleepSelection: Equatable, Sendable {
 
     public init?(chapter: SpokenWordSleepChapter, orderedSongIDs: [String], currentSongID: String,
                  position: TimeInterval, chapterRevision: String?) {
-        guard let current = orderedSongIDs.firstIndex(of: currentSongID),
+        guard position.isFinite, position >= 0, chapter.startTime.isFinite, chapter.startTime >= 0,
+              let current = orderedSongIDs.firstIndex(of: currentSongID),
               let target = orderedSongIDs[current...].firstIndex(of: chapter.songID),
               chapter.endTime.map({ $0.isFinite && $0 > chapter.startTime }) ?? true,
               chapter.songID != currentSongID || chapter.endTime.map({ $0 > position }) ?? true else { return nil }

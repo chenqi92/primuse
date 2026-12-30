@@ -104,6 +104,31 @@ struct ISOBaseMediaChapterParserTests {
         #expect(ISOBaseMediaChapterParser.chapters(in: file).map(\.title) == ["Nero layout"])
     }
 
+    @Test func blankNeroListYieldsToTheTextTrack() {
+        let base = quickTimeChapterFile(
+            timescale: 1000,
+            samples: [(durationUnits: 1000, title: "Dusk"), (durationUnits: 1250, title: "Dawn")]
+        )
+        let file = insertingNeroChapters(into: base, entries: [(0, ""), (10_000_000, " \t\n")])
+        #expect(ISOBaseMediaChapterParser.chapters(in: file).map(\.title) == ["Dusk", "Dawn"])
+        #expect(ISOBaseMediaChapterParser.chapterCount(in: droppingMediaData(file)) == 2)
+        let valid = insertingNeroChapters(into: base, entries: [(0, ""), (10_000_000, "Sky")])
+        #expect(ISOBaseMediaChapterParser.chapters(in: valid).map(\.title) == ["Sky"])
+        #expect(ISOBaseMediaChapterParser.chapterCount(in: droppingMediaData(valid)) == 1)
+    }
+
+    @Test func onlyUsableTimesCanReserveAChapterStart() {
+        let marks = ISOBaseMediaChapterParser.sanitized([
+            .init(startTime: .greatestFiniteMagnitude, title: "Beyond range"),
+            .init(startTime: 2.0004, title: "Later"),
+            .init(startTime: 2, title: "  "),
+            .init(startTime: 2.0001, title: "Earlier"),
+            .init(startTime: .nan, title: "Invalid"),
+            .init(startTime: 0, title: "Opening")
+        ])
+        #expect(marks.map(\.title) == ["Opening", "Earlier"])
+    }
+
     // MARK: - Count from the movie box
 
     @Test("Counts Nero marks the way the chapter list keeps them")

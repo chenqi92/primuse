@@ -16,7 +16,12 @@ struct SpokenWordSingleFileDetailBody<Header: View, FallbackRow: View>: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(SourceManager.self) private var sourceManager
     @Environment(\.openURL) private var openURL
-    @State private var loadedEmbeddedChapters: [MediaChapter] = []
+    private struct EmbeddedSource: Equatable {
+        let songID: String
+        let revision: Int
+    }
+
+    @State private var embedded: (source: EmbeddedSource, chapters: [MediaChapter])?
 
     private var tint: Color { ListeningSpace.spokenWord.tint }
 
@@ -28,22 +33,22 @@ struct SpokenWordSingleFileDetailBody<Header: View, FallbackRow: View>: View {
         #endif
     }
 
-    private var resolvedChapters: [MediaChapter] {
+    private var preferredChapters: [MediaChapter] {
         if player.currentSong?.id == song.id, !player.spokenWordChapters.isEmpty {
             return player.spokenWordChapters
         }
         if let generated = library.generatedChapters(for: song.id), !generated.isEmpty {
             return generated
         }
-        if !serverChapters.isEmpty {
-            return serverChapters
-        }
-        return loadedEmbeddedChapters
+        return serverChapters
     }
 
     var body: some View {
         let _ = library.generatedChaptersRevision
-        let chapters = resolvedChapters
+        let preferred = preferredChapters
+        let source = preferred.isEmpty
+            ? EmbeddedSource(songID: song.id, revision: sourceManager.offlineAudioSnapshotRevision) : nil
+        let chapters = if let source, let embedded, embedded.source == source { embedded.chapters } else { preferred }
         let isCurrentSong = player.currentSong?.id == song.id
         let rows: [SpokenWordSingleFileChapterRow] = if isCurrentSong, !player.spokenWordChapters.isEmpty {
             SpokenWordSingleFileChapterPolicy.rows(
@@ -110,18 +115,19 @@ struct SpokenWordSingleFileDetailBody<Header: View, FallbackRow: View>: View {
         }
         .accessibilityIdentifier("spokenWord.chapters")
         .pmExtendsUnderVerticalBar()
-        .task(id: "\(song.id)-\(sourceManager.offlineAudioSnapshotRevision)") {
-            guard player.currentSong?.id != song.id || player.spokenWordChapters.isEmpty,
-                  library.generatedChapters(for: song.id)?.isEmpty != false else { return }
-            guard let localURL = await AudioClipExporter.onDeviceFile(for: song, sourceManager: sourceManager) else {
-                loadedEmbeddedChapters = []
+        .task(id: source) {
+            guard let source, !Task.isCancelled else { return }
+            let url = await AudioClipExporter.onDeviceFile(for: song, sourceManager: sourceManager)
+            guard !Task.isCancelled else { return }
+            guard let url else {
+                embedded = nil
                 return
             }
             let parsed = await Task.detached(priority: .userInitiated) {
-                MediaChapter.embeddedChapters(inLocalFile: localURL)
+                MediaChapter.embeddedChapters(inLocalFile: url)
             }.value
             guard !Task.isCancelled else { return }
-            loadedEmbeddedChapters = parsed
+            embedded = (source, parsed)
         }
     }
 

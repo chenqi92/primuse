@@ -45,7 +45,7 @@ struct SpokenWordListeningStatsStrip: View {
     let totals: SpokenWordListeningTotals
 
     var body: some View {
-        HStack(spacing: 12) {
+        SpokenWordMetricsLayout {
             metricColumn(
                 icon: "calendar",
                 titleKey: "stats_range_week",
@@ -74,16 +74,16 @@ struct SpokenWordListeningStatsStrip: View {
                 Image(systemName: icon)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(space.tint)
+                    .accessibilityHidden(true)
                 Text(titleKey)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text(verbatim: value)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -91,7 +91,7 @@ struct SpokenWordListeningStatsStrip: View {
     private var divider: some View {
         Rectangle()
             .fill(Color.secondary.opacity(0.18))
-            .frame(width: 1, height: 26)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -117,6 +117,50 @@ struct SpokenWordListeningStatsStrip: View {
     }
 }
 
+private struct SpokenWordMetricsLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let frames = frames(width: proposal.width, subviews: subviews)
+        return CGSize(width: frames.last?.maxX ?? 0, height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(width: CGFloat?, subviews: Subviews) -> [CGRect] {
+        let widths = subviews.indices.map { $0.isMultiple(of: 2) ? subviews[$0].sizeThatFits(.unspecified).width : 1 }
+        return Self.frames(width: width, ideal: widths) { index, width in
+            subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        }
+    }
+
+    // 奇数位是分隔线。先为每个指标保留完整的一行，放不下时整组改为纵排。
+    static func frames(width: CGFloat?, ideal: [CGFloat], height: (Int, CGFloat) -> CGFloat) -> [CGRect] {
+        guard !ideal.isEmpty else { return [] }
+        let needed = ideal.reduce(0, +) + 12 * CGFloat(ideal.count - 1)
+        let available = width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? needed
+        let stacked = available < needed
+        let extra = (available - needed) / CGFloat(ideal.count / 2 + 1)
+        var cursor: CGFloat = 0
+        var frames = ideal.indices.map { index in
+            let metric = index.isMultiple(of: 2)
+            let w = stacked ? available : (metric ? ideal[index] + extra : 1)
+            let h = metric ? height(index, w) : (stacked ? 1 : 26)
+            defer { cursor += stacked ? h + 8 : w + 12 }
+            return CGRect(x: stacked ? 0 : cursor, y: stacked ? cursor : 0, width: w, height: h)
+        }
+        if !stacked, let tallest = frames.map(\.height).max() {
+            for index in frames.indices {
+                frames[index].origin.y = (tallest - frames[index].height) / 2
+            }
+        }
+        return frames
+    }
+}
+
 private struct SpokenWordSmartSpeedSavedColumn: View {
     let space: ListeningSpace
 
@@ -126,10 +170,11 @@ private struct SpokenWordSmartSpeedSavedColumn: View {
                 Image(systemName: "gauge.with.dots.needle.67percent")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(space.tint)
+                    .accessibilityHidden(true)
                 Text("spoken_word_smart_speed_saved")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             SpokenWordSmartSpeedSavedValueLabel()
         }
@@ -146,7 +191,6 @@ private struct SpokenWordSmartSpeedSavedValueLabel: View {
         Text(verbatim: savings.formattedTotal)
             .font(.subheadline.weight(.semibold).monospacedDigit())
             .foregroundStyle(.primary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

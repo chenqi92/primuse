@@ -6,6 +6,26 @@ import Testing
 struct SpokenWordChapterOrderTests {
     private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
 
+    @Test func chapterReorderKeepsUnresolvedSlots() {
+        let all = ["intro", "one", "gap", "two", "three", "tail"]
+        let visible = ["one", "two", "three"]
+        #expect(SpokenWordChapterOrderPolicy.mergingDraft(["three", "one", "two"], visible: visible, all: all)
+            == ["intro", "three", "gap", "one", "two", "tail"])
+        #expect(SpokenWordChapterOrderPolicy.mergingDraft(visible, visible: visible, all: all) == all)
+        let reverse = Array(all.reversed())
+        #expect(SpokenWordChapterOrderPolicy.mergingDraft(reverse, visible: all, all: all) == reverse)
+    }
+
+    @Test func invalidChapterDraftCannotReplaceTheFullOrder() {
+        let visible = ["one", "two"]
+        let all = ["one", "gap", "two"]
+        for invalid in [["one"], ["one", "one"], ["gap", "two"], ["two", "stale"]] {
+            #expect(SpokenWordChapterOrderPolicy.mergingDraft(invalid, visible: visible, all: all) == nil)
+        }
+        #expect(SpokenWordChapterOrderPolicy.mergingDraft(visible, visible: visible, all: all + ["gap"]) == nil)
+        #expect(SpokenWordChapterOrderPolicy.mergingDraft(visible, visible: visible, all: ["two", "one"]) == nil)
+    }
+
     /// 从播客挪来的有声书(#573):曲目号是服务器列表里的位置,和编号对不上,编号只写在标题里。
     private func importedBatch(finished: Set<String> = []) -> [SpokenWordBookItem] {
         let titles = ["048 真性情下", "002 钓之夏下", "010 蜀道难", "001 良辰美景", "003 江湖夜雨"]

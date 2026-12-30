@@ -28,7 +28,10 @@ public enum SpokenWordSmartRewindPolicy {
 
     /// 存下来的上限不在可选值里时取最接近的一档。
     public static func clampedLimit(_ seconds: Int) -> Int {
-        limitChoices.min { abs($0 - seconds) < abs($1 - seconds) } ?? defaultLimit
+        guard let first = limitChoices.first, let last = limitChoices.last else { return defaultLimit }
+        if seconds <= first { return first }
+        if seconds >= last { return last }
+        return limitChoices.min { abs($0 - seconds) < abs($1 - seconds) } ?? defaultLimit
     }
 
     /// 离开 `away` 秒后继续,往回退多少秒:整秒,不超过 `limit`。睡眠定时停下的(`triggeredBySleepTimer`)
@@ -60,7 +63,8 @@ public enum SpokenWordSmartRewindPolicy {
         floor: TimeInterval = 0,
         triggeredBySleepTimer: Bool = false
     ) -> TimeInterval {
-        guard position.isFinite else { return position }
+        guard position.isFinite, position > 0 else { return 0 }
+        let floor = floor.isFinite ? max(0, floor) : 0
         let rewind = rewind(afterAway: away, limit: limit, triggeredBySleepTimer: triggeredBySleepTimer)
         guard rewind > 0, position > floor else { return position }
         return max(floor, position - rewind)

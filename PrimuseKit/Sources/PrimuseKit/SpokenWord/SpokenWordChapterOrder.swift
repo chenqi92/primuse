@@ -50,6 +50,22 @@ extension SpokenWordChapterOrderSettings: Codable {
 /// 把一本书按本来顺序排好的章节换成它自己的排法。分书(`SpokenWordBookGrouping`)排好章节后
 /// 调这里,所以书架、详情页、播放队列、CarPlay、电视与 Siri 看到的是同一个顺序。
 public enum SpokenWordChapterOrderPolicy {
+    /// 部分章节尚未解析成可拖动的曲目，保留它们在整本书中的位置。
+    public static func mergingDraft(_ draft: [String], visible: [String], all: [String]) -> [String]? {
+        let movable = Set(visible)
+        guard !draft.isEmpty, draft.count == visible.count, movable.count == visible.count,
+              Set(draft) == movable, Set(all).count == all.count,
+              all.filter({ movable.contains($0) }) == visible else { return nil }
+
+        var result = all
+        var next = draft.makeIterator()
+        for index in all.indices where movable.contains(all[index]) {
+            guard let id = next.next() else { return nil }
+            result[index] = id
+        }
+        return result
+    }
+
     public static func ordered(
         _ items: [SpokenWordBookItem],
         settings: SpokenWordChapterOrderSettings?

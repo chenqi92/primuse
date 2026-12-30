@@ -15,7 +15,7 @@ extension TVStore {
         sleepTimerTask = nil
         engine.setMixVolume(1)
 
-        let clampedMinutes = max(0, minutes)
+        let clampedMinutes = min(max(0, minutes), Int(SleepTimerSchedulePolicy.maximumDuration / 60))
         guard clampedMinutes > 0 else {
             applySleepTimerState(minutes: 0, endDate: nil, stopAfterItemID: nil)
             return
@@ -26,18 +26,14 @@ extension TVStore {
         // 到点停止都走 pausePlayback 而不是 engine.pause():电台要先断掉重连任务和
         // 解析任务,并在 .loading 阶段用 stop(),否则到点后又被拉起来接着播。
         sleepTimerTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.sleepTimerEndDate == endDate else { return }
             let fadeStart = max(0, endDate.timeIntervalSinceNow - SleepFadePolicy.fadeDuration)
             do {
                 try await Task.sleep(for: .seconds(fadeStart))
             } catch {
-                self.engine.setMixVolume(1)
                 return
             }
-            guard !Task.isCancelled else {
-                self.engine.setMixVolume(1)
-                return
-            }
+            guard !Task.isCancelled, self.sleepTimerEndDate == endDate else { return }
 
             let finishesTrackEnabled = UserDefaults.standard.bool(
                 forKey: SleepTimerSchedulePolicy.finishesTrackPreferenceKey
@@ -59,7 +55,7 @@ extension TVStore {
                 } catch {
                     return
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.sleepTimerEndDate == endDate else { return }
                 if shouldWaitForTrackEnd(0) {
                     plog("🎧 TV sleep: timer ran out, letting '\(self.nowPlaying.title)' finish")
                     self.sleepTimerTask = nil
@@ -76,16 +72,17 @@ extension TVStore {
             }
 
             while true {
+                guard !Task.isCancelled, self.sleepTimerEndDate == endDate else { return }
                 let remaining = endDate.timeIntervalSinceNow
                 if remaining <= 0 { break }
                 self.engine.setMixVolume(SleepFadePolicy.volume(remaining: remaining))
                 do {
                     try await Task.sleep(for: .milliseconds(250))
                 } catch {
-                    self.engine.setMixVolume(1)
                     return
                 }
             }
+            guard !Task.isCancelled, self.sleepTimerEndDate == endDate else { return }
             self.sleepTimerTask = nil
             self.applySleepTimerState(minutes: 0, endDate: nil, stopAfterItemID: nil)
             if self.currentItemIsSpokenWord {
