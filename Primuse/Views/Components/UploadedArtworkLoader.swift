@@ -23,6 +23,27 @@ enum UploadedArtworkLoader {
 
     private static var purgeObservers: [NSObjectProtocol] = []
 
+    /// 每个在读的任务都可能持有整份原图。排队的格子只留请求，离屏后可以直接撤掉。
+    private static let readLimit = 4
+    private static var activeCount = 0
+    private static var pending: [Read] = []
+    private static var reads: [NSString: Read] = [:]
+
+    @MainActor
+    private final class Read {
+        let contentID: String
+        let maximumPixels: Int
+        let readData: @Sendable (String) async -> Data?
+        var task: Task<Void, Never>?
+        var waiters: [UUID: CheckedContinuation<PlatformImage?, Never>] = [:]
+
+        init(_ contentID: String, _ maximumPixels: Int, _ readData: @escaping @Sendable (String) async -> Data?) {
+            self.contentID = contentID
+            self.maximumPixels = maximumPixels
+            self.readData = readData
+        }
+    }
+
     /// 边长(点)乘屏幕倍率，向上取到最近的一档。
     nonisolated static func maximumPixels(forSide side: CGFloat?, displayScale: CGFloat) -> Int {
         guard let side, side.isFinite, side > 0, displayScale.isFinite, displayScale > 0 else {
@@ -60,18 +81,73 @@ enum UploadedArtworkLoader {
             apply(cached)
             return
         }
-        let image = await Task.detached(priority: .utility) { () -> PlatformImage? in
-            guard let data = await readData(contentID) else { return nil }
-            return decode(data, maximumPixels: maximumPixels)
-        }.value
-        // Detached reads can finish after a replacement task has displayed a
-        // newer cover. A cancelled task must leave that view state untouched.
-        guard !Task.isCancelled else { return }
-        if let image {
-            // contentID 是图片内容的哈希，同一个键不会换成别的图。
-            decodedImages.setObject(image, forKey: cacheKey(contentID, maximumPixels), cost: cost(of: image))
+        let key = cacheKey(contentID, maximumPixels)
+        let joinedActiveRead = reads[key]?.task != nil
+        var image = await thumbnail(contentID, maximumPixels, readData)
+        // 同步刚把文件写到本机时，通知触发的重读可能碰上前一次「还没有文件」的结果。
+        if joinedActiveRead, image == nil, !Task.isCancelled {
+            image = await thumbnail(contentID, maximumPixels, readData)
         }
+        guard !Task.isCancelled else { return }
         apply(image)
+    }
+
+    private static func thumbnail(
+        _ contentID: String, _ maximumPixels: Int, _ readData: @escaping @Sendable (String) async -> Data?
+    ) async -> PlatformImage? {
+        let key = cacheKey(contentID, maximumPixels)
+        let read = reads[key] ?? Read(contentID, maximumPixels, readData)
+        let waiter = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                read.waiters[waiter] = continuation
+                if reads[key] == nil {
+                    reads[key] = read
+                    pending.append(read)
+                    startPendingReads()
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                guard let continuation = read.waiters.removeValue(forKey: waiter) else { return }
+                continuation.resume(returning: nil)
+                guard read.waiters.isEmpty else { return }
+                reads[cacheKey(contentID, maximumPixels)] = nil
+                if let task = read.task {
+                    task.cancel()
+                } else {
+                    pending.removeAll { $0 === read }
+                }
+            }
+        }
+    }
+
+    private static func startPendingReads() {
+        while activeCount < readLimit, !pending.isEmpty {
+            let read = pending.removeFirst()
+            activeCount += 1
+            read.task = Task.detached(priority: .utility) { [contentID = read.contentID, maximumPixels = read.maximumPixels, readData = read.readData] in
+                var image: PlatformImage?
+                if !Task.isCancelled, let data = await readData(contentID), !Task.isCancelled {
+                    image = decode(data, maximumPixels: maximumPixels)
+                }
+                await finish(read, image: image)
+            }
+        }
+    }
+
+    private static func finish(_ read: Read, image: PlatformImage?) {
+        // 同步文件读取中途无法打断，真正结束时才让出名额。同一个键可能已有新的请求。
+        activeCount -= 1
+        defer { startPendingReads() }
+        let key = cacheKey(read.contentID, read.maximumPixels)
+        guard reads[key] === read else { return }
+        reads[key] = nil
+        if let image {
+            decodedImages.setObject(image, forKey: key, cost: cost(of: image))
+        }
+        for continuation in read.waiters.values { continuation.resume(returning: image) }
+        read.waiters.removeAll()
     }
 
     nonisolated private static func decode(_ data: Data, maximumPixels: Int) -> PlatformImage? {

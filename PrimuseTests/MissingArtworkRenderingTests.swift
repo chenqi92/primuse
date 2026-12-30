@@ -65,6 +65,122 @@ final class MissingArtworkRenderingTests: XCTestCase {
 
     @MainActor private final class ReleaseCounter { var count = 0 }
 
+    @MainActor
+    private final class UploadReads {
+        private let data: Data
+        private var blocked: [CheckedContinuation<Void, Never>] = []
+        private var isOpen = false
+        var requests = 0
+        var finished = 0
+        var opened: [String] = []
+        var cancelled: [String] = []
+        var displayed: [String: PlatformImage] = [:]
+
+        init() throws {
+            let image = try XCTUnwrap(ImageRenderer(content: Color.blue.frame(width: 512, height: 512)).cgImage)
+            let output = NSMutableData()
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+            data = output as Data
+        }
+
+        func request(_ id: String, pixels: Int = 96) -> Task<Void, Never> {
+            Task {
+                requests += 1
+                await UploadedArtworkLoader.load(contentID: id, maximumPixels: pixels, readData: { id in
+                    await self.read(id)
+                }) { image in
+                    self.displayed[id] = image
+                }
+                finished += 1
+            }
+        }
+
+        private func read(_ id: String) async -> Data {
+            opened.append(id)
+            if !isOpen { await withCheckedContinuation { blocked.append($0) } }
+            if Task.isCancelled { cancelled.append(id) }
+            return data
+        }
+
+        func release() {
+            isOpen = true
+            for continuation in blocked { continuation.resume() }
+            blocked.removeAll()
+        }
+
+        func wait(until condition: () -> Bool, line: UInt = #line) async {
+            for _ in 0..<500 {
+                if condition() { return }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+            XCTFail("Upload reads did not reach the expected state", line: line)
+        }
+    }
+
+    func testUploadedThumbnailBurstSkipsRowsThatLeftTheScreenBeforeReading() async throws {
+        let reads = try UploadReads()
+        defer { reads.release() }
+        let prefix = UUID().uuidString
+        let visible = (0..<4).map { reads.request("\(prefix)-\($0)") }
+        await reads.wait { reads.opened.count == 4 }
+        let skipped = (4..<64).map { reads.request("\(prefix)-\($0)") }
+        let last = reads.request(prefix + "-last")
+        await reads.wait { reads.requests == 65 }
+        for task in skipped { task.cancel() }
+        await reads.wait { reads.finished == 60 }
+        XCTAssertEqual(reads.opened.count, 4)
+        reads.release()
+        for task in visible { await task.value }
+        await last.value
+        XCTAssertEqual(reads.opened.count, 5)
+        XCTAssertEqual(reads.displayed.count, 5)
+        XCTAssertNotNil(reads.displayed[prefix + "-last"])
+    }
+
+    func testUploadedThumbnailSharesOneReadWhileAnyCardIsStillVisible() async throws {
+        let reads = try UploadReads()
+        defer { reads.release() }
+        let id = UUID().uuidString
+        let first = reads.request(id)
+        await reads.wait { reads.opened.count == 1 }
+        let second = reads.request(id)
+        let larger = reads.request(id, pixels: 384)
+        await reads.wait { reads.requests == 3 && reads.opened.count == 2 }
+        first.cancel()
+        await reads.wait { reads.finished == 1 }
+        reads.release()
+        await second.value
+        await larger.value
+        XCTAssertEqual(reads.opened.count, 2)
+        XCTAssertTrue(reads.cancelled.isEmpty)
+        for pixels in [96, 384] {
+            let bitmap = UploadedArtworkLoader.cachedImage(contentID: id, maximumPixels: pixels)?.platformCGImage
+            XCTAssertEqual(bitmap?.width, pixels)
+        }
+    }
+
+    func testCancelledUploadCannotRemoveTheReplacementForTheSameID() async throws {
+        let stale = try UploadReads()
+        let current = try UploadReads()
+        defer { stale.release(); current.release() }
+        let id = UUID().uuidString
+        let first = stale.request(id)
+        await stale.wait { stale.opened.count == 1 }
+        first.cancel()
+        await stale.wait { stale.finished == 1 }
+        let replacement = current.request(id)
+        await current.wait { current.opened.count == 1 }
+        stale.release()
+        await stale.wait { stale.cancelled == [id] }
+        XCTAssertNil(UploadedArtworkLoader.cachedImage(contentID: id, maximumPixels: 96))
+        current.release()
+        await replacement.value
+        XCTAssertTrue(stale.displayed.isEmpty)
+        XCTAssertNotNil(current.displayed[id])
+    }
+
     /// 惰性列表的边缘行可能在一次布局里移出又移回：不在布局当中清封面（清掉会重新加载、再触发布局，收不住就是主线程
     /// 死循环），移回来的不清；布局过后仍在屏幕外的才清，连着移出几次也只清一次。
     func testScrolledOutCoverIsReleasedAfterTheLayoutAndOnlyWhileStillOffscreen() async {
