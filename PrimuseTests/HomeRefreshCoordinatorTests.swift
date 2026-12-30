@@ -17,6 +17,21 @@ final class HomeRefreshCoordinatorTests: XCTestCase {
         Task { try? await Task.sleep(for: .seconds(60)) }
     }
 
+    func testTitleCollapseDoesNotRepublishEveryIntermediateCanvasHeight() {
+        let portrait = CGSize(width: 393, height: 740)
+        XCTAssertEqual(HomeCanvasMeasurement.update(from: .zero, to: portrait, coalescesHeight: true), .immediate)
+        for dy in 1...52 {
+            let next = CGSize(width: 393, height: 740 + dy)
+            XCTAssertEqual(HomeCanvasMeasurement.update(from: portrait, to: next, coalescesHeight: true), .afterMotion)
+        }
+        XCTAssertEqual(HomeCanvasMeasurement.update(from: portrait, to: portrait, coalescesHeight: true), .unchanged)
+        for next in [CGSize(width: 740, height: 393), CGSize(width: 393, height: 480), CGSize(width: 380, height: 740)] {
+            XCTAssertEqual(HomeCanvasMeasurement.update(from: portrait, to: next, coalescesHeight: true), .immediate)
+        }
+        XCTAssertEqual(HomeCanvasMeasurement.update(from: portrait, to: CGSize(width: 393, height: 752),
+                                                   coalescesHeight: false), .immediate)
+    }
+
     func testOverviewPullObservesOnlyThresholdCrossings() {
         let distances: [Double] = [-8, 0, 31, 63.9, 64, 71, 92, 64, 63, 40, 0]
         let counts = [false, true].map { enabled in

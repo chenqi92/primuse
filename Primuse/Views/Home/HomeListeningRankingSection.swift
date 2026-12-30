@@ -285,14 +285,20 @@ struct HomeListeningRankingSection: View {
         HomeListeningRankBoardPolicy.offersExpansion(total: ranks.count, expandedLimit: expandedRankLimit)
     }
 
+    // 长榜单独占满区块，避免展开后十几行挤在领奖台右侧。
+    static func expandsAcrossBoard(remainingRows: Int, expanded: Bool) -> Bool {
+        expanded && remainingRows > 5
+    }
+
     private var board: some View {
         let podiumCount = min(visibleRanks.count, HomeListeningRankBoardPolicy.podiumSize)
         let rows = Array(visibleRanks.enumerated().dropFirst(HomeListeningRankBoardPolicy.podiumSize))
         let showsCard = !rows.isEmpty || offersExpansion
+        let fullWidth = Self.expandsAcrossBoard(remainingRows: rows.count, expanded: showsExpandedRanking)
         // 横竖屏之间只换排布、不换子树：名次行和领奖台上都挂着长按菜单，
         // 旋转时把菜单的宿主换掉是记录在案的崩溃形态。
         return ListeningRankBoardLayout(
-            prefersSideBySide: Self.prefersSideBySide(isPadOrLandscape: usesSideBySideBoard, canvas: gridCanvas)
+            prefersSideBySide: !fullWidth && Self.prefersSideBySide(isPadOrLandscape: usesSideBySideBoard, canvas: gridCanvas)
         ) {
             ListeningRankPodium(count: podiumCount) { place in
                 podiumColumn(ranks[place], place: place)
@@ -300,7 +306,7 @@ struct HomeListeningRankingSection: View {
             .frame(maxWidth: usesSideBySideBoard && showsCard ? 360 : .infinity)
 
             if showsCard {
-                rankCard(rows)
+                rankCard(rows, fullWidth: fullWidth)
             }
         }
     }
@@ -330,17 +336,16 @@ struct HomeListeningRankingSection: View {
         }
     }
 
-    private func rankCard(_ rows: [(offset: Int, element: HomeListeningRank)]) -> some View {
+    private func rankCard(_ rows: [(offset: Int, element: HomeListeningRank)], fullWidth: Bool) -> some View {
         VStack(spacing: 0) {
-            ForEach(rows, id: \.element.id) { position, rank in
-                if position != rows.first?.offset {
-                    Divider().padding(.leading, 53)
+            ListeningRankRows(fullWidth: fullWidth) {
+                ForEach(rows, id: \.element.id) { position, rank in
+                    rankRow(rank, position: position)
+                        .overlay(alignment: .bottom) { Divider().padding(.leading, 53) }
                 }
-                rankRow(rank, position: position)
             }
 
             if offersExpansion {
-                if !rows.isEmpty { Divider() }
                 Button {
                     pmWithAnimation(.list) {
                         showsExpandedRanking.toggle()
@@ -580,6 +585,23 @@ struct HomeListeningRankingSection: View {
         isLoading = false
         preparedRequest = request
         Self.lastBoard = Board(request: request, ranks: result)
+    }
+}
+
+struct ListeningRankRows<Content: View>: View {
+    let fullWidth: Bool
+    @ViewBuilder var content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if fullWidth {
+            let minimum: CGFloat = typeSize.isAccessibilitySize ? 480 : 280
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 12)], spacing: 0) {
+                content
+            }
+        } else {
+            VStack(spacing: 0) { content }
+        }
     }
 }
 

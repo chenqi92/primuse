@@ -37,6 +37,23 @@ final class HomeListeningRankingBoardTests: XCTestCase {
         }
     }
 
+    func testExpandedTwentyUsesTheWidthWithoutStretchingHalfABoard() async throws {
+        XCTAssertFalse(HomeListeningRankingSection.expandsAcrossBoard(remainingRows: 2, expanded: false))
+        for (width, expectedHeight) in [(CGFloat(760), CGFloat(9 * 60)), (CGFloat(385), CGFloat(17 * 60))] {
+            let probe = BoardProbe()
+            try await host(ListeningRankRows(fullWidth: HomeListeningRankingSection.expandsAcrossBoard(
+                remainingRows: 17, expanded: true
+            )) {
+                ForEach(4...20, id: \.self) { place in
+                    Text("Track \(place)").frame(maxWidth: .infinity).frame(height: 60)
+                }
+            }
+            .frame(width: width)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { probe.card = $0 })
+            XCTAssertEqual(try XCTUnwrap(probe.card).height, expectedHeight, accuracy: 1)
+        }
+    }
+
     /// iPad 和横屏的手机本来就想左右排,和画布是哪一种无关;竖着拿的手机不想。
     func testOtherDevicesKeepTheirChoice() {
         for canvas in HomeGridCanvas.allCases {

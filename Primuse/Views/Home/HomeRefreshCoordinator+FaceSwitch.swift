@@ -1,5 +1,44 @@
 import SwiftUI
 
+/// 大标题收放过程中，竖屏手机的可用高度可能逐帧变化。保留最近一次测量，
+/// 避免刷新所有首页区块。初次布局、转屏和分栏宽度变化立即生效。
+struct HomeCanvasMeasurement: ViewModifier {
+    @Binding var size: CGSize
+    let coalescesHeight: Bool
+    @State private var pending: CGSize?
+
+    enum Update: Equatable {
+        case unchanged, immediate, afterMotion
+    }
+
+    static func update(from old: CGSize, to new: CGSize, coalescesHeight: Bool) -> Update {
+        guard new.width > 0, new.height > 0 else { return .unchanged }
+        guard old.height > 0, abs(new.width - old.width) <= 0.5 else { return .immediate }
+        let delta = abs(new.height - old.height)
+        guard delta > 0.5 else { return .unchanged }
+        return coalescesHeight && old.height > old.width && new.height > new.width && delta <= 96
+            ? .afterMotion : .immediate
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { next in
+                switch Self.update(from: size, to: next, coalescesHeight: coalescesHeight) {
+                case .unchanged: pending = nil
+                case .immediate: pending = nil; size = next
+                case .afterMotion: pending = next
+                }
+            }
+            .task(id: pending) {
+                guard let latest = pending else { return }
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                guard !Task.isCancelled, pending == latest else { return }
+                pending = nil
+                size = latest
+            }
+    }
+}
+
 extension HomeRefreshCoordinator {
     /// 首页顶部换了一面（全部、音乐、电台……）时调用：只停掉还在等的去抖与歌单刷新。
     ///

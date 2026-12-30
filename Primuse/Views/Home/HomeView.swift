@@ -1491,9 +1491,7 @@ struct HomeView: View {
             }
             .modifier(HomeScrollRestoration(page: homeScrollPage, coordinator: refreshCoordinator, position: $homeScrollPosition))
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            if abs(size.width - homeCanvasSize.width) > 0.5 || abs(size.height - homeCanvasSize.height) > 0.5 { homeCanvasSize = size }
-        }
+        .modifier(HomeCanvasMeasurement(size: $homeCanvasSize, coalescesHeight: isPhoneIdiom && !heightClass.isCompact))
     }
 
     private var homeDataObservedContent: some View {
