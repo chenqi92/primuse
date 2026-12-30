@@ -45,7 +45,10 @@ public struct MacHorizontalSwipeRecognizer: Equatable, Sendable {
         canTriggerBack: Bool,
         canTriggerForward: Bool
     ) -> MacHorizontalSwipeDirection? {
-        guard !hasMomentum else { return nil }
+        if hasMomentum {
+            if phase == .ended || phase == .cancelled { reset() }
+            return nil
+        }
 
         switch phase {
         case .cancelled:
@@ -79,8 +82,12 @@ public struct MacHorizontalSwipeRecognizer: Equatable, Sendable {
         accumulatedX += logicalDeltaX
         accumulatedY += abs(deltaY)
 
+        let totalTravel = abs(accumulatedX) + accumulatedY
+        guard totalTravel.isFinite else {
+            reset()
+            return nil
+        }
         if !isRejectedAsVertical {
-            let totalTravel = abs(accumulatedX) + accumulatedY
             if totalTravel >= 10, accumulatedY > abs(accumulatedX) * 0.75 {
                 isRejectedAsVertical = true
             }
@@ -119,7 +126,7 @@ public enum MacNavigationPointerPolicy {
         forThreeFingerSwipeDeltaX deltaX: Double,
         isRightToLeft: Bool = false
     ) -> MacHorizontalSwipeDirection? {
-        guard abs(deltaX) > 0.01 else { return nil }
+        guard deltaX.isFinite, abs(deltaX) > 0.01 else { return nil }
         let logical = isRightToLeft ? -deltaX : deltaX
         return logical > 0 ? .back : .forward
     }
@@ -146,7 +153,7 @@ public enum MacVolumeScrollGesturePolicy {
         isDirectionInverted: Bool
     ) -> Double? {
         let span = range.upperBound - range.lowerBound
-        guard span > 0 else { return nil }
+        guard span.isFinite, span > 0, current.isFinite, deltaX.isFinite, deltaY.isFinite else { return nil }
 
         let useVertical = abs(deltaY) >= abs(deltaX)
         let rawDelta = useVertical ? deltaY : deltaX
@@ -169,7 +176,9 @@ public enum MacVolumeScrollGesturePolicy {
             step = (signedDirection >= 0 ? 1 : -1) * 0.05 * span * notches
         }
 
-        let clamped = min(range.upperBound, max(range.lowerBound, current + step))
+        let candidate = current + step
+        guard candidate.isFinite else { return nil }
+        let clamped = min(range.upperBound, max(range.lowerBound, candidate))
         guard abs(clamped - current) > 0.0001 else { return nil }
         return clamped
     }

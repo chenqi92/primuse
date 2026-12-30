@@ -1041,9 +1041,8 @@ struct ContentView: View {
     @State private var pendingSupplementaryTab: AppNavigationTab?
     @AppStorage(PlayerAppearancePreferences.pinsMiniPlayerKey)
     private var pinsMiniPlayer = PlayerAppearancePreferences.pinsMiniPlayerByDefault
-    /// iPad 侧栏与标签双向联动；标签变化时只同步顶级项。
-    @AppStorage("primuse.navigation.sidebarItem.v1")
-    var sidebarSelection: SidebarItem = .home
+    @AppStorage("primuse.navigation.sidebarItem.v1") var storedSidebarItem: SidebarItem = .home
+    @State var sidebarChoice = SidebarSelectionState()
     /// iPad sidebar 的资料库子面板自成一层导航栈,zoom 转场的命名空间也要
     /// 跟着这一层走。
     @Namespace private var librarySubpaneZoomNamespace
@@ -1546,7 +1545,7 @@ struct ContentView: View {
         .overlay {
             // 迷你条不放进详情栏：那里的 NavigationStack 并进分栏自己的导航控制器，挂在外层的
             // 东西只落在根页上，推进专辑、艺人页就被盖住了。浮在分栏外面、摆在侧栏以外的那段。
-            sidebarFollower(showing: shown)
+            sidebarFollower(showing: shown, sceneActive: navigationSceneActive)
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.width
                 } action: { width in

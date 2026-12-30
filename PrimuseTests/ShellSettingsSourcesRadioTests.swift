@@ -9,6 +9,50 @@ import XCTest
 
 @MainActor
 final class ShellSettingsSourcesRadioTests: XCTestCase {
+    private final class SidebarStorage {
+        var writes: [SidebarItem] = []
+        var saved = SidebarItem.home { didSet { writes.append(saved) } }
+    }
+
+    func testSidebarChangesPageImmediatelyAndWritesOnlyFinalItemAfterSixtySelections() {
+        let storage = SidebarStorage()
+        let saved = Binding(get: { storage.saved }, set: { storage.saved = $0 })
+        var choice = SidebarSelectionState()
+        let entries: [SidebarItem] = [.librarySongs, .libraryGenres, .libraryPlaylists, .libraryFolders]
+        for index in 0..<60 {
+            let item = entries[index % entries.count]
+            choice.select(item, stored: saved, afterTransition: true)
+            XCTAssertEqual(choice.selection(stored: storage.saved), item)
+        }
+        XCTAssertTrue(storage.writes.isEmpty)
+        choice.commit(to: saved)
+        choice.commit(to: saved)
+        XCTAssertEqual(storage.writes, [.libraryFolders])
+        XCTAssertEqual(choice.selection(stored: storage.saved), .libraryFolders)
+    }
+
+    func testSidebarRoundTripExternalChangeAndSearchCancelObsoleteSaves() {
+        let storage = SidebarStorage()
+        let saved = Binding(get: { storage.saved }, set: { storage.saved = $0 })
+        var choice = SidebarSelectionState()
+        choice.select(.librarySongs, stored: saved, afterTransition: true)
+        choice.select(.home, stored: saved, afterTransition: true)
+        choice.commit(to: saved)
+        XCTAssertTrue(storage.writes.isEmpty)
+
+        choice.select(.libraryFolders, stored: saved, afterTransition: true)
+        storage.saved = .settings
+        XCTAssertEqual(choice.selection(stored: storage.saved), .settings)
+        choice.commit(to: saved)
+        XCTAssertEqual(storage.writes, [.settings])
+
+        choice.select(.library, stored: saved, afterTransition: true)
+        choice.select(.search, stored: saved)
+        choice.commit(to: saved)
+        XCTAssertNil(choice.pending)
+        XCTAssertEqual(storage.writes, [.settings, .search])
+    }
+
     // MARK: - SU-28: Minimal cold-launch deep link preservation
 
     func testMinimalLandingPagePreservesPendingDeepLinkOnColdLaunch() {

@@ -41,7 +41,47 @@ extension EnvironmentValues {
 
 // MARK: - 侧栏选哪一项
 
+/// 换栏目会重建详情栏。在切换期间先保留选中的行，避免每次经过一页都触发 AppStorage 通知。
+struct SidebarSelectionState: Equatable {
+    struct Change: Equatable {
+        let source: SidebarItem
+        let destination: SidebarItem
+    }
+
+    private(set) var pending: Change?
+
+    func selection(stored: SidebarItem) -> SidebarItem {
+        guard let pending, pending.source == stored else { return stored }
+        return pending.destination
+    }
+
+    @MainActor
+    mutating func select(_ item: SidebarItem, stored: Binding<SidebarItem>, afterTransition: Bool = false) {
+        let source = stored.wrappedValue
+        pending = afterTransition && source != item ? Change(source: source, destination: item) : nil
+        if !afterTransition, source != item { stored.wrappedValue = item }
+    }
+
+    @MainActor
+    mutating func commit(to stored: Binding<SidebarItem>) {
+        guard let change = pending else { return }
+        pending = nil
+        // 其他窗口已另选一页时，旧窗口的延迟保存不能把它改回去。
+        guard stored.wrappedValue == change.source else { return }
+        stored.wrappedValue = change.destination
+    }
+}
+
 extension ContentView {
+    var sidebarSelection: SidebarItem {
+        get { sidebarChoice.selection(stored: storedSidebarItem) }
+        nonmutating set { sidebarChoice.select(newValue, stored: $storedSidebarItem) }
+    }
+
+    private func saveSidebarSelection() {
+        if sidebarChoice.pending != nil { sidebarChoice.commit(to: $storedSidebarItem) }
+    }
+
     /// 侧栏里的一行。
     func sidebarRow(_ item: SidebarItem) -> some View {
         Label(String(localized: item.titleKey), systemImage: item.icon)
@@ -60,10 +100,10 @@ extension ContentView {
         libraryDeepLink = item == .library ? .root : nil
         // 从侧栏点「搜索」进来就直接弹出键盘。
         guard item != .search else { return openSearch() }
-        // 侧栏立即选中。连续换页时，供窄窗口恢复用的标签只在停稳后落盘一次。
-        if selectedTab != item.rawValueTab { TabSwitchFadeThrough.reserveContentSwitch() }
+        // 同属资料库的子栏目也会更换详情页，给它和跨标签切换一样的布局时间。
+        TabSwitchFadeThrough.reserveContentSwitch()
         selectTab(item.rawValueTab, afterTransition: true)
-        sidebarSelection = item
+        sidebarChoice.select(item, stored: $storedSidebarItem, afterTransition: true)
     }
 
     /// 详情栏里摆哪一项，侧栏里亮着的也是它。平时就是 `sidebarSelection`；上面正弹着编辑页、确认框时先留着原来那一项，
@@ -75,12 +115,24 @@ extension ContentView {
 
     /// 垫在分栏外面、一直摆着的一层空白：详情栏的根页被点进去的页盖住时不一定更新，换项的事都挂在这里。
     /// 认详情栏那条栈也在这里：窗口拖宽时一上来就停在点进去的那一页，根页从没露过面，挂在根页上就找不到。
-    func sidebarFollower(showing shown: SidebarItem) -> some View {
-        Color.clear
+    func sidebarFollower(showing shown: SidebarItem, sceneActive: Bool) -> some View {
+        let change = sidebarChoice.pending
+        return Color.clear
             .navigationStackPages(detailPages)
             .onAppear(perform: alignSidebarWithSelectedTab)
             .onChange(of: shown) { _, item in sidebarItemDidChange(to: item) }
             .task(id: shown == sidebarSelection) { await showSelectedItemOnceUncovered() }
+            .task(id: change) {
+                guard change != nil else { return }
+                await UserScrollActivityMonitor.shared.waitUntilSettled()
+                guard !Task.isCancelled, change == sidebarChoice.pending else { return }
+                saveSidebarSelection()
+            }
+            .onChange(of: storedSidebarItem) { _, item in
+                if let pending = sidebarChoice.pending, pending.source != item { saveSidebarSelection() }
+            }
+            .onChange(of: sceneActive) { _, active in if !active { saveSidebarSelection() } }
+            .onDisappear(perform: saveSidebarSelection)
     }
 
     /// 还留着原来那一项时，等上面弹着的关掉，再让详情栏换过去。
