@@ -71,6 +71,56 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testLinkedNavidromeWritesOnlyToMappedWritableStorage() async throws {
+        let server = MusicSource(id: UUID().uuidString, name: "Server", type: .navidrome, host: "nav.invalid")
+        let storage = MusicSource(id: UUID().uuidString, name: "Share", type: .smb, host: "nas.invalid")
+        let serverConnector = Wave4RecordingConnector(sourceID: server.id)
+        let storageConnector = Wave4RecordingConnector(sourceID: storage.id)
+        func makeManager(_ server: MusicSource, _ storage: MusicSource) -> SourceManager {
+            SourceManager(sourcesProvider: { [server, storage] }, connectorFactory: { source in
+                source.id == server.id ? serverConnector : storageConnector
+            })
+        }
+        let manager = makeManager(server, storage)
+        var song = sampleSong(filePath: "/songs/42.flac", sourceID: server.id)
+        song.serverFilePath = "/music/Album/01.flac"
+        var edit = song
+        edit.title = "New title"
+        let unlinked = await manager.tagMetadataPersistenceMode(for: song)
+        XCTAssertEqual(unlinked, .localOnly)
+        let link = SubsonicLinkedStorageConfig(subsonicSourceID: server.id, storageSourceID: storage.id,
+                                               serverPrefix: "/music", storagePrefix: "/Library")
+        SubsonicLinkedStorageStore.save(link, for: server.id)
+        defer { SubsonicLinkedStorageStore.save(nil, for: server.id) }
+        let batch = await manager.tagMetadataPersistenceModes(for: [song])
+        XCTAssertEqual(batch[song.id], .serverAPI)
+        let report = try await manager.writeTagMetadata(original: song, updated: edit, coverData: nil)
+        XCTAssertTrue(report.remoteMutationOccurred)
+        XCTAssertEqual(report.updatedSong.filePath, song.filePath)
+        let writtenPath = await storageConnector.lastEmbeddedPath
+        XCTAssertEqual(writtenPath, "/Library/Album/01.flac")
+
+        var missingPath = song
+        missingPath.serverFilePath = nil
+        let failed = try await manager.writeTagMetadata(original: missingPath, updated: edit, coverData: nil)
+        XCTAssertFalse(failed.remoteMutationOccurred)
+        var protectedServer = server
+        protectedServer.isReadOnly = true
+        var protectedStorage = storage
+        protectedStorage.isReadOnly = true
+        for protected in [makeManager(protectedServer, storage), makeManager(server, protectedStorage)] {
+            let local = try await protected.writeTagMetadata(original: song, updated: edit, coverData: nil)
+            XCTAssertEqual(local.mode, .localOnly)
+            let supportsScrape = await protected.supportsMediaServerWriteback(for: song)
+            XCTAssertFalse(supportsScrape)
+        }
+        let storageCalls = await storageConnector.totalMutationCalls
+        let serverCalls = await serverConnector.totalMutationCalls
+        XCTAssertEqual(storageCalls, 1)
+        XCTAssertEqual(serverCalls, 0)
+    }
+
     // MARK: - 1. LibraryFolderMarksService (album.nfo) Read-Only Circuit Breaker
 
     @MainActor
@@ -773,6 +823,7 @@ private actor Wave4RecordingConnector: MusicSourceConnector, MediaServerWritebac
 
     private(set) var writeFileCount = 0
     private(set) var embeddedWriteCount = 0
+    private(set) var lastEmbeddedPath: String?
     private(set) var deleteFileSingleCount = 0
     private(set) var deleteFilesBatchCount = 0
     private(set) var mediaServerWriteCount = 0
@@ -820,6 +871,7 @@ private actor Wave4RecordingConnector: MusicSourceConnector, MediaServerWritebac
     func writeEmbeddedMetadata(
         original: Song, updated: Song, coverData: Data?, lyrics: EmbeddedLyricsEdit, writesTextTags: Bool
     ) async throws -> EmbeddedMetadataWritebackResult {
+        lastEmbeddedPath = original.filePath
         embeddedWriteCount += 1
         if let embeddedWriteError { throw embeddedWriteError }
         return EmbeddedMetadataWritebackResult(

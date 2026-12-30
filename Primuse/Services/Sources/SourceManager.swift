@@ -16734,24 +16734,6 @@ extension SourceManager {
         return SourceWriteProtectionPolicy.allowsSidecarWriting(sourceType: source.type, isReadOnly: source.isReadOnly)
     }
 
-    func tagMetadataPersistenceMode(for song: Song) async -> TagMetadataPersistenceMode {
-        guard let sources = try? await sourcesProvider(),
-              let source = sources.first(where: { $0.id == song.sourceID }) else { return .localOnly }
-        return Self.tagMetadataPersistenceMode(for: song, sourceType: source.type, isReadOnly: source.isReadOnly)
-    }
-
-    /// The same answer for many songs, with the sources read once.
-    func tagMetadataPersistenceModes(for songs: [Song]) async -> [String: TagMetadataPersistenceMode] {
-        let byID = Dictionary(((try? await sourcesProvider()) ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var modes: [String: TagMetadataPersistenceMode] = [:]
-        for song in songs {
-            modes[song.id] = byID[song.sourceID].map {
-                Self.tagMetadataPersistenceMode(for: song, sourceType: $0.type, isReadOnly: $0.isReadOnly)
-            } ?? .localOnly
-        }
-        return modes
-    }
-
     nonisolated static func tagMetadataPersistenceMode(
         for song: Song, sourceType: MusicSourceType, isReadOnly: Bool = false
     ) -> TagMetadataPersistenceMode {
@@ -16810,16 +16792,14 @@ extension SourceManager {
             )
         }
         let report = await TagMetadataWritebackCoordinator.write(
-            mode: mode,
-            connector: connector,
-            original: original,
-            updated: updated,
-            coverData: coverData
+            mode: mode, connector: connector, original: original, updated: updated,
+            coverData: coverData, sourceManager: self
         )
         var writesServerAudio = false
         if mode == .serverAPI {
             let type = (try? await sourcesProvider())?.first(where: { $0.id == original.sourceID })?.type
-            writesServerAudio = type == .subsonic || type == .airsonic || type == .fnMusic || type == .synologyAudioStation
+            writesServerAudio = type.map(LinkedStoragePathMapper.supportedServerTypes.contains) == true
+                || type == .fnMusic || type == .synologyAudioStation
         }
         if mode == .embedded || writesServerAudio {
             // The file may already have reached the replace stage even when a
@@ -17199,7 +17179,8 @@ extension SourceManager {
               !SourceWriteProtectionPolicy.isBlocked(source) else { return false }
         switch source.type {
         case .jellyfin, .emby, .plex, .fnMusic: return true
-        default: return false // Keep Airsonic's native web editor on the manual tag-save path.
+        default:
+            return Self.canWriteLinkedStorage(for: song, server: source, sources: sources)
         }
     }
 

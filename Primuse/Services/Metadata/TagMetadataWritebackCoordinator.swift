@@ -169,7 +169,8 @@ enum TagMetadataWritebackCoordinator {
         connector: (any MusicSourceConnector)?,
         original: Song,
         updated: Song,
-        coverData: Data?
+        coverData: Data?,
+        sourceManager: SourceManager? = nil
     ) async -> TagMetadataWritebackReport {
         let changed = TagMetadataWritebackField.changedFields(
             from: original,
@@ -263,19 +264,9 @@ enum TagMetadataWritebackCoordinator {
             }
 
         case .serverAPI:
-            let linkedResult: MediaServerWritebackResult?
-            if SubsonicLinkedStorageStore.config(for: updated.sourceID) != nil {
-                let sourceManager = await MainActor.run { AppServices.shared.sourceManager }
-                linkedResult = await sourceManager.writeViaLinkedStorageIfConfigured(
-                    original: original,
-                    updated: updated,
-                    coverData: sourceCover,
-                    lyricsLines: nil,
-                    lyricsContent: nil
-                )
-            } else {
-                linkedResult = nil
-            }
+            let linkedResult = await sourceManager?.writeViaLinkedStorageIfConfigured(
+                original: original, updated: updated, coverData: sourceCover, lyricsLines: nil
+            )
             let result: MediaServerWritebackResult
             if let linkedResult {
                 result = linkedResult

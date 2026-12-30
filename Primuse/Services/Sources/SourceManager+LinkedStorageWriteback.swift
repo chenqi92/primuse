@@ -4,9 +4,46 @@ import PrimuseKit
 extension SourceManager {
     private static let linkedRescanActor = SubsonicLinkedStorageRescanScheduler()
 
-    /// Attempts direct metadata, cover, and lyrics writeback via an SMB or WebDAV storage source
-    /// linked to a Subsonic / Navidrome source (#649). Returns `nil` when no linked storage is configured,
-    /// allowing callers to fall back to the default media-server writeback path.
+    func tagMetadataPersistenceMode(for song: Song) async -> TagMetadataPersistenceMode {
+        await tagMetadataPersistenceModes(for: [song])[song.id] ?? .localOnly
+    }
+
+    func tagMetadataPersistenceModes(for songs: [Song]) async -> [String: TagMetadataPersistenceMode] {
+        let sources = (try? await sourcesProvider()) ?? []
+        let byID = Dictionary(sources.filter { !$0.isDeleted }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let links = SubsonicLinkedStorageStore.allConfigs()
+        var modes: [String: TagMetadataPersistenceMode] = [:]
+        for song in songs {
+            guard let source = byID[song.sourceID] else {
+                modes[song.id] = .localOnly
+                continue
+            }
+            if LinkedStoragePathMapper.supportedServerTypes.contains(source.type), let link = links[source.id] {
+                modes[song.id] = Self.canWriteLinkedStorage(for: song, server: source, link: link, storage: byID[link.storageSourceID])
+                    ? .serverAPI : .localOnly
+            } else {
+                modes[song.id] = Self.tagMetadataPersistenceMode(for: song, sourceType: source.type, isReadOnly: source.isReadOnly)
+            }
+        }
+        return modes
+    }
+
+    static func canWriteLinkedStorage(for song: Song, server: MusicSource, sources: [MusicSource]) -> Bool {
+        guard LinkedStoragePathMapper.supportedServerTypes.contains(server.type),
+              let link = SubsonicLinkedStorageStore.config(for: server.id) else { return false }
+        return canWriteLinkedStorage(for: song, server: server, link: link,
+                                     storage: sources.first { $0.id == link.storageSourceID })
+    }
+
+    private static func canWriteLinkedStorage(
+        for song: Song, server: MusicSource, link: SubsonicLinkedStorageConfig, storage: MusicSource?
+    ) -> Bool {
+        guard let storage, !storage.isDeleted, !server.isDeleted, link.subsonicSourceID == server.id,
+              LinkedStoragePathMapper.supportedStorageTypes.contains(storage.type) else { return false }
+        return !server.isReadOnly && !storage.isReadOnly && !song.isCueTrack && !song.isStreamDescriptor
+    }
+
+    /// Only an unlinked server may fall back to its native write API.
     func writeViaLinkedStorageIfConfigured(
         original: Song,
         updated: Song,
@@ -14,30 +51,44 @@ extension SourceManager {
         lyricsLines: [LyricLine]?,
         lyricsContent: String? = nil
     ) async -> MediaServerWritebackResult? {
-        guard let link = SubsonicLinkedStorageStore.config(for: updated.sourceID) else {
+        guard let link = SubsonicLinkedStorageStore.config(for: original.sourceID) else {
             return nil
         }
         let sources = (try? await sourcesProvider()) ?? []
-        guard let serverSource = sources.first(where: { $0.id == updated.sourceID && !$0.isDeleted }),
-              LinkedStoragePathMapper.supportedServerTypes.contains(serverSource.type) else {
-            return nil
-        }
-        guard let storageSource = sources.first(where: { $0.id == link.storageSourceID && !$0.isDeleted }),
+        guard original.sourceID == updated.sourceID, original.id == updated.id,
+              let serverSource = sources.first(where: { $0.id == original.sourceID && !$0.isDeleted }),
+              LinkedStoragePathMapper.supportedServerTypes.contains(serverSource.type),
+              let storageSource = sources.first(where: { $0.id == link.storageSourceID && !$0.isDeleted }),
               LinkedStoragePathMapper.supportedStorageTypes.contains(storageSource.type) else {
             return MediaServerWritebackResult(errors: [String(localized: "subsonic_linked_storage_source_missing")])
         }
-        if SourceWriteProtectionPolicy.isBlocked(storageSource) {
+        guard Self.canWriteLinkedStorage(for: original, server: serverSource, link: link, storage: storageSource) else {
             return MediaServerWritebackResult(unsupported: [SourceFileMutationError.readOnly.localizedDescription])
         }
-        guard let mappedPath = LinkedStoragePathMapper.map(
-            serverPath: original.filePath,
-            serverPrefix: link.serverPrefix,
-            storagePrefix: link.storagePrefix
-        ) else {
+        let serverConnector = connector(for: serverSource)
+        var fetchedPath: String?
+        if SongPathPresentationPolicy.needsServerFilePathRefresh(for: original, sourceType: serverSource.type),
+           let provider = serverConnector as? any ServerSongPathProvidingConnector {
+            fetchedPath = try? await provider.fetchServerFilePath(for: original.filePath)
+        }
+        guard let mappedPath = LinkedStoragePathMapper.writePath(for: original, fetchedPath: fetchedPath, link: link) else {
             return MediaServerWritebackResult(errors: [String(localized: "subsonic_linked_storage_path_unmapped")])
         }
 
         let storageConnector = connector(for: storageSource)
+        do {
+            try Task.checkCancellation()
+            try await storageConnector.connect()
+            try Task.checkCancellation()
+        } catch {
+            return MediaServerWritebackResult(errors: [error.localizedDescription])
+        }
+        guard SubsonicLinkedStorageStore.config(for: original.sourceID) == link,
+              let latest = try? await sourcesProvider(),
+              latest.contains(where: { $0.id == serverSource.id && !$0.isReadOnly && !$0.isDeleted && $0.type == serverSource.type }),
+              latest.contains(where: { $0.id == storageSource.id && !$0.isReadOnly && !$0.isDeleted && $0.type == storageSource.type }) else {
+            return MediaServerWritebackResult(unsupported: [SourceFileMutationError.readOnly.localizedDescription])
+        }
         var mappedOriginal = original
         mappedOriginal.sourceID = storageSource.id
         mappedOriginal.filePath = mappedPath
@@ -56,9 +107,7 @@ extension SourceManager {
         )
 
         if !changed.isEmpty {
-            let mode: TagMetadataPersistenceMode = AudioMetadataWritebackPolicy.embeddedFormats.contains(original.fileFormat)
-                ? .embedded
-                : .sidecarOnly
+            let mode = Self.tagMetadataPersistenceMode(for: mappedOriginal, sourceType: storageSource.type)
             let report = await TagMetadataWritebackCoordinator.write(
                 mode: mode,
                 connector: storageConnector,
@@ -100,9 +149,8 @@ extension SourceManager {
         }
 
         if result.metadataWritten || result.coverWritten || result.lyricsWritten {
-            let subsonicConnector = connector(for: serverSource)
             await Self.linkedRescanActor.scheduleRescan(sourceID: serverSource.id) {
-                if let subsonic = subsonicConnector as? SubsonicSource {
+                if let subsonic = serverConnector as? any ServerCatalogScanRequestingConnector {
                     _ = try? await subsonic.requestServerCatalogScan()
                 }
             }

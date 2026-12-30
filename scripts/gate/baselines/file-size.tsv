@@ -52,7 +52,7 @@ Primuse/Services/Sources/MusicSourceProtocol.swift	2511
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SMBSource.swift	1042
 Primuse/Services/Sources/SSLTrustStore.swift	1411
-Primuse/Services/Sources/SourceManager.swift	17911
+Primuse/Services/Sources/SourceManager.swift	17892
 Primuse/Services/Sources/SourcesStore.swift	1449
 Primuse/Services/Sources/SubsonicSource.swift	4235
 Primuse/Services/Sources/SynologyScanner.swift	1339

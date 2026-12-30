@@ -4,6 +4,25 @@ import Testing
 
 @Suite("Subsonic/Navidrome Linked Storage Path Mapping")
 struct LinkedStoragePathMapperTests {
+    @Test("Only an actual path from the linked server may select the underlying audio file")
+    func usesServerFileNotPlaybackID() {
+        var song = Song(id: "track", title: "Track", duration: 56, fileFormat: .flac,
+                        filePath: "/songs/42.flac", sourceID: "nav")
+        var link = SubsonicLinkedStorageConfig(subsonicSourceID: "nav", storageSourceID: "share")
+        #expect(LinkedStoragePathMapper.supportedServerTypes.contains(.navidrome))
+        #expect(LinkedStoragePathMapper.writePath(for: song, fetchedPath: nil, link: link) == nil)
+        song.serverFilePath = "Artist/Album/Track.flac"
+        #expect(LinkedStoragePathMapper.writePath(for: song, fetchedPath: nil, link: link) == nil)
+        link.serverPrefix = "/music"
+        link.storagePrefix = "/Library"
+        let path = "/music/Disc 1/01.flac"
+        #expect(LinkedStoragePathMapper.writePath(for: song, fetchedPath: path, link: link) == "/Library/Disc 1/01.flac")
+        song.serverFilePath = path
+        #expect(LinkedStoragePathMapper.writePath(for: song, fetchedPath: nil, link: link) == "/Library/Disc 1/01.flac")
+        link.subsonicSourceID = "other"
+        #expect(LinkedStoragePathMapper.writePath(for: song, fetchedPath: nil, link: link) == nil)
+    }
+
     @Test("Maps Navidrome Report Real Path onto POSIX and Windows UNC SMB share prefixes")
     func mapsNavidromeToSMBAndUNCPaths() {
         let navidromePath = "/music/2025/Tommee Profitt - Spiral.m4a"

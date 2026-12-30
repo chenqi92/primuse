@@ -27,8 +27,21 @@ public struct SubsonicLinkedStorageConfig: Codable, Equatable, Sendable {
 
 /// Maps server-reported audio paths (such as Navidrome's Report Real Path) onto a linked SMB or WebDAV storage path.
 public enum LinkedStoragePathMapper {
-    public static let supportedServerTypes: Set<MusicSourceType> = [.subsonic, .airsonic]
+    public static let supportedServerTypes: Set<MusicSourceType> = [.subsonic, .navidrome, .airsonic]
     public static let supportedStorageTypes: Set<MusicSourceType> = [.smb, .webdav]
+
+    /// Playback identifiers and virtual artist/album paths must never select a file for writing.
+    public static func writePath(
+        for song: Song, fetchedPath: String?, link: SubsonicLinkedStorageConfig
+    ) -> String? {
+        guard song.sourceID == link.subsonicSourceID,
+              let path = SongPathPresentationPolicy.resolvedServerFilePath(
+                existing: song.serverFilePath, fetched: fetchedPath
+              ),
+              SongPathPresentationPolicy.isAbsoluteServerPath(path),
+              path != song.filePath else { return nil }
+        return map(serverPath: path, serverPrefix: link.serverPrefix, storagePrefix: link.storagePrefix)
+    }
 
     /// Maps `serverPath` from `serverPrefix` onto `storagePrefix`.
     ///
