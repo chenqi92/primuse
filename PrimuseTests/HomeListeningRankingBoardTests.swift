@@ -37,6 +37,19 @@ final class HomeListeningRankingBoardTests: XCTestCase {
         }
     }
 
+    func testSwipeCategoryStopsAtEdgesAndRespectsDirectionAndReversal() {
+        let target = HomeListeningRankingSection.swipeTarget
+        XCTAssertEqual(target(.songs, -80, 0, false), .artists)
+        XCTAssertEqual(target(.artists, -44, -950, false), .albums)
+        XCTAssertEqual(target(.albums, -85, 0, false), .folders)
+        XCTAssertEqual(target(.folders, -110, 0, false), .folders)
+        XCTAssertEqual(target(.songs, 90, 0, false), .songs)
+        XCTAssertEqual(target(.artists, 90, 0, true), .albums)
+        XCTAssertEqual(target(.albums, -65, 0, true), .artists)
+        XCTAssertEqual(target(.albums, -120, 500, false), .albums)
+        XCTAssertEqual(target(.artists, 15, 1000, false), .artists)
+    }
+
     func testExpandedTwentyUsesTheWidthWithoutStretchingHalfABoard() async throws {
         XCTAssertFalse(HomeListeningRankingSection.expandsAcrossBoard(remainingRows: 2, expanded: false))
         for (width, expectedHeight) in [(CGFloat(760), CGFloat(9 * 60)), (CGFloat(385), CGFloat(17 * 60))] {

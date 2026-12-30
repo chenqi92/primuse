@@ -13,6 +13,7 @@ struct HomeListeningRankingSection: View {
     @Environment(\.homeGridCanvas) private var gridCanvas
     @AppStorage(LibraryReviewPreferences.enabledKey) private var reviewsEnabled = false
     @AppStorage("primuse.home.listeningPeriod") private var period = HomeListeningPeriod.all
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var category: HomeListeningCategory = .songs
     @State private var ranks: [HomeListeningRank] = []
     @State private var mergedNotes = MergedListeningNotes()
@@ -161,6 +162,20 @@ struct HomeListeningRankingSection: View {
                     .padding(.horizontal, 20)
             }
         }
+        .contentShape(Rectangle())
+        #if os(iOS)
+        .gesture(HorizontalPageSwipeGesture(respectsLibraryGestures: true) { event in
+            if case .ended(let distance, let velocity) = event {
+                switchCategory(distance, velocity: velocity)
+            }
+        })
+        #elseif os(macOS)
+        .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { drag in
+            guard layout.style(for: .listeningRanking) != .carousel,
+                  abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
+            switchCategory(drag.translation.width, velocity: drag.velocity.width)
+        })
+        #endif
         .task(id: playerCoversContent ? nil : currentRequest) {
             guard !playerCoversContent else { return }
             // 刚收起播放页、正在滑时先等停稳（最多几秒），不和转场抢。
@@ -240,7 +255,30 @@ struct HomeListeningRankingSection: View {
         .accessibilityIdentifier("home.rankingPeriod")
     }
 
+    static func swipeTarget(from current: HomeListeningCategory, distance: CGFloat,
+                            velocity: CGFloat, rtl: Bool) -> HomeListeningCategory {
+        let categories = HomeListeningCategory.allCases
+        guard abs(distance) >= 52 || HomeFaceSwipePolicy.exits(translationX: distance, velocityX: velocity),
+              !(distance * velocity < 0 && abs(velocity) >= HomeFaceSwipePolicy.reversalVelocity),
+              let index = categories.firstIndex(of: current) else { return current }
+        let next = index + ((distance < 0) != rtl ? 1 : -1)
+        return categories.indices.contains(next) ? categories[next] : current
+    }
+
+    private func switchCategory(_ distance: CGFloat, velocity: CGFloat) {
+        category = Self.swipeTarget(from: category, distance: distance, velocity: velocity,
+                                    rtl: layoutDirection == .rightToLeft)
+    }
+
     private var categoryPicker: some View {
+        ScrollViewReader { proxy in
+            categoryChips.onChange(of: category) { _, selected in
+                proxy.scrollTo(selected, anchor: .center)
+            }
+        }
+    }
+
+    private var categoryChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(HomeListeningCategory.allCases, id: \.self) { item in
@@ -259,6 +297,7 @@ struct HomeListeningRankingSection: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(category == item ? .isSelected : [])
                     .accessibilityIdentifier("home.rankingCategory." + item.rawValue)
+                    .id(item)
                 }
             }
             .padding(.horizontal, 20)
