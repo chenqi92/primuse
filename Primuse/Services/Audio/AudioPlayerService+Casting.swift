@@ -955,11 +955,6 @@ extension AudioPlayerService {
         }
         hasPreparedLocalPlayback = false
 
-        // Restore state that stopPlayback clears
-        currentSong = song
-        currentTime = targetTime
-        duration = savedDuration
-
         let previousDecoderKind = activeDecoderKind
         let seekStartedAt = ProcessInfo.processInfo.systemUptime
         seekTask = Task {

@@ -40,7 +40,14 @@ public struct DLNAVolumeRange: Equatable, Sendable {
 
     /// 0…1 对应音箱的哪一格。
     public func value(at level: Float) -> Int {
-        minimum + Int((min(max(level, 0), 1) * Float(maximum - minimum)).rounded())
+        guard level > 0 else { return minimum }
+        guard level < 1 else { return maximum }
+        let span = maximum - minimum
+        // 保留常用音量刻度的舍入；超出 Float 能逐格表示的范围时再用 Double 换算。
+        if span <= 1 << 24 { return minimum + Int((level * Float(span)).rounded()) }
+        let offset = (Double(level) * Double(span)).rounded()
+        guard offset < Double(span) else { return maximum }
+        return minimum + Int(offset)
     }
 
     private static func blocks(_ tag: String, in xml: String) -> [String] {

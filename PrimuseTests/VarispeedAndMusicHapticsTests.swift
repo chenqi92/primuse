@@ -5,6 +5,25 @@ import XCTest
 
 @MainActor
 final class VarispeedAndMusicHapticsTests: XCTestCase {
+    #if os(iOS)
+    func testIdleMusicHapticsDoesNotQueryAudioSessionDuringPlaybackChanges() {
+        let audio = AudioEngine()
+        var queries = 0
+        let haptics = MusicHapticsEngine { _ in
+            queries += 1
+            return 0.12
+        }
+        haptics.attach(to: audio, playerClock: { 0 })
+        haptics.setPlaybackEligible(true)
+        haptics.handleAudioEngineEvent(.discontinuity)
+        haptics.handleAudioEngineEvent(.graphReady)
+        haptics.handleAudioEngineEvent(.started)
+        haptics.handleAudioEngineEvent(.rateChanged)
+        haptics.handleAudioEngineEvent(.paused)
+        XCTAssertEqual(queries, 0)
+    }
+    #endif
+
     private func makeIsolatedDefaults() -> UserDefaults {
         let suite = "com.primuse.tests.varispeed-haptics.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

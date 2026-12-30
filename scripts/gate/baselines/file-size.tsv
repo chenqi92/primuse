@@ -11,7 +11,7 @@ Primuse/Services/AppleMusic/AppleMusicService.swift	1603
 Primuse/Services/Audio/AudioCacheManager.swift	3768
 Primuse/Services/Audio/AudioCacheSyncService.swift	2026
 Primuse/Services/Audio/AudioEngine.swift	2571
-Primuse/Services/Audio/AudioPlayerService+Casting.swift	2794
+Primuse/Services/Audio/AudioPlayerService+Casting.swift	2789
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1161
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1785
 Primuse/Services/Audio/AudioPlayerService.swift	9238

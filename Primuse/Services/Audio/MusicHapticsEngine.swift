@@ -33,6 +33,7 @@ final class MusicHapticsEngine {
     @ObservationIgnored private(set) var track = MusicHapticsTrackInfo()
     @ObservationIgnored private(set) var isPlaybackEligible = false
     @ObservationIgnored private weak var audioEngine: AudioEngine?
+    @ObservationIgnored private let outputDelay: @MainActor (AudioEngine) -> TimeInterval
     /// Where in the current song the player is, in seconds.
     @ObservationIgnored private var playerClock: @MainActor () -> TimeInterval = { 0 }
     /// What the clock told when the song changed. Until it moves on, it still belongs to the song before.
@@ -53,7 +54,8 @@ final class MusicHapticsEngine {
     @ObservationIgnored private var isAppInBackground = false
     #endif
 
-    init() {
+    init(outputDelay: @escaping @MainActor (AudioEngine) -> TimeInterval = { $0.hapticsOutputDelaySeconds }) {
+        self.outputDelay = outputDelay
         #if os(iOS)
         isAppInBackground = UIApplication.shared.applicationState == .background
         let center = NotificationCenter.default
@@ -255,25 +257,26 @@ extension MusicHapticsEngine {
 
     private func refreshAudioOutputDelay() {
         #if os(iOS)
-        let delay = audioEngine?.hapticsOutputDelaySeconds ?? 0
-        runtimeBox.setAudioOutputDelay(delay)
+        // outputLatency 会同步询问音频服务。新装的 tap 会在 worker 启动前自行取值。
+        guard analysisWorker != nil, let audioEngine else { return }
+        runtimeBox.setAudioOutputDelay(outputDelay(audioEngine))
         #endif
     }
 
     private func reconcilePipeline() {
         #if os(iOS)
-        let shouldRun = Self.isHardwareSupported
-            && configuration.isEnabled
+        let shouldRun = configuration.isEnabled
             && configuration.intensity > 0.001
             && isPlaybackEligible
             && !isAppInBackground
+            && Self.isHardwareSupported
             && (audioEngine?.isPlaying ?? false)
             && (audioEngine?.usesDSDCarrier == false)
 
-        guard shouldRun,
-              let engine = audioEngine?.engineForMusicHaptics,
+        guard shouldRun, let audioEngine,
+              let engine = audioEngine.engineForMusicHaptics,
               engine.isRunning,
-              let node = audioEngine?.hapticsTapNode,
+              let node = audioEngine.hapticsTapNode,
               node.engine === engine else {
             tearDownPipeline()
             return
@@ -303,7 +306,7 @@ extension MusicHapticsEngine {
         audioRing = ring
         tappedSampleRate = format.sampleRate
         applyConfigurationToWorker()
-        runtimeBox.setAudioOutputDelay(audioEngine?.hapticsOutputDelaySeconds ?? 0)
+        runtimeBox.setAudioOutputDelay(outputDelay(audioEngine))
         runtimeBox.requestReset(at: songPosition)
         // Classic never consults the model; it loads lazily if the listener switches style later.
         if !configuration.style.usesClassicMapping {

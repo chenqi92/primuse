@@ -67,33 +67,28 @@ public enum QueueUpcomingReorderPolicy {
         toOffset destination: Int,
         in occurrences: [QueueReorderOccurrenceID]
     ) -> [(dragged: QueueReorderOccurrenceID, over: QueueReorderOccurrenceID)] {
-        let validSource = source.filter { occurrences.indices.contains($0) }.sorted()
-        guard !validSource.isEmpty, destination >= 0, destination <= occurrences.count else { return [] }
-        let movedItems = validSource.map { occurrences[$0] }
-        let removedBeforeDestination = validSource.count(where: { $0 < destination })
-        var desired = occurrences
-        for index in validSource.reversed() {
-            desired.remove(at: index)
-        }
-        let insertAt = min(max(0, destination - removedBeforeDestination), desired.count)
-        desired.insert(contentsOf: movedItems, at: insertAt)
-        guard desired != occurrences else { return [] }
+        guard let first = source.first, let last = source.last,
+              occurrences.indices.contains(first), occurrences.indices.contains(last),
+              (0...occurrences.count).contains(destination) else { return [] }
 
-        if validSource.count == 1 {
-            let dragged = occurrences[validSource[0]]
-            let target = occurrences[insertAt]
-            return dragged == target ? [] : [(dragged: dragged, over: target)]
-        }
+        // Rows already touching the insertion slot stay put. Their two unselected neighbors
+        // remain stable targets even while the player reorders the other selected rows.
+        let touching = source.rangeView.first { $0.lowerBound <= destination && $0.upperBound >= destination }
+        let left = (touching?.lowerBound ?? destination) - 1
+        let right = touching?.upperBound ?? destination
+        guard first < left || last > right else { return [] }
 
-        var working = occurrences
+        let round = occurrences[first].roundOffset
+        let affected = min(first, right)...max(last, left)
+        guard round >= 0, occurrences[affected].allSatisfy({ $0.roundOffset == round }),
+              Set(occurrences).count == occurrences.count else { return [] }
+
         var steps: [(dragged: QueueReorderOccurrenceID, over: QueueReorderOccurrenceID)] = []
-        for targetIndex in desired.indices {
-            let item = desired[targetIndex]
-            guard let currentIndex = working.firstIndex(of: item), currentIndex != targetIndex else { continue }
-            let targetOccurrence = working[targetIndex]
-            steps.append((dragged: item, over: targetOccurrence))
-            let moved = working.remove(at: currentIndex)
-            working.insert(moved, at: targetIndex)
+        for index in source.reversed() where index < left {
+            steps.append((occurrences[index], occurrences[left]))
+        }
+        for index in source where index > right {
+            steps.append((occurrences[index], occurrences[right]))
         }
         return steps
     }

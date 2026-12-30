@@ -2,6 +2,8 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import MediaPlayer
+import Observation
+import os
 import PrimuseKit
 import UniformTypeIdentifiers
 import XCTest
@@ -186,6 +188,28 @@ final class MediaRemoteCommandTests: XCTestCase {
             sourceID: "local-source",
             genre: genre
         )
+    }
+
+    func testResumingLocalSeekKeepsCurrentSongAndDurationWithoutRepublishingThem() throws {
+        let (player, _) = try makePlayer()
+        let song = makeSong()
+        player.currentSong = song
+        player.duration = 241
+        let changed = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = player.currentSong
+            _ = player.duration
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+
+        player.seek(to: 83, startPlaying: true, isRecovery: true)
+        player.seekTask?.cancel()
+        XCTAssertFalse(changed.withLock { $0 })
+        XCTAssertEqual(player.currentSong?.id, song.id)
+        XCTAssertEqual(player.duration, 241)
+        XCTAssertEqual(player.currentTime, 83)
+        XCTAssertEqual(player.pendingLocalSeek?.startsPlayback, true)
     }
 
     func testPlayPauseIntentsRespectPlaybackThatStartedDuringColdRestore() async throws {
