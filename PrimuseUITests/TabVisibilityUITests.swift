@@ -2,6 +2,109 @@ import XCTest
 
 @MainActor
 final class TabVisibilityUITests: XCTestCase {
+    func testHomeOnlyMenuReturnsToHomeFromEveryDestination() {
+        continueAfterFailure = false
+        let app = configuredApp(mode: "homeOnly")
+        // 普通模式藏了首页、上次停在资料库，也必须直接显示用户的首页。
+        app.launchArguments += ["-primuse.navigation.hiddenTabs.v1", "1", "-primuse.navigation.selectedTab.v1", "1",
+                                "-primuse.home.showHero", "NO", "-primuse.diagnostics.frameRateHUD", "NO"]
+        launch(app)
+        let menu = app.buttons["navigation.homeOnly.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 30))
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        XCTAssertFalse(app.buttons["minimal.settings"].exists)
+        XCTAssertFalse(app.buttons["navigation.hiddenSettings"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["home.spaceFilter"].exists)
+        attach(app, "home-only")
+
+        for title in ["编辑首页", "资料库", "搜索", "设置"] {
+            openFromHome(title, in: app)
+            let close = app.buttons[title == "编辑首页" ? "navigation.homeOnly.finishEditing" : "navigation.closeHiddenTab"]
+            switch title {
+            case "编辑首页":
+                XCTAssertTrue(app.buttons["interfaceEditor.home.customize"].waitForExistence(timeout: 10))
+                XCTAssertFalse(app.switches["home.librarySectionTabs.toggle"].exists)
+                XCTAssertFalse(app.buttons["home.edit.filterBar"].exists)
+            case "搜索":
+                XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+                if !close.isHittable {
+                    let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"])).firstMatch
+                    XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+                    cancel.tap()
+                }
+            default:
+                XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10))
+            }
+            XCTAssertTrue(close.waitForExistence(timeout: 10))
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(menu.waitForExistence(timeout: 8))
+            XCTAssertTrue(menu.isHittable)
+            XCTAssertFalse(app.tabBars.firstMatch.exists)
+        }
+    }
+
+    func testHomeOnlyPersistsAndRestoresPreviousNavigation() throws {
+        continueAfterFailure = false
+        let app = configuredApp(mode: nil)
+        app.launchArguments += ["-primuse.navigation.hiddenTabs.v1", "0", "-primuse.navigation.selectedTab.v1", "0",
+                                "-primuse.home.showHero", "NO", "-primuse.diagnostics.frameRateHUD", "NO"]
+        launch(app)
+        let menu = app.buttons["navigation.homeOnly.menu"]
+        let minimal = app.buttons["minimal.settings"]
+        let standard = app.tabBars.buttons["设置"]
+        let startingControl = app.buttons.matching(NSPredicate(
+            format: "identifier IN %@ OR label == %@", ["minimal.settings", "navigation.homeOnly.menu"], "设置"
+        )).firstMatch
+        XCTAssertTrue(startingControl.waitForExistence(timeout: 30))
+        guard standard.exists || minimal.exists else {
+            throw XCTSkip("需要从标准标签栏或极简模式切换到仅首页")
+        }
+        let original = minimal.exists ? "极简模式" : "标准模式"
+        let entry = minimal.exists ? minimal : standard
+        addTeardownBlock { @MainActor in
+            if menu.exists && menu.isHittable {
+                self.openFromHome("设置", in: app)
+                self.chooseNavigationMode(original, in: app)
+            }
+        }
+        entry.tap()
+        chooseNavigationMode("仅首页", in: app)
+        XCTAssertTrue(menu.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        app.terminate()
+        launch(app)
+        XCTAssertTrue(menu.waitForExistence(timeout: 30))
+        openFromHome("设置", in: app)
+        chooseNavigationMode(original, in: app)
+        XCTAssertTrue(entry.waitForExistence(timeout: 12))
+        XCTAssertFalse(menu.exists)
+    }
+
+    private func openFromHome(_ title: String, in app: XCUIApplication) {
+        app.buttons["navigation.homeOnly.menu"].tap()
+        let action = app.buttons[title].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 5))
+        action.tap()
+    }
+
+    private func chooseNavigationMode(_ title: String, in app: XCUIApplication) {
+        let appearance = app.staticTexts["颜色和图标"].firstMatch
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 10))
+        for _ in 0..<5 {
+            if appearance.exists && appearance.isHittable { break }
+            app.collectionViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(appearance.isHittable)
+        appearance.tap()
+        let picker = app.buttons["navigation.mode"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 8))
+        picker.tap()
+        let option = app.buttons[title].firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        option.tap()
+    }
+
     func testHideTabsReopenSettingsRestartAndRestore() throws {
         continueAfterFailure = false
         let app = configuredApp()
@@ -129,13 +232,14 @@ final class TabVisibilityUITests: XCTestCase {
         XCTAssertFalse(app.tabBars.buttons["资料库"].exists)
     }
 
-    private func configuredApp() -> XCUIApplication {
+    private func configuredApp(mode: String? = "standard") -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
             "-primuse.hasSeenOnboarding", "YES", "-primuse.iCloudSyncEnabled", "NO",
-            "-primuse.playback.autoplayOnLaunch", "NO", "-primuse.navigation.mode.v1", "standard",
+            "-primuse.playback.autoplayOnLaunch", "NO",
             "-primuse.launch.safeModeLatched", "NO",
             "-primuse.launch.consecutiveAborts", "0"]
+        if let mode { app.launchArguments += ["-primuse.navigation.mode.v1", mode] }
         app.launchEnvironment["PRIMUSE_NO_NOTIFICATION_PROMPT"] = "1"
         app.launchEnvironment["PRIMUSE_DIAGNOSTIC_LOGGING"] = "off"
         return app

@@ -3663,6 +3663,9 @@
 "Couldn't Check for Updates" = "Не вдалося перевірити наявність оновлень";
 "artist_changed" = "Виконавець оновлено";
 "error_scrobble_rate_limited" = "Швидкість скроблінгу тимчасово обмежена.";
+"navigation_standard_mode" = "Стандартний режим";
+"navigation_home_only_mode" = "Лише головна";
+"navigation_edit_home" = "Редагувати головну";
 "minimal_mode_title" = "Мінімальний режим";
 "ai_error_missing_model" = "Введіть модель покоління.";
 "cache_pinned" = "Закріплено офлайн";

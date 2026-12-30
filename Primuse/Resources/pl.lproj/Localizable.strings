@@ -2512,6 +2512,9 @@
 "minimal_top_tabs_radio_unavailable" = "Pojawi się po włączeniu „Radia” w Bibliotece";
 "minimal_top_tabs_spoken_unavailable" = "Pojawi się, gdy w bibliotece będą audiobooki lub podcasty";
 "minimal_radio_on_air" = "Na żywo";
+"navigation_standard_mode" = "Tryb standardowy";
+"navigation_home_only_mode" = "Tylko ekran główny";
+"navigation_edit_home" = "Edytuj ekran główny";
 "minimal_mode_title" = "Tryb minimalny";
 "minutes" = "min";
 "modify_directories" = "Modyfikuj katalogi";

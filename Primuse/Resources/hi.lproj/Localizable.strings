@@ -2512,6 +2512,9 @@
 "minimal_top_tabs_radio_unavailable" = "लाइब्रेरी में “रेडियो” चालू करने पर दिखेगा";
 "minimal_top_tabs_spoken_unavailable" = "लाइब्रेरी में ऑडियोबुक या पॉडकास्ट होने पर दिखेगा";
 "minimal_radio_on_air" = "लाइव";
+"navigation_standard_mode" = "मानक मोड";
+"navigation_home_only_mode" = "केवल होम";
+"navigation_edit_home" = "होम संपादित करें";
 "minimal_mode_title" = "न्यूनतम मोड";
 "minutes" = "मि";
 "modify_directories" = "निर्देशिकाएँ संशोधित करें";

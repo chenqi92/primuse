@@ -3663,6 +3663,9 @@
 "Couldn't Check for Updates" = "Не удалось проверить наличие обновлений.";
 "artist_changed" = "Обновление исполнителя.";
 "error_scrobble_rate_limited" = "Скорость скробблинга временно ограничена.";
+"navigation_standard_mode" = "Стандартный режим";
+"navigation_home_only_mode" = "Только главная";
+"navigation_edit_home" = "Изменить главную";
 "minimal_mode_title" = "Минимальный режим";
 "ai_error_missing_model" = "Введите модель поколения.";
 "cache_pinned" = "Закреплено оффлайн";

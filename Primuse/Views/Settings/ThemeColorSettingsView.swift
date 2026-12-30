@@ -45,8 +45,7 @@ extension InterfaceOrientationPreference {
 struct AppearanceSettingsView: View {
     @AppStorage(AppThemePreferences.iOSAppearanceKey)
     private var appearanceRawValue = IOSAppearancePreference.system.rawValue
-    @AppStorage(AppNavigationMode.storageKey)
-    private var navigationModeRawValue = AppNavigationMode.standard.rawValue
+    @AppStorage(AppNavigationMode.storageKey) private var navigationMode = AppNavigationMode.standard
     #if os(iOS)
     @AppStorage(LibrarySectionPagingPolicy.storageKey) private var sectionSwipeEnabled = true
     @AppStorage(AppTabConfiguration.storageKey) private var hiddenTabsMask = 0
@@ -58,17 +57,6 @@ struct AppearanceSettingsView: View {
 
     private var selection: IOSAppearancePreference {
         IOSAppearancePreference(rawValue: appearanceRawValue) ?? .system
-    }
-
-    private var minimalModeEnabled: Binding<Bool> {
-        Binding(
-            get: { AppNavigationMode.resolve(navigationModeRawValue) == .minimal },
-            set: { isEnabled in
-                navigationModeRawValue = (isEnabled
-                    ? AppNavigationMode.minimal
-                    : AppNavigationMode.standard).rawValue
-            }
-        )
     }
 
     var body: some View {
@@ -101,15 +89,25 @@ struct AppearanceSettingsView: View {
             .settingsAnchor("appearance.scheme")
 
             Section {
-                Toggle(isOn: minimalModeEnabled) {
-                    Label("minimal_mode_title", systemImage: "rectangle.topthird.inset.filled")
+                Picker(selection: $navigationMode) {
+                    ForEach(AppNavigationMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                } label: {
+                    Label {
+                        if navigationMode == .minimal {
+                            SettingsInfoLabel("navigation_mode_title") { Text("minimal_mode_description") }
+                        } else {
+                            Text("navigation_mode_title")
+                        }
+                    } icon: {
+                        Image(systemName: "rectangle.3.group")
+                    }
                 }
-                // 下面选了「白色」时开关圆钮要换色,外观代理只作用于新建的开关。
-                .id(ThemeColorSettings.shared.isWhiteTheme)
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("navigation.mode")
 
-                #if os(iOS)
-                // 极简顶栏摆哪几格、什么顺序(首页那一格也在这里关,#69:想要的是能藏,不是去掉)。
-                if minimalModeEnabled.wrappedValue {
+                if navigationMode == .minimal {
                     MinimalTopTabsSettingsRow()
                         .settingsAnchor("appearance.minimalTopTabs")
                     // 「音乐」下面的分类（收藏、歌曲、流派……）在内容区左右滑动切换，只在 iPhone 上。
@@ -126,7 +124,7 @@ struct AppearanceSettingsView: View {
                         .id(ThemeColorSettings.shared.isWhiteTheme)
                         .settingsAnchor("appearance.sectionSwipe")
                     }
-                } else {
+                } else if navigationMode == .standard {
                     Button {
                         showsTabEditor = true
                     } label: {
@@ -146,11 +144,6 @@ struct AppearanceSettingsView: View {
                             hiddenTabsMask = $0.hiddenMask
                         }
                     }
-                }
-                #endif
-            } header: {
-                SettingsInfoHeader("navigation_mode_title") {
-                    Text("minimal_mode_description")
                 }
             }
             .settingsAnchor("appearance.minimalNavigation")

@@ -3663,6 +3663,9 @@
 "Couldn't Check for Updates" = "Güncellemeler Kontrol Edilemedi";
 "artist_changed" = "Sanatçı güncellendi";
 "error_scrobble_rate_limited" = "Scrobbling'in hızı geçici olarak sınırlıdır.";
+"navigation_standard_mode" = "Standart Mod";
+"navigation_home_only_mode" = "Yalnızca Ana Sayfa";
+"navigation_edit_home" = "Ana Sayfayı Düzenle";
 "minimal_mode_title" = "Minimal Mod";
 "ai_error_missing_model" = "Bir nesil modeli girin.";
 "cache_pinned" = "Çevrimdışı sabitlendi";

@@ -4386,6 +4386,9 @@
 "navigation_tabs_title" = "下部タブバー";
 "navigation_tabs_join_search" = "検索をほかのタブと並べる";
 "navigation_tabs_join_search_footer" = "オフのときは検索が右側に独立して表示されます。オンにするとホームやライブラリと同じバーに並びます。";
+"navigation_standard_mode" = "標準モード";
+"navigation_home_only_mode" = "ホームのみ";
+"navigation_edit_home" = "ホームを編集";
 "minimal_mode_title" = "ミニマルモード";
 "minimal_mode_description" = "下部のナビゲーションバーを隠し、上部でホーム・ミュージック・ラジオ・音声を切り替えます。再生バーは下部に固定されます。";
 "minimal_section_swipe" = "左右スワイプでカテゴリを切り替え";

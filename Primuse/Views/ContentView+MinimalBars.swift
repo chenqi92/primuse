@@ -196,13 +196,25 @@ struct MinimalNavigationTopChromeHost: View {
 
 struct MinimalNavigationBottomChromeHost: View {
     let bars: MinimalNavigationBars
+
+    var body: some View {
+        NavigationPlayerDock(
+            isBottomVisible: bars.state.isBottomVisible,
+            onPresentNowPlaying: bars.actions.onPresentNowPlaying,
+            onShowQueue: bars.actions.onShowQueue
+        )
+    }
+}
+
+struct NavigationPlayerDock: View {
+    let isBottomVisible: Bool
+    let onPresentNowPlaying: () -> Void
+    let onShowQueue: () -> Void
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.pmHeightClass) private var heightClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let isBottomVisible = bars.state.isBottomVisible
-        let actions = bars.actions
         // 外层用 ZStack 不用 Group：Group 上的修饰符会分给每个子视图，没在播时就没有子视图，
         // 收起键盘那层得一直挂着。
         ZStack {
@@ -211,11 +223,11 @@ struct MinimalNavigationBottomChromeHost: View {
                     // regular 宽度单独判不出 iPad:大屏机型横屏也是 regular 宽,套上
                     // iPad 那块圆角板会在 440pt 高的视口里显得又厚又空。
                     if sizeClass == .regular && !heightClass.isCompact {
-                        PadNowPlayingAccessory(onTap: actions.onPresentNowPlaying)
+                        PadNowPlayingAccessory(onTap: onPresentNowPlaying)
                     } else {
                         MinimalNowPlayingAccessory(
-                            onTap: actions.onPresentNowPlaying,
-                            onShowQueue: actions.onShowQueue
+                            onTap: onPresentNowPlaying,
+                            onShowQueue: onShowQueue
                         )
                     }
                 }

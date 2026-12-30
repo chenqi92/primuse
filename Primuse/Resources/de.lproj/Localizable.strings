@@ -4385,6 +4385,9 @@
 "navigation_tabs_title" = "Untere Tableiste";
 "navigation_tabs_join_search" = "Suche bei den anderen Tabs anzeigen";
 "navigation_tabs_join_search_footer" = "Wenn aus, steht die Suche einzeln rechts. Wenn an, liegt sie in derselben Leiste wie Start und Mediathek.";
+"navigation_standard_mode" = "Standardmodus";
+"navigation_home_only_mode" = "Nur Startseite";
+"navigation_edit_home" = "Startseite bearbeiten";
 "minimal_mode_title" = "Minimalmodus";
 "minimal_mode_description" = "Blendet die untere Navigation aus: Oben wechselst du zwischen Start, Musik, Radio und Audio, der Player sitzt unten.";
 "minimal_section_swipe" = "Zwischen Kategorien wischen";

@@ -2512,6 +2512,9 @@
 "minimal_top_tabs_radio_unavailable" = "จะแสดงเมื่อเปิด “วิทยุ” ในคลังเพลง";
 "minimal_top_tabs_spoken_unavailable" = "จะแสดงเมื่อคลังเพลงมีหนังสือเสียงหรือพอดแคสต์";
 "minimal_radio_on_air" = "กำลังออกอากาศ";
+"navigation_standard_mode" = "โหมดมาตรฐาน";
+"navigation_home_only_mode" = "เฉพาะหน้าแรก";
+"navigation_edit_home" = "แก้ไขหน้าแรก";
 "minimal_mode_title" = "โหมดขั้นต่ำ";
 "minutes" = "นาที";
 "modify_directories" = "แก้ไขไดเรกทอรี";

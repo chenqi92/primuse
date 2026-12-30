@@ -5,124 +5,6 @@ import MusicKit
 import PrimuseKit
 import UIKit
 
-enum AppNavigationMode: String, CaseIterable, Sendable {
-    case standard
-    case minimal
-
-    static let storageKey = "primuse.navigation.mode.v1"
-
-    static func resolve(_ rawValue: String) -> AppNavigationMode {
-        AppNavigationMode(rawValue: rawValue) ?? .standard
-    }
-}
-
-enum AppNavigationRootLayout: Equatable, Sendable {
-    case standardTabs
-    case standardSidebar
-    case minimal
-}
-
-enum AppTabSelectionPolicy {
-    static func resolve(_ storedValue: Int) -> Int {
-        (0...3).contains(storedValue) ? storedValue : 0
-    }
-}
-
-enum AppNavigationTab: Int, CaseIterable, Identifiable {
-    case home, library, search, settings
-
-    var id: Int { rawValue }
-    var titleKey: String {
-        switch self {
-        case .home: "home_title"
-        case .library: "library_title"
-        case .search: "search_title"
-        case .settings: "settings_title"
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .home: "house.fill"
-        case .library: "books.vertical"
-        case .search: "magnifyingglass"
-        case .settings: "gearshape"
-        }
-    }
-}
-
-struct AppTabConfiguration: Equatable {
-    static let storageKey = "primuse.navigation.hiddenTabs.v1"
-    /// 搜索是否和其余标签排在同一条里。默认关:系统把搜索单独放成右边的一颗圆键。
-    static let joinsSearchTabStorageKey = "primuse.navigation.joinsSearchTab"
-    private(set) var hiddenMask: Int
-
-    init(hiddenMask: Int = 0) {
-        let mask = hiddenMask & 15
-        self.hiddenMask = mask == 15 ? 14 : mask
-    }
-
-    var visibleTabs: [AppNavigationTab] { AppNavigationTab.allCases.filter(isVisible) }
-
-    func isVisible(_ tab: AppNavigationTab) -> Bool {
-        hiddenMask & (1 << tab.rawValue) == 0
-    }
-
-    mutating func setVisible(_ visible: Bool, for tab: AppNavigationTab) {
-        if visible {
-            hiddenMask &= ~(1 << tab.rawValue)
-        } else if visibleTabs.count > 1 {
-            hiddenMask |= 1 << tab.rawValue
-        }
-    }
-
-    func selection(for storedValue: Int) -> Int {
-        if let tab = AppNavigationTab(rawValue: storedValue), isVisible(tab) { return storedValue }
-        return visibleTabs.first!.rawValue
-    }
-}
-
-enum AppNavigationLayoutPolicy {
-    /// `allowsSidebar` 只在 iPad 上为 true。iPhone 的宽度等级会随开合
-    /// (iPhone Duo 内外屏)和大屏机型横竖屏来回翻转，整棵根视图在侧边栏和
-    /// 标签栏之间互换会把各页已经推进去的详情页全部清掉；TabView 自己就能
-    /// 适配这些形态，所以 iPhone 始终留在标签栏。
-    static func rootLayout(
-        mode: AppNavigationMode,
-        usesRegularWidth: Bool,
-        allowsSidebar: Bool
-    ) -> AppNavigationRootLayout {
-        if mode == .minimal { return .minimal }
-        return usesRegularWidth && allowsSidebar ? .standardSidebar : .standardTabs
-    }
-}
-
-enum AppBottomChromeOwner: Equatable, Sendable {
-    case systemTabBar
-    case minimalNavigation
-    case batchSelection
-}
-
-enum AppNavigationChromePolicy {
-    static func bottomChromeOwner(
-        mode: AppNavigationMode,
-        batchSelectionActive: Bool
-    ) -> AppBottomChromeOwner {
-        if batchSelectionActive { return .batchSelection }
-        if mode == .minimal { return .minimalNavigation }
-        return .systemTabBar
-    }
-
-    static func hidesSystemTabBar(
-        mode: AppNavigationMode,
-        batchSelectionActive: Bool
-    ) -> Bool {
-        bottomChromeOwner(
-            mode: mode,
-            batchSelectionActive: batchSelectionActive
-        ) != .systemTabBar
-    }
-}
-
 enum MinimalNavigationPage: Hashable, Identifiable, Sendable {
     case home
     case librarySection(LibrarySection)
@@ -413,7 +295,11 @@ private struct MinimalNavigationRootModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if appNavigationMode == .minimal, showsTopChrome {
+        if appNavigationMode == .homeOnly, page == .home {
+            content.toolbar {
+                ToolbarItem(placement: .topBarTrailing) { HomeOnlyMenu() }
+            }
+        } else if appNavigationMode == .minimal, showsTopChrome {
             content
                 // 页头挂在页面里面，读这个值决定出不出来。
                 .environment(\.minimalRootPage, true)
@@ -1262,11 +1148,11 @@ struct ContentView: View {
     }
 
     private var tabConfiguration: AppTabConfiguration {
-        AppTabConfiguration(hiddenMask: rootLayout == .standardTabs ? hiddenTabsMask : 0)
+        rootLayout.tabConfiguration(hiddenMask: hiddenTabsMask)
     }
 
     private var hiddenSettingsAction: (@MainActor () -> Void)? {
-        guard !tabConfiguration.isVisible(.settings) else { return nil }
+        guard navigationMode == .standard, !tabConfiguration.isVisible(.settings) else { return nil }
         return { selectMinimalPage(.settings) }
     }
 
@@ -1507,6 +1393,18 @@ struct ContentView: View {
             }
             .environment(\.minimalNavigationRootSettledHandler) { scope in
                 settleMinimalNavigationRoot(scope: scope)
+            }
+    }
+
+    private var homeOnlyRoot: some View {
+        tabPage(.home)
+            .softNavigationScrollEdges()
+            .minimalSafeAreaBar(edge: .bottom) {
+                NavigationPlayerDock(
+                    isBottomVisible: miniPlayerVisible,
+                    onPresentNowPlaying: presentNowPlaying,
+                    onShowQueue: { showsKeyboardQueue = true }
+                )
             }
     }
 
@@ -1879,7 +1777,7 @@ struct ContentView: View {
     /// 补充标签页 sheet 的内容。单独成一个函数：`mainContent` 那条修饰链已经贴着类型检查的时间上限。
     private func supplementaryTabSheet(_ tab: AppNavigationTab) -> some View {
         tabPage(tab)
-            .environment(\.appNavigationMode, .standard)
+            .environment(\.appNavigationMode, tab == .settings && navigationMode == .homeOnly ? .homeOnly : .standard)
             .environment(\.hiddenTabSettingsAction, hiddenSettingsAction)
             .environment(\.supplementaryTabDismissAction, { supplementaryTab = nil })
             .environment(\.librarySearchNavigation, searchNavigation)
@@ -1899,6 +1797,8 @@ struct ContentView: View {
                     playerAwareTabRoot
                 case .minimal:
                     minimalRoot
+                case .homeOnly:
+                    homeOnlyRoot
                 }
             }
             // 点选换页的过渡：极简外壳和普通模式顶上那排资料库分类共用（见 `MinimalPageSwitchMotion`）。
@@ -1950,10 +1850,10 @@ struct ContentView: View {
                     openLibraryDeepLink(.artist(artist))
                 }
             )
-                .environment(\.playerNavigationAction) { destination in
-                    if destination == .search { openSearch() } else { openSettings() }
-                }
-                .zIndex(2)
+            .zIndex(2)
+        }
+        .environment(\.playerNavigationAction) { destination in
+            if destination == .search { openSearch() } else { openSettings() }
         }
         // iPhone Duo 合上、展开时整屏做一次归位（模糊、沿开合方向拉伸后回到原样），播放页也在里面。
         .pmScreenChangeTransition()
@@ -2028,6 +1928,12 @@ struct ContentView: View {
             synchronizeSidebarForCurrentSelection()
         }
         .onChange(of: navigationModeRawValue) { previousRaw, _ in
+            if navigationMode == .homeOnly || AppNavigationMode.resolve(previousRaw) == .homeOnly {
+                supplementaryTab = nil
+                pendingSupplementaryTab = nil
+                minimalReturnPage = nil
+                tabSelection.select(tabConfiguration.selection(for: AppNavigationTab.home.rawValue), stored: $storedTab)
+            }
             if navigationMode == .minimal {
                 if AppNavigationMode.resolve(previousRaw) == .standard,
                    standardLibraryPageID.hasPrefix("section:"),

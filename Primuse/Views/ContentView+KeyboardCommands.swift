@@ -116,7 +116,7 @@ enum IOSKeyboardNavigationHierarchy {
         return nil
     }
 
-    private static func firstNavigationController(in root: UIViewController) -> UINavigationController? {
+    static func firstNavigationController(in root: UIViewController) -> UINavigationController? {
         var queue = [root]
         while !queue.isEmpty {
             let controller = queue.removeFirst()
@@ -236,8 +236,11 @@ extension ContentView {
             guard sidebarSelection == item else { return false }
         } else {
             guard selectedTab == item.rawValueTab, supplementaryTab == nil,
-                  let root = minimalPageSwitchMotion.anchorView?.window?.rootViewController,
-                  let stack = IOSKeyboardNavigationHierarchy.selectedTabStack(from: root) else { return false }
+                  let root = minimalPageSwitchMotion.anchorView?.window?.rootViewController else { return false }
+            let current = rootLayout == .homeOnly
+                ? IOSKeyboardNavigationHierarchy.firstNavigationController(in: root)
+                : IOSKeyboardNavigationHierarchy.selectedTabStack(from: root)
+            guard let stack = current else { return false }
             detailPages.adopt(stack)
         }
         if !detailPages.isUnderPresentation { detailPages.returnToRoot() }

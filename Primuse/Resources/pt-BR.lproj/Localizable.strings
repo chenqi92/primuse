@@ -2512,6 +2512,9 @@
 "minimal_top_tabs_radio_unavailable" = "Aparece quando “Rádio” está ativado na Biblioteca";
 "minimal_top_tabs_spoken_unavailable" = "Aparece quando sua biblioteca tem audiolivros ou podcasts";
 "minimal_radio_on_air" = "Ao vivo";
+"navigation_standard_mode" = "Modo padrão";
+"navigation_home_only_mode" = "Somente Início";
+"navigation_edit_home" = "Editar Início";
 "minimal_mode_title" = "Modo Mínimo";
 "minutes" = "minutos";
 "modify_directories" = "Modificar diretórios";

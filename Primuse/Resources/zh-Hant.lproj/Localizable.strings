@@ -4375,6 +4375,9 @@
 "navigation_tabs_title" = "底部分頁列";
 "navigation_tabs_join_search" = "搜尋與其他標籤連在一起";
 "navigation_tabs_join_search_footer" = "關閉時搜尋單獨放在右邊；打開後和首頁、資料庫排在同一條裡。";
+"navigation_standard_mode" = "標準模式";
+"navigation_home_only_mode" = "僅首頁";
+"navigation_edit_home" = "編輯首頁";
 "minimal_mode_title" = "極簡模式";
 "minimal_mode_description" = "隱藏底部導覽列：在頂部切換首頁、音樂、電台與有聲，播放條停靠在底部。";
 "minimal_section_swipe" = "左右滑動切換分類";

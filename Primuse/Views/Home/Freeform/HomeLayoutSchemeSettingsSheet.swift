@@ -14,6 +14,17 @@ struct HomeLayoutSchemeSettingsSheet: View {
     @AppStorage(HomeWideArrangement.storageKey) private var classicWideArrangement: HomeWideArrangement = .automatic
     @Environment(\.dismiss) private var dismiss
     @Environment(MusicLibrary.self) private var library
+    #if os(iOS)
+    @Environment(\.appNavigationMode) private var navigationMode
+    #endif
+
+    private var canEditSpaceBar: Bool {
+        #if os(iOS)
+        navigationMode != .homeOnly
+        #else
+        true
+        #endif
+    }
 
     @State private var draftName = ""
     @State private var draftSchemeID: String?
@@ -108,10 +119,12 @@ struct HomeLayoutSchemeSettingsSheet: View {
                 .submitLabel(.done)
                 .accessibilityIdentifier("home.scheme.name")
 
-            Toggle(HomeFreeformText.string("home_freeform_show_space_bar"), isOn: Binding(
-                snapshot: scheme.showsSpaceFilterBar,
-                set: { value in mutate { $0.updateScheme(id: scheme.id) { $0.showsSpaceFilterBar = value } } }
-            ))
+            if canEditSpaceBar {
+                Toggle(HomeFreeformText.string("home_freeform_show_space_bar"), isOn: Binding(
+                    snapshot: scheme.showsSpaceFilterBar,
+                    set: { value in mutate { $0.updateScheme(id: scheme.id) { $0.showsSpaceFilterBar = value } } }
+                ))
+            }
             Toggle(HomeFreeformText.string("home_freeform_show_classic_hero"), isOn: Binding(
                 snapshot: scheme.showsClassicHero,
                 set: { value in mutate { $0.updateScheme(id: scheme.id) { $0.showsClassicHero = value } } }

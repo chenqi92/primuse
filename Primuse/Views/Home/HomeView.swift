@@ -1321,14 +1321,14 @@ struct HomeView: View {
     /// 电台、有声、播客分别跟着首页编辑里「电台」「有声书」「播客更新」几块的开关走,环境音跟着资料库里那个分类;
     /// 调过之后只认那里,区块收起了胶囊照样常驻。有声还要真有有声内容、环境音还要分得出又真有环境音
     /// (没有电台时筛出来的是添加电台的入口,没订阅播客时是发现入口);只剩一颗时整排不出现。
-    /// 极简导航的顶栏自带电台、有声分类,不摆这一排。
+    /// 只有普通模式使用首页筛选栏。
     private var homeFilterSpaces: [ListeningSpace] {
         guard !editorMode else { return [] }
         if let scheme = activeFreeformScheme, !scheme.showsSpaceFilterBar {
             return []
         }
         #if os(iOS)
-        guard appNavigationMode != .minimal else { return [] }
+        guard appNavigationMode == .standard else { return [] }
         #endif
         return HomeConfigurationDecodeCache.filterBar(homeFilterBarRawValue).visibleSpaces(
             sectionShown: isFilterSectionShown,
@@ -1415,9 +1415,7 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     #if os(iOS)
-                    if editorMode {
-                        librarySectionTabsEditorRow
-                    }
+                    if editorMode && appNavigationMode != .homeOnly { librarySectionTabsEditorRow }
                     #endif
                     let spaces = homeFilterSpaces
                     if !spaces.isEmpty {
@@ -1617,11 +1615,11 @@ struct HomeView: View {
     private var navigationRoot: some View {
         NavigationStack(path: $homeNavigationPath) {
             observedHomeContent
-            .navigationTitle("home_title")
-            .toolbarTitleDisplayMode(.inlineLarge)
+            #if os(iOS)
+            .navigationTitle(appNavigationMode == .homeOnly ? Text("") : Text("home_title"))
+            .toolbarTitleDisplayMode(appNavigationMode == .homeOnly ? .inline : .inlineLarge)
             // iPhone Duo 竖栏时标题带很薄，滚上去的卡片不能和「首页」叠字。
             .pmVerticalBarTitleEdge()
-            #if os(iOS)
             .minimalNavigationRoot(page: .home)
             .toolbar(homeFilterConfiguration.appearance == .inlineTitle && !homeFilterSpaces.isEmpty ? .hidden : .automatic, for: .navigationBar)
             .background {
@@ -1638,6 +1636,8 @@ struct HomeView: View {
                 podcastNavigation: podcastNavigation
             ))
             #else
+            .navigationTitle("home_title").toolbarTitleDisplayMode(.inlineLarge)
+            .pmVerticalBarTitleEdge()
             .modifier(HomePrimaryDestinationsModifier(
                 showRadioBatchAdd: $showRadioBatchAdd,
                 pushedSpacePage: $pushedSpacePage,
@@ -2289,7 +2289,7 @@ struct HomeView: View {
     @ViewBuilder
     private var filterBarEditorRow: some View {
         #if os(iOS)
-        if appNavigationMode != .minimal {
+        if appNavigationMode == .standard {
             let configuration = HomeFilterBarConfiguration.decode(homeFilterBarRawValue)
             // 预览只摆真会出现的那几颗:打开了却出不来的(没有有声内容、环境音分不出来)在编辑页那一行写明。
             let shown = configuration.order.filter {
@@ -2333,8 +2333,7 @@ struct HomeView: View {
             .sheet(isPresented: $showsFilterBarEditor) {
                 HomeFilterBarEditor(sectionShown: isFilterSectionShown)
             }
-        } else {
-            // 极简模式首页顶上没有筛选胶囊，这里调的是顶栏那几格（另存一份，见 `MinimalTopTabConfiguration`）。
+        } else if appNavigationMode == .minimal {
             editorBlockFrame(visible: true) {
                 MinimalTopTabsHomeEditorBlock()
             }
