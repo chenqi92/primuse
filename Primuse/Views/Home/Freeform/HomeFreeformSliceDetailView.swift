@@ -604,6 +604,8 @@ struct HomeFreeformSliceDetailView: View {
 
         case .blockAll(let block):
             switch block.source {
+            case .curatedGroup(let entries) where block.showsPlaylistSongs && HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(entries):
+                ids = await HomeFreeformDataResolver.playlistMix(entries, limit: Self.maxDetailQueueIDs, library: library)
             case .curatedGroup(let entries):
                 // 重算期间原来那几张照旧摆着,不闪成「没有内容」。
                 guard let loaded = await Self.curatedItems(entries, sortOrder: block.sortOrder, library: library) else { return }

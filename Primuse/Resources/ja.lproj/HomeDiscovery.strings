@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "縦リスト";
 "home_freeform_style_horizontalList" = "横スクロール行";
 "home_freeform_style_coverCarousel" = "横カバー列";
+"home_freeform_style_depthCarousel" = "3Dカルーセル";
 "home_freeform_style_coverGrid" = "カバーグリッド";
 "home_freeform_style_heroBanner" = "注目バナー";
 "home_freeform_style_collageCard" = "コラージュ";

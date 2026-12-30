@@ -132,6 +132,12 @@ enum HomeFreeformDataResolver {
             )
 
         case .curatedGroup(let entries):
+            if block.showsPlaylistSongs, HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(entries) {
+                let ids = await playlistMix(entries, limit: maxPlayableQueueIDs, library: library)
+                return await buildBlockFromSongIDs(ids, title: title, subtitle: block.subtitle,
+                    icon: icon, tintHex: block.tintHex, granularity: .songs, limit: limit,
+                    sliceDestination: .blockAll(block), library: library)
+            }
             return await resolveCuratedGroup(
                 block: block, title: title, icon: icon, entries: entries, limit: limit, library: library
             )

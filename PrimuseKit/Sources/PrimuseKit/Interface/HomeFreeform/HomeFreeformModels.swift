@@ -34,7 +34,7 @@ public enum HomeLayoutModeSelection: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// 自由首页归纳出的 8 种区域展示方案,外加只给「常听艺人」用的人像卡片。
+/// 自由首页的区域展示方案,外加只给「常听艺人」用的人像卡片。
 ///
 /// 按 rawValue 存盘,不认识的名字(更新的版本加的)读回来是 nil,那一块按它的来源退回默认方案,不会整块丢掉。
 public enum HomeFreeformDisplayStyle: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -48,6 +48,7 @@ public enum HomeFreeformDisplayStyle: String, Codable, CaseIterable, Identifiabl
     case horizontalList
     /// 横向封面卡:正方形封面卡横向滚动,支持 1–2 行与大小两档封面尺寸。
     case coverCarousel
+    case depthCarousel
     /// 封面网格:2–3 列正方形封面纵向铺开成唱片墙。
     case coverGrid
     /// 焦点大卡:置顶或穿插的宽幅主视觉横幅/翻页大卡,带氛围底色与一键播放/随机胶囊。
@@ -67,6 +68,7 @@ public enum HomeFreeformDisplayStyle: String, Codable, CaseIterable, Identifiabl
         case .verticalList: "list.bullet"
         case .horizontalList: "list.bullet.below.rectangle"
         case .coverCarousel: "square.grid.2x2"
+        case .depthCarousel: "rectangle.on.rectangle.angled"
         case .coverGrid: "square.grid.3x2.fill"
         case .heroBanner: "photo.artframe"
         case .collageCard: "square.split.2x2.fill"
@@ -479,6 +481,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
     public var sortOrder: HomeFreeformSortOrder
     public var tapBehavior: HomeFreeformTapBehavior
     public var source: HomeFreeformBlockSource
+    public var showsPlaylistSongs: Bool
     /// 宽画布(iPad 横屏、iPhone Duo 横握)上占整行还是半栏;自动时跟着方案的 `wideArrangement`。
     public var wideSpan: HomeWideSpan
 
@@ -499,6 +502,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
         sortOrder: HomeFreeformSortOrder = .recentlyAdded,
         tapBehavior: HomeFreeformTapBehavior = .automatic,
         wideSpan: HomeWideSpan = .automatic,
+        showsPlaylistSongs: Bool = false,
         source: HomeFreeformBlockSource
     ) {
         self.id = id
@@ -518,12 +522,13 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
         self.sortOrder = sortOrder
         self.tapBehavior = tapBehavior
         self.wideSpan = wideSpan
+        self.showsPlaylistSongs = showsPlaylistSongs && HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(source)
         self.source = source
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, subtitle, iconName, tintHex, isVisible, showsHeader, headerPlayButton
-        case displayStyle, itemLimit, rowCount, columnCount, coverSize, sortOrder, tapBehavior, source, wideSpan
+        case displayStyle, itemLimit, rowCount, columnCount, coverSize, sortOrder, tapBehavior, source, wideSpan, showsPlaylistSongs
     }
 
     public init(from decoder: Decoder) throws {
@@ -548,6 +553,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
             sortOrder: (try? container.decode(HomeFreeformSortOrder.self, forKey: .sortOrder)) ?? .recentlyAdded,
             tapBehavior: (try? container.decode(HomeFreeformTapBehavior.self, forKey: .tapBehavior)) ?? .automatic,
             wideSpan: (try? container.decode(HomeWideSpan.self, forKey: .wideSpan)) ?? .automatic,
+            showsPlaylistSongs: (try? container.decode(Bool.self, forKey: .showsPlaylistSongs)) ?? false,
             source: source
         )
     }

@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "รายการแนวตั้ง";
 "home_freeform_style_horizontalList" = "รายการแนวนอน";
 "home_freeform_style_coverCarousel" = "แถวปกอัลบั้ม";
+"home_freeform_style_depthCarousel" = "แกลเลอรี 3 มิติ";
 "home_freeform_style_coverGrid" = "ตารางปก";
 "home_freeform_style_heroBanner" = "การ์ดเด่น";
 "home_freeform_style_collageCard" = "ภาพต่อปก";

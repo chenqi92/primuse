@@ -5,6 +5,40 @@ import Foundation
 /// 底层沿用 `HomeFreeformBlockSource.curatedGroup(entries:)` 中的 `.playlist` 与 `.smartPlaylist`,
 /// 使未升级的旧版客户端经 iCloud KVS 同步到方案后仍可无损识别与保留,不会落入未知来源回退。
 public enum HomeFreeformPlaylistGroupPolicy {
+    /// 按歌单位次交错；同一首只保留最靠前的位置。每加入一份歌单只保留能进播放队列的前缀。
+    public struct SongMix {
+        public let limit: Int
+        private var positions: [(slot: Int, id: String)] = []
+
+        public init(limit: Int) { self.limit = min(max(0, limit), 500) }
+
+        public var ids: [String] { positions.map(\.id) }
+
+        /// 同一位次先选的歌单优先。已有足够候选时，后来的歌单不必读到当前末位。
+        public var nextLimit: Int { positions.count < limit ? limit : (positions.last?.slot ?? 0) }
+
+        public mutating func append(_ ids: [String]) {
+            guard limit > 0 else { return }
+            let incoming = ids.prefix(limit).enumerated().map { (slot: $0.offset, id: $0.element) }
+            var seen = Set<String>()
+            var result: [(slot: Int, id: String)] = []
+            var left = 0
+            var right = 0
+            while result.count < limit, left < positions.count || right < incoming.count {
+                let pick: (slot: Int, id: String)
+                if right == incoming.count || (left < positions.count && positions[left].slot <= incoming[right].slot) {
+                    pick = positions[left]
+                    left += 1
+                } else {
+                    pick = incoming[right]
+                    right += 1
+                }
+                if !pick.id.isEmpty && seen.insert(pick.id).inserted { result.append(pick) }
+            }
+            positions = result
+        }
+    }
+
     /// 条目对应的歌单引用(`playlist:<id>` / `smart:<id>`),非歌单条目返回 `nil`。
     public static func playlistReference(for entry: HomeFreeformCuratedEntry) -> String? {
         guard !entry.targetID.isEmpty else { return nil }

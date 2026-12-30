@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "列表";
 "home_freeform_style_horizontalList" = "橫向列表";
 "home_freeform_style_coverCarousel" = "橫向封面";
+"home_freeform_style_depthCarousel" = "立體輪播";
 "home_freeform_style_coverGrid" = "封面網格";
 "home_freeform_style_heroBanner" = "焦點大卡";
 "home_freeform_style_collageCard" = "封面拼貼";

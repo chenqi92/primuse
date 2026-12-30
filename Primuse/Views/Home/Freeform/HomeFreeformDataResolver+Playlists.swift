@@ -4,6 +4,30 @@ import PrimuseKit
 import SwiftUI
 
 extension HomeFreeformDataResolver {
+    static func playlistMix(_ entries: [HomeFreeformCuratedEntry], limit: Int,
+                            library: MusicLibrary) async -> [String] {
+        var mix = HomeFreeformPlaylistGroupPolicy.SongMix(limit: limit)
+        for entry in HomeFreeformPlaylistGroupPolicy.sanitizedPlaylistEntries(entries) {
+            guard !Task.isCancelled else { return [] }
+            guard mix.nextLimit > 0 else { break }
+            let ids: [String]
+            switch entry.kind {
+            case .playlist:
+                guard visibleRegularPlaylist(id: entry.targetID, in: library) != nil,
+                      let members = await library.playlistMemberIDsOffTheMain(entry.targetID) else { continue }
+                ids = members
+            case .smartPlaylist:
+                guard let smart = visibleSmartPlaylist(id: entry.targetID, in: library) else { continue }
+                ids = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: PlayHistoryStore.shared)
+            default: continue
+            }
+            if let visible = await library.visiblePlaylistPrefix(ids, limit: mix.nextLimit) {
+                mix.append(visible)
+            }
+        }
+        return mix.ids
+    }
+
     static func resolveCuratedGroup(
         block: HomeFreeformBlock,
         title: String,

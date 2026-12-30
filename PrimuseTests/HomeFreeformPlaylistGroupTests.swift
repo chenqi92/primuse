@@ -191,6 +191,35 @@ final class HomeFreeformPlaylistGroupTests: LibraryReleasedTwinTestCase {
         _ = try await waitForElement(identifier: entryID, in: window)
     }
 
+    func testPlaylistGroupSongsShareOrderWithPlayQueueAndRespectHiddenLists() async throws {
+        let songs = Self.fixture(prefix: "mix")
+        let (library, _) = try makeTwin("mix", songs: songs)
+        let unavailable = Array(repeating: "unavailable", count: 130)
+        let prefix = await library.visiblePlaylistPrefix(unavailable + [songs[0].id, songs[0].id, songs[1].id, songs[2].id], limit: 2)
+        XCTAssertEqual(prefix, [songs[0].id, songs[1].id])
+        let first = library.createPlaylist(name: "Morning", songIDs: [songs[0].id, songs[1].id, songs[2].id])
+        let second = library.createPlaylist(name: "Evening", songIDs: [songs[2].id, songs[1].id])
+        await library.waitForCatalogMirror()
+        _ = await library.playlistsOffTheMain()
+        let entries = HomeFreeformPlaylistGroupPolicy.adding([.playlist(first), .playlist(second)], to: [])
+        let block = HomeFreeformBlock(displayStyle: .horizontalList, showsPlaylistSongs: true,
+                                      source: .curatedGroup(entries: entries))
+        let resolved = await HomeFreeformDataResolver.resolve(block: block, library: library,
+            snapshot: HomeFreeformSnapshotContext(), books: nil, radioStore: RadioStationsStore())
+        let expected = [songs[0].id, songs[2].id, songs[1].id]
+        XCTAssertEqual(resolved.playableSongIDs, expected)
+        XCTAssertEqual(resolved.items.compactMap { item -> String? in
+            if case .song(let song) = item.payload { return song.id }
+            return nil
+        }, expected)
+        XCTAssertEqual(resolved.viewAllSlice, .blockAll(block))
+        let ref = PlaylistGrouping.reference(id: first.id)
+        PlaylistHiddenState.shared.setHidden(true, [ref])
+        defer { PlaylistHiddenState.shared.setHidden(false, [ref]) }
+        let visible = await HomeFreeformDataResolver.playlistMix(entries, limit: 500, library: library)
+        XCTAssertEqual(visible, [songs[2].id, songs[1].id])
+    }
+
     func testFreeformPlaylistGroupResolvesChosenOrderHidesUnavailableAndRestoresInPlace() async throws {
         let songs = Self.fixture(prefix: "freeform-playlists")
         let (library, _) = try makeTwin("freeform-playlists", songs: songs)

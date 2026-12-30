@@ -146,6 +146,18 @@ enum TVHomeItem: Hashable {
 }
 
 extension TVStore {
+    private func homePlaylistIDs(_ playlist: TVPlaylist, limit: Int) async throws -> [String] {
+        let ids: [String]?
+        switch playlist.kind {
+        case .normal, .liked, .disliked: ids = await library.playlistMemberIDsOffTheMain(playlist.id)
+        case .smart, .rated: ids = await playlistDetailIDs(playlist)
+        }
+        guard let ids, let songs = await library.visiblePlaylistPrefix(ids, limit: limit) else {
+            throw LibraryCatalogReaderError.unavailable
+        }
+        return songs
+    }
+
     /// 区块只物化当前样式展示的那一页。进入详情后再读该分类或歌单的其余成员。
     func homeItems(_ block: HomeFreeformBlock, reader: LibraryCatalogReader) async throws -> [TVHomeItem] {
         let limit = HomeFreeformPolicy.clampedItemLimit(block.itemLimit, style: block.displayStyle)
@@ -170,6 +182,22 @@ extension TVStore {
             }
             return songs.map { .song(songMapper.map($0)) }
         case .curatedGroup(let entries):
+            if block.showsPlaylistSongs, HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(entries) {
+                var mix = HomeFreeformPlaylistGroupPolicy.SongMix(limit: limit)
+                for entry in HomeFreeformPlaylistGroupPolicy.sanitizedPlaylistEntries(entries) {
+                    try Task.checkCancellation()
+                    guard let list = playlists.first(where: {
+                        $0.id == entry.targetID && ($0.kind == .smart) == (entry.kind == .smartPlaylist)
+                    }) else { continue }
+                    guard mix.nextLimit > 0 else { break }
+                    let members = try await homePlaylistIDs(list, limit: mix.nextLimit)
+                    mix.append(members)
+                }
+                guard let songs = await library.visibleSongsOffTheMain(ids: mix.ids, limit: limit) else {
+                    throw LibraryCatalogReaderError.unavailable
+                }
+                return songs.map { .song(songMapper.map($0)) }
+            }
             var resolved: [TVHomeItem] = []
             for entry in entries {
                 guard resolved.count < limit else { break }
@@ -191,12 +219,8 @@ extension TVStore {
             return resolved
         case .playlist(let id, _), .smartPlaylist(let id, _, _):
             guard let playlist = playlists.first(where: { $0.id == id }) else { return [] }
-            let ids: [String]?
-            switch playlist.kind {
-            case .normal, .liked, .disliked: ids = await library.playlistMemberIDsOffTheMain(id)
-            case .smart, .rated: ids = await playlistDetailIDs(playlist)
-            }
-            guard let ids, let songs = await library.visibleSongsOffTheMain(ids: ids, limit: limit) else {
+            let members = try await homePlaylistIDs(playlist, limit: limit)
+            guard let songs = await library.visibleSongsOffTheMain(ids: members, limit: limit) else {
                 throw LibraryCatalogReaderError.unavailable
             }
             return songs.map { .song(songMapper.map($0)) }

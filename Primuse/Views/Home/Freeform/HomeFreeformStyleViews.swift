@@ -2,7 +2,7 @@
 import PrimuseKit
 import SwiftUI
 
-/// 9 种区域展示方案的微型示意图(不堆砌说明文字,由图形本身直观传达排布形态)。
+/// 区域展示方案的微型示意图(不堆砌说明文字,由图形本身直观传达排布形态)。
 struct HomeFreeformStyleSchematic: View {
     let style: HomeFreeformDisplayStyle
     var isSelected: Bool = false
@@ -72,6 +72,17 @@ struct HomeFreeformStyleSchematic: View {
                     }
                 }
 
+            case .depthCarousel:
+                HStack(spacing: -3) {
+                    ForEach(-1...1, id: \.self) { position in
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(position == 0 ? fill : secondaryFill)
+                            .aspectRatio(1, contentMode: .fit)
+                            .scaleEffect(position == 0 ? 1 : 0.8)
+                            .rotation3DEffect(.degrees(Double(position) * -34), axis: (x: 0, y: 1, z: 0))
+                            .zIndex(position == 0 ? 1 : 0)
+                    }
+                }
             case .coverCarousel:
                 HStack(spacing: 3.5) {
                     ForEach(0..<3, id: \.self) { idx in
@@ -292,7 +303,7 @@ struct HomeFreeformArtworkThumb: View {
     }
 }
 
-/// 将解析好的区块(`HomeFreeformResolvedBlock`)按用户指定的 9 种展示方案渲染出来。
+/// 将解析好的区块(`HomeFreeformResolvedBlock`)按用户指定的展示方案渲染出来。
 struct HomeFreeformSectionStyleRenderer: View {
     let block: HomeFreeformBlock
     let resolved: HomeFreeformResolvedBlock
@@ -325,6 +336,8 @@ struct HomeFreeformSectionStyleRenderer: View {
             horizontalListView
         case .coverCarousel:
             coverCarouselView
+        case .depthCarousel:
+            depthCarouselView
         case .coverGrid:
             coverGridView
         case .heroBanner:

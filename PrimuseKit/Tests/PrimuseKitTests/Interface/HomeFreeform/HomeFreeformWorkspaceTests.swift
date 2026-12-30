@@ -51,9 +51,43 @@ struct HomeFreeformWorkspaceTests {
         #expect(!workspace.isFreeformActive)
     }
 
-    @Test("All nine regional display styles clamp rows, columns, and item limits")
+    @Test func mixedPlaylistOrderAndCarouselSurviveSaving() throws {
+        let source = HomeFreeformBlockSource.curatedGroup(entries: [
+            .init(id: "a", kind: .playlist, targetID: "one", title: "A"),
+            .init(id: "b", kind: .smartPlaylist, targetID: "two", title: "B")
+        ])
+        let block = HomeFreeformBlock(displayStyle: .depthCarousel, itemLimit: 80, rowCount: 3,
+                                      showsPlaylistSongs: true, source: source)
+        #expect(block.displayStyle == .depthCarousel)
+        #expect(block.itemLimit == 24)
+        #expect(block.rowCount == 1)
+        let data = try JSONEncoder().encode(block)
+        #expect(try JSONDecoder().decode(HomeFreeformBlock.self, from: data) == block)
+        var old = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        old.removeValue(forKey: "showsPlaylistSongs")
+        let legacy = try JSONDecoder().decode(HomeFreeformBlock.self, from: JSONSerialization.data(withJSONObject: old))
+        #expect(!legacy.showsPlaylistSongs)
+        #expect(legacy.source == source)
+        var mix = HomeFreeformPlaylistGroupPolicy.SongMix(limit: 5)
+        mix.append(["A", "B", "C", "D", "E", "F"])
+        mix.append(["C", "A", "G"])
+        mix.append(["X", "Y"])
+        #expect(mix.ids == ["A", "C", "X", "B", "Y"])
+        #expect(mix.nextLimit == 1)
+        mix.append(["Z"])
+        mix.append(["W"])
+        #expect(mix.ids == ["A", "C", "X", "Z", "W"])
+        #expect(mix.nextLimit == 0)
+        #expect(HomeFreeformPolicy.carouselPose(position: 0, reduceMotion: false).scale == 1)
+        #expect(HomeFreeformPolicy.carouselPose(position: 8, reduceMotion: false).degrees == -34)
+        #expect(HomeFreeformPolicy.carouselPose(position: -1, reduceMotion: false).degrees == 34)
+        #expect(HomeFreeformPolicy.carouselPose(position: 1, reduceMotion: true).degrees == 0)
+        #expect(HomeFreeformPolicy.carouselPose(position: 1, reduceMotion: true).scale == 1)
+    }
+
+    @Test("Regional display styles clamp rows, columns, and item limits")
     func displayStylePolicyClamping() {
-        #expect(HomeFreeformDisplayStyle.allCases.count == 9)
+        #expect(HomeFreeformDisplayStyle.allCases.count == 10)
 
         var mandopop = HomeFreeformPreset.mandopop.makeBlock(localizedTitle: { $0.rawValue })
         #expect(mandopop.displayStyle == .compactCards)

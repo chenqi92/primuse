@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "Lista pionowa";
 "home_freeform_style_horizontalList" = "Lista pozioma";
 "home_freeform_style_coverCarousel" = "Rząd okładek";
+"home_freeform_style_depthCarousel" = "Karuzela 3D";
 "home_freeform_style_coverGrid" = "Siatka okładek";
 "home_freeform_style_heroBanner" = "Duży baner";
 "home_freeform_style_collageCard" = "Kolaż okładek";

@@ -158,7 +158,7 @@ public enum HomeWideArrangementPolicy {
             break
         }
         switch block.displayStyle {
-        case .horizontalList, .coverCarousel, .artistCards:
+        case .horizontalList, .coverCarousel, .depthCarousel, .artistCards:
             return true
         case .heroBanner, .collageCard:
             return !isSummaryCard(block.source)

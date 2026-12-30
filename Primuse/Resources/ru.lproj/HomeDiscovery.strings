@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "Список";
 "home_freeform_style_horizontalList" = "Горизонтальный список";
 "home_freeform_style_coverCarousel" = "Лента обложек";
+"home_freeform_style_depthCarousel" = "3D-карусель";
 "home_freeform_style_coverGrid" = "Сетка обложек";
 "home_freeform_style_heroBanner" = "Крупный баннер";
 "home_freeform_style_collageCard" = "Коллаж обложек";

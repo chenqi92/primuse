@@ -544,6 +544,16 @@ private struct TVHomeSlice: View {
 
     @ViewBuilder private func layout(_ items: [TVHomeItem]) -> some View {
         switch block.displayStyle {
+        case .depthCarousel:
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 20) {
+                    ForEach(items.indices, id: \.self) { @Sendable index in
+                        LazyItemCell { cell(items, index: index).modifier(TVHomeCoverTilt()) }
+                    }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 26)
+            }
+            .frame(height: cellHeight + 52)
         case .horizontalList, .coverCarousel, .artistCards, .heroBanner, .collageCard:
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHGrid(rows: Array(repeating: GridItem(.fixed(cellHeight), spacing: 22),
@@ -576,7 +586,7 @@ private struct TVHomeSlice: View {
     private var cellHeight: CGFloat {
         switch block.displayStyle {
         case .horizontalList: 112
-        case .coverCarousel, .artistCards: cover + 96
+        case .coverCarousel, .depthCarousel, .artistCards: cover + 96
         case .collageCard: cover + 136
         default: cover + 40
         }
@@ -645,6 +655,20 @@ private struct TVHomeColorTile: View {
     }
 }
 
+private struct TVHomeCoverTilt: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
+    func body(content: Content) -> some View {
+        let reduced = reducesMotion
+        return content.visualEffect { effect, proxy in
+            let middle = proxy.size.width / 2
+            let offset = middle - (proxy.bounds(of: .scrollView(axis: .horizontal))?.midX ?? middle)
+            let pose = HomeFreeformPolicy.carouselPose(position: offset / max(1, proxy.size.width + 20), reduceMotion: reduced)
+            return effect.scaleEffect(pose.scale)
+                .rotation3DEffect(.degrees(pose.degrees), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+        }
+    }
+}
+
 private struct TVHomeCell: View {
     let item: TVHomeItem
     let block: HomeFreeformBlock
@@ -664,7 +688,7 @@ private struct TVHomeCell: View {
         switch block.displayStyle {
         case .colorBlocks:
             TVHomeColorTile(title: item.title, subtitle: item.subtitle, icon: icon, tint: tint)
-        case .coverCarousel, .artistCards, .coverGrid:
+        case .coverCarousel, .depthCarousel, .artistCards, .coverGrid:
             let size: CGFloat = block.displayStyle == .coverGrid ? 180 : cover
             VStack(alignment: .leading, spacing: 12) {
                 artwork(size)

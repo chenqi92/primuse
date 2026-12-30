@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "Вертикальний список";
 "home_freeform_style_horizontalList" = "Горизонтальний список";
 "home_freeform_style_coverCarousel" = "Стрічка обкладинок";
+"home_freeform_style_depthCarousel" = "3D-карусель";
 "home_freeform_style_coverGrid" = "Сітка обкладинок";
 "home_freeform_style_heroBanner" = "Великий банер";
 "home_freeform_style_collageCard" = "Колаж обкладинок";

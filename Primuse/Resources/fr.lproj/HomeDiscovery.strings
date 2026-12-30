@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "Liste verticale";
 "home_freeform_style_horizontalList" = "Liste horizontale";
 "home_freeform_style_coverCarousel" = "Rangée de pochettes";
+"home_freeform_style_depthCarousel" = "Carrousel 3D";
 "home_freeform_style_coverGrid" = "Grille de pochettes";
 "home_freeform_style_heroBanner" = "Carte vedette";
 "home_freeform_style_collageCard" = "Carte mosaïque";

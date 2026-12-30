@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "Vertikale Liste";
 "home_freeform_style_horizontalList" = "Querliste";
 "home_freeform_style_coverCarousel" = "Cover-Reihe";
+"home_freeform_style_depthCarousel" = "3D-Karussell";
 "home_freeform_style_coverGrid" = "Cover-Raster";
 "home_freeform_style_heroBanner" = "Fokus-Banner";
 "home_freeform_style_collageCard" = "Cover-Collage";

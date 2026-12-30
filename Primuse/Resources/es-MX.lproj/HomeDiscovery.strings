@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "Lista vertical";
 "home_freeform_style_horizontalList" = "Lista horizontal";
 "home_freeform_style_coverCarousel" = "Fila de portadas";
+"home_freeform_style_depthCarousel" = "Carrusel 3D";
 "home_freeform_style_coverGrid" = "Cuadrícula de portadas";
 "home_freeform_style_heroBanner" = "Tarjeta destacada";
 "home_freeform_style_collageCard" = "Mosaico de portadas";

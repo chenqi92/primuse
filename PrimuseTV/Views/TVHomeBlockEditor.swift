@@ -226,6 +226,15 @@ struct TVHomeBlockEditor: View {
                     VStack(spacing: 16) {
                         if case .curatedGroup(let entries) = block.source,
                            HomeFreeformPlaylistGroupPolicy.isPlaylistGroup(entries) {
+                            option("home_freeform_granularity_label", block.showsPlaylistSongs ? String(localized: "songs_section") : String(localized: "playlists_section")) {
+                                Button("playlists_section") { block.showsPlaylistSongs = false }
+                                Button("songs_section") {
+                                    if !block.showsPlaylistSongs {
+                                        block.showsPlaylistSongs = true
+                                        TVHomeLayout.setStyle(.horizontalList, on: &block)
+                                    }
+                                }
+                            }
                             option("home_playlists_scope_chosen", "\(entries.count)") {
                                 ForEach(store.playlists) { playlist in
                                     let ref = PlaylistGrouping.reference(id: playlist.id, smart: playlist.kind == .smart)
@@ -348,6 +357,7 @@ struct TVHomeBlockEditor: View {
             ))
         }
         block.source = .curatedGroup(entries: next)
+        guard !block.showsPlaylistSongs else { return }
         block.itemLimit = HomeFreeformPlaylistGroupPolicy.adjustedItemLimit(
             afterSelecting: next.count,
             previousCount: prevCount,

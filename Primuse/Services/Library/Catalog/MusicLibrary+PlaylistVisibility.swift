@@ -94,6 +94,40 @@ extension MusicLibrary {
         }
     }
 
+    /// 多歌单合并只需候选行的身份。先分批滤掉不可见项，最后只为显示的卡片读取歌曲。
+    func visiblePlaylistPrefix(_ ids: [String], limit: Int) async -> [String]? {
+        let cap = min(limit, 500)
+        guard cap > 0, !ids.isEmpty else { return [] }
+        guard let lookup = lookupOutsideTheModel else {
+            return await visibleSongsOffTheMain(ids: ids, limit: cap)?.map(\.id)
+        }
+        let visibility = songVisibility
+        let readsRows = !deviceLocalExcludedSongIdentities.isEmpty
+        var seen = Set<String>()
+        var prefix: [String] = []
+        var start = 0
+        while start < ids.count && prefix.count < cap {
+            guard !Task.isCancelled else { return nil }
+            let end = min(start + max(64, cap - prefix.count), ids.count)
+            let page = Array(ids[start..<end])
+            let read = await Self.readCatalogOffTheMain { _ in
+                Result { try Self.readPlaylistMembers(page, lookup: lookup, visibility: visibility, readsRows: readsRows) }
+            }
+            guard !Task.isCancelled else { return nil }
+            do {
+                for id in visibleMemberIDs(from: try read.get()) where seen.insert(id).inserted {
+                    prefix.append(id)
+                    if prefix.count == cap { break }
+                }
+            } catch {
+                noteCatalogByIDReadFailure(error)
+                return nil
+            }
+            start = end
+        }
+        return prefix
+    }
+
     /// 读目录(哪个线程都行):这些 id 各在哪个源,去掉不在曲库里的、停用源里的与标成「不放进资料库」的(按目录里的类别认,
     /// 不为它解整首歌);`readsRows` 时把留下的整首读出来。
     nonisolated static func readPlaylistMembers(

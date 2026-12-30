@@ -36,6 +36,7 @@ struct HomeFreeformBlockEditorSheet: View {
     @State private var displayStyle: HomeFreeformDisplayStyle = .compactCards
     @State private var granularity: HomeFreeformContentGranularity = .songs
     @State private var itemLimit: Int = 6
+    @State private var showsPlaylistSongs = false
     @State private var rowCount: Int = 2
     @State private var columnCount: Int = 2
     @State private var coverSize: HomeCoverSize = .large
@@ -527,18 +528,25 @@ struct HomeFreeformBlockEditorSheet: View {
 
     // MARK: - 2d. 选中的歌单与组合磁贴块
 
-    private var playlistGroupSection: some View {
+    @ViewBuilder private var playlistGroupSection: some View {
+        Section {
+            Picker("songs_display_mode", selection: $showsPlaylistSongs) {
+                Text("playlists_section").tag(false)
+                Text("songs_section").tag(true)
+            }
+            .pickerStyle(.segmented).accessibilityIdentifier("home.freeform.playlistContents")
+            .onChange(of: showsPlaylistSongs) { _, songs in
+                if songs && initialBlock == nil { selectStyle(.horizontalList) }
+            }
+        }
         HomeFreeformPlaylistGroupPickerSections(
             entries: $curatedEntries,
             draftTitle: $draftTitle
         ) { previousCount, newCount in
             selectedSource = .curatedGroup(entries: curatedEntries)
+            guard !showsPlaylistSongs else { return }
             itemLimit = HomeFreeformPlaylistGroupPolicy.adjustedItemLimit(
-                afterSelecting: newCount,
-                previousCount: previousCount,
-                currentLimit: itemLimit,
-                style: displayStyle
-            )
+                afterSelecting: newCount, previousCount: previousCount, currentLimit: itemLimit, style: displayStyle)
         }
     }
 
@@ -878,6 +886,7 @@ struct HomeFreeformBlockEditorSheet: View {
         draftTitle = block.title
         draftSubtitle = block.subtitle
         draftTintHex = block.tintHex
+        showsPlaylistSongs = block.showsPlaylistSongs
         displayStyle = block.displayStyle
         itemLimit = block.itemLimit
         rowCount = block.rowCount
@@ -981,6 +990,7 @@ struct HomeFreeformBlockEditorSheet: View {
             sortOrder: sortOrder,
             tapBehavior: tapBehavior,
             wideSpan: initialBlock?.wideSpan ?? .automatic,
+            showsPlaylistSongs: sourceTab == .playlistGroup && showsPlaylistSongs,
             source: effectiveSource
         )
     }

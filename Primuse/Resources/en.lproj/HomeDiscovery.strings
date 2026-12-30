@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "Vertical List";
 "home_freeform_style_horizontalList" = "Horizontal Strip";
 "home_freeform_style_coverCarousel" = "Cover Row";
+"home_freeform_style_depthCarousel" = "3D Carousel";
 "home_freeform_style_coverGrid" = "Cover Wall";
 "home_freeform_style_heroBanner" = "Spotlight Card";
 "home_freeform_style_collageCard" = "Collage Card";

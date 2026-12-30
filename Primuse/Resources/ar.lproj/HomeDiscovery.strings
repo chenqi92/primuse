@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "قائمة عمودية";
 "home_freeform_style_horizontalList" = "قائمة أفقية";
 "home_freeform_style_coverCarousel" = "شريط أغلفة";
+"home_freeform_style_depthCarousel" = "عرض ثلاثي الأبعاد";
 "home_freeform_style_coverGrid" = "شبكة أغلفة";
 "home_freeform_style_heroBanner" = "بطاقة بارزة";
 "home_freeform_style_collageCard" = "فسيفساء أغلفة";

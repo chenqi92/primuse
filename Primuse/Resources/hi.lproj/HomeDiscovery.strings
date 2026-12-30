@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "सूची";
 "home_freeform_style_horizontalList" = "क्षैतिज सूची";
 "home_freeform_style_coverCarousel" = "कवर पंक्ति";
+"home_freeform_style_depthCarousel" = "3D कैरोसेल";
 "home_freeform_style_coverGrid" = "कवर ग्रिड";
 "home_freeform_style_heroBanner" = "मुख्य बैनर";
 "home_freeform_style_collageCard" = "कवर कोलाज";

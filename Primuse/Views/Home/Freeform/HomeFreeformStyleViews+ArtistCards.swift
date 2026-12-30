@@ -16,7 +16,64 @@ extension HomeFreeformArtworkThumb {
     }
 }
 
+private struct HomeDepthCarousel<Cards: View>: View {
+    let ids: [String]
+    let side: CGFloat
+    @ViewBuilder let cards: (CGFloat) -> Cards
+    @State private var settler = ScrollSettler(.homeShelf, keepsAligned: true)
+    @ScaledMetric(relativeTo: .caption) private var caption: CGFloat = 46
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = min(side, max(1, geometry.size.width * 0.72))
+            let margin = max(0, (geometry.size.width - width) / 2)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) { cards(width) }
+                        .padding(.vertical, 8)
+                }
+                .contentMargins(.horizontal, margin, for: .scrollContent)
+                .settlesOnSlots(settler, ScrollRestGrid(pitch: width + 8, count: ids.count)) { move in
+                    proxy.center(move.slot, of: ids)
+                }
+            }
+        }
+        .frame(height: side + caption + 16)
+    }
+}
+
+private struct HomeCoverTilt: ViewModifier {
+    let pitch: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let reduced = reduceMotion
+        let step = pitch
+        return content.visualEffect { effect, proxy in
+            let middle = proxy.size.width / 2
+            let offset = middle - (proxy.bounds(of: .scrollView(axis: .horizontal))?.midX ?? middle)
+            let pose = HomeFreeformPolicy.carouselPose(position: offset / step, reduceMotion: reduced)
+            return effect.scaleEffect(pose.scale)
+                .rotation3DEffect(.degrees(pose.degrees), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+                .offset(x: reduced ? 0 : -min(step, max(-step, offset)) * 0.12)
+        }
+    }
+}
+
 extension HomeFreeformSectionStyleRenderer {
+    var depthCarouselView: some View {
+        HomeDepthCarousel(ids: resolved.items.map(\.id), side: carouselCardWidth * 1.30) { width in
+            ForEach(resolved.items) { item in
+                PMScrollingButton { onActivateItem(item) } label: {
+                    squareCoverCard(item, width: width)
+                }
+                .contextMenu { itemContextMenu(item) }
+                .accessibilityIdentifier("home.freeform.item.\(item.id)")
+                .modifier(HomeCoverTilt(pitch: width + 8))
+            }
+        }
+    }
+
     /// 横着排的方形卡片多宽。横向封面和人像卡片同一套。
     var carouselCardWidth: CGFloat {
         switch (block.coverSize, usesWideMetrics) {

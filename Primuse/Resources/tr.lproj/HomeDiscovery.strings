@@ -41,6 +41,7 @@
 "home_freeform_style_verticalList" = "Dikey Liste";
 "home_freeform_style_horizontalList" = "Yatay Liste";
 "home_freeform_style_coverCarousel" = "Kapak Şeridi";
+"home_freeform_style_depthCarousel" = "3B Karusel";
 "home_freeform_style_coverGrid" = "Kapak Izgarası";
 "home_freeform_style_heroBanner" = "Vitrin Kartı";
 "home_freeform_style_collageCard" = "Kapak Kolajı";

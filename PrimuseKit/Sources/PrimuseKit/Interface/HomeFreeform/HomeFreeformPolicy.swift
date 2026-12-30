@@ -1,13 +1,28 @@
 import Foundation
 
 public enum HomeFreeformPolicy {
+    /// 离中线一个卡位时达到最大转角，恢复时不依赖上一帧的滚动状态。
+    public static func carouselPose(position: Double, reduceMotion: Bool) -> (degrees: Double, scale: Double) {
+        guard !reduceMotion, position.isFinite else { return (0, 1) }
+        let turn = min(1, max(-1, position))
+        return (-34 * turn, 1 - abs(turn) * 0.20)
+    }
+
     public static let maximumSchemeCount = 24
     public static let maximumBlocksPerScheme = 40
 
     /// 每种数据源支持的展示形态。
     ///
-    /// 原生复合组件(`classicWidget`)自带专属视图,不切换卡片形态;其余数据源均可自由套用 8 种展示方案,「常听艺人」另有人像卡片。
+    /// 原生复合组件(`classicWidget`)自带专属视图,不切换卡片形态;其余数据源均可自由选择展示方案,「常听艺人」另有人像卡片。
     public static func supportedStyles(for source: HomeFreeformBlockSource) -> [HomeFreeformDisplayStyle] {
+        var styles = standardStyles(for: source)
+        if styles.contains(.verticalList), let index = styles.firstIndex(of: .coverCarousel) {
+            styles.insert(.depthCarousel, at: index + 1)
+        }
+        return styles
+    }
+
+    private static func standardStyles(for source: HomeFreeformBlockSource) -> [HomeFreeformDisplayStyle] {
         switch source {
         case .classicWidget:
             return []
@@ -109,7 +124,7 @@ public enum HomeFreeformPolicy {
         case .horizontalList: 4...32
         case .compactCards: 2...16
         case .colorBlocks: 2...18
-        case .coverCarousel: 3...24
+        case .coverCarousel, .depthCarousel: 3...24
         // 首页的艺人一共只取到 20 位。
         case .artistCards: 3...20
         case .coverGrid: 2...18
@@ -124,7 +139,7 @@ public enum HomeFreeformPolicy {
         case .horizontalList: 12
         case .compactCards: 6
         case .colorBlocks: 6
-        case .coverCarousel, .artistCards: 10
+        case .coverCarousel, .depthCarousel, .artistCards: 10
         case .coverGrid: 6
         }
     }
@@ -136,7 +151,7 @@ public enum HomeFreeformPolicy {
 
     public static func supportsCoverSize(_ style: HomeFreeformDisplayStyle) -> Bool {
         switch style {
-        case .coverCarousel, .artistCards, .heroBanner, .collageCard: true
+        case .coverCarousel, .depthCarousel, .artistCards, .heroBanner, .collageCard: true
         default: false
         }
     }
