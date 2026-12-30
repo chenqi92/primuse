@@ -61,4 +61,29 @@ struct KaraokePracticePolicyTests {
         #expect(KaraokePracticePolicy.stepped(0.5, up: false) == 0.5)
         #expect(KaraokePracticePolicy.stepped(0.75, up: false) == 0.7)
     }
+
+    @Test func malformedAndStaleLoopsCannotAdvance() throws {
+        for (first, last) in [(Int.min, Int.max), (0, Int.max), (-1, -1), (2, 0)] {
+            let loop = KaraokePracticePolicy.Loop(firstWindow: first, lastWindow: last, start: 0, end: 10)
+            #expect(loop.lineCount == 0)
+            #expect(KaraokePracticePolicy.extended(loop, windows: windows) == nil)
+            #expect(KaraokePracticePolicy.action(for: loop, at: 10) == .leave)
+        }
+        let stale = try #require(KaraokePracticePolicy.loop(windows: windows, at: 16))
+        #expect(KaraokePracticePolicy.extended(stale, windows: [windows[0]]) == nil)
+    }
+
+    @Test func invalidPracticeClocksNeverSeekAndDuetExtensionKeepsTheLongerLine() throws {
+        var lines = windows
+        lines[0].end = 20
+        var first = try #require(KaraokePracticePolicy.loop(windows: lines, at: 11))
+        let duet = try #require(KaraokePracticePolicy.extended(first, windows: lines))
+        #expect(duet.end == 20.4)
+        #expect(KaraokePracticePolicy.action(for: first, at: .infinity) == .none)
+        #expect(KaraokePracticePolicy.loop(windows: lines, at: -.infinity) == nil)
+        lines[1].end = .nan
+        #expect(KaraokePracticePolicy.extended(first, windows: lines) == nil)
+        first.start = .nan
+        #expect(KaraokePracticePolicy.action(for: first, at: first.end) == .leave)
+    }
 }

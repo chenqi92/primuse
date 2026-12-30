@@ -43,11 +43,14 @@ public enum EqualizerAPOParser {
 
     public static func parse(_ text: String) throws -> ParametricEQ {
         guard text.utf8.count <= maximumBytes else { throw PEQImportError.tooLarge }
+        func signedValue(_ token: String) -> Double? {
+            Double(token.replacingOccurrences(of: "−", with: "-"))
+        }
         var preamp = 0.0
         var filters: [PEQFilter] = []
-        let pattern = #"^Filter(?:\s+\d+)?:\s*(ON|OFF)\s+(PK|PEQ|LSC|HSC)\s+Fc\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*Hz\s+Gain\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*dB\s+Q\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$"#
+        let pattern = #"^Filter(?:\s+\d+)?:\s*(ON|OFF)\s+(PK|PEQ|LSC|HSC)\s+Fc\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*Hz\s+Gain\s+([+−-]?(?:\d+(?:\.\d*)?|\.\d+))\s*dB\s+Q\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$"#
         let filterExpression = try NSRegularExpression(pattern: pattern, options: .caseInsensitive)
-        let preampExpression = try NSRegularExpression(pattern: #"^Preamp:\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*dB\s*$"#, options: .caseInsensitive)
+        let preampExpression = try NSRegularExpression(pattern: #"^Preamp:\s*([+−-]?(?:\d+(?:\.\d*)?|\.\d+))\s*dB\s*$"#, options: .caseInsensitive)
         let lines = text.replacingOccurrences(of: "\u{FEFF}", with: "")
             .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             .components(separatedBy: "\n")
@@ -57,14 +60,14 @@ public enum EqualizerAPOParser {
             let ns = line as NSString
             let range = NSRange(location: 0, length: ns.length)
             if let match = preampExpression.firstMatch(in: line, range: range),
-               let value = Double(ns.substring(with: match.range(at: 1))) {
+               let value = signedValue(ns.substring(with: match.range(at: 1))) {
                 preamp += value
                 guard preamp.isFinite, (-60...30).contains(preamp) else { throw PEQImportError.invalidValue(offset + 1) }
             } else if let match = filterExpression.firstMatch(in: line, range: range) {
                 func group(_ index: Int) -> String { ns.substring(with: match.range(at: index)) }
                 let type = group(2).uppercased()
                 guard let kind = PEQFilter.Kind(rawValue: type == "PEQ" ? "PK" : type),
-                      let frequency = Double(group(3)), let gain = Double(group(4)), let q = Double(group(5)) else {
+                      let frequency = Double(group(3)), let gain = signedValue(group(4)), let q = Double(group(5)) else {
                     throw PEQImportError.invalidValue(offset + 1)
                 }
                 let filter = PEQFilter(kind: kind, frequency: frequency, gain: gain, q: q, enabled: group(1).uppercased() == "ON")

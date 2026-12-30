@@ -21,7 +21,10 @@ public enum KaraokePracticePolicy {
         /// Where each pass jumps back.
         public var end: TimeInterval
 
-        public var lineCount: Int { lastWindow - firstWindow + 1 }
+        public var lineCount: Int {
+            guard firstWindow >= 0, lastWindow >= firstWindow, lastWindow - firstWindow < Int.max else { return 0 }
+            return lastWindow - firstWindow + 1
+        }
     }
 
     public enum Action: Equatable, Sendable {
@@ -33,6 +36,7 @@ public enum KaraokePracticePolicy {
 
     /// A loop around the line sung at `time`, or the next one to come.
     public static func loop(windows: [KaraokeLineWindow], at time: TimeInterval) -> Loop? {
+        guard time.isFinite else { return nil }
         let index = KaraokeLineWindowPolicy.activeWindowIndex(in: windows, at: time)
             ?? windows.firstIndex { $0.start > time }
         guard let index else { return nil }
@@ -41,21 +45,27 @@ public enum KaraokePracticePolicy {
 
     /// The loop grown by the following line, nil when there is none.
     public static func extended(_ loop: Loop, windows: [KaraokeLineWindow]) -> Loop? {
-        guard loop.firstWindow >= 0, loop.lastWindow + 1 < windows.count else { return nil }
+        guard loop.lineCount > 0, windows.indices.contains(loop.lastWindow),
+              loop.lastWindow < windows.count - 1 else { return nil }
         return self.loop(windows: windows, first: loop.firstWindow, last: loop.lastWindow + 1)
     }
 
-    static func loop(windows: [KaraokeLineWindow], first: Int, last: Int) -> Loop {
+    private static func loop(windows: [KaraokeLineWindow], first: Int, last: Int) -> Loop? {
+        let selected = windows[first...last]
+        guard selected.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.end > $0.start }),
+              let lineEnd = selected.lazy.map(\.end).max(), lineEnd > 0 else { return nil }
         let start = max(0, windows[first].start - preRoll)
-        let lineEnd = windows[last].end
         var end = lineEnd + postRoll
-        if last + 1 < windows.count {
+        if last + 1 < windows.count, windows[last + 1].start.isFinite {
             end = min(end, max(lineEnd, windows[last + 1].start))
         }
         return Loop(firstWindow: first, lastWindow: last, start: start, end: end)
     }
 
     public static func action(for loop: Loop, at time: TimeInterval) -> Action {
+        guard loop.lineCount > 0, loop.start.isFinite, loop.end.isFinite,
+              loop.start >= 0, loop.end > loop.start else { return .leave }
+        guard time.isFinite else { return .none }
         if time < loop.start - leaveMargin || time > loop.end + leaveMargin { return .leave }
         return time >= loop.end ? .jumpBack : .none
     }

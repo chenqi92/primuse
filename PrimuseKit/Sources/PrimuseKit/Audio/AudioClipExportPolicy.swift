@@ -88,14 +88,20 @@ public enum AudioClipExportPolicy {
         guard playhead.isFinite, songDuration.isFinite, songDuration >= minimumLength,
               windowLength.isFinite, windowLength >= minimumLength else { return nil }
         let span = min(songDuration, min(windowLength, clipMaximumLength))
-        let clampedPlayhead = min(max(0, playhead), songDuration)
-        var start = max(0, clampedPlayhead - span / 2)
-        var end = start + span
-        if end > songDuration {
+        let start: TimeInterval
+        let end: TimeInterval
+        if playhead <= span / 2 {
+            start = 0
+            end = span
+        } else if playhead >= songDuration - span / 2 {
+            start = songDuration - span
             end = songDuration
-            start = max(0, end - span)
+        } else {
+            start = playhead - span / 2
+            end = min(playhead + span / 2, songDuration)
         }
-        return SongPlaybackRange(start: start.rounded(.down), end: end.rounded(.down), isEnabled: true)
+        guard end > start else { return nil }
+        return SongPlaybackRange(start: start, end: end, isEnabled: true)
     }
 
     // MARK: - Fades

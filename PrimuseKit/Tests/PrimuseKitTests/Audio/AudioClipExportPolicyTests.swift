@@ -114,6 +114,20 @@ import Testing
         #expect(long.count == 80 + 4)
     }
 
+    @Test func centeredExcerptKeepsSpokenFractionsAndTheFinalWord() throws {
+        let tail = try #require(AudioClipExportPolicy.centeredClipRange(around: 100, songDuration: 100.875))
+        #expect(tail.start == 70.875 && tail.end == 100.875)
+        let short = try #require(AudioClipExportPolicy.centeredClipRange(around: 4, songDuration: 9.75))
+        #expect(short.start == 0 && short.end == 9.75)
+        let middle = try #require(AudioClipExportPolicy.centeredClipRange(
+            around: 40.5, songDuration: 100, windowLength: 2.25
+        ))
+        #expect(middle.start == 39.375 && middle.end == 41.625)
+        #expect(AudioClipExportPolicy.centeredClipRange(around: .infinity, songDuration: 60) == nil)
+        #expect(AudioClipExportPolicy.centeredClipRange(around: .greatestFiniteMagnitude,
+                                                       songDuration: .greatestFiniteMagnitude) == nil)
+    }
+
     @Test func centeredClipRangeClampsAtEdges() throws {
         let middle = try #require(AudioClipExportPolicy.centeredClipRange(around: 600, songDuration: 3600))
         #expect(middle.start == 585)

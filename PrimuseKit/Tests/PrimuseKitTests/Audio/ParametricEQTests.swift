@@ -4,6 +4,27 @@ import Testing
 
 @Suite("Parametric equalizer")
 struct ParametricEQTests {
+    @Test func mathematicalMinusIsAcceptedOnlyInSignedLevels() throws {
+        let preset = try EqualizerAPOParser.parse(
+            "Preamp: −.5 dB\r\nPreamp: +1 dB\r\nFilter: ON PK Fc 255 Hz Gain −2.5 dB Q .75 # −3"
+        )
+        #expect(preset.preamp == 0.5)
+        #expect(preset.filters.map(\.gain) == [-2.5])
+        #expect(preset.filters.first?.q == 0.75)
+    }
+
+    @Test func malformedPastedSignsReportOriginalLine() {
+        for invalid in ["Preamp: −-1 dB", "Filter: ON PK Fc 50 Hz Gain –2 dB Q 1",
+                        "Filter: ON PK Fc 50 Hz Gain −2 dB Q −1", "Gain: −3 dB"] {
+            #expect(throws: PEQImportError.unsupportedLine(3)) {
+                try EqualizerAPOParser.parse("# −1\r\nPreamp: −.1 dB\r\n" + invalid)
+            }
+        }
+        #expect(throws: PEQImportError.invalidValue(1)) {
+            try EqualizerAPOParser.parse("Filter: ON PK Fc 50 Hz Gain −31 dB Q 1")
+        }
+    }
+
     @Test func parserKeepsPreampBypassAndShelfQ() throws {
         let peq = try EqualizerAPOParser.parse("\u{FEFF}# Imported\r\nPreamp: -4 dB\r\nPreamp: -1 dB\r\nFilter 1: ON LSC Fc 105 Hz Gain 4.8 dB Q 0.70\r\nFilter 2: OFF PK Fc 5059 Hz Gain -1.9 dB Q 5.33 # optional\r\nFilter: ON HSC Fc 10000 Hz Gain -3 dB Q 1.3")
         #expect(peq.preamp == -5)

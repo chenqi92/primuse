@@ -59,7 +59,8 @@ public enum WidgetLyricsPresentationPolicy {
         }
 
         func projectedPosition(at date: Date) -> TimeInterval {
-            position + max(0, date.timeIntervalSince(origin)) * rate
+            let projected = position + max(0, date.timeIntervalSince(origin)) * rate
+            return projected.isFinite ? projected : position
         }
 
         public func needsRealignment(at date: Date, actualPosition: TimeInterval) -> Bool {
@@ -74,12 +75,13 @@ public enum WidgetLyricsPresentationPolicy {
     public static func publicationWindow(
         lineCount: Int, currentIndex: Int?
     ) -> (text: Range<Int>, coverage: Range<Int>) {
-        let anchor = currentIndex ?? -1
-        let lower = lineCount > 600 ? max(0, anchor - 40) : 0
-        let text = lower..<(lineCount > 600 ? min(lineCount, lower + 240) : lineCount)
-        let needsContinuation = lineCount - 1 - anchor > timelineCapacity
-        let refill = needsContinuation ? anchor + timelineCapacity * 3 / 4 : lineCount
-        let first = lineCount > timelineCapacity ? max(-1, anchor - 1) : -1
+        let count = max(0, lineCount)
+        let anchor = min(max(currentIndex ?? -1, -1), count - 1)
+        let lower = count > 600 ? max(0, anchor - 40) : 0
+        let text = lower..<(count > 600 ? lower + min(count - lower, 240) : count)
+        let needsContinuation = count - (anchor + 1) > timelineCapacity
+        let refill = needsContinuation ? anchor + timelineCapacity * 3 / 4 : count
+        let first = count > timelineCapacity ? max(-1, anchor - 1) : -1
         return (text, first..<refill)
     }
 
@@ -101,7 +103,8 @@ public enum WidgetLyricsPresentationPolicy {
         }
         guard !snapshot.lines.isEmpty else { return 0 }
         let index = min(max(snapshot.anchorIndex, 0), snapshot.lines.count - 1)
-        return snapshot.lines[index].time
+        let time = snapshot.lines[index].time
+        return time.isFinite ? time : 0
     }
 
     /// Dates at which the displayed lyric changes. An index of -1 means the
@@ -123,11 +126,13 @@ public enum WidgetLyricsPresentationPolicy {
             let start = lines[index].time
             if start.isFinite, start > position,
                start - lastStart > LyricPlaybackPositionPolicy.sameRowTolerance {
+                let date = now.addingTimeInterval((start - position) / clock.rate)
+                guard date.timeIntervalSinceReferenceDate.isFinite, date > (entries.last?.date ?? now) else { continue }
                 if entries.count > maximumFutureEntries {
                     // Keep planned entries available while WidgetKit requests the next batch.
                     return (entries, entries[max(1, (entries.count - 1) * 3 / 4)].date)
                 }
-                entries.append((now.addingTimeInterval((start - position) / clock.rate), index))
+                entries.append((date, index))
                 lastStart = start
             }
         }

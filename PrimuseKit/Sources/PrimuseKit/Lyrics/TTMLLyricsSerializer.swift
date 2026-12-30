@@ -52,8 +52,8 @@ enum TTMLLyricsSerializer {
         var nextLineKey = 1
 
         let paragraphs = lines.compactMap { line -> String? in
-            let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
+            let text = line.text.trimmingCharacters(in: .whitespaces)
+            guard text.contains(where: { !$0.isWhitespace }) else { return nil }
 
             var attributes: [String] = []
             if line.isSynchronized {
@@ -286,8 +286,8 @@ enum TTMLLyricsSerializer {
         indent: String
     ) -> [String] {
         line.subtitleTranslations.compactMap { translation in
-            let text = translation.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
+            let text = translation.text.trimmingCharacters(in: .whitespaces)
+            guard text.contains(where: { !$0.isWhitespace }) else { return nil }
             var attributes = "ttm:role=\"x-translation\""
             if let languageCode = translation.languageCode,
                languageCode != lineLanguageCode {
@@ -305,8 +305,8 @@ enum TTMLLyricsSerializer {
 
     private static func romanizationSpans(in line: LyricLine, indent: String) -> [String] {
         line.allTransliterations.compactMap { reading in
-            let text = reading.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
+            let text = reading.text.trimmingCharacters(in: .whitespaces)
+            guard text.contains(where: { !$0.isWhitespace }) else { return nil }
             var attributes = "ttm:role=\"x-roman\""
             if let languageCode = reading.languageCode, !languageCode.isEmpty {
                 attributes += " xml:lang=\"\(escapeXMLAttribute(languageCode))\""
@@ -350,7 +350,7 @@ enum TTMLLyricsSerializer {
         )
         children += romanizationSpans(in: line, indent: childIndent)
 
-        let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = line.text.trimmingCharacters(in: .whitespaces)
         guard !children.isEmpty else {
             return "\(indent)<span \(attributes)>\(escapeTTMLText(text))</span>"
         }
@@ -371,20 +371,38 @@ enum TTMLLyricsSerializer {
         return String(format: "%02d:%02d:%02d.%03d", hours, minutes, seconds, fraction)
     }
 
-    private static func escapeXML(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-    }
-
     private static func escapeXMLAttribute(_ text: String) -> String {
-        escapeXML(text).replacingOccurrences(of: "\"", with: "&quot;")
+        escapeTTMLText(text, attribute: true)
     }
 
-    private static func escapeTTMLText(_ text: String) -> String {
-        text.split(separator: "\n", omittingEmptySubsequences: false)
-            .map { escapeXML(String($0)) }
-            .joined(separator: "<br/>")
+    private static func escapeTTMLText(_ text: String, attribute: Bool = false) -> String {
+        var result = ""
+        result.reserveCapacity(text.utf8.count)
+        let scalars = text.unicodeScalars
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            scalars.formIndex(after: &index)
+            switch scalar {
+            case "\r", "\n":
+                if scalar == "\r", index < scalars.endIndex, scalars[index] == "\n" {
+                    scalars.formIndex(after: &index)
+                }
+                result += attribute ? "&#xA;" : "<br/>"
+            case "\t" where attribute: result += "&#x9;"
+            case "\"" where attribute: result += "&quot;"
+            case "&": result += "&amp;"
+            case "<": result += "&lt;"
+            case ">": result += "&gt;"
+            default:
+                // XML 1.0 不能通过字符引用保留这些控制符。
+                if (scalar.value < 0x20 && scalar != "\t") || scalar == "\u{FFFE}" || scalar == "\u{FFFF}" {
+                    continue
+                }
+                result.unicodeScalars.append(scalar)
+            }
+        }
+        return result
     }
 }
 

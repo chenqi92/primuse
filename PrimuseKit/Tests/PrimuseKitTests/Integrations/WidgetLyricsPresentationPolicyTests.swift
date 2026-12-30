@@ -243,6 +243,37 @@ struct WidgetLyricsPresentationPolicyTests {
         #expect(tail.text.upperBound == 10_000 && tail.coverage.contains(9_999))
     }
 
+    @Test func stalePublicationAnchorsClampAfterReplacingLyrics() {
+        typealias Policy = WidgetLyricsPresentationPolicy
+        let shrunk = Policy.publicationWindow(lineCount: 780, currentIndex: .max)
+        #expect(shrunk.text == 739..<780 && shrunk.coverage == 778..<780)
+        let empty = Policy.publicationWindow(lineCount: .min, currentIndex: .min)
+        #expect(empty.text.isEmpty && empty.coverage == -1..<0)
+        let nearEnd = Policy.publicationWindow(lineCount: .max, currentIndex: .max)
+        #expect(nearEnd.text.count == 41 && nearEnd.text.upperBound == Int.max)
+        let intro = Policy.publicationWindow(lineCount: .max, currentIndex: .min)
+        #expect(intro.text == 0..<240 && intro.coverage.contains(-1))
+    }
+
+    @Test func timelineOnlyUsesRepresentableFutureDates() {
+        typealias Policy = WidgetLyricsPresentationPolicy
+        let origin = Date(timeIntervalSinceReferenceDate: 1.0e16)
+        let cues = [0.1, 1.1, 1.3, 4, Double.greatestFiniteMagnitude].enumerated().map {
+            WidgetLyricLine(time: $0.element, text: "湖上第\($0.offset)盏灯")
+        }
+        var snapshot = LyricsSnapshot(songID: "lake", title: "暮色", artist: "松林",
+                                      coverImageName: nil, lines: cues, anchorIndex: 0,
+                                      playbackPosition: 0, playbackRate: 0.5, isPlaying: true, updatedAt: origin)
+        let timeline = Policy.timeline(for: snapshot, from: origin, maximumFutureEntries: 2)
+        #expect(timeline.entries.map(\.index) == [-1, 1, 3])
+        #expect(timeline.nextReloadDate == nil)
+        snapshot.playbackPosition = nil
+        snapshot.lines = [WidgetLyricLine(time: .nan, text: "白帆")]
+        #expect(Policy.playbackPosition(in: snapshot) == 0)
+        snapshot.lines = [WidgetLyricLine(time: -0.2, text: "轻舟")]
+        #expect(Policy.playbackPosition(in: snapshot) == -0.2)
+    }
+
     @Test func newerPlaybackSampleRealignsLyricsAndDifferentSongInvalidatesThem() throws {
         let lyricDate = Date(timeIntervalSinceReferenceDate: 100)
         let playbackDate = Date(timeIntervalSinceReferenceDate: 110)
