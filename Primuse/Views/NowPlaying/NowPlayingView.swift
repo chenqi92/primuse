@@ -4635,7 +4635,7 @@ struct NowPlayingView: View {
                             appearance.backgroundBase.ignoresSafeArea()
                                 .animation(nil, value: canvasKey)
                             // Dynamic background from cover colors — fully opaque
-                            backgroundGradient.ignoresSafeArea()
+                            NowPlayingDeferredContent { backgroundGradient }.ignoresSafeArea()
                                 .overlay { DuoMusicWash(style: duoStyle).ignoresSafeArea() }
                                 .environment(\.colorScheme, appearance.colorScheme)
                                 .animation(nil, value: canvasKey)
@@ -10681,8 +10681,7 @@ struct NowPlayingView: View {
             hidesMissingLyricsNotice: isLyricsImmersive && !usesSpokenWordTransport,
             canvasFontScale: canvasFontScale
         )
-        // 歌词列表的输入没变就不重算(切封面 ⇄ 歌词时外层每次都会构造新的回调闭包)：
-        // 否则每次切换都要把整份歌词的每一行重新求值一遍，压在转场第一帧上。
+        // 切封面时重建的回调不参与歌词列表比较。
         .equatable()
         .nowPlayingLyricsTransition(
             songID: player.currentSong?.id, loadedSongID: lyricsSongID,
@@ -10695,6 +10694,7 @@ struct NowPlayingView: View {
             }
         }
         #if os(iOS)
+        .background { FrameRateHUDLyricsClearance(isVisible: isVisible, presentation: presentation) }
         .nowPlayingLyricsQuickControlsOverlay(
             isVisible: !usesSpokenWordTransport && !lyrics.isEmpty && !player.isLiveRadio,
             foreground: appearance.primary,

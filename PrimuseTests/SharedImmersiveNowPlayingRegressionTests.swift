@@ -66,14 +66,45 @@ final class SharedImmersiveNowPlayingRegressionTests: XCTestCase {
         let transport = FrameRateHUDClearance.Marker(frame: controls.bounds.offsetBy(dx: 0, dy: 75))
         transport.edge = .bottom
         controls.addSubview(transport)
+        XCTAssertEqual(hud.frame.size, FrameRateHUDWindow.compactSize)
+        XCTAssertFalse(hud.isUserInteractionEnabled)
         let progress = FrameRateHUDClearance.Marker(frame: CGRect(x: 20, y: 0, width: controls.bounds.width - 40, height: 54))
         progress.edge = .bottom
         controls.addSubview(progress)
         XCTAssertFalse(hud.isHidden)
         XCTAssertLessThanOrEqual(hud.frame.maxY, progress.visibleRect(in: scene).minY - 8)
+        let duringHandoff = hud.frame
+        let lyrics = FrameRateHUDClearance.Marker(frame: CGRect(
+            x: 0, y: 126, width: player.bounds.width, height: controls.frame.minY - 126
+        ))
+        lyrics.edge = .lyrics
+        player.addSubview(lyrics)
+        XCTAssertEqual(hud.frame, duringHandoff)
+        XCTAssertFalse(hud.isHidden)
+        XCTAssertFalse(hud.isUserInteractionEnabled)
+        XCTAssertEqual(hud.frame.size, FrameRateHUDWindow.compactSize)
+        XCTAssertFalse(hud.frame.intersects(lyrics.visibleRect(in: scene)))
+        XCTAssertFalse(hud.frame.intersects(progress.visibleRect(in: scene)))
+        XCTAssertGreaterThanOrEqual(hud.frame.minY, player.safeAreaInsets.top)
+        controls.isHidden = true
+        FrameRateHUDWindow.clampIntoScene()
+        XCTAssertEqual(hud.frame, duringHandoff)
+        lyrics.frame = player.bounds
+        FrameRateHUDWindow.clampIntoScene()
+        XCTAssertTrue(hud.isHidden)
+        controls.isHidden = false
+        lyrics.removeFromSuperview()
+        XCTAssertFalse(hud.isHidden)
+        XCTAssertEqual(hud.frame, duringHandoff)
+        transport.removeFromSuperview()
+        FrameRateHUDWindow.clampIntoScene()
+        XCTAssertEqual(hud.frame, duringHandoff)
+        XCTAssertLessThanOrEqual(hud.frame.maxY, progress.visibleRect(in: scene).minY - 8)
+
         controls.isHidden = true
         FrameRateHUDWindow.clampIntoScene()
         XCTAssertEqual(hud.frame, preferred)
+        XCTAssertTrue(hud.isUserInteractionEnabled)
         controls.removeFromSuperview()
     }
 

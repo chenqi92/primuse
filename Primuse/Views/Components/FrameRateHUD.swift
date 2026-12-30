@@ -12,6 +12,7 @@ enum FrameRateHUDWindow {
     fileprivate static let protectedViews = NSHashTable<FrameRateHUDClearance.Marker>.weakObjects()
     private static var observers: [NSObjectProtocol] = []
     static let size = CGSize(width: 204, height: 92)
+    static let compactSize = CGSize(width: 96, height: 19)
 
     /// 启动时叫一次：场景每次进入前台都按设置挂上或摘掉浮层，场景断开时及时清理失活窗口。
     static func install() {
@@ -156,25 +157,58 @@ enum FrameRateHUDWindow {
         guard let window, let scene = window.windowScene else { return }
         let bounds = scene.coordinateSpace.bounds
         var insets = hostSafeAreaInsets(in: scene)
+        var lyrics = CGRect.null
+        var hasBottomControls = false
         // 浮层自己接收拖动。临时让开同一窗口场景的控件，收起后回到用户放置的位置。
         for view in protectedViews.allObjects where view.window?.windowScene === scene {
             let rect = view.visibleRect(in: scene).intersection(bounds)
             guard !rect.isNull, !rect.isEmpty else { continue }
             switch view.edge {
             case .top: insets.top = max(insets.top, rect.maxY - bounds.minY)
-            case .bottom: insets.bottom = max(insets.bottom, bounds.maxY - rect.minY)
+            case .bottom:
+                hasBottomControls = true
+                insets.bottom = max(insets.bottom, bounds.maxY - rect.minY)
             case .left: insets.left = max(insets.left, rect.maxX - bounds.minX)
             case .right: insets.right = max(insets.right, bounds.maxX - rect.minX)
+            case .lyrics: lyrics = lyrics.union(rect)
             }
         }
-        let origin = clampedOrigin(proposed: preferredOrigin, size: size, bounds: bounds, safeAreaInsets: insets)
-        window.isHidden = !bounds.inset(by: insets).contains(CGRect(origin: origin, size: size))
-        window.frame = CGRect(origin: origin, size: size)
+        let safe = bounds.inset(by: insets)
+        // 播放器在封面和歌词之间淡入淡出，进度条和播放键在两种状态下都可见。
+        let compact = hasBottomControls || !lyrics.isNull
+        let frame: CGRect
+        if compact {
+            // 播放页只用顶部把手旁的空位，不改变用户拖动后的停靠位置。
+            let right = CGRect(x: safe.maxX - compactSize.width - 16, y: safe.minY + 1,
+                               width: compactSize.width, height: compactSize.height)
+            frame = right.intersects(lyrics) ? CGRect(origin: CGPoint(x: safe.minX + 16, y: right.minY), size: compactSize) : right
+        } else {
+            let origin = clampedOrigin(proposed: preferredOrigin, size: size, bounds: bounds, safeAreaInsets: insets)
+            frame = CGRect(origin: origin, size: size)
+        }
+        if let controller = window.rootViewController as? FrameRateHUDController, controller.rootView.isCompact != compact {
+            controller.rootView = FrameRateHUDView(isCompact: compact)
+            window.isUserInteractionEnabled = !compact
+        }
+        let hidden = !safe.contains(frame) || lyrics.intersects(frame)
+        if window.frame != frame { window.frame = frame }
+        if window.isHidden != hidden { window.isHidden = hidden }
+    }
+}
+
+struct FrameRateHUDLyricsClearance: View {
+    let isVisible: Bool
+    let presentation: NowPlayingLyricsPresentation?
+
+    var body: some View {
+        if isVisible && (presentation?.isFollowingPlayback ?? true) {
+            FrameRateHUDClearance(edge: .lyrics)
+        }
     }
 }
 
 struct FrameRateHUDClearance: UIViewRepresentable {
-    enum Edge { case top, bottom, left, right }
+    enum Edge { case top, bottom, left, right, lyrics }
     let edge: Edge
 
     final class Marker: UIView {
@@ -271,11 +305,37 @@ struct FrameRateHUDSettingsSection: View {
 }
 
 struct FrameRateHUDView: View {
+    var isCompact = false
     private var monitor: FrameRateMonitor { .shared }
 
     var body: some View {
+        if isCompact {
+            let snapshot = monitor.snapshot
+            HStack(spacing: 4) {
+                Text(verbatim: snapshot.isIdle ? "– fps" : "\(Int(snapshot.framesPerSecond.rounded())) fps")
+                    .foregroundStyle(Self.rateColor(snapshot))
+                if !snapshot.isIdle, snapshot.refreshRate > 0 {
+                    Text(verbatim: "· \(snapshot.refreshRate) Hz")
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+            }
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .padding(.horizontal, 5)
+            .frame(width: FrameRateHUDWindow.compactSize.width, height: FrameRateHUDWindow.compactSize.height)
+            .background(Color.black.opacity(0.72), in: Capsule())
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("diagnostics.frameRateHUD")
+        } else {
+            detailed
+        }
+    }
+
+    private var detailed: some View {
         let snapshot = monitor.snapshot
-        VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 2.5) {
                     Text(verbatim: snapshot.isIdle ? "–" : "\(Int(snapshot.framesPerSecond.rounded()))")
