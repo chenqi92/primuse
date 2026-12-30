@@ -52,7 +52,24 @@ public enum RecentAlbumsStore {
         guard let data = defaults?.data(forKey: key) else {
             return []
         }
-        return (try? JSONDecoder().decode([RecentAlbumEntry].self, from: data)) ?? []
+        return (try? JSONDecoder().decode(Snapshot.self, from: data))?.albums ?? []
+    }
+
+    private struct Snapshot: Decodable {
+        var albums: [RecentAlbumEntry] = []
+
+        init(from decoder: any Decoder) throws {
+            var entries = try decoder.unkeyedContainer()
+            var seen: Set<String> = []
+            while !entries.isAtEnd, albums.count < RecentAlbumsStore.maxCount {
+                // 单条来自新版本的未知类型不应让整个小组件变空。
+                let element = try entries.superDecoder()
+                guard let album = try? RecentAlbumEntry(from: element),
+                      !album.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      seen.insert(album.id).inserted else { continue }
+                albums.append(album)
+            }
+        }
     }
 
     @discardableResult

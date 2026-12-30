@@ -24,6 +24,7 @@ public struct SettingsSearchIndex: Sendable {
         let keywords: [String]
         let path: String
         let romanized: String
+        let initials: String
         let order: Int
         let isPage: Bool
     }
@@ -32,21 +33,37 @@ public struct SettingsSearchIndex: Sendable {
 
     public init(documents: [SettingsSearchDocument]) {
         records = documents.enumerated().map { index, document in
-            Record(
+            let latin = document.title.applyingTransform(.toLatin, reverse: false) ?? ""
+            let initials = document.title.unicodeScalars.contains { $0.properties.isIdeographic }
+                ? Self.initials(in: latin) : ""
+            return Record(
                 id: document.id,
                 title: Self.normalized(document.title),
                 keywords: document.keywords.map(Self.normalized),
                 path: Self.normalized(document.path),
-                romanized: Self.normalized(document.title.applyingTransform(.toLatin, reverse: false) ?? ""),
+                romanized: Self.normalized(latin),
+                initials: initials,
                 order: index,
                 isPage: document.isPage
             )
         }
     }
 
+    private static func initials(in latin: String) -> String {
+        let parts = latin.split { !$0.isLetter && !$0.isNumber }
+        let abbreviation = parts.map { part in
+            if part.count <= 5, part.allSatisfy({ $0.isUppercase || $0.isNumber }) {
+                return String(part)
+            }
+            return String(part.prefix(1))
+        }.joined()
+        return normalized(abbreviation)
+    }
+
     public func search(_ query: String) -> [String] {
         let phrase = Self.normalized(query)
         guard !phrase.isEmpty else { return [] }
+        let matchInitials = phrase.count >= 2 && phrase.utf8.allSatisfy { $0 < 128 }
         let words = query.split(whereSeparator: { $0.isWhitespace }).map { Self.normalized(String($0)) }
             .filter { !$0.isEmpty }
         return records.compactMap { record -> (id: String, score: Int, order: Int)? in
@@ -66,6 +83,8 @@ public struct SettingsSearchIndex: Sendable {
                 score = 450
             } else if record.romanized.contains(phrase) {
                 score = 350
+            } else if matchInitials, record.initials.hasPrefix(phrase) {
+                score = 300
             } else if record.path.contains(phrase) {
                 score = 200
             } else {

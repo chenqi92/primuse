@@ -18,6 +18,7 @@ struct RecentlyPlayedAllView: View {
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) private var sourcesStore
     @State private var loaded: Loaded?
+    @State private var query = ""
 
     private struct Loaded {
         let key: RecentPlaybackTiles.PageKey
@@ -40,6 +41,7 @@ struct RecentlyPlayedAllView: View {
         }
         .task(id: key) { await load(key) }
         #if os(iOS)
+        .libraryPageFind(text: $query, prompt: "search_title")
         .navigationTitle("recently_played")
         .navigationBarTitleDisplayMode(.inline)
         #else
@@ -81,6 +83,8 @@ struct RecentlyPlayedAllView: View {
             }
         }
         .padding(.top, 12)
+        MacSheetSearchField(text: $query, prompt: Text("search_title"))
+            .frame(maxWidth: 320)
         #else
         kindPicker
         #endif
@@ -97,18 +101,37 @@ struct RecentlyPlayedAllView: View {
         .accessibilityIdentifier("home.recentlyPlayed.all.kinds")
     }
 
+    private func matchingTiles(_ tiles: [RecentPlaybackTile]) -> [RecentPlaybackTile] {
+        guard let find = LibraryFindPolicy.query(query) else { return tiles }
+        return tiles.filter { tile in
+            switch tile.content {
+            case .song(let song):
+                return LibraryFindPolicy.matches(find, song: song)
+            case .album(let album):
+                let fields: [String?] = [album.title, album.artistName, album.version]
+                return LibraryFindPolicy.matches(find, fields: fields + (album.sourceArtistNames ?? []).map(Optional.some))
+            default:
+                return LibraryFindPolicy.matches(find, fields: [tile.content.title])
+            }
+        }
+    }
+
     @ViewBuilder
     private var content: some View {
         if let loaded {
+            let matches = matchingTiles(loaded.tiles)
             if loaded.tiles.isEmpty {
                 emptyState(hidesOfflineSongs: loaded.hidesOfflineSongs)
+            } else if matches.isEmpty {
+                ContentUnavailableView.search(text: query)
+                    .frame(maxWidth: .infinity, minHeight: 200)
             } else {
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 260), spacing: 16, alignment: .top)],
                     alignment: .leading,
                     spacing: 8
                 ) {
-                    ForEach(loaded.tiles) { @Sendable tile in
+                    ForEach(matches) { @Sendable tile in
                         LazyItemCell { RecentPlaybackTileLink(tile: tile, showsPlayedAt: true) }
                     }
                 }

@@ -117,30 +117,35 @@ public struct LibrarySearchTextMatcher: Sendable {
     }
 
     public func lyricsMatch(in lines: [LyricLine], contextLines: Int = 1) -> (snippet: String, timestamp: TimeInterval)? {
-        let indexedLines = lines
-            .enumerated()
-            .map { (offset: $0.offset, line: $0.element, text: $0.element.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            .filter { !$0.text.isEmpty }
-        guard !indexedLines.isEmpty else { return nil }
-
-        var matchPosition: Int?
-        for (index, item) in indexedLines.enumerated() {
+        guard !rawQuery.isEmpty else { return nil }
+        let limit = max(0, contextLines)
+        for index in lines.indices {
             guard !Task.isCancelled else { return nil }
-            if lyricsContainQuery(item.text) {
-                matchPosition = index
-                break
-            }
-        }
+            let text = lines[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, lyricsContainQuery(text) else { continue }
 
-        guard let matchPosition else { return nil }
-        let lowerBound = max(0, matchPosition - contextLines)
-        let upperBound = min(indexedLines.count - 1, matchPosition + contextLines)
-        var snippetLines = Array(indexedLines[lowerBound...upperBound].map(\.text))
-        if lowerBound > 0 { snippetLines[0] = "..." + snippetLines[0] }
-        if upperBound < indexedLines.count - 1 {
-            snippetLines[snippetLines.count - 1] += "..."
+            var before: [String] = []
+            var after: [String] = []
+            var prefix = "", suffix = ""
+            for previous in lines.indices[..<index].reversed() {
+                guard !Task.isCancelled else { return nil }
+                let value = lines[previous].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !value.isEmpty else { continue }
+                if before.count == limit { prefix = "..."; break }
+                before.append(value)
+            }
+            for next in lines.indices[(index + 1)...] {
+                guard !Task.isCancelled else { return nil }
+                let value = lines[next].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !value.isEmpty else { continue }
+                if after.count == limit { suffix = "..."; break }
+                after.append(value)
+            }
+            let snippet = (before.reversed() + [text] + after).joined(separator: "\n")
+            guard !Task.isCancelled else { return nil }
+            return (prefix + snippet + suffix, lines[index].timestamp)
         }
-        return (snippetLines.joined(separator: "\n"), indexedLines[matchPosition].line.timestamp)
+        return nil
     }
 
     public func lyricsContainQuery(_ text: String) -> Bool {
