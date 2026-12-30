@@ -34,7 +34,7 @@ public enum AlbumFlowStyle: String, CaseIterable, Identifiable, Sendable {
     public func advanced(by steps: Int = 1) -> Self {
         let all = Self.allCases
         guard !all.isEmpty, let current = all.firstIndex(of: self) else { return .defaultValue }
-        let next = ((current + steps) % all.count + all.count) % all.count
+        let next = (current + steps % all.count + all.count) % all.count
         return all[next]
     }
 }
@@ -139,12 +139,15 @@ public enum AlbumFlowLayoutPolicy {
             after: Int,
             tolerance: Double = 0
         ) -> Int? {
-            let lower = -max(before, 0)
-            let upper = max(after, 0)
-            let selected = min(max(Int(browsePosition.rounded()), lower), upper)
+            guard x.isFinite, y.isFinite, tolerance.isFinite, browsePosition.isFinite else { return nil }
+            let selected = AlbumFlowBrowsePolicy.detent(at: browsePosition, before: before, after: after)
             if centerContains(x: x, y: y, tolerance: tolerance) { return selected }
             guard y >= baseline - rackSide - tolerance, y <= baseline + tolerance else { return nil }
 
+            // 淡出到不可见后无需再命中。选中格按最近整数取整，拖动中多留半格。
+            let radius = Int(ceil(AlbumFlowLayoutPolicy.fadeStart + 1 / AlbumFlowLayoutPolicy.fadeRate + 0.5))
+            let lower = AlbumFlowBrowsePolicy.step(from: selected, by: -radius, before: before, after: after)
+            let upper = AlbumFlowBrowsePolicy.step(from: selected, by: radius, before: before, after: after)
             if style == .crystalRack {
                 var best: (offset: Int, gap: Double)?
                 let shrink = AlbumFlowLayoutPolicy.depthShrink(for: style)
@@ -445,7 +448,8 @@ public enum AlbumFlowBrowsePolicy {
 
     public static func detent(at position: Double, before: Int, after: Int) -> Int {
         guard position.isFinite else { return 0 }
-        return min(max(position.rounded().finiteInt(), -max(before, 0)), max(after, 0))
+        let index = position.rounded().finiteInt(or: position > 0 ? .max : .min)
+        return min(max(index, -max(before, 0)), max(after, 0))
     }
 
     public static func releaseTarget(position: Double, predictedPosition: Double, before: Int, after: Int) -> Int {
@@ -455,7 +459,9 @@ public enum AlbumFlowBrowsePolicy {
     }
 
     public static func step(from index: Int, by delta: Int, before: Int, after: Int) -> Int {
-        min(max(index + delta, -max(before, 0)), max(after, 0))
+        let (sum, overflow) = index.addingReportingOverflow(delta)
+        let next = overflow ? (delta > 0 ? Int.max : Int.min) : sum
+        return min(max(next, -max(before, 0)), max(after, 0))
     }
 
     public static let collapseDistance = 0.5

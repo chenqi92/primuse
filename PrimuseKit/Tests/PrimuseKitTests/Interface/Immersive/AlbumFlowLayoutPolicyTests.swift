@@ -233,6 +233,24 @@ struct AlbumFlowLayoutPolicyTests {
         }
     }
 
+    @Test func hitTestingIgnoresInvisibleTailsOfLongQueues() {
+        for style in AlbumFlowStyle.allCases {
+            let layout = phoneLandscape(style: style)
+            let y = layout.baseline - layout.rackSide / 2
+            for position in [-2.4, -0.5, 0, 0.7, 4.5] {
+                for x in stride(from: 0.0, to: 852, by: 31) {
+                    let short = layout.offset(atX: x, y: y, browsePosition: position, before: 20, after: 20)
+                    #expect(layout.offset(atX: x, y: y, browsePosition: position, before: .max, after: .max) == short)
+                }
+            }
+            #expect(layout.offset(atX: 0, y: y, browsePosition: .nan, before: 2, after: 2) == nil)
+            #expect(layout.offset(atX: layout.centerMidX, y: layout.centerMidY,
+                                  browsePosition: Double(Int.max), before: 0, after: 3) == 3)
+            #expect(style.advanced(by: Int.max) == style.advanced(by: Int.max % AlbumFlowStyle.allCases.count))
+            #expect(style.advanced(by: Int.min) == style.advanced(by: Int.min % AlbumFlowStyle.allCases.count))
+        }
+    }
+
     @Test func draggingFollowsTheFingerOneStepAtATime() {
         for style in AlbumFlowStyle.allCases {
             let layout = phoneLandscape(style: style)
@@ -275,6 +293,13 @@ struct AlbumFlowBrowsePolicyTests {
         #expect(AlbumFlowBrowsePolicy.step(from: -2, by: -1, before: 2, after: 2) == -2)
         #expect(AlbumFlowBrowsePolicy.step(from: 2, by: 1, before: 2, after: 2) == 2)
         #expect(AlbumFlowBrowsePolicy.step(from: 0, by: 1, before: 2, after: 0) == 0)
+    }
+
+    @Test func hugeMovesStayAtTheCorrectEnd() {
+        #expect(AlbumFlowBrowsePolicy.step(from: 2, by: .max, before: 5, after: 7) == 7)
+        #expect(AlbumFlowBrowsePolicy.step(from: -2, by: .min, before: 5, after: 7) == -5)
+        #expect(AlbumFlowBrowsePolicy.detent(at: -.greatestFiniteMagnitude, before: 5, after: 7) == -5)
+        #expect(AlbumFlowBrowsePolicy.detent(at: .greatestFiniteMagnitude, before: 5, after: 7) == 7)
     }
 
     @Test("Returns to the playing card after three idle seconds away from it")

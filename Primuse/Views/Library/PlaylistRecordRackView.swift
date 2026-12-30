@@ -10,6 +10,24 @@ struct PlaylistRecordRackWindow: Equatable, Sendable {
     let totalCount: Int
     let initialIndex: Int
 
+    struct Order: Equatable {
+        let ids: [String]
+        let start: Int
+
+        func focus(after previous: Self, at slot: Int, fallback: Int) -> Int {
+            guard !ids.isEmpty else { return 0 }
+            let anchor = min(max(0, fallback), ids.count - 1)
+            guard previous.ids.indices.contains(slot) else { return anchor }
+            let id = previous.ids[slot]
+            let oldIndex = previous.start + slot
+            return ids.indices.lazy.filter { ids[$0] == id }.min {
+                abs(start + $0 - oldIndex) < abs(start + $1 - oldIndex)
+            } ?? anchor
+        }
+    }
+
+    var order: Order { Order(ids: songs.map(\.id), start: windowOffset) }
+
     static func slice(
         songs: [Song],
         currentSongID: String?,
@@ -118,9 +136,9 @@ struct PlaylistRecordRackView: View {
                         }
                 }
             }
-            .onChange(of: window.songs.count) { _, newCount in
-                let clamped = min(max(0, motion.focused), max(0, newCount - 1))
-                motion.show(clamped, on: QueueRackTurn(layout: layout, count: newCount), animated: false)
+            .onChange(of: window.order) { previous, next in
+                let index = next.focus(after: previous, at: motion.focused, fallback: window.initialIndex)
+                motion.show(index, on: turn, animated: false)
             }
         }
         .clipped()

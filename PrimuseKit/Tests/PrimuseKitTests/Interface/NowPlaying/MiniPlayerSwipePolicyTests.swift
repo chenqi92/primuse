@@ -148,6 +148,37 @@ struct MiniPlayerSwipePolicyTests {
         #expect(MiniPlayerSwipeTracker().metrics == .miniPlayer)
     }
 
+    @Test func decisiveReversalCancelsLongDragsAndClearsTracker() {
+        for metrics in [TrackSwipeMetrics.miniPlayer, .playerArtwork] {
+            for sign in [-1.0, 1.0] {
+                let dx = sign * metrics.distanceThreshold
+                let reverse = -sign * metrics.velocityThreshold
+                let drag = sample(x: dx, velocityX: reverse, velocityY: 520)
+                var tracker = MiniPlayerSwipeTracker(metrics: metrics)
+                tracker.track(drag, reduceMotion: false) { true }
+                #expect(tracker.hint != nil)
+                let cancelled = tracker.finish(drag) { true }
+                #expect(cancelled == nil)
+                #expect(tracker == MiniPlayerSwipeTracker(metrics: metrics))
+                let slow = sample(x: dx, velocityX: reverse * 0.99)
+                let diagonal = sample(x: dx, velocityX: reverse, velocityY: 521)
+                let expected: MiniPlayerSwipeAction = dx < 0 ? .next : .previous
+                #expect(MiniPlayerSwipePolicy.action(for: slow, metrics: metrics) == expected)
+                #expect(MiniPlayerSwipePolicy.action(for: diagonal, metrics: metrics) == expected)
+            }
+        }
+    }
+
+    @Test func invalidSwipeSamplesNeverCommitOrDisplaceTheStrip() {
+        for sample in [sample(x: .infinity), sample(x: 95, y: .nan), sample(x: -90, startX: .nan),
+                       sample(x: 95, width: 0), sample(x: -85, width: .infinity)] {
+            #expect(MiniPlayerSwipePolicy.action(for: sample) == nil)
+            #expect(MiniPlayerSwipePolicy.feedbackOffset(for: sample, reduceMotion: false) == 0)
+        }
+        #expect(MiniPlayerSwipePolicy.action(for: sample(x: 95, velocityX: .nan)) == nil)
+        #expect(MiniPlayerSwipePolicy.action(for: sample(x: -95, velocityY: .infinity)) == nil)
+    }
+
     private func sample(
         x: Double,
         y: Double = 0,

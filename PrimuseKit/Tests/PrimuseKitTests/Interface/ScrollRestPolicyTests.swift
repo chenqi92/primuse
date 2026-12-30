@@ -30,6 +30,29 @@ struct ScrollRestGridTests {
         #expect(ScrollRestGrid(pitch: 40, count: 0).rest(near: 10, limit: end) == nil)
     }
 
+    @Test("超长队列末端按实际最后一格停稳")
+    func extremeSlotAtEnd() {
+        let grid = ScrollRestGrid(pitch: 1, count: .max)
+        let limit = Double(Int.max)
+        #expect(grid.rest(near: limit, limit: limit)?.slot == Int.max - 1)
+        #expect(grid.rest(near: -.infinity, limit: limit)?.slot == 0)
+        #expect(grid.rest(near: .infinity, limit: limit)?.slot == Int.max - 1)
+        let empty = ScrollRestGrid(pitch: 12, count: .min)
+        #expect(empty.offset(of: .max) == 0)
+        #expect(empty.rest(near: 0, limit: 200) == nil)
+    }
+
+    @Test("无效测量不替换已经排好的格距，也不会触发吸附")
+    func transientMeasurement() {
+        let shelf = ScrollRestGrid(spacing: -10, count: 4).fitted(contentLength: 90)
+        #expect(shelf.pitch == 20)
+        #expect(shelf.fitted(contentLength: 5) == shelf)
+        #expect(shelf.fitted(contentLength: .infinity) == shelf)
+        #expect(ScrollRestGrid(pitch: .infinity, count: 3).rest(near: 5, limit: 200) == nil)
+        #expect(ScrollRestGrid(origin: .nan, pitch: 4, count: 3).rest(near: 5, limit: 200) == nil)
+        #expect(landing(80, velocity: 40, start: .nan) == nil)
+    }
+
     @Test("只知道间距时从内容总长反推格距，互相压住的封面也一样")
     func fittedPitch() {
         let shelf = ScrollRestGrid(spacing: 12, count: 5).fitted(contentLength: 5 * 330 + 4 * 12)

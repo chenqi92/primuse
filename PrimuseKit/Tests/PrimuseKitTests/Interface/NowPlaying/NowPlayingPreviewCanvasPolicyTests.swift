@@ -5,6 +5,36 @@ import Testing
 struct NowPlayingPreviewCanvasPolicyTests {
     private typealias Policy = NowPlayingPreviewCanvasPolicy
 
+    @Test func invalidWindowCannotPoisonPreviewOrSimulatedFoldable() {
+        var window = Self.outerLandscape
+        let simulated = Policy.canvas(for: window, posture: .innerPortrait)
+        window.width = .infinity
+        window.height = .nan
+        window.safeArea = .init(top: -1, leading: .infinity, bottom: .nan, trailing: 84)
+        let result = Policy.canvas(for: window)
+        #expect(result.width == 1 && result.height == 1)
+        #expect(result.safeArea == .zero)
+        #expect(Policy.canvas(for: window, posture: .innerPortrait) == simulated)
+    }
+
+    @Test func narrowWindowsKeepSafeSpaceAndScaleOpposingInsets() {
+        var pad = Self.pad(landscape: true)
+        pad.width = 81
+        pad.height = 41
+        pad.safeArea = .init(top: .nan, leading: .greatestFiniteMagnitude,
+                             bottom: 999, trailing: .greatestFiniteMagnitude)
+        let result = Policy.canvas(for: pad)
+        #expect(result.safeArea == .init(top: 20, leading: 40, bottom: 20, trailing: 40))
+        pad.height = 8
+        #expect(Policy.canvas(for: pad).safeArea == .init(top: 7, leading: 40, bottom: 0, trailing: 40))
+    }
+
+    @Test func landscapeNotchStillUsesTheValidSideWhenTheOtherIsMissing() {
+        var phone = Self.phone(landscape: true)
+        phone.safeArea = .init(top: .nan, leading: 55, bottom: 21, trailing: .infinity)
+        #expect(Policy.canvas(for: phone).safeArea == .init(top: 55, bottom: 34))
+    }
+
     // MARK: 几种窗口
 
     /// 普通 iPhone(393 × 852,灵动岛)。

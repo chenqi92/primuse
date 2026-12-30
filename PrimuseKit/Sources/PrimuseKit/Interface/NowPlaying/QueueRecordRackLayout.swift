@@ -10,13 +10,14 @@ public struct QueueRackOrder: Sendable {
 
     public init(queueCount: Int, currentIndex: Int, shuffled: [Int], anchor: Int?, nextRound: () -> [Int]) {
         self.queueCount = max(0, queueCount)
-        if let anchor, shuffled.indices.contains(anchor), shuffled[anchor] == currentIndex {
+        if let anchor, (0..<self.queueCount).contains(currentIndex),
+           shuffled.indices.contains(anchor), shuffled[anchor] == currentIndex {
             current = anchor
             round = shuffled
             next = nextRound()
             count = round.count + next.count
         } else {
-            current = max(0, min(currentIndex, queueCount - 1))
+            current = max(0, min(currentIndex, self.queueCount - 1))
             round = []
             next = []
             count = self.queueCount
@@ -36,7 +37,8 @@ public struct QueueRackOrder: Sendable {
 public struct QueueRecordRackLayout: Equatable, Sendable {
     /// Duo 外屏的浮动面板底边和两侧等距，封面只占面板上方的空间。
     public static func artworkAboveSheet(in canvas: CGSize, sheet: CGSize) -> CGRect? {
-        guard canvas.height > canvas.width, canvas.width > 0, sheet.width > 0, sheet.height > 0 else { return nil }
+        guard canvas.width.isFinite, canvas.height.isFinite, sheet.width.isFinite, sheet.height.isFinite,
+              canvas.height > canvas.width, canvas.width > 0, sheet.width > 0, sheet.height > 0 else { return nil }
         let bottomGap = max(0, (canvas.width - sheet.width) / 2)
         let height = canvas.height - sheet.height - bottomGap
         guard height > 0 else { return nil }
@@ -65,7 +67,8 @@ public struct QueueRecordRackLayout: Equatable, Sendable {
     public init(width: Double, height: Double, reducedMotion: Bool = false, inSheet: Bool = false) {
         self.reducedMotion = reducedMotion
         lead = inSheet ? Self.sheetLead : 0
-        let w = max(width, 1), h = max(height, 1)
+        let w = width.isFinite ? max(width, 1) : 1
+        let h = height.isFinite ? max(height, 1) : 1
         compact = h < 330
         side = min(460, w * 0.86, h * (compact ? 0.76 : 0.68))
         centerX = w / 2
@@ -75,12 +78,15 @@ public struct QueueRecordRackLayout: Equatable, Sendable {
 
     /// 顶部是队尾。从唱片箱向自己拉出下一张，往上推则退回上一张。
     public func scrollOffset(index: Int, count: Int) -> Double {
-        lead + Double(max(0, count - 1 - index)) * stride
+        guard count > 0 else { return lead }
+        let last = count - 1
+        return lead + Double(last - min(last, max(0, index))) * stride
     }
 
     /// 停在第几张，拨动途中是小数。头尾之外越拉越紧，见 `give`。
     public func location(offset: Double, count: Int) -> Double {
-        let last = Double(max(0, count - 1))
+        guard count > 0, offset.isFinite else { return 0 }
+        let last = Double(count - 1)
         let position = last - (offset - lead) / stride
         let inside = min(last, max(0, position))
         let past = Self.give * (1 - 1 / (1 + abs(position - inside) / Self.give))
@@ -89,7 +95,7 @@ public struct QueueRecordRackLayout: Equatable, Sendable {
 
     /// 松手后能停的位置。从顶上的队尾数起，第 0 格是最后一张。
     public func rests(count: Int) -> ScrollRestGrid {
-        ScrollRestGrid(origin: lead, pitch: stride, count: count)
+        ScrollRestGrid(origin: lead, pitch: stride, count: max(0, count))
     }
 
     /// 同时露出来的最多这么多张。封套按这么多个格子轮着用，翻过一张只换一格里的内容。
@@ -97,8 +103,9 @@ public struct QueueRecordRackLayout: Equatable, Sendable {
 
     public func visible(at position: Double, count: Int) -> Range<Int> {
         guard count > 0, position.isFinite else { return 0..<0 }
-        let first = Int(min(Double(count - 1), max(0, position)))
-        return max(0, first - 2)..<min(count, first + Self.visibleLimit - 2)
+        let first = min(count - 1, max(0, position).finiteInt(or: count - 1))
+        let end = first + min(count - first, Self.visibleLimit - 2)
+        return max(0, first - 2)..<end
     }
 
     /// 备着黑胶的几张：探出来的只有面前那一张，前后各先备好一张，翻过去时不用现做。
@@ -107,7 +114,7 @@ public struct QueueRecordRackLayout: Equatable, Sendable {
     public static func discs(around focused: Int, count: Int) -> Range<Int> {
         guard count > 0 else { return 0..<0 }
         let focused = max(0, min(count - 1, focused))
-        return max(0, focused - 1)..<min(count, focused + 2)
+        return max(0, focused - 1)..<(focused + min(2, count - focused))
     }
 
     public enum Tap: Equatable, Sendable {
@@ -116,7 +123,7 @@ public struct QueueRecordRackLayout: Equatable, Sendable {
     }
 
     public func tap(x: Double, y: Double, focused: Int, count: Int) -> Tap? {
-        guard (0..<count).contains(focused), y >= 0 else { return nil }
+        guard count > 0, (0..<count).contains(focused), x.isFinite, y.isFinite, y >= 0 else { return nil }
         // 与实际绘制的前后关系一致。黑胶探出封套的部分也能点播。
         for index in visible(at: Double(focused), count: count) {
             let pose = sleeve(distance: Double(index - focused))

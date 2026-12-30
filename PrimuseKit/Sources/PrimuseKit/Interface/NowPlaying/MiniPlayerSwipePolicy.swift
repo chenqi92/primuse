@@ -69,23 +69,25 @@ public enum MiniPlayerSwipePolicy {
         for sample: MiniPlayerSwipeSample,
         metrics: TrackSwipeMetrics = .miniPlayer
     ) -> MiniPlayerSwipeAction? {
-        guard let hint = directionHint(for: sample, metrics: metrics) else { return nil }
-
+        guard sample.velocityX.isFinite, sample.velocityY.isFinite,
+              let hint = directionHint(for: sample, metrics: metrics) else { return nil }
         let horizontalDistance = abs(sample.translationX)
-        let distanceQualified = horizontalDistance >= metrics.distanceThreshold
-        let velocityQualified = horizontalDistance >= metrics.minimumFlickDistance
-            && abs(sample.velocityX) >= metrics.velocityThreshold
+        let isFlick = abs(sample.velocityX) >= metrics.velocityThreshold
             && abs(sample.velocityX) >= abs(sample.velocityY) * metrics.horizontalDominanceRatio
-            && sample.translationX.sign == sample.velocityX.sign
-
-        return distanceQualified || velocityQualified ? hint : nil
+        // 松手前快速往回甩是撤回手势；普通的回弹和斜向松手仍按拖动距离判定。
+        if isFlick, sample.translationX.sign != sample.velocityX.sign { return nil }
+        let qualified = horizontalDistance >= metrics.distanceThreshold
+            || (isFlick && horizontalDistance >= metrics.minimumFlickDistance)
+        return qualified ? hint : nil
     }
 
     public static func directionHint(
         for sample: MiniPlayerSwipeSample,
         metrics: TrackSwipeMetrics = .miniPlayer
     ) -> MiniPlayerSwipeAction? {
-        guard !startsInSystemLeadingEdge(sample, metrics: metrics),
+        guard sample.translationX.isFinite, sample.translationY.isFinite, sample.startX.isFinite,
+              sample.containerWidth.isFinite, sample.containerWidth > 0,
+              !startsInSystemLeadingEdge(sample, metrics: metrics),
               abs(sample.translationX) >= metrics.minimumGestureDistance,
               abs(sample.translationX) >= abs(sample.translationY) * metrics.horizontalDominanceRatio else {
             return nil
@@ -106,7 +108,6 @@ public enum MiniPlayerSwipePolicy {
     }
 
     private static func startsInSystemLeadingEdge(_ sample: MiniPlayerSwipeSample, metrics: TrackSwipeMetrics) -> Bool {
-        guard sample.containerWidth > 0 else { return false }
         if sample.isRightToLeft {
             return sample.startX >= sample.containerWidth - metrics.leadingEdgeExclusion
         }

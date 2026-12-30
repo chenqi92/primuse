@@ -127,7 +127,37 @@ public enum NowPlayingPreviewCanvasPolicy {
     public static let phoneHomeIndicatorInset = 34.0
 
     public static func canvas(for window: Window, posture: DuoPosture = .automatic) -> Canvas {
-        let safe = window.safeArea
+        var window = window
+        window.width = window.width.isFinite ? max(1, window.width) : 1
+        window.height = window.height.isFinite ? max(1, window.height) : 1
+        var result = resolvedCanvas(for: window, posture: posture)
+        guard result.matchesLiveWindow else { return result }
+        let safe = result.safeArea
+        let (top, bottom) = fit(safe.top, safe.bottom, extent: result.height,
+                                minimumStart: result.shape == .foldable ? 0 : minimumPhoneTopInset)
+        let (leading, trailing) = fit(safe.leading, safe.trailing, extent: result.width)
+        result.safeArea = Insets(top: top, leading: leading, bottom: bottom, trailing: trailing)
+        return result
+    }
+
+    /// 两侧一起挤满窗口时，给内容留出一点空间，超出固定顶部留白的部分按原比例分。
+    private static func fit(_ start: Double, _ end: Double, extent: Double, minimumStart: Double = 0) -> (Double, Double) {
+        let limit = max(0, extent - 1)
+        let fixed = min(limit, minimumStart)
+        let extra = max(0, start - fixed)
+        let available = limit - fixed
+        guard extra > available - end else { return (fixed + extra, end) }
+        let largest = max(extra, end)
+        let ratio = (extra / largest) / (extra / largest + end / largest)
+        let first = min(limit, fixed + available * ratio)
+        return (first, limit - first)
+    }
+
+    private static func resolvedCanvas(for window: Window, posture: DuoPosture) -> Canvas {
+        func valid(_ inset: Double) -> Double { inset.isFinite ? max(0, inset) : 0 }
+        let raw = window.safeArea
+        let safe = Insets(top: valid(raw.top), leading: valid(raw.leading),
+                          bottom: valid(raw.bottom), trailing: valid(raw.trailing))
         let foldable = window.isPhone
             && (window.verticalBar != nil || (window.isRegularWidth && !window.isCompactHeight))
         guard foldable else {

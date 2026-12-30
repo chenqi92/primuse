@@ -16,7 +16,7 @@ public struct ScrollRestGrid: Equatable, Sendable {
     private init(origin: Double, pitch: Double, count: Int, spacing: Double?) {
         self.origin = origin
         self.pitch = pitch
-        self.count = count
+        self.count = max(0, count)
         self.spacing = spacing
     }
 
@@ -31,8 +31,10 @@ public struct ScrollRestGrid: Equatable, Sendable {
 
     /// 只知道间距时，从内容总长反推格距。
     public func fitted(contentLength: Double) -> Self {
-        guard let spacing, count > 0, contentLength > 0 else { return self }
-        return Self(origin: 0, pitch: (contentLength + spacing) / Double(count), count: count, spacing: spacing)
+        guard let spacing, spacing.isFinite, count > 0, contentLength.isFinite, contentLength > 0 else { return self }
+        let measured = (contentLength + spacing) / Double(count)
+        guard measured.isFinite, measured > 0 else { return self }
+        return Self(origin: 0, pitch: measured, count: count, spacing: spacing)
     }
 
     public struct Rest: Equatable, Sendable {
@@ -46,15 +48,19 @@ public struct ScrollRestGrid: Equatable, Sendable {
     private var last: Int { max(0, count - 1) }
 
     public func offset(of slot: Int) -> Double {
-        origin + Double(min(last, max(0, slot))) * max(0, pitch)
+        guard origin.isFinite else { return 0 }
+        guard pitch.isFinite, pitch > 0 else { return origin }
+        let value = origin + Double(min(last, max(0, slot))) * pitch
+        return value.isFinite ? value : .greatestFiniteMagnitude
     }
 
     /// 离 `offset` 最近的一格。滚到头也算停稳，`limit` 是最远能滚到哪。
     public func rest(near offset: Double, limit: Double) -> Rest? {
-        guard count > 0, pitch > 0, limit >= 0, !offset.isNaN else { return nil }
+        guard count > 0, origin.isFinite, pitch.isFinite, pitch > 0,
+              limit.isFinite, limit >= 0, !offset.isNaN else { return nil }
         let atEnd = offset >= limit - 0.5
         let steps = atEnd ? ((limit - 0.5 - origin) / pitch).rounded(.up) : ((offset - origin) / pitch).rounded()
-        let slot = Int(min(Double(last), max(0, steps)))
+        let slot = min(last, max(0, steps).finiteInt(or: last))
         return Rest(slot: slot, offset: atEnd ? limit : min(limit, self.offset(of: slot)))
     }
 
@@ -149,7 +155,8 @@ extension ScrollRestGrid {
         from offset: Double, velocity: Double, start: Double,
         limit: Double, container: Double, momentum: Momentum
     ) -> Move? {
-        guard velocity.isFinite, offset >= -1, offset <= limit + 1 else { return nil }
+        guard velocity.isFinite, offset.isFinite, start.isFinite, container.isFinite,
+              offset >= -1, offset <= limit + 1 else { return nil }
         var target = offset + velocity * Self.coast
         if momentum == .cards(limited: true) {
             target = min(start + container, max(start - container, offset + velocity * Self.shortCoast))

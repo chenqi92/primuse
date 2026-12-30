@@ -44,6 +44,7 @@ private struct TabletopQueueStripScroller: View {
     @State private var isScrolling = false
     /// 划到、点到的那首没放成几次了。
     @State private var missedPlays = 0
+    @State private var playRequest = 0
 
     /// 这一排此刻是哪几张、当前是哪一张。变了就重新摆。
     private struct Lineup: Equatable {
@@ -87,6 +88,7 @@ private struct TabletopQueueStripScroller: View {
             } report: { change in
                 switch change {
                 case .moving(let byHand):
+                    if byHand { playRequest &+= 1 }
                     isScrolling = byHand
                 case .passing:
                     break
@@ -99,6 +101,7 @@ private struct TabletopQueueStripScroller: View {
                 }
             }
             .onChange(of: lineup, initial: true) { _, _ in follow(proxy, on: grid) }
+            .onDisappear { playRequest &+= 1 }
             .onChange(of: missedPlays) { _, _ in follow(proxy, on: grid) }
         }
     }
@@ -150,19 +153,23 @@ private struct TabletopQueueStripScroller: View {
     }
 
     private func play(_ item: TabletopQueueStripItem) {
-        let entries = player.queueEntries
-        let index = entries.indices.contains(item.queueIndex) && entries[item.queueIndex].id == item.id
-            ? item.queueIndex
-            : entries.firstIndex(where: { $0.id == item.id })
-        guard let index else { return }
-        Task {
+        playRequest &+= 1
+        let request = playRequest
+        Task { @MainActor in
+            guard request == playRequest, !isScrolling else { return }
+            guard let index = item.resolvedIndex(in: player.queueEntries) else {
+                missedPlays &+= 1
+                return
+            }
+            guard index != player.currentIndex else { return }
             await player.playFromQueue(at: index)
+            guard request == playRequest else { return }
             // 没切过去（音乐源连不上、用户在确认框里取消）就回到当前曲，别让中间停着一首没在放的歌。
             let entries = player.queueEntries
             if entries.indices.contains(player.currentIndex),
                entries[player.currentIndex].id != item.id,
                !isScrolling {
-                missedPlays += 1
+                missedPlays &+= 1
             }
         }
     }
@@ -187,6 +194,11 @@ struct TabletopQueueStripItem: Identifiable {
     let queueIndex: Int
     let song: Song
     let isCurrent: Bool
+
+    func resolvedIndex(in entries: [QueueEntry]) -> Int? {
+        if entries.indices.contains(queueIndex), entries[queueIndex].id == id { return queueIndex }
+        return entries.firstIndex { $0.id == id }
+    }
 
     /// 刚放过的几首 + 当前曲 + 接下来的几首，与「播放队列」页同一套顺序（随机时按本轮的实际顺序）。
     /// 只取当前曲前后几首，不展开整条队列。
@@ -232,6 +244,7 @@ struct DuoUpcomingGallery: View {
     let player: AudioPlayerService
     let items: [TabletopQueueStripItem]
     let showQueue: () -> Void
+    @State private var playRequest = 0
 
     var body: some View {
         GeometryReader { geometry in
@@ -243,8 +256,13 @@ struct DuoUpcomingGallery: View {
                     LazyHStack(spacing: 14) {
                         ForEach(items) { item in
                             Button {
-                                guard let index = player.queueEntries.firstIndex(where: { $0.id == item.id }) else { return }
-                                Task { await player.playFromQueue(at: index) }
+                                playRequest &+= 1
+                                let request = playRequest
+                                Task { @MainActor in
+                                    guard request == playRequest, let index = item.resolvedIndex(in: player.queueEntries),
+                                          index != player.currentIndex else { return }
+                                    await player.playFromQueue(at: index)
+                                }
                             } label: {
                                 VStack(spacing: 4) {
                                     CachedArtworkView(
@@ -268,6 +286,7 @@ struct DuoUpcomingGallery: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .onDisappear { playRequest &+= 1 }
                 Button(action: showQueue) {
                     Image(systemName: "list.bullet").frame(width: 44, height: height).contentShape(Rectangle())
                 }

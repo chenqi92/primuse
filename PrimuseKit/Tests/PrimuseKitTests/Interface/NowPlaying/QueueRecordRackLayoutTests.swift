@@ -138,3 +138,29 @@ struct QueueRecordRackLayoutTests {
         }
     }
 }
+
+extension QueueRecordRackLayoutTests {
+    @Test("极长队列末尾只准备最后几张唱片")
+    func boundedTailWindows() {
+        let rack = QueueRecordRackLayout(width: 390, height: 550)
+        let tail = rack.visible(at: Double(Int.max), count: .max)
+        #expect(tail == (Int.max - 3)..<Int.max)
+        #expect(QueueRecordRackLayout.discs(around: .max, count: .max) == (Int.max - 2)..<Int.max)
+        #expect(rack.visible(at: 5.8, count: .max) == 3..<18)
+        #expect(rack.scrollOffset(index: .min, count: 12) == rack.scrollOffset(index: 0, count: 12))
+        #expect(rack.scrollOffset(index: .max, count: 12) == rack.lead)
+    }
+
+    @Test("队列消失或窗口暂时没有尺寸时不会产生无效位置或误触")
+    func invalidQueueAndTransientSizes() {
+        let order = QueueRackOrder(queueCount: .min, currentIndex: -1, shuffled: [-1], anchor: 0, nextRound: { [1] })
+        #expect(order.count == 0 && order.occurrence(at: 0) == nil)
+        let rack = QueueRecordRackLayout(width: .nan, height: .infinity, inSheet: true)
+        #expect(rack.side.isFinite && rack.top.isFinite && rack.centerX.isFinite)
+        #expect(rack.location(offset: .nan, count: 5) == 0)
+        #expect(rack.location(offset: 20, count: .min) == 0)
+        #expect(rack.scrollOffset(index: .min, count: .min) == rack.lead)
+        #expect(rack.tap(x: 0, y: 0, focused: 0, count: .min) == nil)
+        #expect(rack.tap(x: .nan, y: 0, focused: 0, count: 3) == nil)
+    }
+}
