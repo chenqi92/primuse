@@ -96,6 +96,7 @@ extension AudioPlayerService {
         }
 
         let wantsAirPlaySampleBuffer = shouldUseAirPlaySampleBufferBackend(for: song)
+        var airPlaySourceRate: Double?
         var dsdPCMFormat: AVAudioFormat?
         if probe != .none {
             dsdPCMFormat = try? await nativeDecoder.dsdOutputFormatOffMain(for: url, mode: .pcm)
@@ -121,6 +122,9 @@ extension AudioPlayerService {
                 sourceSampleRate = try? await decoder.fileInfo(for: url).sampleRate
                 guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
             }
+            if wantsAirPlaySampleBuffer, song.audioQuality != .dsd {
+                airPlaySourceRate = sourceSampleRate
+            }
             let hasToneHint = graphMode == .highFidelity && audioEngine.directTrebleRollOff != .off
             // 离线精简副本是 AAC，资料库里记的位深属于原文件。
             pcmPrep = try await preparePCMOutputFormatAndBitDepth(
@@ -141,8 +145,29 @@ extension AudioPlayerService {
             preferAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
             includeDirectProcessor: pcmPrep.includeDirectProcessor
         )
+        if audioEngine.usesAirPlaySampleBufferBackend, let format = audioEngine.outputFormat {
+            audioEngine.outputFormat = airPlayDecodeFormat(sourceRate: airPlaySourceRate, url: url, base: format)
+            plog("📡 AirPlay PCM sourceHz=\(airPlaySourceRate ?? 0) inputHz=\(audioEngine.outputFormat?.sampleRate ?? 0) deviceHz=\(audioEngine.currentHardwareSampleRate)")
+        }
         activeDoPFallbackReason = fallbackReason
         return .pcm
+    }
+
+    /// Only the buffered AirPlay renderer can accept PCM independently of the device clock.
+    func airPlayDecodeFormat(sourceRate: Double?, url: URL, base: AVAudioFormat) -> AVAudioFormat {
+        guard audioEngine.usesAirPlaySampleBufferBackend else { return base }
+        let plan = AdaptiveStreamQualityPolicy.plan(fromResolvedURL: url)
+        let source = plan.isTranscode
+            ? NowPlayingAudioInfoTextPolicy.transcodedStream(
+                plan: plan, sourceSampleRate: sourceRate.flatMap(Int.init(exactly:))
+            )?.sampleRate.map(Double.init)
+            : sourceRate
+        let rate = AirPlayBufferedPlaybackPolicy.sampleRate(
+            source: source, hardware: audioEngine.currentHardwareSampleRate,
+            rejected: airPlayRejectedRates
+        )
+        guard rate != base.sampleRate else { return base }
+        return AVAudioFormat.standardFloatPCM(sampleRate: rate, channels: base.channelCount) ?? base
     }
 
     /// Chooses the decoder for a mid-track rebuild (`seek`) after output

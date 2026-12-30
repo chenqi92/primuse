@@ -250,7 +250,7 @@ extension AudioPlayerService {
         let pcmMaxRate = audioEngine.activeMaximumPCMSampleRate(
             hasDirectDSPProcessing: includeDirectProcessor || hasToneHint
         )
-        if shouldNegotiateRate, let sourceSampleRate, sourceSampleRate > 0 {
+        if !wantsAirPlaySampleBuffer, shouldNegotiateRate, let sourceSampleRate, sourceSampleRate > 0 {
             try await prepareHardwareSampleRate(
                 sourceSampleRate,
                 maximumSampleRate: pcmMaxRate,
@@ -258,7 +258,7 @@ extension AudioPlayerService {
             )
         }
         let directPCMFormat = safeDirectPCMFormat(
-            requestedSourceSampleRate: sourceSampleRate,
+            requestedSourceSampleRate: wantsAirPlaySampleBuffer ? nil : sourceSampleRate,
             outputMode: graphMode,
             maximumSampleRate: pcmMaxRate
         )

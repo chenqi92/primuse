@@ -214,8 +214,8 @@ extension AudioPlayerService {
         audioEngine.onSampleBufferBackendNeedsRecovery = { [weak self] flushTime, reason in
             self?.handleAirPlaySampleBufferRecovery(flushTimeSeconds: flushTime, reason: reason)
         }
-        audioEngine.onSampleBufferBackendFailed = { [weak self] error in
-            self?.handleAirPlaySampleBufferFailure(error: error)
+        audioEngine.onSampleBufferBackendFailed = { [weak self] _ in
+            self?.handleAirPlaySampleBufferFailure()
         }
         observeAirPlayBufferedCompatibility()
         #if os(macOS)
@@ -293,6 +293,7 @@ extension AudioPlayerService {
 
     func reconcileAirPlaySampleBufferBackendForRouteChange() {
         audioEngine.refreshObservedOutputSampleRate()
+        airPlayRejectedRates.removeAll()
         #if os(macOS)
         if audioEngine.usesAirPlaySampleBufferBackend, audioEngine.outputRouteIsAirPlay {
             audioEngine.syncAirPlaySampleBufferOutputDevice()
@@ -305,7 +306,11 @@ extension AudioPlayerService {
     private func handleAirPlaySampleBufferRecovery(flushTimeSeconds: TimeInterval?, reason: String) {
         guard audioEngine.usesAirPlaySampleBufferBackend,
               canRebuildOutputPipelineForSettingsChange else { return }
-        let sampleRate = audioEngine.outputFormat?.sampleRate ?? 48_000
+        // A format mismatch is advisory. Seeking here would discard a mixed-rate
+        // gapless queue even when the renderer continues accepting its packets.
+        if reason == "output-configuration-changed", audioEngine.outputRouteIsAirPlay,
+           audioEngine.isActuallyPlaying { return }
+        let sampleRate = Double(AirPlayBufferedPlaybackPolicy.timelineTimescale)
         let recoveryTime = AirPlayBufferedPlaybackPolicy.automaticFlushRecoveryTime(
             flushTimeSeconds: flushTimeSeconds,
             sampleTimeOffset: audioEngine.sampleTimeOffset,
@@ -317,13 +322,36 @@ extension AudioPlayerService {
         seek(to: recoveryTime, startPlaying: isPlaying, isRecovery: true)
     }
 
-    private func handleAirPlaySampleBufferFailure(error: Error?) {
-        guard audioEngine.usesAirPlaySampleBufferBackend else { return }
-        airPlaySampleBufferFallbackSongID = currentSong?.id
-        plog("⚠️ AirPlay sample-buffer backend failed (\(error?.localizedDescription ?? "unknown")); falling back to AVAudioEngine")
-        guard canRebuildOutputPipelineForSettingsChange else { return }
+    func recoverFailedOutputStart(targetTime: TimeInterval? = nil, startPlaying: Bool = true) -> Bool {
+        if startPlaying, audioEngine.consumePendingCoreAudioDirectReconfigure() {
+            handleCoreAudioDirectFallback(targetTime: targetTime)
+            return true
+        }
+        guard consumeAirPlayBufferFailure() else { return false }
+        seek(to: targetTime ?? currentTime, startPlaying: startPlaying, isRecovery: true)
+        return true
+    }
+
+    private func handleAirPlaySampleBufferFailure() {
+        guard canRebuildOutputPipelineForSettingsChange, consumeAirPlayBufferFailure() else { return }
         syncPlaybackProgressFromEngine()
         seek(to: currentTime, startPlaying: isPlaying, isRecovery: true)
+    }
+
+    /// The renderer may reject a packet synchronously at play() or asynchronously
+    /// during pre-roll. Consume its failure only once, including for a queued successor.
+    func consumeAirPlayBufferFailure() -> Bool {
+        guard audioEngine.usesAirPlaySampleBufferBackend,
+              let song = currentSong,
+              let rejected = audioEngine.sampleBufferBackend?.takeFailedRate() else { return false }
+        let device = AirPlayBufferedPlaybackPolicy.sampleRate(source: nil, hardware: audioEngine.currentHardwareSampleRate)
+        if rejected > 0, rejected != device, airPlayRejectedRates.insert(rejected).inserted {
+            plog("⚠️ AirPlay rejected \(rejected) Hz, retrying that rate at \(device) Hz")
+        } else {
+            airPlaySampleBufferFallbackSongID = song.id
+            plog("⚠️ AirPlay sample-buffer backend failed at \(rejected) Hz, falling back to AVAudioEngine")
+        }
+        return true
     }
 
     /// Ensures playback runs through the local PCM `AVAudioEngine` effects graph while Sing-Along

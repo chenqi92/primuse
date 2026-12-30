@@ -199,11 +199,15 @@ final class PlayerNodeRegistry: @unchecked Sendable {
         switch role {
         case .primary:
             let start = primaryTimeline.scheduledFrameCursor
-            let token = primaryTimeline.recordScheduledFrames(frames)
+            let scale = directBackend is AirPlaySampleBufferBackend
+                ? AirPlayBufferedPlaybackPolicy.ticksPerFrame(at: buffer.format.sampleRate) : 1
+            func ticks(_ n: Int64) -> Int64 { scale == 1 ? n : Int64((Double(n) * scale).rounded()) }
+            let count = ticks(frames)
+            let token = primaryTimeline.recordScheduledFrames(count)
             if token != nil {
-                primarySilence.record(frameCount: frames, audibleEnd: audibleEnd)
+                primarySilence.record(frameCount: count, audibleEnd: audibleEnd.map(ticks))
                 for cut in cuts ?? [] {
-                    primarySmartSpeed.record(cutAt: start + Int64(cut.frameOffset), removedFrames: Int64(cut.removedFrames))
+                    primarySmartSpeed.record(cutAt: start + ticks(Int64(cut.frameOffset)), removedFrames: ticks(Int64(cut.removedFrames)))
                 }
             }
             return token
@@ -902,6 +906,11 @@ extension AudioEngine {
 }
 
 extension AudioEngine {
+    /// The AirPlay renderer's PCM input and the system-managed device rate can differ.
+    var playbackPCMSampleRate: Double {
+        usesAirPlaySampleBufferBackend ? outputFormat?.sampleRate ?? observedOutputSampleRate : observedOutputSampleRate
+    }
+
     var isActuallyPlaying: Bool {
         if usesAirPlaySampleBufferBackend { return sampleBufferBackend?.isPlaying == true }
         #if os(macOS)
@@ -958,12 +967,7 @@ extension AudioEngine {
         let normalizedDSDCarrier = outputMode == .highFidelity && isDSDCarrier
         let normalizedDirectProcessor = outputMode == .highFidelity && !normalizedDSDCarrier && includeDirectProcessor
         let requestedAirPlaySampleBuffer = preferAirPlaySampleBuffer && !normalizedDSDCarrier
-        #if os(macOS)
-        let routeIsAirPlay = isTargetOutputRouteAirPlay
-        #else
-        let routeIsAirPlay = outputRouteIsAirPlay
-        #endif
-        let wantsAirPlaySampleBuffer = requestedAirPlaySampleBuffer && routeIsAirPlay
+        let wantsAirPlaySampleBuffer = requestedAirPlaySampleBuffer && outputRouteIsAirPlay
         let formatChanged: Bool = {
             switch (self.directSourceFormat, normalizedDirectFormat) {
             case (nil, nil): false
@@ -1000,6 +1004,7 @@ extension AudioEngine {
                 || self.usesDSDCarrier != normalizedDSDCarrier
                 || self.directProcessorRequested != normalizedDirectProcessor
                 || self.usesAirPlaySampleBufferBackend != wantsAirPlaySampleBuffer
+                || sampleBufferBackend?.hasFailed == true
                 || self.appliedDirectToneActive != wantsDirectTone
                 || !isSetUp
                 || (outputMode == .effects && !wantsAirPlaySampleBuffer && effectsGraphExtrasNeedRebuild)
@@ -1150,13 +1155,8 @@ extension AudioEngine {
         nodeRegistry.resetTimeline(for: .primary)
         nodeRegistry.resetTimeline(for: .crossfade)
 
-        #if os(macOS)
-        let routeIsAirPlay = isTargetOutputRouteAirPlay
-        #else
-        let routeIsAirPlay = outputRouteIsAirPlay
-        #endif
-        if airPlaySampleBufferRequested, !usesDSDCarrier, routeIsAirPlay {
-            let created = try makeAirPlaySampleBufferBackend(directSourceFormat: directSourceFormat)
+        if airPlaySampleBufferRequested, !usesDSDCarrier, outputRouteIsAirPlay {
+            let created = try makeAirPlaySampleBufferBackend()
             sampleBufferBackend = created.backend
             usesAirPlaySampleBufferBackend = true
             nodeRegistry.attachDirectBackend(created.backend)

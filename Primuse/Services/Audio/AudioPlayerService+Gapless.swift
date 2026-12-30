@@ -387,6 +387,9 @@ extension AudioPlayerService {
         let activatedSong = songRefreshingLatestDuration(prepared.song)
         advanceToNextIndex()
         currentSong = activatedSong
+        if audioEngine.usesAirPlaySampleBufferBackend, let format = prepared.airPlayFormat {
+            audioEngine.outputFormat = format
+        }
         activePlaybackURL = prepared.url
         duration = activatedSong.duration.sanitizedDuration
         // A range's end is not the song's length; the queue keeps the whole song.
@@ -617,7 +620,10 @@ extension AudioPlayerService {
         case .restart:
             return
         case .seamless:
-            decodeFormat = outputFormat
+            decodeFormat = airPlayDecodeFormat(
+                sourceRate: nextSong.audioQuality == .dsd ? nil : nextSourceSampleRate,
+                url: nextURL, base: outputFormat
+            )
             sampleRateHandoff = nil
         case .sampleRateHandoff(let targetSampleRate):
             guard let format = audioEngine.predictedGraphFormat(
@@ -708,7 +714,8 @@ extension AudioPlayerService {
                 carriesProgramGain: carriesProgramGain,
                 sampleScale: appliedScale,
                 sourceSampleRate: nextSourceSampleRate,
-                sampleRateHandoff: sampleRateHandoff
+                sampleRateHandoff: sampleRateHandoff,
+                airPlayFormat: audioEngine.usesAirPlaySampleBufferBackend ? decodeFormat : nil
             )
             plog("🔄 gapless prepared next track '\(nextSong.title)'")
         }

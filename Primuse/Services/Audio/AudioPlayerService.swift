@@ -112,12 +112,11 @@ struct GaplessPreparedTrack: @unchecked Sendable {
     let carriesProgramGain: Bool
     /// The factor those samples were multiplied by, nil when they are unscaled.
     let sampleScale: Float?
-    /// The successor's rate as the output pipeline will read it (an offline
-    /// compact copy reports its own), so the boundary judges the same plan.
+    /// The probed rate of the file, which may differ from the library for compact copies.
     let sourceSampleRate: Double?
-    /// Set when the successor waits in memory for a device sample-rate switch
-    /// instead of sitting behind the final buffer on the node.
+    /// Set only when switching the physical device clock at the boundary.
     let sampleRateHandoff: SampleRateHandoffPreparation?
+    var airPlayFormat: AVAudioFormat? = nil
 
     var hasScheduledBuffers: Bool {
         sampleRateHandoff.map(\.isActivated) ?? true
@@ -450,6 +449,7 @@ final class AudioPlayerService {
     @ObservationIgnored private var systemAudioStreamingLoader: SystemAudioStreamingLoader?
     @ObservationIgnored private(set) var systemAudioUsesNativePodcastStream = false
     @ObservationIgnored var airPlaySampleBufferFallbackSongID: String?
+    @ObservationIgnored var airPlayRejectedRates: Set<Double> = []
     @ObservationIgnored var systemAudioStartupWatchdog: Task<Void, Never>?
     @ObservationIgnored var systemAudioPlaybackDidStart = false
     @ObservationIgnored var pendingSystemAudioSeek: (
@@ -6632,6 +6632,7 @@ extension AudioPlayerService {
                 maximumSampleRate: maxPlatformRate
             ) != nil
             let graphMatchesHardware = audioEngine.outputMode != .highFidelity
+                || audioEngine.usesAirPlaySampleBufferBackend
                 || !hardwareRateIsKnown
                 || DirectPCMOutputSampleRatePolicy.hardwareMatches(
                     requestedSampleRate: outputFormat.sampleRate,
@@ -6725,8 +6726,8 @@ extension AudioPlayerService {
                 await gate.drain()
                 throw AudioDecoderError.decodingFailed("DoP player node failed to start")
             }
-            if !didStartPlayback, audioEngine.consumePendingCoreAudioDirectReconfigure() {
-                await gate.drain(); handleCoreAudioDirectFallback(); return
+            if !didStartPlayback, recoverFailedOutputStart() {
+                await gate.drain(); return
             }
             logPlayStage("playing", playID: id)
             plog("▶️ After play(): \(audioEngine.diagnosticInfo())")
@@ -6747,9 +6748,7 @@ extension AudioPlayerService {
                 }
             }
 
-            // Publish playing only after the underlying engine and player node
-            // both confirm startup. A swallowed engine.start() error otherwise
-            // leaves Control Center showing Pause while no audio exists.
+            // Publish playback only after both the engine and player confirm startup.
             isPlaying = didStartPlayback
             isLoading = false
             if didStartPlayback {
@@ -7331,8 +7330,8 @@ extension AudioPlayerService {
             guard !Task.isCancelled, playID == id else { await gate.drain(); return }
             audioEngine.applyProgramVolume(initialProgramVolume)
             let didStartPlayback = audioEngine.play()
-            if !didStartPlayback, audioEngine.consumePendingCoreAudioDirectReconfigure() {
-                await gate.drain(); handleCoreAudioDirectFallback(); return
+            if !didStartPlayback, recoverFailedOutputStart() {
+                await gate.drain(); return
             }
             logPlayStage("playing (complete-file download)", playID: id)
             plog("🌊 Engine diagnostics after play: \(audioEngine.diagnosticInfo())")
@@ -8230,8 +8229,8 @@ extension AudioPlayerService {
             guard !Task.isCancelled, playID == id else { await gate.drain(); return }
             audioEngine.applyProgramVolume(initialProgramVolume)
             let didStartPlayback = audioEngine.play()
-            if !didStartPlayback, audioEngine.consumePendingCoreAudioDirectReconfigure() {
-                await gate.drain(); handleCoreAudioDirectFallback(); return
+            if !didStartPlayback, recoverFailedOutputStart() {
+                await gate.drain(); return
             }
             logPlayStage("playing (fallback decoder)", playID: id)
 
@@ -8553,6 +8552,7 @@ extension AudioPlayerService {
         let isHighFidelity = outputMode(for: next) == .highFidelity
         let currentIsDSD = audioEngine.usesDSDCarrier || (currentSong.map { $0.audioQuality == .dsd } ?? false)
         let nextIsDSD = next.audioQuality == .dsd
+        if audioEngine.usesAirPlaySampleBufferBackend, !currentIsDSD, !nextIsDSD { return .seamless }
         let nextRate = nextSourceSampleRate ?? next.sampleRate.map(Double.init)
         let isSameAlbum = currentSong.map {
             ContinuousTransitionSampleRatePolicy.isSameAlbum(Self.albumKey($0), Self.albumKey(next))

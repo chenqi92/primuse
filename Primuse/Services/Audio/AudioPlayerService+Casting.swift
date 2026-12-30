@@ -1250,9 +1250,9 @@ extension AudioPlayerService {
                     passthroughFrames: seekSamples
                 )
 
-                // Set sample time offset so currentTime calculation accounts for seek position
-                audioEngine.sampleTimeOffset = -progressSeekSamples
-                audioEngine.timelineOrigin = 0
+                // AirPlay uses a common timebase across tracks, independent of decoder frames.
+                audioEngine.sampleTimeOffset = audioEngine.usesAirPlaySampleBufferBackend ? 0 : -progressSeekSamples
+                audioEngine.timelineOrigin = audioEngine.usesAirPlaySampleBufferBackend ? targetTime : 0
 
                 // Skip buffers until seek position, then schedule first playable buffer before play()
                 var iteratorBox = BufferIteratorBox(stream.makeAsyncIterator())
@@ -1445,9 +1445,9 @@ extension AudioPlayerService {
                     return
                 }
                 let didStartPlayback = shouldStartPlaying ? audioEngine.play() : false
-                if shouldStartPlaying, !didStartPlayback, audioEngine.consumePendingCoreAudioDirectReconfigure() {
+                if !didStartPlayback,
+                   recoverFailedOutputStart(targetTime: targetTime, startPlaying: shouldStartPlaying) {
                     await gate.drain()
-                    handleCoreAudioDirectFallback(targetTime: targetTime)
                     return
                 }
 

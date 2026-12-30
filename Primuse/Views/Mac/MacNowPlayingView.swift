@@ -1694,7 +1694,7 @@ struct MacNowPlayingView: View {
         parts.append(contentsOf: NowPlayingAudioInfoTextPolicy.macSpecParts(
             formatName: song.codecFormat.displayName, formattedBitRate: song.formattedBitRate,
             sourceSampleRate: song.sampleRate, formattedBitDepth: song.formattedBitDepth,
-            outputSampleRate: player.audioEngine.observedOutputSampleRate, transcodePlan: player.activeTranscodePlan
+            outputSampleRate: player.audioEngine.playbackPCMSampleRate, transcodePlan: player.activeTranscodePlan
         ))
         if let exclusive = player.audioEngine.exclusiveOutputStatus.nowPlayingLabel { parts.append(exclusive) }
         return parts.joined(separator: " · ")

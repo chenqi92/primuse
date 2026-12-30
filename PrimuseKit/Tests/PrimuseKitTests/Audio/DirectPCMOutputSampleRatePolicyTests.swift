@@ -390,6 +390,39 @@ struct AirPlayBufferedPlaybackPolicyTests {
         #expect(capped.sampleScale == AirPlayBufferedPlaybackPolicy.maximumPositiveSampleScale)
     }
 
+    @Test("AirPlay preserves source PCM irrespective of hardware matching or USB output constraints")
+    func independentAirPlayRate() {
+        for hz in [44_100.0, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000] {
+            let device = hz == 48_000 ? 44_100.0 : 48_000.0
+            #expect(AirPlayBufferedPlaybackPolicy.sampleRate(source: hz, hardware: device) == hz)
+            #expect(AirPlayBufferedPlaybackPolicy.sampleRate(source: hz, hardware: device, rejected: [hz]) == device)
+            #expect(DirectPCMOutputSampleRatePolicy.resolvedSampleRate(
+                requestedSourceSampleRate: hz, actualHardwareSampleRate: device
+            ) == device)
+        }
+        #expect(AirPlayBufferedPlaybackPolicy.sampleRate(source: 44_100, hardware: 0, rejected: [96_000, 192_000]) == 44_100)
+        for hz: Double? in [nil, .nan, .infinity, -1, 0, 2_822_400] {
+            #expect(AirPlayBufferedPlaybackPolicy.sampleRate(source: hz, hardware: 44_100) == 44_100)
+            #expect(AirPlayBufferedPlaybackPolicy.sampleRate(source: hz, hardware: 0) == 48_000)
+        }
+    }
+
+    @Test("Mixed-rate gapless boundaries and automatic flush use one exact presentation timeline")
+    func commonAirPlayClock() {
+        let scale = Double(AirPlayBufferedPlaybackPolicy.timelineTimescale)
+        var total: Int64 = 0
+        for hz in [44_100.0, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000] {
+            let step = AirPlayBufferedPlaybackPolicy.ticksPerFrame(at: hz)
+            #expect(step.rounded() == step)
+            total += Int64(hz) * Int64(step)
+        }
+        #expect(Double(total) == 8 * scale)
+        #expect(AirPlayBufferedPlaybackPolicy.automaticFlushRecoveryTime(
+            flushTimeSeconds: 8.625, sampleTimeOffset: total, sampleRate: scale,
+            timelineOrigin: 120, fallbackCurrentTime: 0
+        ) == 120.625)
+    }
+
     @Test("Automatic flush recovery maps synchronizer media time back to song timeline")
     func automaticFlushRecoveryMath() {
         let time = AirPlayBufferedPlaybackPolicy.automaticFlushRecoveryTime(

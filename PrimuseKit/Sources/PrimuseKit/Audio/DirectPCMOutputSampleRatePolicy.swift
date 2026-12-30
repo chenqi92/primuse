@@ -118,6 +118,27 @@ public enum DirectPCMOutputSampleRatePolicy {
 /// and gapless boundaries) while still opting into AirPlay 2 enhanced audio
 /// buffering so stereo HomePod pairs receive pre-rolled timestamped packets.
 public enum AirPlayBufferedPlaybackPolicy {
+    /// A single clock for adjacent PCM buffers. Each frame of both the 44.1
+    /// and 48 kHz families (through 352.8/384 kHz) spans an integral number of ticks.
+    public static let timelineTimescale: Int32 = 56_448_000
+
+    public static func ticksPerFrame(at sampleRate: Double) -> Double {
+        guard sampleRate.isFinite, sampleRate >= 1 else { return 0 }
+        return Double(timelineTimescale) / sampleRate
+    }
+
+    /// Sample-buffer rendering accepts timestamped PCM independently of the
+    /// device clock. Hardware-bound paths still use DirectPCMOutputSampleRatePolicy.
+    public static func sampleRate(
+        source: Double?, hardware: Double, rejected: Set<Double> = []
+    ) -> Double {
+        let range = DirectPCMOutputSampleRatePolicy.minimumSampleRate...DirectPCMOutputSampleRatePolicy.maximumSampleRate
+        if let source, range.contains(source), source.rounded() == source, !rejected.contains(source) {
+            return source
+        }
+        return range.contains(hardware) ? hardware : 48_000
+    }
+
     /// Lookahead buffer depth (seconds) granted to `DecodedBufferGate` when
     /// AirPlay 2 enhanced buffering is active. Keeps HomePods fed well ahead of
     /// wireless jitter while remaining bounded by the existing 32 MB byte cap.

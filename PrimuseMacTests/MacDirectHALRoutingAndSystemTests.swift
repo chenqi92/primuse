@@ -218,6 +218,102 @@ final class MacDirectHALRoutingAndSystemTests: XCTestCase {
 
     // MARK: - AUD-P1-3: Target-ID routing, AirPlay switches, and DoP/>384kHz downgrade
 
+    func testAirPlaySourceRateSurvivesHardwareMismatchAndFallsBackOnlyForRejectedRate() async throws {
+        let engine = makeEngine()
+        defer { engine.stop() }
+        engine.macOutputRoutingOverride = MacOutputRoutingOverride(
+            systemDefaultDeviceID: { 802 }, isAirPlay: { _ in true },
+            isSystemManagedWireless: { _ in true }, nominalSampleRate: { _ in 48_000 }
+        )
+        let settings = makeSettings()
+        settings.crossfadeEnabled = false
+        settings.spatialAudioEnabled = false
+        let player = AudioPlayerService(playbackSettings: settings, audioEngine: engine, activateAudioSession: { _ in })
+        let eq = player.equalizerService.isEnabled
+        defer { player.equalizerService.setEnabled(eq) }
+        player.equalizerService.setEnabled(false)
+        let song = Song(
+            id: "airplay", title: "AirPlay", duration: 7, fileFormat: .flac,
+            filePath: "/airplay.flac", sourceID: "fixture", sampleRate: 44_100, bitDepth: 16
+        )
+        let url = URL(fileURLWithPath: song.filePath)
+        let next = Song(id: "next", title: "Next", duration: 8, fileFormat: .flac,
+                        filePath: "/next.flac", sourceID: "fixture", sampleRate: 96_000, bitDepth: 24)
+        player.queueEntries = [song, next].map { QueueEntry(song: $0) }
+        settings.gaplessEnabled = true
+        let id = UUID()
+        player.playID = id
+        player.currentSong = song
+        for mode in [AudioOutputMode.effects, .highFidelity] {
+            settings.outputMode = mode
+            settings.matchOutputSampleRate = mode == .highFidelity
+            player.reconcileAirPlaySampleBufferBackendForRouteChange()
+            player.airPlaySampleBufferFallbackSongID = nil
+            _ = try await player.configureOutputPipeline(for: song, url: url, expectedPlayID: id)
+            XCTAssertTrue(engine.usesAirPlaySampleBufferBackend)
+            XCTAssertEqual(engine.observedOutputSampleRate, 48_000)
+            XCTAssertEqual(engine.outputFormat?.sampleRate, 44_100)
+            let base = try XCTUnwrap(engine.outputFormat)
+            XCTAssertEqual(player.airPlayDecodeFormat(sourceRate: 96_000, url: url, base: base).sampleRate, 96_000)
+            XCTAssertEqual(player.continuousTransitionPlan(settings: settings.snapshot()), .seamless)
+            let opus = try XCTUnwrap(URL(string: "https://example.invalid/stream?primuse_adaptive=1&format=opus&maxBitRate=128"))
+            XCTAssertEqual(player.airPlayDecodeFormat(sourceRate: 96_000, url: opus, base: base).sampleRate, 48_000)
+            XCTAssertEqual(engine.playbackPCMSampleRate, 44_100)
+            let failed = try XCTUnwrap(engine.sampleBufferBackend)
+            // An empty packet cannot be packed. Exercise the renderer failure path without starting audio.
+            let invalid = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: base, frameCapacity: 1))
+            failed.enqueue(buffer: invalid, startFrame: 0, endFrame: 0, completionHandler: nil)
+            failed.pause()
+            XCTAssertTrue(failed.hasFailed)
+            XCTAssertTrue(player.consumeAirPlayBufferFailure())
+            XCTAssertFalse(player.consumeAirPlayBufferFailure())
+            _ = try await player.configureOutputPipeline(for: song, url: url, expectedPlayID: id)
+            let fallback = try XCTUnwrap(engine.sampleBufferBackend)
+            XCTAssertFalse(fallback === failed)
+            XCTAssertEqual(engine.playbackPCMSampleRate, 48_000)
+            XCTAssertEqual(player.airPlayDecodeFormat(sourceRate: 88_200, url: url, base: base).sampleRate, 88_200)
+            let format = try XCTUnwrap(engine.outputFormat)
+            let invalidFallback = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1))
+            fallback.enqueue(buffer: invalidFallback, startFrame: 0, endFrame: 0, completionHandler: nil)
+            fallback.pause()
+            XCTAssertTrue(player.consumeAirPlayBufferFailure())
+            XCTAssertFalse(player.shouldUseAirPlaySampleBufferBackend(for: song))
+        }
+        engine.stop()
+        engine.tearDownGraph()
+        let wired = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        XCTAssertTrue(player.airPlayDecodeFormat(sourceRate: 96_000, url: url, base: wired) === wired)
+    }
+
+    func testAirPlayGaplessPacketsPreserveOneClockAcrossSourceRates() throws {
+        let engine = makeEngine()
+        defer { engine.stop() }
+        engine.macOutputRoutingOverride = MacOutputRoutingOverride(
+            systemDefaultDeviceID: { 802 }, isAirPlay: { _ in true }, nominalSampleRate: { _ in 48_000 }
+        )
+        try engine.configure(outputMode: .effects, isDSDCarrier: false, preferAirPlaySampleBuffer: true)
+        let backend = try XCTUnwrap(engine.sampleBufferBackend)
+        let scale = Int64(AirPlayBufferedPlaybackPolicy.timelineTimescale)
+        for (index, hz) in [44_100.0, 48_000, 96_000, 44_100].enumerated() {
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: hz, channels: 2))
+            let frames = AVAudioFrameCount(hz / 10)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+            buffer.frameLength = frames
+            for channel in 0..<2 {
+                memset(try XCTUnwrap(buffer.floatChannelData)[channel], 0, Int(frames) * MemoryLayout<Float>.size)
+            }
+            let boundary = try XCTUnwrap(engine.scheduleBuffer(buffer))
+            XCTAssertEqual(boundary.frameCursor, Int64(index + 1) * scale / 10)
+            XCTAssertTrue(engine.markTrackBoundary(boundary))
+            XCTAssertEqual(engine.sampleTimeOffset, boundary.frameCursor)
+            XCTAssertTrue(engine.sampleBufferBackend === backend)
+        }
+        backend.pause()
+        XCTAssertFalse(backend.hasFailed)
+        engine.stopPlayback()
+        XCTAssertEqual(engine.sampleTimeOffset, 0)
+    }
+
     func testOutputSwitchResolvesTargetRouteBeforeSetUpAcrossAirPlayAndWired() throws {
         let wiredID: AudioDeviceID = 801
         let airPlayID: AudioDeviceID = 802

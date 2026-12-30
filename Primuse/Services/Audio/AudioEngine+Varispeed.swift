@@ -191,7 +191,7 @@ extension AudioEngine {
         #if os(iOS)
         return AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
         #elseif os(macOS)
-        return effectiveOutputDeviceID.map(Self.isAirPlayOutput(deviceID:)) ?? false
+        return isTargetOutputRouteAirPlay
         #else
         return false
         #endif
@@ -235,22 +235,8 @@ extension AudioEngine {
 
     // MARK: - AirPlay 2 Sample-Buffer Backend Integration
 
-    func makeAirPlaySampleBufferBackend(
-        directSourceFormat: AVAudioFormat?
-    ) throws -> (backend: AirPlaySampleBufferBackend, format: AVAudioFormat) {
-        let hardwareRate = currentHardwareSampleRate
-        let resolvedRate: Double
-        if outputMode == .highFidelity,
-           let directRate = directSourceFormat?.sampleRate,
-           directRate >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
-           directRate <= DirectPCMOutputSampleRatePolicy.maximumSampleRate {
-            resolvedRate = directRate
-        } else if hardwareRate >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
-                  hardwareRate <= DirectPCMOutputSampleRatePolicy.maximumSampleRate {
-            resolvedRate = hardwareRate
-        } else {
-            resolvedRate = 48_000
-        }
+    func makeAirPlaySampleBufferBackend() throws -> (backend: AirPlaySampleBufferBackend, format: AVAudioFormat) {
+        let resolvedRate = AirPlayBufferedPlaybackPolicy.sampleRate(source: nil, hardware: currentHardwareSampleRate)
         let channels: AVAudioChannelCount = outputMode == .highFidelity
             ? max(1, directSourceFormat?.channelCount ?? 2)
             : 2
@@ -258,15 +244,16 @@ extension AudioEngine {
             throw NSError(domain: "PrimuseAudioEngine", code: 10)
         }
         let backend = AirPlaySampleBufferBackend(
-            sampleRate: resolvedRate,
             channelCount: channels,
-            onNeedsRecovery: { [weak self] flushTime, reason in
+            onNeedsRecovery: { [weak self] backend, flushTime, reason in
                 Task { @MainActor [weak self] in
+                    guard self?.sampleBufferBackend === backend else { return }
                     self?.onSampleBufferBackendNeedsRecovery?(flushTime, reason)
                 }
             },
-            onFailure: { [weak self] error in
+            onFailure: { [weak self] backend, error in
                 Task { @MainActor [weak self] in
+                    guard self?.sampleBufferBackend === backend else { return }
                     self?.onSampleBufferBackendFailed?(error)
                 }
             }
@@ -274,7 +261,7 @@ extension AudioEngine {
         #if os(macOS)
         backend.setAudioOutputDeviceUniqueID(avPlayerOutputDeviceUniqueID)
         #endif
-        plog("📡 AirPlay 2 sample-buffer backend ready sr=\(Int(resolvedRate)) ch=\(channels) mode=\(outputMode.rawValue)")
+        plog("📡 AirPlay 2 sample-buffer backend ready deviceHz=\(Int(resolvedRate)) ch=\(channels) mode=\(outputMode.rawValue)")
         return (backend, format)
     }
 
@@ -393,6 +380,7 @@ extension AudioEngine {
 final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sendable {
     private struct SampleBufferBox: @unchecked Sendable {
         let buffer: CMSampleBuffer
+        let sampleRate: Double
         let generation: UInt64
     }
 
@@ -402,18 +390,29 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
         let handler: @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void
     }
 
-    private let sampleRate: Double
     private let channelCount: AVAudioChannelCount
-    private let timescale: CMTimeScale
+    private let timescale = AirPlayBufferedPlaybackPolicy.timelineTimescale
     private let renderer = AVSampleBufferAudioRenderer()
     private let synchronizer = AVSampleBufferRenderSynchronizer()
     private let queue = DispatchQueue(label: "com.primuse.airplay-sample-buffer", qos: .userInitiated)
     private let stateLock = NSLock()
 
-    private let onNeedsRecovery: @Sendable (TimeInterval?, String) -> Void
-    private let onFailure: @Sendable (Error?) -> Void
+    private let onNeedsRecovery: @Sendable (AirPlaySampleBufferBackend, TimeInterval?, String) -> Void
+    private let onFailure: @Sendable (AirPlaySampleBufferBackend, Error?) -> Void
 
     private var formatDescription: CMAudioFormatDescription?
+    private var formatRate: Double = 0
+    private var failedRate: Double?
+    private var statusObserver: NSKeyValueObservation?
+    var hasFailed: Bool { stateLock.withLock { failed } }
+
+    func takeFailedRate() -> Double? {
+        stateLock.withLock {
+            defer { failedRate = nil }
+            return failedRate
+        }
+    }
+
     private var sampleScale: Float = 1
     private var timelineGeneration: UInt64 = 1
     private var pendingCompletions: [PendingCompletion] = []
@@ -424,6 +423,7 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
 
     // Accessed strictly on `queue`.
     private var stagedBuffers: [SampleBufferBox] = []
+    private var lastEnqueuedRate: Double = 0
     private var isRequestingMediaData = false
 
     // Accessed on init/tearDown/MainActor.
@@ -439,21 +439,23 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
     }
 
     init(
-        sampleRate: Double,
         channelCount: AVAudioChannelCount,
-        onNeedsRecovery: @escaping @Sendable (TimeInterval?, String) -> Void,
-        onFailure: @escaping @Sendable (Error?) -> Void
+        onNeedsRecovery: @escaping @Sendable (AirPlaySampleBufferBackend, TimeInterval?, String) -> Void,
+        onFailure: @escaping @Sendable (AirPlaySampleBufferBackend, Error?) -> Void
     ) {
-        self.sampleRate = sampleRate
         self.channelCount = max(1, channelCount)
-        self.timescale = CMTimeScale(clamping: max(1, Int64(sampleRate.rounded())))
         self.onNeedsRecovery = onNeedsRecovery
         self.onFailure = onFailure
         self.configuredTimePitchAlgorithm = renderer.audioTimePitchAlgorithm
-        self.formatDescription = Self.makeFormatDescription(sampleRate: sampleRate, channelCount: self.channelCount)
 
         synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
         _ = PrimuseSampleBufferAttachRenderer(synchronizer, renderer)
+        statusObserver = renderer.observe(\.status) { [weak self] _, _ in
+            self?.queue.async { [weak self] in
+                guard let self, self.renderer.status == .failed else { return }
+                self.failOnQueue(self.renderer.error, at: self.lastEnqueuedRate)
+            }
+        }
 
         periodicTimeObserver = synchronizer.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.05, preferredTimescale: 600),
@@ -615,6 +617,7 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
             return (true, obs, periodic, pending)
         }
         guard shouldTearDown else { return }
+        statusObserver?.invalidate()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -639,10 +642,23 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
         endFrame: Int64,
         completionHandler: (@Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void)?
     ) {
+        let rate = buffer.format.sampleRate
         let (generation, scale, formatDesc, tornDown, isFailed) = stateLock.withLock {
-            (timelineGeneration, sampleScale, formatDescription, isTornDown, failed)
+            if formatRate != rate {
+                formatRate = rate
+                formatDescription = Self.makeFormatDescription(sampleRate: rate, channelCount: channelCount)
+            }
+            // Release failed packets on flush, after recovery invalidates the old play ID.
+            if let completionHandler, !isTornDown {
+                pendingCompletions.append(
+                    PendingCompletion(endFrame: endFrame, generation: timelineGeneration, handler: completionHandler)
+                )
+            }
+            return (timelineGeneration, sampleScale, formatDescription, isTornDown, failed)
         }
-        guard !tornDown, !isFailed, let formatDesc,
+        guard !tornDown else { completionHandler?(.dataPlayedBack); return }
+        guard !isFailed else { return }
+        guard let formatDesc,
               let sampleBuffer = Self.makeSampleBuffer(
                 from: buffer,
                 startFrame: startFrame,
@@ -651,19 +667,13 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
                 targetChannels: channelCount,
                 sampleScale: scale
               ) else {
-            completionHandler?(.dataPlayedBack)
+            queue.async { [weak self] in
+                guard let self, self.stateLock.withLock({ self.timelineGeneration == generation }) else { return }
+                self.failOnQueue(nil, at: rate)
+            }
             return
         }
-        if let completionHandler {
-            stateLock.withLock {
-                if !isTornDown, timelineGeneration == generation {
-                    pendingCompletions.append(
-                        PendingCompletion(endFrame: endFrame, generation: generation, handler: completionHandler)
-                    )
-                }
-            }
-        }
-        let box = SampleBufferBox(buffer: sampleBuffer, generation: generation)
+        let box = SampleBufferBox(buffer: sampleBuffer, sampleRate: rate, generation: generation)
         queue.async { [weak self] in
             self?.enqueueOnQueue(box)
         }
@@ -676,7 +686,7 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
         guard mediaTime.isValid, mediaTime.isNumeric else { return nil }
         let scaled = CMTimeConvertScale(mediaTime, timescale: timescale, method: .default)
         let frame = max(0, scaled.value)
-        return (frame, sampleRate)
+        return (frame, Double(timescale))
     }
 
     func diagnosticSummary() -> String {
@@ -715,20 +725,10 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
             }
             guard PrimuseSampleBufferIsReadyForMoreMediaData(renderer) else { break }
             stagedBuffers.removeFirst()
+            lastEnqueuedRate = head.sampleRate
             var enqueueError: NSError?
             if !PrimuseSampleBufferEnqueue(renderer, head.buffer, &enqueueError) {
-                stagedBuffers.removeAll(keepingCapacity: false)
-                stopRequestingMediaDataOnQueue()
-                let shouldNotify = stateLock.withLock { () -> Bool in
-                    guard !failed, !isTornDown else { return false }
-                    failed = true
-                    isPlayingState = false
-                    return true
-                }
-                if shouldNotify {
-                    plog("⚠️ AirPlay sample-buffer enqueue failed: \(enqueueError?.localizedDescription ?? "unknown")")
-                    onFailure(enqueueError)
-                }
+                failOnQueue(enqueueError, at: head.sampleRate)
                 return
             }
         }
@@ -744,6 +744,21 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
         }
     }
 
+    private func failOnQueue(_ error: Error?, at rate: Double) {
+        let shouldNotify = stateLock.withLock {
+            guard !failed, !isTornDown else { return false }
+            failed = true
+            failedRate = rate
+            isPlayingState = false
+            return true
+        }
+        guard shouldNotify else { return }
+        stagedBuffers.removeAll(keepingCapacity: false)
+        stopRequestingMediaDataOnQueue()
+        plog("⚠️ AirPlay buffer \(rate) Hz failed: \(error?.localizedDescription ?? "unknown")")
+        onFailure(self, error)
+    }
+
     private func stopRequestingMediaDataOnQueue() {
         guard isRequestingMediaData else { return }
         isRequestingMediaData = false
@@ -754,7 +769,7 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
         guard time.isValid, time.isNumeric else { return }
         let currentFrame = max(0, CMTimeConvertScale(time, timescale: timescale, method: .default).value)
         let ready: [PendingCompletion] = stateLock.withLock {
-            guard !isTornDown, !pendingCompletions.isEmpty else { return [] }
+            guard !isTornDown, !failed, !pendingCompletions.isEmpty else { return [] }
             var completed: [PendingCompletion] = []
             while let first = pendingCompletions.first,
                   first.generation == timelineGeneration,
@@ -772,7 +787,7 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
         queue.async { [weak self] in
             guard let self else { return }
             let shouldRecover = self.stateLock.withLock { () -> Bool in
-                guard !self.isTornDown, self.hasStarted else { return false }
+                guard !self.isTornDown, !self.failed, self.hasStarted else { return false }
                 self.timelineGeneration &+= 1
                 return true
             }
@@ -781,7 +796,7 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
             PrimuseSampleBufferFlush(self.renderer)
             self.stagedBuffers.removeAll(keepingCapacity: false)
             plog("📡 AirPlay sample-buffer flushed automatically at \(flushTimeSeconds.map { String(format: "%.2fs", $0) } ?? "unknown")")
-            self.onNeedsRecovery(flushTimeSeconds, "automatic-flush")
+            self.onNeedsRecovery(self, flushTimeSeconds, "automatic-flush")
         }
     }
 
@@ -791,7 +806,7 @@ final class AirPlaySampleBufferBackend: DirectAudioOutputBackend, @unchecked Sen
             let shouldRecover = self.stateLock.withLock { !self.isTornDown && self.hasStarted }
             guard shouldRecover else { return }
             plog("📡 AirPlay sample-buffer output configuration changed")
-            self.onNeedsRecovery(nil, "output-configuration-changed")
+            self.onNeedsRecovery(self, nil, "output-configuration-changed")
         }
     }
 

@@ -305,7 +305,11 @@ extension AudioPlayerService {
         let prefersSystemPlayer = await preferredSystemAudioProfile(for: song, url: url) != nil
         guard !prefersSystemPlayer,
               isStillPreparing(entry, ownerID: ownerID, openingSkip: openingSkip),
-              let outputFormat = audioEngine.outputFormat else { return }
+              let currentFormat = audioEngine.outputFormat else { return }
+        let outputFormat = airPlayDecodeFormat(
+            sourceRate: song.audioQuality == .dsd ? nil : song.sampleRate.map(Double.init),
+            url: url, base: currentFormat
+        )
 
         let inputSource: InputSource?
         if kind == .cloudStream {

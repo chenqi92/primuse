@@ -11325,7 +11325,7 @@ struct NowPlayingView: View {
             iCloudDownloadProgress: player.iCloudDownloadingSongID == song.id ? player.iCloudDownloadProgress : nil,
             // 「播放页按钮 › 有声书」里可以关掉来源。
             source: showsSource ? nowPlayingSourceLabel(for: song) : nil,
-            outputSampleRate: player.audioEngine.observedOutputSampleRate,
+            outputSampleRate: player.audioEngine.playbackPCMSampleRate,
             transcodePlan: player.activeTranscodePlan,
             infoColor: infoColor,
             sourceColor: sourceColor,
