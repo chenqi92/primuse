@@ -55,7 +55,8 @@ public enum SongStreamingLinkPolicy {
     public static func searchURL(
         for provider: SongStreamingProvider,
         title: String,
-        artist: String?
+        artist: String?,
+        useSpotifyAppSearch: Bool = false
     ) -> URL? {
         guard let query = searchQuery(title: title, artist: artist),
               let encoded = query.addingPercentEncoding(withAllowedCharacters: rfc3986Unreserved),
@@ -68,7 +69,8 @@ public enum SongStreamingLinkPolicy {
         case .youtubeMusic:
             return URL(string: "https://music.youtube.com/search?q=\(encoded)")
         case .spotify:
-            return URL(string: "https://open.spotify.com/search/\(encoded)")
+            let path = useSpotifyAppSearch ? "search/results" : "search"
+            return URL(string: "https://open.spotify.com/\(path)/\(encoded)")
         case .deezer:
             return URL(string: "https://www.deezer.com/search/\(encoded)")
         case .netease:

@@ -57,6 +57,14 @@ struct SongStreamingLinksTests {
         )
     }
 
+    @Test("Spotify app searches keep accented and reserved characters in a single search term")
+    func spotifyAppSearch() {
+        let url = SongStreamingLinkPolicy.searchURL(
+            for: .spotify, title: "Charo / #1", artist: "Quique González", useSpotifyAppSearch: true
+        )
+        #expect(url?.absoluteString == "https://open.spotify.com/search/results/Charo%20%2F%20%231%20Quique%20Gonz%C3%A1lez")
+    }
+
     @Test("Apple catalog search URL stays compatible with RequestQuota.appleCatalog")
     func appleCatalogSearchURLMatchesQuota() {
         let url = SongStreamingLinkPolicy.appleCatalogSearchURL(

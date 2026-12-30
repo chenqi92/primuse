@@ -211,8 +211,13 @@ struct SongStreamingLinksShareSection: View {
     private func providerRow(provider: SongStreamingProvider, url: URL) -> some View {
         let isCopied = copiedProvider == provider
         HStack(spacing: 12) {
-            Text(providerTitle(provider))
-                .lineLimit(1)
+            Link(destination: url) {
+                Text(providerTitle(provider))
+                    .lineLimit(1)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
             if provider == .appleMusic, isResolvingAppleMusic {
                 ProgressView()
                     .controlSize(.small)
@@ -244,10 +249,16 @@ struct SongStreamingLinksShareSection: View {
         if provider == .appleMusic, let direct = appleMusicMatch?.url {
             return direct
         }
+        #if os(iOS)
+        let useSpotifyAppSearch = true
+        #else
+        let useSpotifyAppSearch = false
+        #endif
         return SongStreamingLinkPolicy.searchURL(
             for: provider,
             title: song.title,
-            artist: artistName
+            artist: artistName,
+            useSpotifyAppSearch: useSpotifyAppSearch
         )
     }
 
