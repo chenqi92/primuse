@@ -4,6 +4,15 @@ import simd
 
 @Suite("Vinyl pressing, gramophone era evolution, and turntable choreography")
 struct VinylPressingAndTurntableTests {
+    @Test("同一张自带盘面图的专辑从自动切换到手选材质时保留歌曲标签")
+    func explicitFinishesKeepSongArtwork() {
+        let choices = VinylPressingStyle.sharedStyles.filter(\.acceptsDiscFace)
+        #expect(choices == [.automatic, .pictureDisc])
+        for style in [VinylPressingStyle.splatter, .translucentCrystal, .classicBlack] {
+            #expect(!VinylPressingStyle(storedValue: style.rawValue).acceptsDiscFace)
+        }
+    }
+
     @Test("Ordinary turntable inherits the legacy selection only until it gets its own selection")
     func turntableSelectionMigration() {
         typealias Style = VinylPressingStyle

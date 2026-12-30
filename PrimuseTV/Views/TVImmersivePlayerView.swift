@@ -177,7 +177,7 @@ struct TVImmersivePlayerView: View {
     /// 黑胶唱机的盘面图(专辑文件夹里的 disc / cd 图),在黑胶与光盘效果下查找。
     @AppStorage(ImmersiveDiscStyle.storageKey) private var discStyle = ImmersiveDiscStyle.vinyl
     @State private var discPosition = ImmersiveDiscPosition()
-    @State private var discFace: CGImage?
+    @State private var discFace: ImmersiveDiscFace?
     @State var gallerySongs: [TVSong] = []
     @State var galleryLoadTask: Task<Void, Never>?
     @State var isHeavyStageMounted = false
@@ -596,7 +596,7 @@ struct TVImmersivePlayerView: View {
             }
             let found = await TVAlbumDiscArtwork.face(for: song, store: store)
             guard !Task.isCancelled else { return }
-            discFace = found?.image
+            discFace = found.map { ImmersiveDiscFace(songID: songID, image: $0.image, assetID: $0.id) }
         }
         .task(id: rotationSchedule) {
             guard let interval = rotationSchedule.interval else { return }
@@ -1198,7 +1198,7 @@ struct TVImmersivePlayerView: View {
             elapsed: 0,
             duration: store.duration,
             source: "Primuse TV",
-            queueSummary: PMString("ext.tv.songsCount", store.queueUpNextIDs.count + 1), songID: store.currentSongID
+            queueSummary: PMString("ext.tv.songsCount", store.queueUpNextIDs.count + 1), songID: np.songID
         )
     }
 

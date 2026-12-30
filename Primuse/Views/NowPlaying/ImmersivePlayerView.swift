@@ -78,7 +78,7 @@ struct ImmersivePlayerView: View {
     @State private var hasResolvedArtwork = true
     @AppStorage(ImmersiveDiscStyle.storageKey) private var discStyle = ImmersiveDiscStyle.vinyl
     @State private var discPosition = ImmersiveDiscPosition()
-    @State private var discFace: CGImage?
+    @State private var discFace: ImmersiveDiscFace?
     @State private var hasEntered = false
     @State private var gallerySongs: [Song] = [] // crash-pattern: allow library-array-property bounded up to 12 sampled gallery songs for immersive backdrop
     @State private var flowNeighbors = AlbumFlowNeighbors()
@@ -375,7 +375,7 @@ struct ImmersivePlayerView: View {
             }
             let face = await AlbumFolderImages.discFace(for: song, sourceManager: sourceManager)
             guard !Task.isCancelled else { return }
-            discFace = face
+            discFace = face.map { ImmersiveDiscFace(songID: songID, image: $0) }
         }
         .task(id: lyricObservationIdentity) {
             await observeLyricPlayback()

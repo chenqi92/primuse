@@ -58,6 +58,22 @@ extension EnvironmentValues {
     @Entry var immersiveVinylFramesPerSecond: Int? = nil
 }
 
+struct ImmersiveDiscFace {
+    let songID: String
+    let image: CGImage
+    let cacheKey: String
+
+    init(songID: String, image: CGImage, assetID: String = UUID().uuidString) {
+        self.songID = songID
+        self.image = image
+        cacheKey = "disc-face|" + assetID
+    }
+
+    func matching(_ track: String, style: VinylPressingStyle = .automatic) -> Self? {
+        songID == track && style.acceptsDiscFace ? self : nil
+    }
+}
+
 /// 盘面常驻，切歌退场使用轻量快照，避免重建 Metal 图层。
 struct ImmersiveStereoTurntableView<Artwork: View>: View {
     var track: ImmersiveStageTrack
@@ -66,7 +82,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
     var fallbackLevels: [CGFloat] = []
     var diameter: CGFloat
     var discStyle: ImmersiveDiscStyle
-    var discFace: CGImage?
+    var discFace: ImmersiveDiscFace?
     var isSpinning: Bool
     var reduceMotion: Bool
     @ViewBuilder var artwork: (CGFloat) -> Artwork
@@ -84,10 +100,16 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
     @AppStorage(VinylPressingStyle.storageKey)
     private var pressingRawValue = VinylPressingStyle.defaultValue.rawValue
 
-    @State private var displayedTrackKey = ""
     @State private var displayedSeed = ""
     @State private var displayedPalette = ImmersiveArtworkPalette.fallback
-    @State private var resolvedCoverCG: CGImage?
+    #if !os(tvOS)
+    @State private var resolvedCover: TurntableCover?
+
+    private var coverSubject: NowPlayingArtworkSwapSubject {
+        let song = player?.currentSong
+        return NowPlayingArtworkSwapSubject(song: song?.id == track.songID ? song : nil, coverRevision: player?.coverRevision ?? 0)
+    }
+    #endif
     @State private var outgoingGhost: OutgoingStageGhost?
     @State private var outgoingProgress: Double = 0
     @State private var incomingProgress: Double = 0
@@ -161,6 +183,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
         let seed: String
         let palette: ImmersiveArtworkPalette
         let coverImage: CGImage?
+        let style: VinylPressingStyle
         let direction: ArtworkSwapDirection?
     }
 
@@ -181,8 +204,27 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
         VinylPressingStyle(storedValue: pressingRawValue)
     }
 
-    private var effectiveCoverCG: CGImage? {
-        discFace ?? resolvedCoverCG
+    private struct Platter: Equatable {
+        let track: String
+        let style: VinylPressingStyle
+        let key: String
+        let image: CGImage?
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.track == rhs.track && lhs.style == rhs.style && lhs.key == rhs.key && lhs.image === rhs.image
+        }
+    }
+
+    private var platter: Platter {
+        if let face = discFace?.matching(trackIdentity, style: pressingStyle) {
+            return Platter(track: trackIdentity, style: .pictureDisc, key: face.cacheKey, image: face.image)
+        }
+        #if !os(tvOS)
+        if let cover = resolvedCover?.matching(coverSubject.turntableCoverKey) {
+            return Platter(track: trackIdentity, style: pressingStyle, key: cover.key, image: cover.image)
+        }
+        #endif
+        return Platter(track: trackIdentity, style: pressingStyle, key: "", image: nil)
     }
 
     private var isDraggingTonearm: Bool {
@@ -214,7 +256,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                     isSpinning: isSpinning,
                     reduceMotion: reduceMotion,
                     diameter: diameter,
-                    face: discFace,
+                    face: discFace?.matching(trackIdentity)?.image,
                     isCompactDisc: true
                 ) { side in
                     artwork(side)
@@ -229,25 +271,23 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
         .environment(\.immersiveVinylFramesPerSecond, fps)
         .animation(.easeInOut(duration: reduceMotion ? 0 : 0.32), value: discStyle)
         .animation(.easeInOut(duration: reduceMotion ? 0 : 0.36), value: stereoEnabled)
-        .task(id: trackIdentity) {
-            await loadPlatformCoverImage()
+        #if !os(tvOS)
+        .task(id: coverSubject.turntableCoverKey) {
+            let cover = await coverSubject.resolveTurntableCover(using: sources)
+            guard !Task.isCancelled else { return }
+            resolvedCover = cover
         }
+        #endif
         .onAppear {
-            displayedTrackKey = trackIdentity
             displayedSeed = currentSeed
             displayedPalette = palette
         }
         .onChange(of: palette.primary) { _, _ in
             displayedPalette = palette
         }
-        .onChange(of: trackIdentity) { oldKey, newKey in
-            guard !oldKey.isEmpty, oldKey != newKey else {
-                displayedTrackKey = newKey
-                displayedSeed = currentSeed
-                displayedPalette = palette
-                return
-            }
-            handleTrackChange(newKey: newKey)
+        .onChange(of: platter) { previous, current in
+            guard previous.track != current.track else { return }
+            handleTrackChange(previous: previous)
         }
     }
 
@@ -270,6 +310,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
             isDraggingTonearm: isDraggingTonearm
         )
 
+        let current = platter
         return TimelineView(.animation(
             minimumInterval: 1.0 / Double(framesPerSecond),
             paused: reduceMotion || !isSpinning
@@ -297,7 +338,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                             .zIndex(1)
                     }
 
-                    activeMetalDiscLayer(diameter: vinylDiameter, tracksStageSpecular: true)
+                    activeMetalDiscLayer(current, diameter: vinylDiameter, tracksStageSpecular: true)
                         .position(x: platterCenter.x + pose.parallaxX * 0.16, y: platterCenter.y - diameter * 0.006)
                         .zIndex(2)
 
@@ -432,7 +473,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                     .zIndex(0)
             }
 
-            activeMetalDiscLayer(diameter: vinylDiameter, tracksStageSpecular: false)
+            activeMetalDiscLayer(platter, diameter: vinylDiameter, tracksStageSpecular: false)
                 .position(platterCenter)
                 .zIndex(1)
 
@@ -505,7 +546,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
 
     private func outgoingStageDiscGhost(ghost: OutgoingStageGhost, diameter: CGFloat) -> some View {
         VinylOutgoingDiscGhostView(
-            style: discFace != nil ? .pictureDisc : pressingStyle,
+            style: ghost.style,
             seed: ghost.seed,
             colors: VinylPressingColors(palette: ghost.palette),
             diameter: diameter,
@@ -519,20 +560,19 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
     }
 
     private func activeMetalDiscLayer(
-        diameter: CGFloat,
+        _ current: Platter, diameter: CGFloat,
         tracksStageSpecular: Bool
     ) -> some View {
         let seed = currentSeed
-        let coverImg = effectiveCoverCG
-        let concrete = pressingStyle.resolved(seed: seed)
         let labelSide = diameter * 0.352
-        let activeStyle: VinylPressingStyle = discFace != nil ? .pictureDisc : pressingStyle
+        let activeStyle = current.style
         let priority: VinylMetalStagePriority = diameter < 220 ? .settingsPreview : .immersiveModal
         let specBox: VinylSpecularShiftBox? = tracksStageSpecular ? stageMotion.specularBox : nil
 
         return ZStack {
-            if coverImg == nil && concrete != .pictureDisc {
+            if current.image == nil {
                 artwork(labelSide)
+                    .id(current.track)
                     .frame(width: labelSide, height: labelSide)
                     .clipShape(Circle())
             }
@@ -550,8 +590,8 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                 },
                 specularShiftDegrees: 0,
                 specularShiftBox: specBox,
-                coverImage: coverImg,
-                coverCacheKey: trackIdentity,
+                coverImage: current.image,
+                coverCacheKey: current.key,
                 reduceMotion: reduceMotion,
                 stagePriority: priority
             )
@@ -563,35 +603,10 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
         ))
     }
 
-    private func loadPlatformCoverImage() async {
-        #if !os(tvOS)
-        guard let song = player?.currentSong, let sources else {
-            resolvedCoverCG = nil
-            return
-        }
-        let rev = player?.coverRevision ?? 0
-        let image = await CachedArtworkView.resolveImage(
-            coverRef: song.coverArtFileName,
-            songID: song.id,
-            size: 512,
-            sourceID: song.sourceID,
-            filePath: song.filePath,
-            fileFormat: song.fileFormat,
-            sourceManager: sources,
-            cacheDiscriminator: String(rev)
-        )
-        if !Task.isCancelled {
-            resolvedCoverCG = image?.platformCGImage
-        }
-        #endif
-    }
-
-    private func handleTrackChange(newKey: String) {
+    private func handleTrackChange(previous: Platter) {
         let outgoingSeed = displayedSeed.isEmpty ? currentSeed : displayedSeed
         let outgoingPalette = displayedPalette
-        let outgoingCover = effectiveCoverCG
 
-        displayedTrackKey = newKey
         displayedSeed = currentSeed
         displayedPalette = palette
 
@@ -621,7 +636,8 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                 id: gen,
                 seed: outgoingSeed,
                 palette: outgoingPalette,
-                coverImage: outgoingCover,
+                coverImage: previous.image,
+                style: previous.style,
                 direction: direction
             )
             outgoingProgress = 0

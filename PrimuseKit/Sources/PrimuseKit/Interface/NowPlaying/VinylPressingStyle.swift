@@ -50,6 +50,9 @@ public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
         .liquidCore
     ]
 
+    /// 专辑自带的盘面只参与自动配胶与全盘画胶，手选材质的中圆仍用歌曲封面。
+    public var acceptsDiscFace: Bool { self == .automatic || self == .pictureDisc }
+
     public var id: String { rawValue }
 
     public init(storedValue: String) {
