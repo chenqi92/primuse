@@ -49,9 +49,18 @@ public enum LyricsTapSyncPolicy {
         guard playbackTime.isFinite else { return nil }
         if let current,
            playbackTime <= current.timestamp + expiry,
-           playbackTime >= current.chosenAt - 1,
-           lines.contains(where: { $0.id == current.lineID && $0.timestamp == current.timestamp }) {
-            return current
+           playbackTime >= current.chosenAt - 1 {
+            var correction: String?
+            for line in lines where line.id == current.lineID && line.timestamp == current.timestamp && isUsable(line) {
+                let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if text == current.text { return current }
+                if correction == nil { correction = text }
+            }
+            if let correction {
+                var refreshed = current
+                refreshed.text = correction
+                return refreshed
+            }
         }
         return nextTarget(in: lines, playbackTime: playbackTime)
     }

@@ -162,7 +162,7 @@ public enum LyricTranslationSentenceMergePolicy {
 
         for candidate in candidates {
             let mergeable = candidate.sourceLanguageCode.map { baseLanguage($0) != targetLanguage } ?? true
-            if !mergeable {
+            if !mergeable || candidate.text.allSatisfy(\.isWhitespace) {
                 flush()
                 output.append(candidate)
                 continue
@@ -183,22 +183,19 @@ public enum LyricTranslationSentenceMergePolicy {
     }
 
     static func endsSentence(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'”’」』）)]】》"))
-        guard let last = trimmed.last else { return false }
+        guard let last = text.last(where: { !$0.isWhitespace && !"\"'”’」』）)]】》»".contains($0) }) else { return false }
         return ".!?。！？…;；".contains(last)
     }
 
-    /// 拼回一句:中日韩文字之间不加空格,其余两段之间加一个空格。
+    /// 西文单词之间留空格，开括号后、闭合标点前和中日韩文字旁不加空格。
     static func joined(_ texts: [String]) -> String {
         var output = ""
         for raw in texts {
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
             if let previous = output.last, let next = text.first,
-               !isCJK(previous), !isCJK(next) {
-                output.append(" ")
-            }
+               !isCJK(previous), !isCJK(next), !"([{（【《「『“‘«".contains(previous),
+               !",.;:!?%…，。；：！？、)]}）】》」』”’»".contains(next) { output.append(" ") }
             output.append(text)
         }
         return output

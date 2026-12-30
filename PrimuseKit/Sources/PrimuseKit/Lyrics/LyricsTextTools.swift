@@ -41,16 +41,9 @@ public enum LyricsTextTools {
     /// `LyricsEditorDocument` 处理，拆句阶段必须原样保留 ── 否则按标点一拆就把
     /// `[00:12.30]` 和它的正文分开了。
     public static func hasTimestamp(_ line: String) -> Bool {
-        guard let open = line.firstIndex(of: "["),
-              let close = line[open...].firstIndex(of: "]") else { return false }
-        let inner = line[line.index(after: open)..<close]
-        guard let colon = inner.firstIndex(of: ":") else { return false }
-        let minutes = inner[inner.startIndex..<colon]
-        let rest = inner[inner.index(after: colon)...]
-        let seconds = rest.prefix { $0.isNumber }
-        return !minutes.isEmpty
-            && minutes.allSatisfy(\.isNumber)
-            && seconds.count == 2
+        // 段落标签可能排在第一个时间戳前面，分秒后的冒号也用于分隔毫秒。
+        guard line.contains("[") || line.contains("［") else { return false }
+        return line.contains(/\[\d+[:：]\d{2}(?:[.:．：]\d+)?\]|［\d+[:：]\d{2}(?:[.:．：]\d+)?］/)
     }
 
     // MARK: - 粘贴 / 自动分句

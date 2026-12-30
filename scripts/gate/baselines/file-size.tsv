@@ -143,7 +143,7 @@ PrimuseKit/Sources/PrimuseKit/Library/SongListSnapshot.swift	1252
 PrimuseKit/Sources/PrimuseKit/Listening/ListeningIntent.swift	1108
 PrimuseKit/Sources/PrimuseKit/Lyrics/AudioWordTimingAligner.swift	1058
 PrimuseKit/Sources/PrimuseKit/Lyrics/LyricRowFrameBatchPolicy.swift	1209
-PrimuseKit/Sources/PrimuseKit/Lyrics/LyricTranslationGroupingPolicy.swift	3164
+PrimuseKit/Sources/PrimuseKit/Lyrics/LyricTranslationGroupingPolicy.swift	3161
 PrimuseKit/Sources/PrimuseKit/Metadata/AudioDurationPolicy.swift	2083
 PrimuseKit/Sources/PrimuseKit/Metadata/EmbeddedTagMetadataParser.swift	1894
 PrimuseKit/Sources/PrimuseKit/Metadata/NativeAudioStreamParsers.swift	1114

@@ -73,21 +73,28 @@ public enum LyricsExportPolicy {
             .sorted { ($0.element.timestamp, $0.offset) < ($1.element.timestamp, $1.offset) }
             .map(\.element)
         var cues: [String] = []
+        var following = 0
         for (index, line) in timed.enumerated() {
             let text = cueText(line)
             guard !text.isEmpty else { continue }
             let start = max(0, line.timestamp)
-            // 空行(间奏)也是边界:上一行唱到这里就该收起。
-            let next = timed[(index + 1)...].first { $0.timestamp > start }?.timestamp
-            var end: TimeInterval
-            if let explicit = line.endTime, explicit.isFinite, explicit > start {
-                end = explicit
+            guard let startMS = milliseconds(start) else { continue }
+            // 同时开唱的几行共享下一个时间边界，间奏空行也算边界。
+            if following <= index {
+                following = index + 1
+                while following < timed.count && timed[following].timestamp <= start { following += 1 }
+            }
+            let endMS: Int64
+            if let explicit = line.endTime, explicit > start, let value = milliseconds(explicit) {
+                endMS = value
             } else {
                 let estimate = start + max(minimumCueDuration, Double(text.count) * secondsPerCharacter)
-                end = min(next ?? estimate, estimate)
+                let end = following < timed.count ? min(timed[following].timestamp, estimate) : estimate
+                guard let value = milliseconds(end) else { continue }
+                endMS = value
             }
-            if end <= start { end = start + minimumCueDuration }
-            cues.append("\(cues.count + 1)\n\(timecode(start)) --> \(timecode(end))\n\(text)")
+            let range = "\(timecode(milliseconds: startMS)) --> \(timecode(milliseconds: max(endMS, startMS + 1)))"
+            cues.append("\(cues.count + 1)\n\(range)\n\(text)")
         }
         guard !cues.isEmpty else { return nil }
         return cues.joined(separator: "\n\n") + "\n"
@@ -122,11 +129,20 @@ public enum LyricsExportPolicy {
 
     /// `HH:MM:SS,mmm`。
     static func timecode(_ seconds: TimeInterval) -> String {
-        let totalMilliseconds = Int((max(0, seconds) * 1000).rounded())
+        timecode(milliseconds: milliseconds(seconds) ?? 0)
+    }
+
+    private static func milliseconds(_ seconds: TimeInterval) -> Int64? {
+        guard seconds.isFinite, seconds >= 0, let value = Int64(exactly: (seconds * 1000).rounded()),
+              value < Int64.max else { return nil }
+        return value
+    }
+
+    private static func timecode(milliseconds totalMilliseconds: Int64) -> String {
         let milliseconds = totalMilliseconds % 1000
         let totalSeconds = totalMilliseconds / 1000
         return String(
-            format: "%02d:%02d:%02d,%03d",
+            format: "%02lld:%02lld:%02lld,%03lld",
             totalSeconds / 3600,
             (totalSeconds / 60) % 60,
             totalSeconds % 60,

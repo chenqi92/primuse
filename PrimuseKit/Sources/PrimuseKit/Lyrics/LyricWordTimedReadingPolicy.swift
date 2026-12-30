@@ -31,22 +31,26 @@ public enum LyricWordTimedReadingPolicy {
               isLatinOnly(text),
               containsNonLatinLetter(source.text),
               latinWords(in: source.text).isSubset(of: latinWords(in: text)) else { return false }
-        let sourceStarts = sungStarts(sourceSyllables)
-        let readingStarts = sungStarts(syllables)
+        // 秒数相减可能把刚好 30 毫秒的间隔算得稍大。
+        let tolerance = startTolerance + 1e-9
         // 读音按音节标，一个字至少一个音节；比原文少的是另一个声部。
-        guard sourceStarts.count >= 2,
+        guard let sourceStarts = sungStarts(sourceSyllables),
+              let readingStarts = sungStarts(syllables),
+              sourceStarts.count >= 2,
               readingStarts.count >= sourceStarts.count,
               let sourceFirst = sourceStarts.first,
               let readingFirst = readingStarts.first,
-              abs(sourceFirst - readingFirst) <= startTolerance else { return false }
-        var matched = 0
-        var cursor = readingStarts.startIndex
-        for start in sourceStarts {
-            while cursor < readingStarts.endIndex, readingStarts[cursor] < start - startTolerance {
+              abs(sourceFirst - readingFirst) <= tolerance else { return false }
+        var matched = 1
+        var cursor = 1
+        for start in sourceStarts.dropFirst() {
+            while cursor < readingStarts.endIndex, readingStarts[cursor] - start < -tolerance {
                 cursor += 1
             }
-            if cursor < readingStarts.endIndex, abs(readingStarts[cursor] - start) <= startTolerance {
+            guard cursor < readingStarts.endIndex else { break }
+            if readingStarts[cursor] - start <= tolerance {
                 matched += 1
+                cursor += 1
             }
         }
         return Double(matched) >= Double(sourceStarts.count) * minimumCoverage
@@ -157,10 +161,14 @@ public enum LyricWordTimedReadingPolicy {
     }
 
     /// 起点按唱出来的音节算，只有空格的音节不算。
-    private static func sungStarts(_ syllables: [LyricSyllable]) -> [TimeInterval] {
-        syllables.compactMap { syllable in
-            syllable.text.allSatisfy(\.isWhitespace) ? nil : syllable.start
+    private static func sungStarts(_ syllables: [LyricSyllable]) -> [TimeInterval]? {
+        var starts: [TimeInterval] = []
+        starts.reserveCapacity(syllables.count)
+        for syllable in syllables where !syllable.text.allSatisfy(\.isWhitespace) {
+            guard syllable.start.isFinite, syllable.start >= (starts.last ?? -.infinity) else { return nil }
+            starts.append(syllable.start)
         }
+        return starts
     }
 
     /// 原文里夹的英文词（两个字母以上），读音行里应该原样出现。

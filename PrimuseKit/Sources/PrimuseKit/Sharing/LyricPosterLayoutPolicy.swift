@@ -180,18 +180,18 @@ public enum LyricPosterLayoutPolicy {
     /// 每行(以及它下面的注音 / 译文)的 em 宽度。字号变化不影响它, 所以只量一次。
     private static func lineWidths(
         of content: LyricPosterContent
-    ) -> [(text: Double, companions: [Double])] {
+    ) -> [(text: [Double], companions: [[Double]])] {
         content.lines.map { line in
             let companions = [line.romanization, line.translation]
                 .compactMap { $0 }
                 .filter { !$0.isEmpty }
-                .map(estimatedEmWidth(of:))
-            return (estimatedEmWidth(of: line.text), companions)
+                .map(measuredLines)
+            return (measuredLines(line.text), companions)
         }
     }
 
     private static func blockHeight(
-        widths: [(text: Double, companions: [Double])],
+        widths: [(text: [Double], companions: [[Double]])],
         lyricFontSize: Double,
         textWidth: Double,
         includesTranslation: Bool,
@@ -201,12 +201,12 @@ public enum LyricPosterLayoutPolicy {
         let translationSize = lyricFontSize * translationScale
         var total = 0.0
         for width in widths {
-            let rows = rowCount(emWidth: width.text, fontSize: lyricFontSize, textWidth: textWidth)
+            let rows = rowCount(widths: width.text, fontSize: lyricFontSize, textWidth: textWidth)
             total += Double(rows) * lyricFontSize * lineHeightFactor
             if includesTranslation {
                 for companionWidth in width.companions {
                     let companionRows = rowCount(
-                        emWidth: companionWidth,
+                        widths: companionWidth,
                         fontSize: translationSize,
                         textWidth: textWidth
                     )
@@ -219,10 +219,24 @@ public enum LyricPosterLayoutPolicy {
         return total
     }
 
-    private static func rowCount(emWidth: Double, fontSize: Double, textWidth: Double) -> Int {
+    private static func measuredLines(_ text: String) -> [Double] {
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { estimatedEmWidth(of: String($0)) }
+    }
+
+    private static func rowCount(widths: [Double], fontSize: Double, textWidth: Double) -> Int {
+        guard fontSize > 0, textWidth > 0, fontSize.isFinite, textWidth.isFinite else { return 1 }
         let capacity = textWidth / fontSize
         guard capacity > 0 else { return 1 }
-        return max(1, Int(ceil(emWidth / capacity)))
+        var rows = 0
+        for width in widths {
+            let count = ceil(width / capacity)
+            guard count < Double(Int.max) else { return .max }
+            let (sum, overflow) = rows.addingReportingOverflow(max(1, Int(count)))
+            guard !overflow else { return .max }
+            rows = sum
+        }
+        return rows
     }
 
     /// Estimated height of the lyric block, counting wrapped lines.
@@ -248,18 +262,26 @@ public enum LyricPosterLayoutPolicy {
         fontSize: Double,
         textWidth: Double
     ) -> Int {
-        guard fontSize > 0, textWidth > 0 else { return 1 }
-        let capacity = textWidth / fontSize
-        guard capacity > 0 else { return 1 }
-        return max(1, Int(ceil(estimatedEmWidth(of: text) / capacity)))
+        rowCount(widths: measuredLines(text), fontSize: fontSize, textWidth: textWidth)
     }
 
-    /// Width of `text` in em units, estimated per scalar. Poster layout only
-    /// needs to know whether a line wraps once or three times, and the real
-    /// text metrics are unavailable in a platform-independent policy.
+    /// Measure extended graphemes so joined emoji and accents do not add extra columns.
     public static func estimatedEmWidth(of text: String) -> Double {
-        text.unicodeScalars.reduce(0) { total, scalar in
-            total + emWidth(of: scalar)
+        text.precomposedStringWithCanonicalMapping.reduce(0) { total, character in
+            let scalars = character.unicodeScalars
+            if scalars.contains(where: {
+                $0.properties.isEmojiPresentation || $0.value == 0xFE0F || $0.value == 0x20E3
+            }) {
+                return total + 1.1
+            }
+            for scalar in scalars {
+                if scalar.value == 0x09 { return total + emWidth(of: scalar) }
+                switch scalar.properties.generalCategory {
+                case .format, .nonspacingMark, .enclosingMark, .control: continue
+                default: return total + emWidth(of: scalar)
+                }
+            }
+            return total
         }
     }
 

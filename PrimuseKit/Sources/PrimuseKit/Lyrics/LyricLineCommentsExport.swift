@@ -24,11 +24,21 @@ public enum LyricLineCommentsExport {
     }
 
     public static func fileName(title: String) -> String {
-        let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:*?\"<>|"))
+        var forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:*?\"<>|"))
+        forbidden.remove(charactersIn: "\u{200C}\u{200D}")
         let cleaned = title.components(separatedBy: forbidden).filter { !$0.isEmpty }.joined(separator: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        let stem = cleaned.isEmpty ? "Lyrics" : String(cleaned.prefix(80))
-        return stem + ".md"
+        let suffix = ".md"
+        var available = 255 - suffix.utf8.count
+        var stem = ""
+        for character in cleaned.prefix(80) {
+            let length = character.utf8.count
+            guard length <= available else { break }
+            stem.append(character)
+            available -= length
+        }
+        let trimmed = stem.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        return (trimmed.isEmpty ? "Lyrics" : trimmed) + suffix
     }
 
     private static func timestamp(_ value: TimeInterval) -> String {

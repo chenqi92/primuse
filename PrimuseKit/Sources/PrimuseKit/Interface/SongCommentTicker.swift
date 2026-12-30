@@ -104,14 +104,20 @@ public enum SongCommentTickerPolicy {
     /// 接力的一段最多多少字：一段一个视图，宽度有上限。
     public static let segmentCharacters = 100
 
-    /// 横幅放哪些：热评优先，没有热评时用第一页的普通评论；正文折叠换行与连续空白，
+    /// 横幅放哪些：热评优先，没有可用热评时用第一页的普通评论；正文折叠换行与连续空白，
     /// 空的、超过上限的、重复的不要；最多 `maximumBannerEntries` 条。调用方先按屏蔽名单过滤。
     public static func bannerEntries(hot: [SongCommentItem], regular: [SongCommentItem]) -> [SongCommentTickerEntry] {
+        let preferred = bannerEntries(from: hot)
+        return preferred.isEmpty ? bannerEntries(from: regular) : preferred
+    }
+
+    private static func bannerEntries(from items: [SongCommentItem]) -> [SongCommentTickerEntry] {
         var entries: [SongCommentTickerEntry] = []
         var seen = Set<String>()
-        for item in hot.isEmpty ? regular : hot {
+        for item in items {
             guard entries.count < maximumBannerEntries else { break }
-            guard seen.insert(item.id).inserted, let text = bannerText(item.content) else { continue }
+            guard !seen.contains(item.id), let text = bannerText(item.content) else { continue }
+            seen.insert(item.id)
             entries.append(SongCommentTickerEntry(
                 id: item.id,
                 author: collapsedWhitespace(item.authorName),

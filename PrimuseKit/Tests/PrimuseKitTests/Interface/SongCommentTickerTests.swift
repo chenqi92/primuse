@@ -188,3 +188,14 @@ struct SongCommentTickerTests {
         #expect(SongCommentsLayout(rawValue: "scroll") == .scroll)
     }
 }
+
+extension SongCommentTickerTests {
+    @Test func unusableHotItemsDoNotHideRegularCommentsOrReserveIDs() {
+        let hot = [item("a", "\n "), item("b", String(repeating: "x", count: 301))]
+        let regular = [item("a", " Evening \n breeze "), item("a", "Again"), item("c", "Dawn")]
+        let fallback = SongCommentTickerPolicy.bannerEntries(hot: hot, regular: regular)
+        #expect(fallback.map(\.text) == ["Evening breeze", "Dawn"])
+        let preferred = SongCommentTickerPolicy.bannerEntries(hot: hot + [item("a", "Night")], regular: regular)
+        #expect(preferred.map(\.text) == ["Night"])
+    }
+}
