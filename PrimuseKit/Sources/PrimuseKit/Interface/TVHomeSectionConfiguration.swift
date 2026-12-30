@@ -49,14 +49,14 @@ public struct TVHomeSectionConfiguration: Equatable, Sendable {
     public static func decode(_ rawValue: String) -> TVHomeSectionConfiguration {
         guard !rawValue.isEmpty,
               let data = rawValue.data(using: .utf8),
-              let stored = try? JSONDecoder().decode(Stored.self, from: data) else {
+              let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .default
         }
-        // 按字符串解:以后删掉的排、别的版本写进来的新排都只丢那一项。
-        return TVHomeSectionConfiguration(
-            order: stored.order.compactMap(TVHomeSection.init(rawValue:)),
-            hidden: Set(stored.hidden.compactMap(TVHomeSection.init(rawValue:)))
-        )
+        func sections(_ key: String) -> [TVHomeSection] {
+            guard let values = stored[key] as? [Any] else { return [] }
+            return values.compactMap { ($0 as? String).flatMap(TVHomeSection.init(rawValue:)) }
+        }
+        return TVHomeSectionConfiguration(order: sections("order"), hidden: Set(sections("hidden")))
     }
 
     /// 默认配置编成空串:「恢复默认」之后以后版本改默认顺序也能跟上。
@@ -72,7 +72,7 @@ public struct TVHomeSectionConfiguration: Equatable, Sendable {
 
     public var isDefault: Bool { self == .default }
 
-    private struct Stored: Codable {
+    private struct Stored: Encodable {
         var order: [String]
         var hidden: [String]
     }
@@ -91,7 +91,7 @@ public struct TVHomeSectionConfiguration: Equatable, Sendable {
 
     public func canMove(_ section: TVHomeSection, by offset: Int) -> Bool {
         guard let index = order.firstIndex(of: section) else { return false }
-        return order.indices.contains(index + offset) && offset != 0
+        return offset != 0 && offset >= -index && offset < order.count - index
     }
 
     // MARK: 修改
@@ -111,7 +111,7 @@ public struct TVHomeSectionConfiguration: Equatable, Sendable {
     /// 往前(负数)或往后(正数)挪几格;挪出边界时夹在首尾。
     public mutating func move(_ section: TVHomeSection, by offset: Int) {
         guard let index = order.firstIndex(of: section) else { return }
-        let target = min(max(index + offset, 0), order.count - 1)
+        let target = index + min(max(offset, -index), order.count - 1 - index)
         guard target != index else { return }
         order.remove(at: index)
         order.insert(section, at: target)

@@ -66,7 +66,7 @@ struct HomeFreeformCanvasView: View {
     /// 一块的网格按哪种画布分列。按 iPad 那档的宿主里,半栏窄得只有手机那么宽时照手机的格子大小排。
     private func blockGridCanvas(usesWideMetrics: Bool) -> HomeGridCanvas {
         if isCompactHeight { return .compactHeight }
-        if usesWideMetrics { return .pad }
+        if usesWideMetrics, gridCanvas != .wide { return .pad }
         if let gridCanvas, gridCanvas != .pad { return gridCanvas }
         return Double(canvasWidth) >= HomeGridCanvas.narrowMaximumWidth ? .wide : .narrow
     }

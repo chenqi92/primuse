@@ -195,8 +195,12 @@ public enum CoverWallLayoutPolicy {
             return CoverWallComposition(columns: columns, rows: rows, tiles: [])
         }
 
-        let slots = templates[templateIndex(for: step)]
+        var slots = templates[templateIndex(for: step)]
         let focus = focusID.flatMap { pool.contains($0) ? $0 : nil }
+        if focus != nil, pool.count < slots.count {
+            // 焦点独占一张封面时，逐行铺余下的格子，避免先填满大格后小格四周都被占用。
+            slots[1...].sort { ($0.row, $0.column) < ($1.row, $1.column) }
+        }
         return CoverWallComposition(
             columns: columns,
             rows: rows,
@@ -219,7 +223,7 @@ public enum CoverWallLayoutPolicy {
 
         // 取样窗口随拍移动;封面不够铺满时循环取用。
         let stride = max(1, slots.count / 2)
-        var cursor = (max(0, step) * stride) % pool.count
+        var cursor = (max(0, step) % pool.count) * stride % pool.count
         var assigned: [(Slot, String)] = []
 
         for (index, slot) in slots.enumerated() {
@@ -227,25 +231,33 @@ public enum CoverWallLayoutPolicy {
                 assigned.append((slot, focus))
                 continue
             }
-            var candidate = pool[cursor % pool.count]
-            var attempts = 0
-            // 尽量不让同一张封面与相邻格重复,也不让焦点封面在别处再出现一次。
-            while attempts < pool.count,
-                  candidate == focus
-                    || assigned.contains(where: { $0.1 == candidate && areAdjacent($0.0, slot) })
-                    || (pool.count >= slots.count && assigned.contains(where: { $0.1 == candidate })) {
-                cursor += 1
-                attempts += 1
-                candidate = pool[cursor % pool.count]
+            var selected = cursor
+            var best = Int.max
+            for _ in pool.indices {
+                let candidate = pool[cursor]
+                let position = cursor
+                cursor = (cursor + 1) % pool.count
+                if pool.count > 1, candidate == focus { continue }
+                if pool.count >= slots.count, assigned.contains(where: { $0.1 == candidate }) { continue }
+                let matches = assigned.count { $0.1 == candidate && areAdjacent($0.0, slot) }
+                if matches < best {
+                    best = matches
+                    selected = position
+                    if matches == 0 { break }
+                }
             }
-            assigned.append((slot, candidate))
-            cursor += 1
+            assigned.append((slot, pool[selected]))
+            cursor = (selected + 1) % pool.count
         }
 
+        let originals = Set(assigned.map { $0.1 })
         var occurrences: [String: Int] = [:]
         return assigned.enumerated().map { index, pair -> CoverWallTile in
             let (slot, coverID) = pair
-            let occurrence = occurrences[coverID, default: 0]
+            var occurrence = occurrences[coverID, default: 0]
+            while occurrence > 0, originals.contains("\(coverID)#\(occurrence)") {
+                occurrence += 1
+            }
             occurrences[coverID] = occurrence + 1
             return CoverWallTile(
                 id: occurrence == 0 ? coverID : "\(coverID)#\(occurrence)",
@@ -317,8 +329,9 @@ public enum CoverWallLayoutPolicy {
             return CoverWallComposition(columns: totalColumns, rows: totalRows, tiles: [])
         }
 
-        let first = templates[templateIndex(for: step)]
-        let second = templates[templateIndex(for: step + 1)].map { slot in
+        let firstIndex = templateIndex(for: step)
+        let first = templates[firstIndex]
+        let second = templates[(firstIndex + 1) % templates.count].map { slot in
             Slot(
                 column: slot.column + (isLandscape ? columns : 0),
                 row: slot.row + (isLandscape ? 0 : rows),

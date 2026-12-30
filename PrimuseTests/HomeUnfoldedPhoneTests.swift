@@ -87,6 +87,49 @@ final class HomeUnfoldedPhoneTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testCarouselGrowsOnUnfoldAndRestoresBothSizesOnFold() async throws {
+        defer { unmount() }
+        for (size, outer, inner) in [(HomeCoverSize.large, CGFloat(132), CGFloat(160)), (.small, 104, 128)] {
+            var layout = HomeSectionLayoutConfiguration()
+            layout.setStyle(.carousel, for: .recentlyAdded)
+            layout.setCoverSize(size, for: .recentlyAdded)
+            defaults.set(layout.encoded(), forKey: HomeSectionLayoutConfiguration.storageKey)
+            for (canvas, expected) in [(Self.outer, outer), (Self.inner, inner), (Self.outer, outer)] {
+                try await show(.home, on: canvas)
+                try await assertCarouselWidth(expected)
+            }
+            unmount()
+        }
+    }
+
+    func testFreeformCarouselGrowsOnUnfoldAndMatchesPreview() async throws {
+        let scheme = HomeFreeformScheme(id: "fixture", name: "Fixture", blocks: [
+            HomeFreeformBlock(id: "covers", displayStyle: .coverCarousel, itemLimit: 12, rowCount: 1, source: .dynamicFeed(.recentlyAddedAlbums)),
+        ])
+        let workspace = HomeFreeformWorkspace(activeMode: .freeform(schemeID: scheme.id), schemes: [scheme])
+        defaults.set(workspace.encoded(), forKey: HomeFreeformWorkspace.storageKey)
+        defer { unmount() }
+        try await show(.home, on: Self.outer)
+        try await assertCarouselWidth(148)
+        try await show(.home, on: Self.inner)
+        try await assertCarouselWidth(172)
+        try await show(.editor, on: Self.inner)
+        try await assertCarouselWidth(172)
+    }
+
+    /// 可访问区域只包住图片和文字，量相邻两张卡的中心距，扣掉横排间隔。
+    private func assertCarouselWidth(_ expected: CGFloat, file: StaticString = #filePath, line: UInt = #line) async throws {
+        var width: CGFloat = 0
+        for _ in 0..<15 {
+            let cards = try await albumCards(atLeast: 2)
+            let first = try XCTUnwrap(cards.first)
+            let next = try XCTUnwrap(cards.dropFirst().first)
+            width = abs(next.midX - first.midX) - 14
+            if abs(width - expected) <= 1 { break }
+        }
+        XCTAssertEqual(width, expected, accuracy: 1, file: file, line: line)
+    }
+
     func testRecentAlbumsKeepPhoneSizedCoversAfterUnfolding() async throws {
         defer { unmount() }
         try await show(.home, on: Self.outer)
@@ -170,19 +213,24 @@ final class HomeUnfoldedPhoneTests: XCTestCase {
         XCTAssertEqual(folded.count, 2)
 
         try await show(.home, on: Self.inner)
-        let home = firstRow(of: try await albumCards(atLeast: 5))
-        XCTAssertEqual(home.count, 5)
+        // Duo 的竖栏占 84 点。扣掉两侧留白，网格实际拿到 827 点；普通手机模拟同一扇窗时有 911 点。
+        let hasSideBar: Bool
+        if #available(iOS 27.1, *) { hasSideBar = PMFoldableDevice.isFoldable } else { hasSideBar = false }
+        let columns = hasSideBar ? 4 : 5
+        let denseColumns = hasSideBar ? 6 : 7
+        let home = firstRow(of: try await albumCards(atLeast: columns))
+        XCTAssertEqual(home.count, columns)
         try await show(.editor, on: Self.inner)
-        var preview = firstRow(of: try await albumCards(atLeast: 5))
-        XCTAssertEqual(preview.count, 5)
+        var preview = firstRow(of: try await albumCards(atLeast: columns))
+        XCTAssertEqual(preview.count, columns)
         XCTAssertEqual(preview.first?.width ?? 0, home.first?.width ?? 1, accuracy: 1)
 
         // 列数按钮写的是真正排的几列,不是存下来的「2」;点一下换密一档,字和画面一起变。
-        XCTAssertEqual(try freeformColumns(), 5)
+        XCTAssertEqual(try freeformColumns(), columns)
         try await tapEditor("home.freeform.columns.covers")
-        preview = try await firstRow(settlingAt: 7)
-        XCTAssertEqual(preview.count, 7)
-        XCTAssertEqual(try freeformColumns(), 7)
+        preview = try await firstRow(settlingAt: denseColumns)
+        XCTAssertEqual(preview.count, denseColumns)
+        XCTAssertEqual(try freeformColumns(), denseColumns)
 
         // 合上以后又是手机上选的那个数。
         try await show(.editor, on: Self.outer)
@@ -215,12 +263,17 @@ final class HomeUnfoldedPhoneTests: XCTestCase {
 
     private func show(_ page: Page, on canvas: CGSize, isPhone: Bool = true) async throws {
         let root = AnyView(content(page, canvas: canvas, isPhone: isPhone))
+        let widthClass: UIUserInterfaceSizeClass = canvas.width > 600 ? .regular : .compact
         if let host, let window {
+            window.traitOverrides.horizontalSizeClass = widthClass
             host.rootView = root
             window.frame = CGRect(origin: .zero, size: canvas)
         } else {
             let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             let window = AccessibilityTreeForTests.makeWindow(in: scene)
+            // NavigationStack 会从窗口重新读尺寸等级，内外屏切换时一并更新 UIKit。
+            window.traitOverrides.horizontalSizeClass = widthClass
+            window.traitOverrides.verticalSizeClass = .regular
             let host = UIHostingController(rootView: root)
             host.safeAreaRegions = []
             window.frame = CGRect(origin: .zero, size: canvas)

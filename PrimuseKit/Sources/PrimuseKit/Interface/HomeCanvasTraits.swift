@@ -23,7 +23,7 @@ public struct HomeCanvasTraits: Equatable, Sendable {
     /// iPhone 上按 iPad 那档取值的最窄画布：iPhone Duo 内屏竖握（约 626–669）够，外屏（466 以内）不够。
     public static let phonePadMetricsMinimumWidth: Double = 600
 
-    /// iPhone Duo 内屏横握：区块占整行或半栏，卡片尺寸照手机那档 —— 像「音乐」那样，外屏的竖向单栏在内屏变宽时
+    /// iPhone Duo 内屏横握：区块占整行或半栏，横排封面随画布放大 —— 像「音乐」那样，外屏的竖向单栏在内屏变宽时
     /// 重排，内容与顺序不变。
     public var isUnfoldedPhone: Bool {
         WideCanvasColumnsPolicy.usesTwoColumns(
@@ -56,6 +56,9 @@ public struct HomeCanvasTraits: Equatable, Sendable {
         isRegularWidth && !isCompactHeight && !isUnfoldedPhone
             && (!isPhone || width <= 0 || width >= Self.phonePadMetricsMinimumWidth)
     }
+
+    /// 只放大横向封面，网格列数、区块布局和每块的条目数仍按实际画布计算。
+    public var usesLargeCoverMetrics: Bool { usesPadMetrics || isUnfoldedPhone }
 
     /// 铺开的网格在这块画布上怎么分列，见 `HomeGridPolicy`。
     public var grid: HomeGridCanvas {

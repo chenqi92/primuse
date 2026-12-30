@@ -1906,7 +1906,7 @@ struct HomeView: View {
                         scheme: freeformScheme,
                         snapshot: HomeFreeformSnapshotContext(iosSnapshot: model.snapshot),
                         books: snapshot,
-                        usesWideMetrics: usesPadMetrics,
+                        usesWideMetrics: canvasTraits.usesLargeCoverMetrics,
                         isCompactHeight: heightClass.isCompact,
                         horizontalInset: 20,
                         allowsWideArrangement: !editorMode && isWideHomeCanvas,
@@ -3477,7 +3477,7 @@ struct HomeView: View {
             if style == .list {
                 return .init(.list(rows: min(sectionItemCount(section), 8), rowHeight: 74, artwork: 54, spacing: 8, filled: true))
             }
-            let card = usesPadMetrics ? CGSize(width: 372, height: 176) : CGSize(width: 316, height: 164)
+            let card = canvasTraits.usesLargeCoverMetrics ? CGSize(width: 372, height: 176) : CGSize(width: 316, height: 164)
             return .init(.row(card: card, artwork: nil, circular: false, rows: 1, spacing: 14, inset: 20))
         case .playlists:
             switch style {
@@ -4536,7 +4536,7 @@ struct HomeView: View {
             results: displayedForYouResults,
             style: style,
             listLimit: sectionItemCount(.forYou),
-            usesPadMetrics: usesPadMetrics,
+            usesPadMetrics: canvasTraits.usesLargeCoverMetrics,
             editorMode: editorMode,
             cardSurface: homeCardSurface
         )
@@ -4581,7 +4581,7 @@ struct HomeView: View {
     /// 一次排好几块时把解好的 `layout` 传进来,不必每块都重新解一遍存档。
     func coverCardWidth(for section: HomeSectionKind, in layout: HomeSectionLayoutConfiguration? = nil) -> CGFloat {
         HomeCoverCardMetrics.width(
-            usesPadMetrics: usesPadMetrics,
+            usesPadMetrics: (layout ?? homeLayout).style(for: section) == .grid ? usesPadMetrics : canvasTraits.usesLargeCoverMetrics,
             isCompactHeight: heightClass.isCompact,
             size: coverSize(for: section, in: layout)
         )

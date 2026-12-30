@@ -13,11 +13,12 @@ struct HomeCanvasTraitsTests {
         HomeCanvasTraits(isPhone: false, isRegularWidth: regular, isCompactHeight: false, width: width, height: height)
     }
 
-    @Test("Duo 内屏横握：卡片照手机的大小，网格列数跟着宽度走，不再按手机固定两列")
+    @Test("Duo 内屏横握放大横排封面，网格列数跟着宽度走")
     func unfoldedPhoneInLandscape() {
         for canvas in [phone(951, 669, regular: true), phone(890, 626, regular: true)] {
             #expect(canvas.isUnfoldedPhone)
             #expect(canvas.isWide)
+            #expect(canvas.usesLargeCoverMetrics)
             #expect(!canvas.usesPadMetrics)
             #expect(canvas.grid == .wide)
             #expect(canvas.grid.followsWidth)
@@ -30,11 +31,13 @@ struct HomeCanvasTraitsTests {
         #expect(!upright.isUnfoldedPhone)
         #expect(!upright.isWide)
         #expect(upright.usesPadMetrics)
+        #expect(upright.usesLargeCoverMetrics)
         #expect(upright.grid == .pad)
 
         for canvas in [phone(466, 678), phone(440, 956), phone(393, 852), phone(320, 568)] {
             #expect(!canvas.isUnfoldedPhone)
             #expect(!canvas.usesPadMetrics)
+            #expect(!canvas.usesLargeCoverMetrics)
             #expect(canvas.grid == .narrow)
             #expect(!canvas.grid.followsWidth)
         }
@@ -52,6 +55,7 @@ struct HomeCanvasTraitsTests {
     func staleOuterWidthWhileUnfolding() {
         let stale = phone(466, 678, regular: true)
         #expect(!stale.usesPadMetrics)
+        #expect(!stale.usesLargeCoverMetrics)
         #expect(stale.grid == .narrow)
     }
 

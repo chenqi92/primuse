@@ -117,7 +117,7 @@ struct HomeInterfaceEditor: View {
                     snapshot: context,
                     books: books,
                     editorMode: true,
-                    usesWideMetrics: canvas.usesPadMetrics,
+                    usesWideMetrics: canvas.usesLargeCoverMetrics,
                     isCompactHeight: canvas.isCompactHeight,
                     allowsWideArrangement: canvas.isWide,
                     gridCanvas: canvas.grid,
