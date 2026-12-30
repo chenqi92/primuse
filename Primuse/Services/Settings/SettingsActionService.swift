@@ -33,7 +33,7 @@ struct SettingsActionService {
         "effects.chain", "effects.reverb", "effects.compressor",
         "lyrics.exploreWordTiming", "appearance.activityStatus", "lyrics.translationEnabled",
         "lyrics.bundledTranslation", "lyrics.romanizationAutoGenerate", "lyrics.simulatedWordTiming",
-        "lyrics.tapToSeek", "lyrics.browseTimeline", "lyrics.blurInactive", "lyrics.interludeDots",
+        "lyrics.tapToSeek", "lyrics.browseTimeline", "lyrics.singAlongButton", "lyrics.blurInactive", "lyrics.interludeDots",
         "lyrics.sourceBadge", "lyrics.menuBar", "lyrics.desktopClickThrough", "lyrics.island",
         "lyrics.islandAlwaysOnTop", "lyrics.islandCompactMenuBar", "lyrics.islandSystemStatus",
         "appearance.lyricsMotion",
@@ -210,6 +210,7 @@ struct SettingsActionService {
         case "lyrics.simulatedWordTiming": preference(PlayerAppearancePreferences.simulatesWordLyricsKey, fallback: PlayerAppearancePreferences.simulatesWordLyricsByDefault)
         case "lyrics.tapToSeek": preference(PlayerAppearancePreferences.tapLyricsToSeekKey, fallback: PlayerAppearancePreferences.tapLyricsToSeekByDefault)
         case "lyrics.browseTimeline": preference(PlayerAppearancePreferences.showsLyricsBrowseTimelineKey, fallback: PlayerAppearancePreferences.showsLyricsBrowseTimelineByDefault)
+        case "lyrics.singAlongButton": preference(PlayerAppearancePreferences.showsLyricsSingAlongButtonKey, fallback: PlayerAppearancePreferences.showsLyricsSingAlongButtonByDefault)
         case "lyrics.blurInactive": preference(PlayerAppearancePreferences.blursInactiveLyricsKey, fallback: PlayerAppearancePreferences.blursInactiveLyricsByDefault)
         case "lyrics.interludeDots": preference(PlayerAppearancePreferences.showsLyricsInterludeKey, fallback: PlayerAppearancePreferences.showsLyricsInterludeByDefault)
         case "lyrics.sourceBadge": preference(PlayerAppearancePreferences.showsLyricsSourceKey, fallback: PlayerAppearancePreferences.showsLyricsSourceByDefault)
@@ -294,6 +295,7 @@ struct SettingsActionService {
         case "lyrics.simulatedWordTiming": defaults.set(enabled, forKey: PlayerAppearancePreferences.simulatesWordLyricsKey)
         case "lyrics.tapToSeek": defaults.set(enabled, forKey: PlayerAppearancePreferences.tapLyricsToSeekKey)
         case "lyrics.browseTimeline": defaults.set(enabled, forKey: PlayerAppearancePreferences.showsLyricsBrowseTimelineKey)
+        case "lyrics.singAlongButton": defaults.set(enabled, forKey: PlayerAppearancePreferences.showsLyricsSingAlongButtonKey)
         case "lyrics.blurInactive": defaults.set(enabled, forKey: PlayerAppearancePreferences.blursInactiveLyricsKey)
         case "lyrics.interludeDots": defaults.set(enabled, forKey: PlayerAppearancePreferences.showsLyricsInterludeKey)
         case "lyrics.sourceBadge": defaults.set(enabled, forKey: PlayerAppearancePreferences.showsLyricsSourceKey)

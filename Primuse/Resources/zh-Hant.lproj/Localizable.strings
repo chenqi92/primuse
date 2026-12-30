@@ -3707,6 +3707,7 @@
 "player_tap_lyrics_to_seek_description" = "輕點同步歌詞可跳至對應位置；捲動歌詞不會跳轉。";
 "player_lyrics_browse_timeline" = "拖動歌詞時顯示標尺";
 "player_lyrics_browse_timeline_description" = "拖動歌詞時顯示定位線與該句時間，可從該句開始播放。";
+"player_lyrics_show_sing_along_button" = "顯示伴唱按鈕";
 "player_lyrics_source_badge" = "顯示歌詞來源";
 "player_lyrics_source_badge_description" = "在歌詞最上方標出這份歌詞從哪裡來：歌詞檔案、內嵌歌詞、音樂伺服器或線上歌詞來源。";
 "lyrics_play_from_line" = "從這句開始播放";

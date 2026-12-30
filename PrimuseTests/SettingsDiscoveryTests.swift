@@ -230,6 +230,39 @@ final class SettingsDiscoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testLyricsSingAlongButtonIsHiddenUntilEnabled() throws {
+        let id = "lyrics.singAlongButton"
+        let key = PlayerAppearancePreferences.showsLyricsSingAlongButtonKey
+        XCTAssertEqual(SettingsCatalog.byID[id]?.page, .lyrics)
+        XCTAssertNil(SettingsCatalog.byID[id]?.macPage)
+        for query in ["麦克风", "伴唱", "microphone"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
+        }
+        XCTAssertTrue(InterfaceLayoutSync.keys.contains(key))
+        XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key))
+        XCTAssertTrue(ListeningShareSettingsPolicy.allowedKeys.contains(key))
+
+        try withService { service, playback, defaults in
+            let player = AudioPlayerService(playbackSettings: playback, activateAudioSession: { _ in })
+            @MainActor func buttonSize() -> CGSize {
+                let controls = NowPlayingLyricsQuickControls(foreground: .white, accent: .blue)
+                    .environment(player)
+                    .defaultAppStorage(defaults)
+                return UIHostingController(rootView: controls).sizeThatFits(in: CGSize(width: 200, height: 200))
+            }
+
+            XCTAssertEqual(service.booleanValue(for: id), false)
+            XCTAssertEqual(buttonSize(), .zero)
+            try service.setEnabled(true, for: id)
+            XCTAssertGreaterThan(buttonSize().width, 0)
+            let restored = SettingsActionService(playback: playback, defaults: defaults)
+            XCTAssertEqual(restored.booleanValue(for: id), true)
+            try restored.setEnabled(false, for: id)
+            XCTAssertEqual(buttonSize(), .zero)
+        }
+    }
+
+    @MainActor
     func testMiniPlayerPinningIsDiscoverableAndPersistsBothStates() throws {
         let id = "player.pinMiniPlayer"
         guard PlayerAppearancePreferences.supportsMiniPlayerPinning else {

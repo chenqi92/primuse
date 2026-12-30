@@ -796,6 +796,7 @@ final class InterfaceLayoutSync {
         PlayerAppearancePreferences.lyricsMotionKey,
         PlayerAppearancePreferences.tapLyricsToSeekKey,
         PlayerAppearancePreferences.showsLyricsBrowseTimelineKey,
+        PlayerAppearancePreferences.showsLyricsSingAlongButtonKey,
         PlayerAppearancePreferences.showsLyricsSourceKey,
         PlayerAppearancePreferences.simulatesWordLyricsKey,
         WordLyricsDiscoveryPreferences.enabledKey,

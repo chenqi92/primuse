@@ -3717,6 +3717,7 @@
 "player_tap_lyrics_to_seek_description" = "동기화된 가사 줄을 탭하면 해당 위치로 이동합니다. 가사를 스크롤해도 재생 위치는 바뀌지 않습니다.";
 "player_lyrics_browse_timeline" = "가사를 드래그할 때 눈금 표시";
 "player_lyrics_browse_timeline_description" = "가사를 드래그하는 동안 안내선과 해당 줄의 시간을 표시하고, 그 줄부터 재생할 수 있습니다.";
+"player_lyrics_show_sing_along_button" = "따라 부르기 버튼 표시";
 "player_lyrics_source_badge" = "가사 출처 표시";
 "player_lyrics_source_badge_description" = "가사 맨 위에 가사를 가져온 곳(가사 파일, 내장 가사, 음악 서버, 온라인 가사 소스)을 표시합니다.";
 "lyrics_play_from_line" = "이 가사부터 재생";

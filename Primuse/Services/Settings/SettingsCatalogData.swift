@@ -130,6 +130,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "lyrics.interludeAlways", titleKey: "player_lyrics_interlude_always", iosPage: .lyrics, macPage: .lyrics, keywords: ["interlude", "dots", "always", "间奏", "三个点", "一直显示"], anchor: "lyrics.interludeDots", macAnchor: "lyrics.interludeAlways"),
         SettingDefinition(id: "lyrics.spokenWordWordHighlight", titleKey: "spoken_word_transcript_word_highlight", iosPage: .lyrics, macPage: nil, keywords: ["transcript", "subtitle", "highlight", "word", "sentence", "podcast", "audiobook", "文字稿", "字幕", "逐字", "整句", "高亮", "播客", "有声书"]),
         SettingDefinition(id: "lyrics.browseTimeline", titleKey: "player_lyrics_browse_timeline", iosPage: .lyrics, macPage: nil, keywords: ["lyrics ruler", "timeline", "歌词标尺", "定位线", "拖动歌词"]),
+        SettingDefinition(id: "lyrics.singAlongButton", titleKey: "player_lyrics_show_sing_along_button", iosPage: .lyrics, macPage: nil, keywords: ["karaoke_microphone", "sing_along_title", "麦克风", "话筒", "伴唱", "麦克风按钮", "microphone", "mic", "sing along", "karaoke"]),
         simulatedWordTiming,
         SettingDefinition(id: "lyrics.wordAlignmentModel", titleKey: "word_alignment_model_title", iosPage: nil, macPage: .lyrics, keywords: ["对齐模型", "高精度", "逐字歌词", "alignment model", "CTC", "word timing"], anchor: "lyrics.simulatedWordTiming", macAnchor: "lyrics.wordAlignmentModel"),
         SettingDefinition(id: "lyrics.playbackCheck", titleKey: "lyrics_check_mode", iosPage: .lyrics, macPage: nil, keywords: ["歌词", "不匹配", "对不上", "偏移", "校准", "lyrics", "offset", "mismatch", "calibrate"]),

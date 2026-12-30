@@ -1,6 +1,11 @@
 import PrimuseKit
 import SwiftUI
 
+extension PlayerAppearancePreferences {
+    static let showsLyricsSingAlongButtonKey = "playerShowsLyricsSingAlongButton"
+    static let showsLyricsSingAlongButtonByDefault = false
+}
+
 enum NowPlayingLyricsQuickControlsPolicy {
     static let sliderHeight: Double = 152
     static let expandedSliderHeight: Double = 184
@@ -181,12 +186,26 @@ extension View {
     }
 }
 
-/// 歌词界面右下角 Apple Music 风格原生液态玻璃星耀麦克风：
-/// 单颗圆钮流体形变为全腔液态玻璃人声滑柱，长按直接开麦唱歌，需要下载模型或切换音效输出时使用系统原生弹窗。
 struct NowPlayingLyricsQuickControls: View {
     let foreground: Color
     let accent: Color
     var onInteraction: (() -> Void)? = nil
+
+    @AppStorage(PlayerAppearancePreferences.showsLyricsSingAlongButtonKey)
+    private var showsSingAlongButton = PlayerAppearancePreferences.showsLyricsSingAlongButtonByDefault
+
+    var body: some View {
+        if showsSingAlongButton {
+            LyricsSingAlongButton(foreground: foreground, accent: accent, onInteraction: onInteraction)
+        }
+    }
+}
+
+/// 歌词页右下角的伴唱按钮，轻点展开人声滑杆，长按开麦。
+private struct LyricsSingAlongButton: View {
+    let foreground: Color
+    let accent: Color
+    let onInteraction: (() -> Void)?
 
     private enum PendingPrompt: Identifiable {
         case modelDownload

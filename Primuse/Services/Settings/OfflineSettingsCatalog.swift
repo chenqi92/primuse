@@ -110,6 +110,7 @@ enum OfflineSettingsCatalog {
         "playerProgressMotion",
         "playerProgressOpacity",
         "playerProgressThickness",
+        "playerShowsLyricsSingAlongButton",
         "playerShowsLyricsSource",
         "playerSimulatesWordLyrics",
         "playerTapArtworkOpensLyrics",

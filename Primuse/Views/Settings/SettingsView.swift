@@ -313,6 +313,8 @@ struct LyricsAppearanceSections: View {
     private var tapLyricsToSeek = PlayerAppearancePreferences.tapLyricsToSeekByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsBrowseTimelineKey)
     private var showsLyricsBrowseTimeline = PlayerAppearancePreferences.showsLyricsBrowseTimelineByDefault
+    @AppStorage(PlayerAppearancePreferences.showsLyricsSingAlongButtonKey)
+    private var showsLyricsSingAlongButton = PlayerAppearancePreferences.showsLyricsSingAlongButtonByDefault
     @AppStorage(PlayerAppearancePreferences.simulatesWordLyricsKey)
     private var simulatesWordLyrics = PlayerAppearancePreferences.simulatesWordLyricsByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsSourceKey)
@@ -537,29 +539,27 @@ struct LyricsAppearanceSections: View {
                 .accessibilityHint(Text("player_lyrics_browse_timeline_description"))
                 .accessibilityIdentifier("playerLyricsBrowseTimelineToggle")
 
+            Toggle("player_lyrics_show_sing_along_button", isOn: $showsLyricsSingAlongButton)
+                .settingsAnchor("lyrics.singAlongButton")
+                .accessibilityIdentifier("playerLyricsSingAlongButtonToggle")
+
             Toggle("player_simulated_word_lyrics", isOn: $simulatesWordLyrics)
                 .settingsAnchor("lyrics.simulatedWordTiming")
                 .accessibilityIdentifier("simulatedWordLyricsToggle")
 
             Toggle(isOn: $showsLyricsSource) {
-                SettingsInfoLabel("player_lyrics_source_badge") {
-                    Text("player_lyrics_source_badge_description")
-                }
+                SettingsInfoLabel("player_lyrics_source_badge") { Text("player_lyrics_source_badge_description") }
             }
             .settingsAnchor("lyrics.sourceBadge")
 
             Toggle(isOn: $showsLyricsInterlude) {
-                SettingsInfoLabel("player_lyrics_interlude_dots") {
-                    Text("player_lyrics_interlude_dots_description")
-                }
+                SettingsInfoLabel("player_lyrics_interlude_dots") { Text("player_lyrics_interlude_dots_description") }
             }
             .settingsAnchor("lyrics.interludeDots")
 
             if showsLyricsInterlude {
                 Toggle(isOn: $showsLyricsInterludeAlways) {
-                    SettingsInfoLabel("player_lyrics_interlude_always") {
-                        Text("player_lyrics_interlude_always_description")
-                    }
+                    SettingsInfoLabel("player_lyrics_interlude_always") { Text("player_lyrics_interlude_always_description") }
                 }
             }
 

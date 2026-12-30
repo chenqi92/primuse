@@ -355,6 +355,7 @@ public enum ListeningShareSettingsPolicy {
         "playerTapArtworkOpensLyrics",
         "primuse.player.showsLyricsInterlude",
         "lyricsInterludeAlwaysVisible",
+        "playerShowsLyricsSingAlongButton",
         "playerShowsLyricsSource",
         "playerSimulatesWordLyrics",
         "primuse.player.controlTint",
