@@ -73,6 +73,26 @@ struct ListeningSongIdentityTests {
         #expect(keys == ["a": "a", "b": "a"])
     }
 
+    @Test func remixCreditsDistinguishRecordingsEvenAtTheSameLength() {
+        let keys = ListeningSongIdentity.groupKeys([
+            member("a", "Lantern [Sky Club. Remix]", "Band", 180),
+            member("b", "Lantern - SKY CLUB Remix", "Band", nil),
+            member("c", "Lantern (Harbour Remix)", "Band", 180),
+            member("d", "Lantern (Remix)", "Band", nil),
+            member("e", "Lantern", "Band", 180),
+        ])
+        #expect(keys == ["a": "a", "b": "a"])
+    }
+
+    @Test func missingRemixNeverUsesAnotherRemixAsItsPlayableCopy() {
+        let event = play("old", "Lantern [Sky Club. Remix]", "Band", day: 2)
+        let other = song("other", title: "Lantern (Harbour Remix)", artist: "Band", duration: 180, source: "nas")
+        let copy = song("copy", title: "Lantern (Sky Club Remix) [Remastered]", artist: "Band", duration: 180, source: "nas")
+        #expect(ListeningSongIdentity.libraryCandidates(events: [event], songs: [other]).isEmpty)
+        #expect(ListeningSongIdentity.candidateFilterRequirements(for: [event]).matches(copy))
+        #expect(ListeningSongIdentity.libraryCandidates(events: [event], songs: [other, copy]) == ["old": ["copy"]])
+    }
+
     @Test func groupsDoNotChainThroughAMiddleCopy() {
         // a 与 b 差 2.5 秒、b 与 c 差 2.5 秒，但 a 与 c 差 5 秒：c 不能借 b 连进来。
         let keys = ListeningSongIdentity.groupKeys([

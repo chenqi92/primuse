@@ -128,12 +128,28 @@ public enum ExternalTrackMatchPolicy {
     /// ` - xxx` 形式的后缀都视为附注：附注里认得出的版本关键词进标记，其余（feat.、
     /// Remaster、电视剧插曲…）直接丢掉，不影响匹配。
     public static func splitTitle(_ title: String) -> (core: String, markers: Set<VersionMarker>) {
+        let parts = splitTitle(title, preservingRemixes: false)
+        return (parts.core, parts.markers)
+    }
+
+    /// 服务器累计次数常没有时长，听歌排行需保留混音署名。目录粗筛仍按同一歌名主体查找。
+    static func splitTitle(
+        _ title: String, preservingRemixes: Bool
+    ) -> (core: String, markers: Set<VersionMarker>, recording: String) {
         let (core, annotations) = titleParts(title, keepingAnnotations: true)
+        let normalized = normalize(core)
+        var recording = normalized
         var found = Set<VersionMarker>()
-        for annotation in annotations { found.formUnion(markers(in: annotation)) }
+        for annotation in annotations {
+            let labels = markers(in: annotation)
+            found.formUnion(labels)
+            if preservingRemixes, !normalized.isEmpty, labels.contains(.remix) {
+                recording += "\u{1f}" + normalize(annotation)
+            }
+        }
         // 主体里直接写着「Live版」之类，也要认出来。
         found.formUnion(markers(in: core, requireWholeAnnotation: true))
-        return (normalize(core), found)
+        return (normalized, found, recording)
     }
 
     /// 筛选歌名桶时不需要版本标记；只为筛中的候选建立完整匹配键。

@@ -229,7 +229,7 @@ public extension ListeningSongIdentity {
                 songsBySubsonicKey[subsonic, default: []].append(song)
             }
             if !wantedCoreTitles.isEmpty {
-                let core = cachedCoreTitle(song.title)
+                let core = cachedRecordingTitle(song.title)
                 if wantedCoreTitles.contains(core) {
                     let key = cachedKey(
                         songID: song.id,

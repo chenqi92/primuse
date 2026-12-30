@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 
 @testable import PrimuseKit
@@ -222,6 +223,53 @@ struct ListeningLedgerTests {
         try ledger.insert([play("b", 12)], pending: false)
         #expect(try ledger.page(limit: 10).isEmpty)
         #expect(try ledger.summary(period: .all).plays == 0)
+    }
+
+    @Test func serverCountersStayWithTheirRemixWithoutDuplicatingLocalPlays() throws {
+        let ledger = try ListeningLedger(path: "")
+        let local = play("a", 0, title: "Lantern [Sky Club. Remix]")
+        try ledger.insert([local], calendar: calendar)
+        let payload = ServerListeningStatsPayload(
+            accountFingerprint: "demo", temporalDetail: .aggregate, tracks: [
+                .init(remoteTrackID: "a", title: local.title, artist: local.artist, playCount: 281, lastPlayedAt: start),
+                .init(remoteTrackID: "b", title: "Lantern (Harbour Remix)", artist: local.artist, playCount: 451, lastPlayedAt: start)
+            ])
+        let index = try ServerListeningPlayIndex(events: [], songKey: { $0.remoteTrackID })
+        let merged = try ledger.merging(
+            [.init(sourceID: local.sourceID, payload: payload, plays: index, aggregateKeys: ["a", "b"])], calendar: calendar)
+        let now = start.addingTimeInterval(60)
+        let stats = try merged.statistics(period: .all, now: now, calendar: calendar)
+        #expect(stats.summary.plays == 732)
+        #expect(stats.summary.uniqueSongs == 2)
+        #expect(stats.songs.map(\.playCount) == [451, 281])
+        #expect(stats.songs.last?.title == local.title)
+        #expect(try ledger.summary(period: .all, now: now, calendar: calendar).plays == 1)
+    }
+
+    @Test func oldMergedRemixRanksSeparateOnUpgradeAndKeepSyncState() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let now = start.addingTimeInterval(60)
+        do {
+            let ledger = try ListeningLedger(path: file.path)
+            try ledger.insert([
+                play("a", 0, title: "Lantern [Sky Club Remix]"),
+                play("b", 1, title: "Lantern (Sky Club Remix)"),
+                play("c", 2, title: "Lantern (Sky Club Remix)")
+            ], calendar: calendar)
+            try ledger.acknowledge([("a", start)])
+            // 还原旧版账本中标题不同、但三份记录共用一个榜单位置的情况。
+            try ledger.database.write { db in
+                try db.execute(sql: "UPDATE listenCopy SET title='Lantern (Harbour Remix)' WHERE songID='c'")
+                try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier='listening-remix-labels'")
+            }
+            #expect(try ledger.ranks(period: .all, category: .songs, limit: 5, now: now).map(\.playCount) == [3])
+        }
+        let upgraded = try ListeningLedger(path: file.path)
+        #expect(try upgraded.ranks(period: .all, category: .songs, limit: 5, now: now).map(\.playCount) == [2, 1])
+        #expect(try upgraded.summary(period: .all, now: now, calendar: calendar).uniqueSongs == 2)
+        #expect(try upgraded.page(limit: 5).count == 3)
+        #expect(try upgraded.page(limit: 5, pendingOnly: true).map(\.songID) == ["c", "b"])
     }
 
     @Test func serverProjectionMatchesOnceAndDoesNotInventDatesOrLocalHistory() throws {

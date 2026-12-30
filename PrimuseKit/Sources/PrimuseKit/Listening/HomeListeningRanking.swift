@@ -613,7 +613,7 @@ public enum HomeFolderPinStorage {
 ///
 /// 认法与播放时「源连不上就换别的源里的同一首」（`MusicLibrary.otherCopies`）是同一条：
 /// `ExternalTrackMatchPolicy` 判为 confident —— 歌名主体一致、版本标记（现场、伴奏、混音…）一致、
-/// 歌手有交集、两边都知道时长时相差不超过 3 秒。只有歌名对得上、缺歌手或时长差得多的都不并。
+/// 歌手有交集、两边都知道时长时相差不超过 3 秒。混音还要求署名相符，避免缺少时长时把不同版本的次数相加。
 public enum ListeningSongIdentity {
     public struct Member: Sendable, Hashable {
         public let songID: String
@@ -687,7 +687,11 @@ public enum ListeningSongIdentity {
     }
 
     static func cachedCoreTitle(_ title: String) -> String {
-        NormalizationCache.shared.coreTitle(title)
+        NormalizationCache.shared.titleParts(title).core
+    }
+
+    static func cachedRecordingTitle(_ title: String) -> String {
+        NormalizationCache.shared.titleParts(title).recording
     }
 
     /// 听歌回顾用的播放记录；时长从 `traits` 查。
@@ -739,10 +743,7 @@ public enum ListeningSongIdentity {
         static let shared = NormalizationCache()
         private static let capacity = 20_000
 
-        private struct TitleParts {
-            let core: String
-            let markers: Set<ExternalTrackMatchPolicy.VersionMarker>
-        }
+        typealias TitleParts = (core: String, markers: Set<ExternalTrackMatchPolicy.VersionMarker>, recording: String)
 
         private let lock = NSLock()
         private var titles: [String: TitleParts] = [:]
@@ -753,22 +754,17 @@ public enum ListeningSongIdentity {
             var tokens = Set<String>()
             for artist in member.artists { tokens.formUnion(artistTokens(artist)) }
             return ExternalTrackMatchPolicy.Key(
-                coreTitle: title.core, versionMarkers: title.markers,
+                coreTitle: title.recording, versionMarkers: title.markers,
                 artistTokens: tokens, duration: member.duration
             )
         }
 
-        func coreTitle(_ title: String) -> String {
-            titleParts(title).core
-        }
-
-        private func titleParts(_ title: String) -> TitleParts {
+        func titleParts(_ title: String) -> TitleParts {
             lock.lock()
             let cached = titles[title]
             lock.unlock()
             if let cached { return cached }
-            let (core, markers) = ExternalTrackMatchPolicy.splitTitle(title)
-            let parts = TitleParts(core: core, markers: markers)
+            let parts = ExternalTrackMatchPolicy.splitTitle(title, preservingRemixes: true)
             lock.lock()
             if titles.count >= Self.capacity { titles.removeAll(keepingCapacity: true) }
             titles[title] = parts

@@ -108,6 +108,24 @@ public final class ListeningLedger: Sendable {
                     ) WITHOUT ROWID;
                     """)
         }
+        migrator.registerMigration("listening-remix-labels") { db in
+            // 只重算同一歌名主体下存在不同标题的分组，保留每份文件的播放事件与同步状态。
+            var after = ""
+            while true {
+                let cores = try String.fetchAll(db, sql: """
+                    SELECT core FROM listenCopy WHERE core > ?
+                    GROUP BY core HAVING min(title) <> max(title) ORDER BY core LIMIT 128
+                    """, arguments: [after])
+                guard let last = cores.last else { break }
+                for core in cores {
+                    try Task.checkCancellation()
+                    var dirty = Set<Int64>()
+                    try Self.regroup(db, core: core, dirty: &dirty)
+                    try Self.updateGroups(db, dirty)
+                }
+                after = last
+            }
+        }
         try migrator.migrate(database)
     }
 

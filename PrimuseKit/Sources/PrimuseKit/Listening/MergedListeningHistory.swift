@@ -65,10 +65,20 @@ public enum MergedListeningHistory {
         var repeats = 0
         var step = 0
 
-        let serverBySong = Dictionary(grouping: server, by: \.songKey)
-        let wanted = Set(serverBySong.keys)
+        try Task.checkCancellation()
+        var serverBySong: [String: [ServerPlay]] = [:]
+        for (index, play) in server.enumerated() {
+            if index.isMultiple(of: 4096) { try Task.checkCancellation() }
+            guard play.time.isFinite else {
+                keptRefs.append(play.ref)
+                continue
+            }
+            serverBySong[play.songKey, default: []].append(play)
+        }
         var localBySong: [String: [LocalPlay]] = [:]
-        for play in local where wanted.contains(play.songKey) {
+        for (index, play) in local.enumerated() {
+            if index.isMultiple(of: 4096) { try Task.checkCancellation() }
+            guard play.start.isFinite, serverBySong[play.songKey] != nil else { continue }
             localBySong[play.songKey, default: []].append(play)
         }
 
@@ -98,6 +108,7 @@ public enum MergedListeningHistory {
                 let nextStart = index + 1 < locals.count ? locals[index + 1].start : Double.infinity
                 // 比这次的窗口还早的，之后的本机播放窗口只会更靠后，不会再认走它们。
                 while next < distinct.count, distinct[next].time < earliest {
+                    if next.isMultiple(of: 4096) { try Task.checkCancellation() }
                     keptRefs.append(distinct[next].ref)
                     next += 1
                 }
@@ -107,11 +118,14 @@ public enum MergedListeningHistory {
                 }
             }
             while next < distinct.count {
+                if next.isMultiple(of: 4096) { try Task.checkCancellation() }
                 keptRefs.append(distinct[next].ref)
                 next += 1
             }
         }
+        try Task.checkCancellation()
         keptRefs.sort()
+        try Task.checkCancellation()
         return Result(keptRefs: keptRefs, matchedCount: matched, repeatCount: repeats)
     }
 
@@ -123,7 +137,7 @@ public enum MergedListeningHistory {
     ) -> [String: Int] {
         var excess: [String: Int] = [:]
         for (songKey, count) in serverCounts {
-            let missing = count - mergedCounts[songKey, default: 0]
+            let missing = max(count, 0) - max(mergedCounts[songKey, default: 0], 0)
             if missing > 0 { excess[songKey] = missing }
         }
         return excess
