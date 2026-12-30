@@ -198,11 +198,9 @@ enum MergedListeningServers {
     ) async -> Gathered {
         var gathered = Gathered()
         guard let stats else { return gathered }
+        await stats.loadCachedIfNeeded(for: sources)
         for source in sources {
-            if await stats.musicPayload(for: source) == nil {
-                _ = await stats.loadCachedIfNeeded(for: source)
-                guard !Task.isCancelled else { return gathered }
-            }
+            guard !Task.isCancelled else { return gathered }
             // 刷新一次要把整份历史重新下载。首页上的「全部」是默认而不是用户的选择，只在不计流量的网络上刷，
             // 连续失败的来源按次数拉长间隔；统计页是用户主动打开的。
             if MergedListeningRefreshPolicy.allowsBackgroundRefresh(
@@ -220,8 +218,8 @@ enum MergedListeningServers {
                     )
                 }
             }
-            let state = stats.state(for: source)
             let payload = await stats.musicPayload(for: source)
+            let state = stats.state(for: source)
             gathered.statuses.append(MergedListeningSourceStatus(
                 id: source.id, name: source.name,
                 kind: MergedListeningSourceStatus.classify(

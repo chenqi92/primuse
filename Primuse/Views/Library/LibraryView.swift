@@ -700,7 +700,7 @@ struct LibraryView: View {
     /// 歌曲模型不在内存里时 MV、有声书、环境音入口上的头三首(从曲库目录读,见 `LibraryHubReleased`)。
     @State private var releasedTileSongs: [LibrarySection: [Song]] = [:]
     @State private var loadedTileKey: HubRefreshKey?
-    /// 最后一次答出的收藏区显示顺序(模型在内存里现算,不在时从曲库目录对;此刻答不了时照它摆,见 `shownPins`)。
+    /// 只保存已核对完整的顺序，首次加载时可先展示部分收藏。
     @State private var lastVisiblePins: [LibraryPinReference]?
     @AppStorage(LibraryHubStartupPreview.storageKey) private var hubPreviewData: Data?
 
@@ -760,21 +760,12 @@ struct LibraryView: View {
             || !library.smartPlaylists.isEmpty
             || !radioStationsStore.stations.isEmpty
     }
-    /// 收藏区的显示顺序（见 `FavoriteCollectionStore`），已经去掉对不上的。模型不在内存里时从曲库目录对(U3c,
-    /// `LibraryHubPins`),有一项此刻答不了时为 nil。
-    private var visiblePins: [LibraryPinReference]? {
+    private var favoriteShelf: LibraryHubPins.Shelf {
         _ = quickAccessRawValue
         _ = folderPinsRawValue
-        return LibraryHubPins.visible(library: library, playlists: regularPlaylists, folderIndex: favoriteFolderModel.index)
+        return LibraryHubPins.shelf(library: library, playlists: regularPlaylists, folderIndex: favoriteFolderModel.index)
     }
-    /// 收藏区此刻按哪一份摆:答得出就用此刻的(模型在内存里现算,不在时从曲库目录对,U3c),答不了时用最后一次答出的。
-    private var shownPins: [LibraryPinReference]? {
-        visiblePins ?? lastVisiblePins
-    }
-    /// 资料库首页的收藏货架只摆前面这些，其余在「查看全部」里。
-    private var shelfPins: [LibraryPinReference] {
-        Array((shownPins ?? []).prefix(usesMinimalSectionControls ? 12 : 20))
-    }
+    private var shelfLimit: Int { usesMinimalSectionControls ? 12 : 20 }
     /// 放掉之后曲库目录读不了而货架还要整库(书的收藏、没有目录索引时目录的收藏、一次都没答出过时):入口占用模型直到它回来。
     private var shelfNeedsTheSongModel: Bool {
         guard !library.isReady, visibleLibrarySections.contains(.favorites), library.readableCatalogReader == nil else { return false }
@@ -1168,6 +1159,8 @@ struct LibraryView: View {
 
     private var libraryHub: some View {
         let key = HubRefreshKey(scope: hubScope, ready: library.isReady, live: hubIsLive, revision: artworkPreviewRevision)
+        let shelf = visibleLibrarySections.contains(.favorites) ? favoriteShelf : nil
+        let pins = (shelf?.showing(previous: lastVisiblePins)).map { Array($0.prefix(shelfLimit)) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 LibraryOfflineModeBanner(horizontalInset: 16)
@@ -1179,18 +1172,18 @@ struct LibraryView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                 }
-                browseLibrarySection
+                browseLibrarySection(pins: pins, count: shelf?.complete?.count)
             }
             .padding(.top, 8)
             .padding(.bottom, 32)
         }
         .pmExtendsUnderVerticalBar()
-        .onChange(of: visiblePins, initial: true) { _, pins in
+        .onChange(of: shelf?.complete, initial: true) { _, pins in
             if let pins { lastVisiblePins = pins }
         }
         .background {
-            if (library.isReady || library.readableCatalogReader != nil) && hasFolderFavorites {
-                HomeDiscoveryObserver(model: favoriteFolderModel)
+            if shelf != nil, (library.isReady || library.readableCatalogReader != nil), hasFolderFavorites {
+                HomeDiscoveryObserver(model: favoriteFolderModel, requiresIndex: true)
             }
         }
         .task(id: key) {
@@ -1222,10 +1215,10 @@ struct LibraryView: View {
         .accessibilityIdentifier("library.hub")
     }
 
-    private var quickAccessSection: some View {
+    private func quickAccessSection(pins: [LibraryPinReference], count: Int?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader("library_quick_access") {
-                if !(shownPins ?? []).isEmpty {
+                if !pins.isEmpty {
                     NavigationLink(value: LibrarySection.favorites) {
                         HStack(spacing: 5) {
                             Text("see_all")
@@ -1245,7 +1238,7 @@ struct LibraryView: View {
                     alignment: .leading,
                     spacing: 24
                 ) {
-                    quickAccessItems
+                    quickAccessItems(pins: pins, count: count)
                 }
                 .padding(.horizontal, 16)
                 // iPhone Duo 竖栏：最右一列封面伸进竖栏，系统的玻璃胶囊浮在上面。
@@ -1253,7 +1246,7 @@ struct LibraryView: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
-                        quickAccessItems
+                        quickAccessItems(pins: pins, count: count)
                     }
                     .padding(.horizontal, 16)
                 }
@@ -1263,9 +1256,9 @@ struct LibraryView: View {
         }
     }
 
-    private var quickAccessItems: some View {
+    private func quickAccessItems(pins: [LibraryPinReference], count: Int?) -> some View {
         Group {
-            ForEach(shelfPins) { @Sendable pin in
+            ForEach(pins) { @Sendable pin in
                 LazyItemCell {
                     pinnedItemCard(pin)
                 }
@@ -1274,7 +1267,7 @@ struct LibraryView: View {
             Button {
                 showQuickAccessEditor = true
             } label: {
-                addQuickAccessLabel
+                addQuickAccessLabel(count: count)
             }
             .buttonStyle(.plain)
         }
@@ -1292,15 +1285,15 @@ struct LibraryView: View {
         return [GridItem(.flexible())]
     }
 
-    private var browseLibrarySection: some View {
+    private func browseLibrarySection(pins: [LibraryPinReference]?, count: Int?) -> some View {
         Group {
             if !visibleLibrarySections.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     LazyVStack(spacing: 10) {
-                        ForEach(browseRuns) { @Sendable run in
+                        ForEach(browseRuns(showsShelf: pins != nil)) { @Sendable run in
                             LazyItemCell {
                                 if run.isQuickAccess {
-                                    quickAccessSection
+                                    quickAccessSection(pins: pins ?? [], count: count)
                                         .padding(.vertical, 8)
                                 } else {
                                     LazyVGrid(columns: browseCategoryColumns, spacing: 10) {
@@ -1329,7 +1322,7 @@ struct LibraryView: View {
     /// 「快速访问」不是等高的入口卡片, 而是一条整幅的横向货架 —— 混进两列网格
     /// 会把它所在的那一行撑到两百多点, 旁边的入口卡片跟着被吊在半空。所以货架
     /// 始终独占一行, 只有入口卡片进网格; 用户排的分区顺序不变。
-    private var browseRuns: [LibraryBrowseRun] {
+    private func browseRuns(showsShelf: Bool) -> [LibraryBrowseRun] {
         var runs: [LibraryBrowseRun] = []
         var pending: [LibrarySection] = []
 
@@ -1345,7 +1338,7 @@ struct LibraryView: View {
 
         for section in visibleLibrarySections {
             if section == .favorites {
-                guard library.isReady || hubIsLive, shownPins != nil else { continue }
+                guard library.isUsable, showsShelf else { continue }
                 flushPending()
                 runs.append(LibraryBrowseRun(
                     id: "quickAccess",
@@ -1428,10 +1421,10 @@ struct LibraryView: View {
         .contentShape(Rectangle())
     }
 
-    private var addQuickAccessLabel: some View {
+    private func addQuickAccessLabel(count: Int?) -> some View {
         quickAccessLabel(
             title: String(localized: "library_add_quick_access"),
-            subtitle: String(format: String(localized: "favorites_count_format"), (shownPins ?? []).count)
+            subtitle: count.map { String(format: String(localized: "favorites_count_format"), $0) } ?? ""
         ) { size in
             ZStack {
                 RoundedRectangle(cornerRadius: quickAccessCoverStyle == .circle ? size / 2 : 16, style: .continuous)
@@ -2028,6 +2021,7 @@ struct LibraryView: View {
         let shownSelection = artworkPreviewSelection
         let playlistsSnapshot = PlaylistHiddenState.shared.visible(regularPlaylists)
         let radioSnapshot = radioStationsStore.stations
+        let shelfPins = (favoriteShelf.showing(previous: lastVisiblePins) ?? []).prefix(shelfLimit)
         let pinnedAlbumIDs = Set(shelfPins.compactMap { pin in
             pin.kind == .album ? pin.itemID : nil
         })

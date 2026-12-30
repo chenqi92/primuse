@@ -42,6 +42,7 @@ struct HomeListeningRankingSection: View {
     private struct Board {
         let request: Request
         let ranks: [HomeListeningRank]
+        let notes: MergedListeningNotes
     }
     @MainActor private static var lastBoard: Board?
 
@@ -51,6 +52,7 @@ struct HomeListeningRankingSection: View {
         else { return }
         _category = State(initialValue: board.request.category)
         _ranks = State(initialValue: board.ranks)
+        _mergedNotes = State(initialValue: board.notes)
         _rankedCategory = State(initialValue: board.request.category)
         _rankedPeriod = State(initialValue: board.request.period)
         _isLoading = State(initialValue: false)
@@ -178,8 +180,10 @@ struct HomeListeningRankingSection: View {
         #endif
         .task(id: playerCoversContent ? nil : currentRequest) {
             guard !playerCoversContent else { return }
-            // 刚收起播放页、正在滑时先等停稳（最多几秒），不和转场抢。
-            await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 5)
+            // 只有已展示的同一张榜静默更新时才让出转场时间。
+            if !ranks.isEmpty, preparedRequest?.category == category, preparedRequest?.period == period {
+                await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 5)
+            }
             guard !Task.isCancelled, !playerCoversContent else { return }
             await refresh()
         }
@@ -601,29 +605,38 @@ struct HomeListeningRankingSection: View {
         // spinner height and repeatedly move it across the visible boundary.
         guard preparedRequest != request else { return }
         isLoading = ranks.isEmpty
+        let preview: (@MainActor (HomeListeningMergedRanking.Output) -> Void)?
+        if ranks.isEmpty {
+            preview = { local in
+                guard !Task.isCancelled, currentRequest == request, !playerCoversContent else { return }
+                preparedRequest = nil
+                showBoard(local, request: request)
+            }
+        } else {
+            preview = nil
+        }
         guard let merged = await HomeListeningMergedRanking.compute(
             sources: eligibleServerSources, stats: serverStats, reader: PlaybackCatalogAccess.reader(for: library),
             limit: max(20, expandedRankLimit + 1),
             membership: MergedListeningServers.membershipRevision(of: library),
             folders: category == .folders ? model.index : nil,
             period: period, category: category, calendar: request.calendar,
-            artistNameConfiguration: request.artistNameConfiguration
+            artistNameConfiguration: request.artistNameConfiguration, onLocal: preview
         ), !Task.isCancelled, currentRequest == request else {
             if !Task.isCancelled { isLoading = false }
             return
         }
-        if merged.ranks != ranks { ranks = merged.ranks }
-        if merged.notes != mergedNotes { mergedNotes = merged.notes }
-        finishBoard(merged.ranks, request: request)
+        showBoard(merged, request: request)
+        preparedRequest = request
+        Self.lastBoard = Board(request: request, ranks: merged.ranks, notes: merged.notes)
     }
 
-    /// 都按播放记录的时间算，时长可以显示。
-    private func finishBoard(_ result: [HomeListeningRank], request: Request) {
-        rankedCategory = category
-        rankedPeriod = period
+    private func showBoard(_ board: HomeListeningMergedRanking.Output, request: Request) {
+        if board.ranks != ranks { ranks = board.ranks }
+        if board.notes != mergedNotes { mergedNotes = board.notes }
+        rankedCategory = request.category
+        rankedPeriod = request.period
         isLoading = false
-        preparedRequest = request
-        Self.lastBoard = Board(request: request, ranks: result)
     }
 }
 

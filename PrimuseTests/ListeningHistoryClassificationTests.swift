@@ -449,6 +449,29 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         XCTAssertEqual(try ledger.summary(period: .all).plays, 0)
     }
 
+    func testServerHistoryLooksUpKnownIDsAndOnlyScansPathsForLegacyRecords() async throws {
+        let music = song("music", path: "/songs/one.mp3")
+        let book = song("book", genre: "Audiobook", path: "/songs/two.mp3")
+        let library = try await library([music, book])
+        let lookup = try XCTUnwrap(library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel)
+        let context = PlayHistoryStore.Classification(library: lookup)
+        func filtered(_ id: String?) -> [String] {
+            let payload = ServerListeningStatsPayload(accountFingerprint: "a", temporalDetail: .aggregate, tracks: [
+                .init(remoteTrackID: "one", title: "Music", playCount: 1, content: .init(songID: music.id, filePath: music.filePath)),
+                .init(remoteTrackID: "two", title: "Chapter", playCount: 1, content: id.map { .init(songID: $0, filePath: book.filePath) })
+            ])
+            return ServerListeningStatsService.musicPayload(payload, sourceID: "nas", classification: context).tracks.map(\.remoteTrackID)
+        }
+        let before = lookup.catalog.walkedRows
+        XCTAssertEqual(filtered(book.id), ["one"])
+        XCTAssertEqual(lookup.catalog.walkedRows.identities, before.identities)
+        XCTAssertEqual(lookup.catalog.walkedRows.songs, before.songs)
+        XCTAssertEqual(filtered(nil), ["one"])
+        XCTAssertEqual(filtered("old-id"), ["one"])
+        XCTAssertGreaterThan(lookup.catalog.walkedRows.identities, before.identities)
+        XCTAssertEqual(lookup.catalog.walkedRows.songs, before.songs)
+    }
+
     func testServerAggregateEventsAndCumulativeCountersUseTheSameClassification() async throws {
         let music = song("server-music", path: "/songs/music.mp3")
         let book = song("server-book", path: "/songs/book.m4b")

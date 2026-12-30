@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 // MARK: - 按行问「这张专辑、这位艺人有没有可见的音乐」
 
@@ -19,5 +20,34 @@ extension LibraryCatalog {
     static func visibleArtistProbe(_ artistKey: String) -> String {
         "EXISTS (SELECT 1 FROM artistSourceStat st WHERE st.artistRef = \(artistKey) AND st.kind = 0"
             + " AND st.sourceKey IN (\(enabledSourcesSQL)))"
+    }
+
+    /// 收藏按折叠后的专辑名和署名认，不能只取一个专辑 id（同名多版本都要保留）。
+    /// 署名的分组规则与收藏相同，先按 artistRef 缩小范围，再对候选核实收藏键。
+    public func favoriteAlbumKeys(_ favorites: [LibraryFavorite], unknownArtistName: String) throws -> LibraryCatalogKeyList {
+        let order = Dictionary(favorites.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: min)
+        var owners = Set(favorites.map { ArtistIdentityPolicy.groupingKey($0.artistName) })
+        if owners.contains("") { owners.insert(ArtistIdentityPolicy.groupingKey(unknownArtistName)) }
+        let ids = owners.map(LibraryGroupingReference.hashID)
+        return try reader.read { db in
+            let revision = try Self.revision(in: db)
+            let filter = try Self.visibleSplitsLibrary(in: db) ? " AND \(Self.visibleAlbumProbe("album.key"))" : ""
+            var matches: [(key: Int32, offset: Int)] = []
+            for chunk in Self.chunks(of: ids) {
+                let rows = try Row.fetchCursor(db, sql: """
+                    SELECT key, title, artistName FROM album
+                    WHERE artistRef IN (SELECT ref FROM artistRef WHERE id IN (\(Self.placeholders(chunk.count))))\(filter)
+                    ORDER BY \(Self.albumWallOrder(db))
+                    """, arguments: StatementArguments(chunk))
+                try rows.forEachReleasingTemporaries { row in
+                    let id = LibraryFavoriteKey.id(kind: .album, albumTitle: row[1], artistName: row[2],
+                                                   unknownArtistName: unknownArtistName)
+                    if let offset = order[id] { matches.append((try Self.rowid32(row[0]), offset)) }
+                    return true
+                }
+            }
+            matches.sort { $0.offset < $1.offset }
+            return LibraryCatalogKeyList(keys: ContiguousArray(matches.lazy.map(\.key)), revision: revision)
+        }
     }
 }

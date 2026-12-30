@@ -46,14 +46,17 @@ actor ServerListeningStatsSnapshotStore {
     }
 
     func load(for source: MusicSource) -> LoadResult? {
-        guard let read = readLatestEnvelope() else { return nil }
-        guard let snapshot = read.envelope.snapshots.last(where: {
-            $0.isValid(for: source)
-        }) else { return nil }
-        return LoadResult(
-            snapshot: snapshot,
-            recoveredFromBackup: read.recoveredFromBackup
-        )
+        load(for: [source])[source.id]
+    }
+
+    func load(for sources: [MusicSource]) -> [String: LoadResult] {
+        guard !sources.isEmpty, let read = readLatestEnvelope() else { return [:] }
+        var results: [String: LoadResult] = [:]
+        for source in sources {
+            guard let snapshot = read.envelope.snapshots.last(where: { $0.isValid(for: source) }) else { continue }
+            results[source.id] = LoadResult(snapshot: snapshot, recoveredFromBackup: read.recoveredFromBackup)
+        }
+        return results
     }
 
     func save(_ snapshot: ServerListeningStatsSnapshot) throws {
@@ -300,46 +303,36 @@ extension ServerListeningStatsService {
     /// Loads the persisted snapshot from disk if not yet in memory, without starting a network request.
     @discardableResult
     func loadCachedIfNeeded(for source: MusicSource) async -> SourceSnapshotState {
-        guard !clearingCache else { return SourceSnapshotState() }
+        await loadCachedIfNeeded(for: [source])
+        return state(for: source)
+    }
+
+    /// 各个源共用一个快照文件。一次解码并一起发布，避免首页每读到一个源就取消重启。
+    func loadCachedIfNeeded(for sources: [MusicSource]) async {
+        guard !clearingCache else { return }
         let epoch = cacheGeneration
-        guard source.isEnabled,
-              !source.isDeleted,
-              source.type.serverListeningStatsCapability != .unavailable else {
-            sourceStatesByID.removeValue(forKey: source.id)
-            perSourceMusicPayloadCache.removeValue(forKey: source.id)
-            snapshotsRevision &+= 1
-            return SourceSnapshotState()
-        }
-
-        var entry = sourceStatesByID[source.id] ?? SourceSnapshotState()
-        if let existing = entry.snapshot, !existing.isValid(for: source) {
-            entry.snapshot = nil
-            entry.staleReasons = []
-            entry.errorMessage = nil
-            sourceStatesByID[source.id] = entry
-            perSourceMusicPayloadCache.removeValue(forKey: source.id)
-            snapshotsRevision &+= 1
-        }
-
-        if entry.snapshot == nil {
-            if let cached = await snapshotStore.load(for: source) {
-                guard !Task.isCancelled, epoch == cacheGeneration else { return state(for: source) }
-                var updated = sourceStatesByID[source.id] ?? SourceSnapshotState()
-                if updated.snapshot == nil || updated.snapshot?.isValid(for: source) == false {
-                    updated.snapshot = cached.snapshot
-                    updated.staleReasons = staleReasons(
-                        for: cached.snapshot,
-                        recoveredFromBackup: cached.recoveredFromBackup
-                    )
-                    sourceStatesByID[source.id] = updated
+        var missing: [MusicSource] = []
+        for source in sources {
+            guard source.isEnabled, !source.isDeleted, source.type.serverListeningStatsCapability != .unavailable else {
+                perSourceMusicPayloadCache.removeValue(forKey: source.id)
+                if sourceStatesByID.removeValue(forKey: source.id) != nil { snapshotsRevision &+= 1 }
+                continue
+            }
+            var entry = sourceStatesByID[source.id] ?? SourceSnapshotState()
+            guard let existing = entry.snapshot, existing.isValid(for: source) else {
+                if entry.snapshot != nil {
+                    entry.snapshot = nil
+                    entry.staleReasons = []
+                    entry.errorMessage = nil
+                    sourceStatesByID[source.id] = entry
+                    perSourceMusicPayloadCache.removeValue(forKey: source.id)
                     snapshotsRevision &+= 1
                 }
-                entry = updated
+                missing.append(source)
+                continue
             }
-        } else if let existing = entry.snapshot {
             let updatedStale = staleReasons(
-                for: existing,
-                recoveredFromBackup: entry.staleReasons.contains(.recoveredBackup)
+                for: existing, recoveredFromBackup: entry.staleReasons.contains(.recoveredBackup)
             ).union(entry.staleReasons.intersection([.refreshFailed]))
             if updatedStale != entry.staleReasons {
                 entry.staleReasons = updatedStale
@@ -347,7 +340,19 @@ extension ServerListeningStatsService {
                 snapshotsRevision &+= 1
             }
         }
-        return entry
+        guard !missing.isEmpty else { return }
+        let cached = await snapshotStore.load(for: missing)
+        guard !Task.isCancelled, epoch == cacheGeneration else { return }
+        var changed = false
+        for (id, result) in cached {
+            var updated = sourceStatesByID[id] ?? SourceSnapshotState()
+            guard updated.snapshot == nil else { continue }
+            updated.snapshot = result.snapshot
+            updated.staleReasons = staleReasons(for: result.snapshot, recoveredFromBackup: result.recoveredFromBackup)
+            sourceStatesByID[id] = updated
+            changed = true
+        }
+        if changed { snapshotsRevision &+= 1 }
     }
 
     func shouldRefreshInBackground(for source: MusicSource) -> Bool {
@@ -473,19 +478,72 @@ extension ServerListeningStatsService {
         }
     }
 
+    /// 快照一般带本机可用的歌曲 id。按播放过的曲目分批取，旧快照或换过 id 的记录才按路径补认。
+    nonisolated private static func catalogMusicFlags(
+        _ payload: ServerListeningStatsPayload, sourceID: String, classification: PlayHistoryStore.Classification
+    ) -> [String: Bool] {
+        guard let lookup = classification.library, lookup.pendingWrites.answersLikeMemory else { return [:] }
+        var requests: [String: String] = [:]
+        func request(_ remote: String, _ content: ServerListeningContent?) {
+            if requests[remote]?.isEmpty != false { requests[remote] = content?.songID ?? "" }
+        }
+        for item in payload.tracks { request(item.remoteTrackID, item.content) }
+        for item in payload.cumulativeTracks ?? [] { request(item.remoteTrackID, item.content) }
+        for event in payload.events { request(event.remoteTrackID, event.content) }
+        var flags: [String: Bool] = [:]
+        func stem(_ path: String) -> String {
+            ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        }
+        func resolve(_ ids: [String: String]) {
+            var batch: [(remote: String, id: String)] = []
+            func flush() {
+                defer { batch.removeAll(keepingCapacity: true) }
+                guard !batch.isEmpty, let songs = try? lookup.songs(ids: batch.map(\.id)) else { return }
+                for (item, song) in zip(batch, songs) {
+                    guard let song, song.sourceID == sourceID, stem(song.filePath) == item.remote else { continue }
+                    flags[item.remote] = classification.inputs.listeningKind(of: song) == .music
+                }
+            }
+            for (remote, id) in ids where !id.isEmpty {
+                if Task.isCancelled { return }
+                batch.append((remote, id))
+                if batch.count == 512 { flush() }
+            }
+            flush()
+        }
+        resolve(requests)
+        guard flags.count < requests.count, !Task.isCancelled else { return flags }
+
+        // 旧数据只扫 id 和路径，仍以待写入的删除、改名和新增为准。
+        let pending = lookup.pendingWrites.pendingLookups()
+        var matches: [String: String] = [:]
+        func match(_ id: String, _ path: String) {
+            let remote = stem(path)
+            if flags[remote] == nil, requests[remote] != nil { matches[remote] = id }
+        }
+        var renamed: [String: String] = [:]
+        for (id, state) in pending {
+            if case .renamed(let oldID) = state { renamed[oldID] = id }
+        }
+        try? lookup.catalog.forEachSongIdentityInPages(.source(sourceID)) { _, id, path in
+            if Task.isCancelled { return false }
+            switch pending[id] {
+            case .deleted?: if let newID = renamed[id] { match(newID, path) }
+            case .present?: break
+            default: match(id, path)
+            }
+            return true
+        }
+        for id in pending.keys.sorted() {
+            if case .present(let song)? = pending[id], song.sourceID == sourceID { match(id, song.filePath) }
+        }
+        resolve(matches)
+        return flags
+    }
+
     nonisolated static func musicPayload(_ payload: ServerListeningStatsPayload, sourceID: String,
                                          classification: PlayHistoryStore.Classification) -> ServerListeningStatsPayload {
-        var wantedRemoteIDs = Set(payload.tracks.lazy.map(\.remoteTrackID))
-        for event in payload.events { wantedRemoteIDs.insert(event.remoteTrackID) }
-        for item in payload.cumulativeTracks ?? [] { wantedRemoteIDs.insert(item.remoteTrackID) }
-        var isMusicByRemoteID: [String: Bool] = [:]
-        if !wantedRemoteIDs.isEmpty {
-            try? classification.library?.forEachSong(inSourceID: sourceID) { song in
-                let remoteID = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
-                guard wantedRemoteIDs.contains(remoteID) else { return }
-                isMusicByRemoteID[remoteID] = classification.inputs.listeningKind(of: song) == .music
-            }
-        }
+        let isMusicByRemoteID = catalogMusicFlags(payload, sourceID: sourceID, classification: classification)
         func isMusic(_ remoteID: String, _ content: ServerListeningContent?) -> Bool {
             if let classified = isMusicByRemoteID[remoteID] {
                 return classified

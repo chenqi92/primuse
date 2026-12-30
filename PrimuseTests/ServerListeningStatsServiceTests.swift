@@ -304,6 +304,47 @@ final class ServerListeningStatsServiceTests: XCTestCase {
         }
     }
 
+    func testHomeShowsLocalRanksBeforeLoadingCachedSourcesTogether() async throws {
+        try await withSnapshotStore { store, directory in
+            let sources = [makeSource(id: "first"), makeSource(id: "second")]
+            let now = Date()
+            for (index, source) in sources.enumerated() {
+                let track = ServerListeningTrackAggregate(
+                    remoteTrackID: source.id, title: source.id, playCount: 5 + index, lastPlayedAt: now.addingTimeInterval(-600),
+                    content: .init(songID: source.id, filePath: "/\(source.id).mp3")
+                )
+                try await store.save(.init(
+                    sourceID: source.id, sourceType: source.type,
+                    configurationFingerprint: ServerListeningStatsFingerprint.configuration(for: source), fetchedAt: now,
+                    payload: .init(accountFingerprint: source.id, temporalDetail: .aggregate, tracks: [track])
+                ))
+            }
+            let service = ServerListeningStatsService(snapshotStore: store, now: { now }) { _ in
+                XCTFail("Fresh snapshots must not require a network fetch")
+                return nil
+            }
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: directory.lastPathComponent))
+            defer { defaults.removePersistentDomain(forName: directory.lastPathComponent) }
+            let history = PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"),
+                                           temporaryLedger: true, defaults: defaults)
+            let song = Song(id: "local", title: "Local", duration: 180, fileFormat: .mp3, filePath: "/local.mp3", sourceID: "local")
+            history.record(song: song, startedAt: now.addingTimeInterval(-300), listenedSec: 180)
+            var previews: [[String]] = []
+            let board = await HomeListeningMergedRanking.compute(
+                sources: sources, stats: service, reader: nil, limit: 10, membership: 1, folders: nil,
+                period: .all, category: .songs, calendar: ListeningCalendar.current,
+                artistNameConfiguration: .defaultValue, historyStore: history
+            ) { local in
+                XCTAssertEqual(service.snapshotsRevision, 0)
+                previews.append(local.ranks.map(\.title))
+            }
+            XCTAssertEqual(previews, [["Local"]])
+            XCTAssertEqual(service.snapshotsRevision, 1)
+            XCTAssertEqual(board?.ranks.map(\.title), ["second", "first", "Local"])
+            XCTAssertEqual(board?.ranks.map(\.playCount), [6, 5, 1])
+        }
+    }
+
     func testMusicFilteringSharesTheScanUntilClassificationOrSnapshotChanges() async throws {
         try await withSnapshotStore { store, directory in
             let source = makeSource()

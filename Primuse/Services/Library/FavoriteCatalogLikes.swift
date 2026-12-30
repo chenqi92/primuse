@@ -84,16 +84,11 @@ extension FavoriteCatalogLikes {
         task = Task { [weak self] in
             var reading = key
             while true {
-                let albumOrder = Self.likedOrder(favorites, .album)
-                let artistOrder = Self.likedOrder(favorites, .artist)
-                let artistNames = favorites.ledger.active(.artist).map(\.artistName)
+                let ledger = favorites.ledger
                 #if DEBUG
                 if let hook = Self.readWillStartForTesting { await hook() }
                 #endif
-                let read = await Self.read(
-                    library: library, albumOrder: albumOrder, artistOrder: artistOrder, artistNames: artistNames,
-                    unknown: String(localized: "unknown_artist")
-                )
+                let read = await Self.read(library: library, ledger: ledger, unknown: String(localized: "unknown_artist"))
                 guard let self else { return }
                 guard self.requestedKey?.library == reading.library,
                       let current = Self.key(library: library, favorites: favorites) else {
@@ -130,47 +125,38 @@ extension FavoriteCatalogLikes {
     }
 
     private static func read(
-        library: MusicLibrary, albumOrder: [String: Int], artistOrder: [String: Int], artistNames: [String],
-        unknown: String
+        library: MusicLibrary, ledger: LibraryFavoriteLedger, unknown: String
     ) async -> (albums: [Album], artists: [Artist])? {
         guard let reader = library.readableCatalogReader else { return nil }
         do {
-            let albums = try await reader.likedAlbums(likedOrder: albumOrder, unknownArtistName: unknown)
-            let visible = try await reader.likedArtists(likedOrder: artistOrder, unknownArtistName: unknown)
-            let visibleIDs = Set(visible.map(\.id))
-            var albumOnly: [Artist] = []
-            if !artistOrder.isEmpty {
-                albumOnly = try await reader.read { catalog in
-                    var found: [Artist] = []
-                    var seen = visibleIDs
-                    for name in artistNames {
-                        let id = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey(name))
-                        guard seen.insert(id).inserted, try catalog.visibleArtist(id: id) == nil,
-                              let artist = try catalog.visibleAlbumArtist(id: id) else { continue }
-                        found.append(artist)
+            return try await reader.read { catalog in
+                let liked = ledger.active(.album)
+                var albums: [Album] = []
+                if !liked.isEmpty {
+                    let keys = try catalog.favoriteAlbumKeys(liked, unknownArtistName: unknown).keys
+                    let page = LibraryScale.maxMaterializedRows
+                    for start in stride(from: 0, to: keys.count, by: page) {
+                        let end = min(keys.count, start + page)
+                        albums += try catalog.albums(keys: keys[start..<end], visibleCounts: true)
                     }
-                    return found
                 }
+
+                var artists: [Artist] = []
+                for favorite in ledger.active(.artist) {
+                    // 曲目艺人与纯专辑艺人共用规范化名字的 id，前者优先。
+                    let key = ArtistIdentityPolicy.groupingKey(favorite.artistName)
+                    let id = LibraryGroupingReference.hashID(key.isEmpty ? ArtistIdentityPolicy.groupingKey(unknown) : key)
+                    let artist = try catalog.visibleArtist(id: id) ?? catalog.visibleAlbumArtist(id: id)
+                    guard let artist, LibraryFavoriteKey.id(
+                        kind: .artist, albumTitle: "", artistName: artist.name, unknownArtistName: unknown
+                    ) == favorite.id else { continue }
+                    artists.append(artist)
+                }
+                return (albums, artists)
             }
-            return (albums, mergedArtists(visible: visible, albumOnly: albumOnly, order: artistOrder, unknown: unknown))
         } catch {
             plog("💗 favorites from the catalog failed: \(error)")
             return nil
         }
-    }
-
-    /// 同 `likedArtists(in: favoriteArtistCandidates)`:候选是全部艺人、再接只当过专辑艺人的,对上喜欢的键的
-    /// 按喜欢的先后排(同一个先后保持候选的先后)。
-    nonisolated static func mergedArtists(
-        visible: [Artist], albumOnly: [Artist], order: [String: Int], unknown: String
-    ) -> [Artist] {
-        let candidates = visible + albumOnly
-        return candidates.enumerated()
-            .compactMap { index, artist -> (artist: Artist, offset: Int, index: Int)? in
-                let key = LibraryFavoriteKey.id(kind: .artist, albumTitle: "", artistName: artist.name, unknownArtistName: unknown)
-                return order[key].map { (artist, $0, index) }
-            }
-            .sorted { $0.offset != $1.offset ? $0.offset < $1.offset : $0.index < $1.index }
-            .map(\.artist)
     }
 }

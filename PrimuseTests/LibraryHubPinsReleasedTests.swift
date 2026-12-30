@@ -11,6 +11,41 @@ import XCTest
 final class LibraryHubPinsReleasedTests: LibraryReadyCatalogFixture {
     private nonisolated static func onMain() -> Bool { Thread.isMainThread }
 
+    func testServerFavoriteWithoutArtistNameMatchesTheLocalizedPlaceholder() async throws {
+        let unknown = String(localized: "unknown_artist")
+        let song = Song(id: "unknown", title: "Track", albumTitle: "Untitled",
+                        artistName: unknown, albumArtistName: unknown, duration: 210,
+                        fileFormat: .flac, filePath: "/Music/unknown.flac", sourceID: Self.sourceA)
+        let (library, _) = try makeLaunchedTwin("unknown", songs: [song])
+        await library.waitForCatalogMirror()
+        let likes = LibraryFavoritesStore(fileURL: directory.appendingPathComponent("unknown.json"))
+        likes.applyServerFavorite(kind: .artist, albumTitle: "", artistName: "", liked: true)
+        likes.applyServerFavorite(kind: .album, albumTitle: "Untitled", artistName: "", liked: true)
+        let answer = await FavoriteCatalogLikes().fresh(library: library, favorites: likes)
+        XCTAssertEqual(answer?.artists.map(\.name), [unknown])
+        XCTAssertEqual(answer?.albums.map(\.title), ["Untitled"])
+    }
+
+    func testFavoriteCandidatesKeepEveryVersionAndIgnoreOtherOwners() async throws {
+        var songs = ["Écho", "Écho", "Echo", "Other"].enumerated().map { index, owner in
+            Song(id: "record-\(index)", title: "Part \(index)", albumTitle: "Blue  Sky",
+                 artistName: owner, albumArtistName: owner, duration: 210,
+                 fileFormat: .flac, filePath: "/Music/\(index)/track.flac", sourceID: Self.sourceA)
+        }
+        songs[1].albumVersion = "Live"
+        songs[2].albumTitle = "BLUE SKY"
+        let (library, _) = try makeLaunchedTwin("versions", songs: songs)
+        await library.waitForCatalogMirror()
+        let likes = LibraryFavoritesStore(fileURL: directory.appendingPathComponent("versions.json"))
+        likes.setLiked(true, album: Album(id: "elsewhere", title: "blue sky", artistName: "ＥＣＨＯ"))
+        likes.setLiked(true, artistNamed: "ECHO")
+        let answer = await FavoriteCatalogLikes().fresh(library: library, favorites: likes)
+        let expected = likes.likedAlbums(in: library.visibleAlbums)
+        XCTAssertEqual(expected.count, 3)
+        XCTAssertEqual(answer?.albums.map(\.id), expected.map(\.id))
+        XCTAssertEqual(answer?.artists.map(\.id), likes.likedArtists(in: library.visibleArtists).map(\.id))
+    }
+
     func testChangingSourcesAndRedrawingFavoritesWithColdCachesRunsNoMainThreadQueries() async throws {
         let reads = OSAllocatedUnfairLock(initialState: 0)
         LibraryCatalog.setSlowStatementLog(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, _ in
@@ -222,6 +257,11 @@ final class LibraryHubPinsReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertEqual(shelf, expectedShelf, "released: same members, same order")
         // 目录索引还没建好时(有目录收藏)答不了,不当成目录不在。
         XCTAssertNil(LibraryHubPins.visible(library: library, playlists: playlists(library), folderIndex: nil, store: setup.store))
+        let partial = LibraryHubPins.shelf(library: library, playlists: playlists(library), folderIndex: nil, store: setup.store)
+        XCTAssertNil(partial.complete)
+        XCTAssertEqual(partial.showing(previous: nil)?.map(\.id), expectedShelf.filter { $0 != QuickAccessPinReference.folder(folder).id })
+        let previous = expectedShelf.compactMap { QuickAccessPinReference(id: $0) }
+        XCTAssertEqual(partial.showing(previous: previous), previous)
         XCTAssertNil(LibraryHubPins.exists(
             .folder(folder), library: library, playlists: [], folderIndex: nil, membership: .init()
         ))
@@ -261,6 +301,9 @@ final class LibraryHubPinsReleasedTests: LibraryReadyCatalogFixture {
         let library = unloaded.library
         XCTAssertNil(LibraryHubPins.visible(library: library, playlists: playlists(library), folderIndex: nil, store: fresh),
                      "nothing is shown as missing before the catalog answers")
+        let first = LibraryHubPins.shelf(library: library, playlists: playlists(library), folderIndex: nil, store: fresh)
+        XCTAssertEqual(first.showing(previous: nil), [FavoriteCollectionStore.anchor, .init(kind: .playlist, itemID: launchPlaylist.id)])
+        XCTAssertNil(first.complete)
         let catalogIndex = try await Self.catalogFolderIndex(library)
         let shelf = try await catalogShelf(library, launched, folderIndex: catalogIndex, "unloaded launch")
         XCTAssertEqual(shelf, expectedShelf, "unloaded launch: the shelf equals the loaded one")

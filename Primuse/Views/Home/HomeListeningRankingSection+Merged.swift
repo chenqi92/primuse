@@ -22,14 +22,14 @@ enum HomeListeningMergedRanking {
         category: HomeListeningCategory,
         calendar: Calendar,
         artistNameConfiguration: ArtistNameConfiguration,
-        historyStore: PlayHistoryStore = .shared
+        historyStore: PlayHistoryStore = .shared,
+        onLocal: (@MainActor (Output) -> Void)? = nil
     ) async -> Output? {
-        let gathered = await MergedListeningServers.gather(sources: sources, stats: stats, surface: .homeCard)
-        do {
+        func board(_ gathered: MergedListeningServers.Gathered) async throws -> Output {
             let projection = try await historyStore.statistics(
                 gathered: gathered, reader: reader, membership: membership, calendar: calendar
             )
-            let worker = Task.detached(priority: .utility) {
+            let worker = Task.detached(priority: gathered.servers.isEmpty ? .userInitiated : .utility) {
                 let now = Date()
                 return try Output(
                     ranks: projection.ledger.ranks(
@@ -44,6 +44,23 @@ enum HomeListeningMergedRanking {
             } onCancel: {
                 worker.cancel()
             }
+        }
+        do {
+            var local: Output?
+            if let onLocal, !sources.isEmpty, stats != nil {
+                let preview = try await board(.init())
+                try Task.checkCancellation()
+                if !preview.ranks.isEmpty { onLocal(preview) }
+                local = preview
+            }
+            let gathered = await MergedListeningServers.gather(sources: sources, stats: stats, surface: .homeCard)
+            try Task.checkCancellation()
+            if let local, gathered.servers.isEmpty {
+                var notes = local.notes
+                notes.statuses = gathered.statuses
+                return Output(ranks: local.ranks, notes: notes)
+            }
+            return try await board(gathered)
         } catch is CancellationError {
             return nil
         } catch {
