@@ -17,17 +17,82 @@ struct WatchOfflineLyric: Codable, Equatable, Sendable {
 
     /// `lines` 由离线播放器按时间升序排列。同一时间的多行歌词沿用最后一行。
     static func visibleLines(_ lines: [Self], at time: TimeInterval) -> (current: String, next: String) {
+        let index = nextIndex(count: lines.count, at: time) { lines[$0].time }
+        return (index > 0 ? lines[index - 1].text : "", index < lines.count ? lines[index].text : "")
+    }
+
+    static func nextIndex(count: Int, at time: TimeInterval, timestamp: (Int) -> TimeInterval) -> Int {
         var lower = 0
-        var upper = lines.count
+        var upper = count
         while lower < upper {
             let middle = lower + (upper - lower) / 2
-            if lines[middle].time > time {
+            if timestamp(middle) > time {
                 upper = middle
             } else {
                 lower = middle + 1
             }
         }
-        return (lower > 0 ? lines[lower - 1].text : "", lower < lines.count ? lines[lower].text : "")
+        return lower
+    }
+}
+
+/// 手机仍发送当前句和下一句；可达时附带换句时间和至多三句后文，手表按自己的播放时钟换句。
+struct WatchLyricWindow: Sendable {
+    private static let limit = 5
+    private static let byteLimit = 2_048
+    private let cues: [WatchOfflineLyric]
+    private let end: TimeInterval?
+
+    static func payload(
+        next: Int, count: Int, timestamp: (Int) -> TimeInterval, text: (Int) -> String
+    ) -> [String: Any]? {
+        guard count > 0, (0...count).contains(next) else { return nil }
+        var times = [next == 0 ? 0 : timestamp(next - 1)]
+        var tail: [String] = []
+        var bytes = 0
+        var index = next
+        while index < count, times.count < limit {
+            if index > next {
+                let line = text(index)
+                bytes += line.utf8.count
+                guard bytes <= byteLimit else { break }
+                tail.append(line)
+            }
+            times.append(timestamp(index))
+            index += 1
+        }
+        var payload: [String: Any] = ["times": times, "tail": tail]
+        if index < count { payload["end"] = timestamp(index) }
+        return payload
+    }
+
+    init?(payload: [String: Any]?, current: String, next: String) {
+        guard let payload, let times = payload["times"] as? [Double],
+              (1...Self.limit).contains(times.count), times.allSatisfy(\.isFinite),
+              zip(times, times.dropFirst()).allSatisfy({ $0.0 <= $0.1 }),
+              let tail = payload["tail"] as? [String], tail.count == max(0, times.count - 2),
+              tail.reduce(0, { $0 + $1.utf8.count }) <= Self.byteLimit else { return nil }
+        let end = payload["end"] as? Double
+        if let end, !end.isFinite || end < times[times.count - 1] { return nil }
+        self.end = end
+        cues = zip(times, [current, next] + tail).map { WatchOfflineLyric(time: $0.0, text: $0.1) }
+    }
+
+    func visibleLines(at time: TimeInterval) -> (current: String, next: String) {
+        // 拖到已收到的几句之外，等手机回传新位置，不能把窗口的末句当成整首歌的末句。
+        guard time.isFinite, time >= cues[0].time, time < (end ?? .infinity) else { return ("", "") }
+        return WatchOfflineLyric.visibleLines(cues, at: time)
+    }
+}
+
+enum WatchPlaybackClock {
+    static func position(
+        sample: TimeInterval, anchor: TimeInterval, now: TimeInterval, duration: TimeInterval,
+        rate: Double, playing: Bool, loading: Bool
+    ) -> TimeInterval {
+        guard playing, !loading else { return sample }
+        let time = max(0, sample + max(0, now - anchor) * rate)
+        return duration > 0 ? min(duration, time) : time
     }
 }
 

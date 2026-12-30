@@ -65,6 +65,7 @@ struct ContextSnapshot: Sendable {
     let currentTimeAnchor: TimeInterval
     let queueCount: Int
     let currentLyric: String
+    let lyricWindow: WatchLyricWindow?
     let accentR: Double
     let accentG: Double
     let accentB: Double
@@ -99,8 +100,9 @@ struct ContextSnapshot: Sendable {
     /// The phone samples the playhead before transmission. A delayed state
     /// must not restart the progress bar from that earlier position.
     func elapsed(at now: TimeInterval, playing: Bool, position: TimeInterval) -> TimeInterval {
-        guard playing, !isLoading, !isLiveStream, duration > 0 else { return position }
-        return min(duration, position + max(0, now - currentTimeAnchor) * playbackRate)
+        guard !isLiveStream else { return position }
+        return WatchPlaybackClock.position(sample: position, anchor: currentTimeAnchor, now: now,
+                                           duration: duration, rate: playbackRate, playing: playing, loading: isLoading)
     }
 
     init(_ ctx: [String: Any]) {
@@ -134,6 +136,8 @@ struct ContextSnapshot: Sendable {
         // 旧版 iPhone 不报这项: 有当前行就当作有歌词。
         hasLyrics = ctx["hasLyrics"] as? Bool ?? !currentLyric.isEmpty
         nextLyric = ctx["nextLyric"] as? String ?? ""
+        lyricWindow = WatchLyricWindow(payload: ctx["lyricWindow"] as? [String: Any],
+                                      current: currentLyric, next: nextLyric)
         outputName = ctx["outputName"] as? String ?? ""
         outputKind = ctx["outputKind"] as? String ?? ""
         let rate = ctx["playbackRate"] as? Double ?? 1
@@ -148,6 +152,11 @@ struct ContextSnapshot: Sendable {
 }
 
 extension WatchPlayerStore {
+    func showLyricLines(_ lines: (current: String, next: String)) {
+        if currentLyric != lines.current { currentLyric = lines.current }
+        if nextLyric != lines.next { nextLyric = lines.next }
+    }
+
     var offersSpokenWordEffectsControls: Bool {
         !isOfflinePlayback && (canToggleVoiceBoost || canCycleSmartSpeed || canCyclePlaybackRate)
     }

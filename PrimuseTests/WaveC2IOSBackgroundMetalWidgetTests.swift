@@ -12,6 +12,42 @@ import XCTest
 
 @MainActor
 final class WaveC2IOSBackgroundMetalWidgetTests: XCTestCase {
+    func testWidgetPlaybackSampleKeepsWordTimedLyricsOnTheSameClockBetweenEngineTicks() throws {
+        let player = AudioPlayerService(activateAudioSession: { _ in })
+        player.isSystemAudioPlaybackActive = true
+        player.duration = 60
+        player.isPlaying = true
+        defer { player.isPlaying = false }
+        player.currentTime = 8
+        let anchor = player.currentTimeAnchor
+        let now = anchor.addingTimeInterval(0.4)
+        let sample = player.widgetClockSample(at: now, includesProgress: true)
+        XCTAssertEqual(sample.position, 8.4, accuracy: 0.0001)
+        XCTAssertEqual(player.widgetClockSample(at: now, includesProgress: false).position, 0)
+        let lyrics = LyricsContentParser.parseText("""
+        [00:08.00]<00:08.00>远<00:08.20>岸<00:08.35>
+        [00:08.45]<00:08.45>新<00:08.60>月<00:08.85>
+        [00:09.10]<00:09.10>桥<00:09.30>灯<00:09.50>
+        """)
+        let lines = WidgetLyricsPresentationPolicy.displayLines(lyrics)
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertEqual(WidgetLyricsPresentationPolicy.handoffLookahead(for: lyrics), 0.1)
+        let snapshot = LyricsSnapshot(songID: "river", title: "河畔", artist: "山谷", coverImageName: nil,
+                                      lines: lines, anchorIndex: 0, playbackPosition: 8, isPlaying: true, updatedAt: anchor)
+        let playback = PlaybackState(currentSongID: "river", isPlaying: sample.playing,
+                                     currentTime: sample.position, duration: 60, updatedAt: now, playbackRate: sample.rate)
+        let aligned = try XCTUnwrap(WidgetLyricsPresentationPolicy.snapshotAlignedWithPlayback(snapshot, playback: playback))
+        let timeline = WidgetLyricsPresentationPolicy.timeline(for: aligned, from: now)
+        XCTAssertEqual(timeline.entries.map(\.index), [1, 2])
+        let next = try XCTUnwrap(timeline.entries.last)
+        XCTAssertEqual(next.date.timeIntervalSince(anchor), 1.0, accuracy: 0.0001)
+        player.isPlaying = false
+        player.currentTime = 18
+        let paused = player.widgetClockSample(at: player.currentTimeAnchor.addingTimeInterval(0.4), includesProgress: true)
+        XCTAssertFalse(paused.playing)
+        XCTAssertEqual(paused.position, 18)
+    }
+
     func testGramophoneRendererBlocksMetalWorkWhenBackgroundedOrHidden() {
         let renderer = GramophoneRenderer()
         var appActive = true

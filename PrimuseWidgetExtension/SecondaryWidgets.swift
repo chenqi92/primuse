@@ -331,9 +331,9 @@ struct AdaptiveWidgetLyricsView: View {
             Group {
                 if typography == .standaloneLarge {
                     ViewThatFits(in: .vertical) { // crash-pattern: allow viewthatfits-foreach 小组件由 WidgetKit 按快照一次排版,没有异步 DisplayLink 测量
-                        lyricRows(maximumRowCount: 8, currentLineLimit: 3, adjacentLineLimit: 1)
+                        lyricRows(maximumRowCount: 8, currentLineLimit: nil, adjacentLineLimit: 1)
                             .frame(width: geometry.size.width)
-                        lyricRows(maximumRowCount: 7, currentLineLimit: 3, adjacentLineLimit: 1)
+                        lyricRows(maximumRowCount: 7, currentLineLimit: nil, adjacentLineLimit: 1)
                             .frame(width: geometry.size.width)
                         lyricRows(maximumRowCount: 6, currentLineLimit: nil, adjacentLineLimit: 1)
                             .frame(width: geometry.size.width)

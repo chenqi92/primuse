@@ -1,9 +1,69 @@
 import AVFoundation
 import Foundation
 import os
+import PrimuseKit
 import XCTest
+@testable import Primuse
 
 final class WatchComplicationAndDeliveryP2Tests: XCTestCase {
+    func testDelayedLyricMessageAdvancesThroughNextBoundariesWithoutAnotherDelivery() throws {
+        let lyrics = ["灯影", "留在风里", "石阶", "向晚", "回声", "星海"].enumerated().map {
+            LyricLine(id: String($0.offset), timestamp: 10 + Double($0.offset) * 0.5,
+                      text: $0.element, isSynchronized: true)
+        }
+        let lead = WidgetLyricsPresentationPolicy.handoffLookahead(for: lyrics)
+        let sample = WatchPlaybackSample(anchor: Date(timeIntervalSince1970: 100), position: 10,
+                                         extras: WatchStateExtras(), lyrics: lyrics, hasBackground: false, lookahead: lead)
+        let next = try XCTUnwrap(sample.extras.lyricNextIndex)
+        let payload = try XCTUnwrap(WatchLyricWindow.payload(
+            next: next, count: lyrics.count,
+            timestamp: { WidgetLyricsPresentationPolicy.displayTime(of: lyrics[$0], lookahead: lead) },
+            text: { lyrics[$0].text }
+        ))
+        let data = try PropertyListSerialization.data(fromPropertyList: payload, format: .binary, options: 0)
+        let decoded = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+        let window = try XCTUnwrap(WatchLyricWindow(payload: decoded as? [String: Any],
+                                                   current: sample.lyric, next: sample.extras.nextLyric))
+        func position(_ now: TimeInterval, playing: Bool = true, loading: Bool = false) -> TimeInterval {
+            WatchPlaybackClock.position(sample: sample.position, anchor: sample.anchor.timeIntervalSince1970,
+                                        now: now, duration: 40, rate: 1.5, playing: playing, loading: loading)
+        }
+        XCTAssertEqual(sample.lyric, "灯影")
+        XCTAssertEqual(window.visibleLines(at: position(100.5)).current, "石阶")
+        XCTAssertEqual(window.visibleLines(at: position(100.5)).next, "向晚")
+        XCTAssertEqual(window.visibleLines(at: position(101)).current, "向晚")
+        XCTAssertEqual(window.visibleLines(at: position(102, playing: false)).current, "灯影")
+        XCTAssertEqual(window.visibleLines(at: position(102, loading: true)).current, "灯影")
+        XCTAssertEqual(window.visibleLines(at: position(99)).current, "灯影")
+        XCTAssertTrue(window.visibleLines(at: 2).current.isEmpty)
+        XCTAssertTrue(window.visibleLines(at: 12.5).current.isEmpty)
+        let newSong = WatchPlaybackSample(anchor: Date(), position: 0, extras: WatchStateExtras(),
+                                          lyrics: [], hasBackground: false, lookahead: 0)
+        XCTAssertNil(newSong.extras.lyricNextIndex)
+        XCTAssertTrue(newSong.lyric.isEmpty)
+    }
+
+    func testWatchLyricLookupAndTransferAreBoundedForLongTranscripts() throws {
+        var inspected = 0
+        let next = WatchOfflineLyric.nextIndex(count: 50_000, at: 49_990.25) { index in
+            inspected += 1
+            return Double(index)
+        }
+        XCTAssertEqual(next, 49_991)
+        XCTAssertLessThanOrEqual(inspected, 16)
+        var read = 0
+        let payload = WatchLyricWindow.payload(next: next, count: 50_000, timestamp: { Double($0) }) { _ in
+            read += 1
+            return String(repeating: "晚", count: 800)
+        }
+        let window = try XCTUnwrap(WatchLyricWindow(payload: payload, current: "石阶", next: "回声"))
+        XCTAssertEqual(read, 1)
+        XCTAssertEqual(window.visibleLines(at: 49_991).current, "回声")
+        XCTAssertTrue(window.visibleLines(at: 49_992).current.isEmpty)
+        XCTAssertNil(WatchLyricWindow(payload: nil, current: "石阶", next: "回声"))
+        XCTAssertNil(WatchLyricWindow(payload: ["times": [2.0, 1.0], "tail": [String]()], current: "", next: ""))
+    }
+
     // MARK: - W-07: Complication refresh storm prevention
 
     func testLiveRadioDoesNotTriggerRepeatedComplicationReloadsAsTimeAdvances() {

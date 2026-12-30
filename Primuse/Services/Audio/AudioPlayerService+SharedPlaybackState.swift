@@ -487,6 +487,15 @@ extension AudioPlayerService {
         )
     }
 
+    /// 封面写入期间，较新的播放快照会校正已发布的歌词时间轴。进度和时间戳必须来自同一时刻。
+    func widgetClockSample(at date: Date, includesProgress: Bool) -> (playing: Bool, position: TimeInterval, rate: Double) {
+        let active = isPlaybackActuallyActive
+        let rate = widgetPlaybackClockRate
+        guard includesProgress else { return (active, 0, rate) }
+        let position = active && !isLiveRadio ? interpolatedTime(at: date, rate: rate) : currentTime
+        return (active, position, rate)
+    }
+
     func updatePlaybackState(leavingForeground: Bool = false) {
         PlaybackResourcePriorityController.shared.updateActivePlayback(isPlaying: isPlaying)
         #if os(macOS)
@@ -623,8 +632,8 @@ extension AudioPlayerService {
             lastWidgetCoverKey = nil
         }
 
-        let sampledCurrentTime = scope.includesProgress ? currentTime : 0
         let sampledAt = Date()
+        let sample = widgetClockSample(at: sampledAt, includesProgress: scope.includesProgress)
         let state = PlaybackState(
             currentSongID: currentSong?.id,
             songTitle: spokenWordNames?.itemTitle ?? currentSong?.title,
@@ -632,8 +641,8 @@ extension AudioPlayerService {
             albumTitle: audiobookNowPlayingPresentation?.title ?? currentSong?.albumTitle,
             fileFormat: currentSong.map { $0.codecFormat.displayName },
             coverImageName: coverName,
-            isPlaying: isPlaybackActuallyActive,
-            currentTime: sampledCurrentTime,
+            isPlaying: sample.playing,
+            currentTime: sample.position,
             duration: scope.includesProgress ? duration : 0,
             queueSongIDs: [],
             playbackKind: playbackKind,
@@ -643,7 +652,7 @@ extension AudioPlayerService {
             isLiked: currentSong.map { song in library.map { NowPlayingLibraryActions.isLiked(song, library: $0) } ?? false },
             updatedAt: sampledAt,
             spokenWord: publishedSpokenWordInfo(scope: scope),
-            playbackRate: widgetPlaybackClockRate
+            playbackRate: sample.rate
         )
         guard state.save() else { return }
         #if os(iOS)

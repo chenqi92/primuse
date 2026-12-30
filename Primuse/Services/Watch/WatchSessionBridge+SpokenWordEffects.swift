@@ -27,6 +27,41 @@ struct WatchOutputRoute: Equatable {
     let kind: String
 }
 
+/// 进度、当前行和后续换句时间以同一时刻为准。封面补发也重新采样，避免把上一句配到新的时钟上。
+struct WatchPlaybackSample {
+    let anchor: Date
+    let position: TimeInterval
+    let lyric: String
+    let extras: WatchStateExtras
+
+    init(anchor: Date, position: TimeInterval, extras: WatchStateExtras, lyrics: [LyricLine],
+         hasBackground: Bool, lookahead: TimeInterval) {
+        self.anchor = anchor
+        self.position = position
+        var extras = extras
+        if lyrics.isEmpty {
+            lyric = ""
+        } else {
+            let next = WatchOfflineLyric.nextIndex(count: lyrics.count, at: position) {
+                WidgetLyricsPresentationPolicy.displayTime(of: lyrics[$0], lookahead: lookahead)
+            }
+            extras.hasLyrics = true
+            extras.lyricNextIndex = next
+            extras.nextLyric = next < lyrics.count ? lyrics[next].text : ""
+            var text = next > 0 ? lyrics[next - 1].text : ""
+            if next > 0, hasBackground {
+                for line in lyrics {
+                    for voice in line.background ?? [] where LyricVoiceTimelinePolicy.isActive(voice, at: position, lookahead: lookahead) {
+                        text += "\n" + voice.text
+                    }
+                }
+            }
+            lyric = text
+        }
+        self.extras = extras
+    }
+}
+
 extension WatchSessionBridge {
     /// 手表上写的歌名、歌手和专辑。有声书、播客和 iPhone 的锁屏写同一份名字:书名和正在听的章节、这一集和节目名。
     static func text(
@@ -71,6 +106,7 @@ struct WatchStateExtras: Equatable {
     var canSwitchStation = false
     var hasLyrics = false
     var nextLyric = ""
+    var lyricNextIndex: Int?
     var outputName = ""
     var outputKind = ""
     var playbackRate = 1.0
@@ -84,6 +120,7 @@ struct WatchStateExtras: Equatable {
     var withoutTransientFields: Self {
         var copy = self
         copy.nextLyric = ""
+        copy.lyricNextIndex = nil
         copy.volumeChangedAt = 0
         return copy
     }

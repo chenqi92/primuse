@@ -57,8 +57,14 @@ final class WatchSessionBridge: NSObject {
     private var complicationTask: Task<Void, Never>?
     private var latestState: [String: Any] = [:]
     private var cachedLyricsForSongID: String?
-    private var cachedLyrics: [LyricLine] = []
+    private var cachedLyrics: [LyricLine] = [] {
+        didSet {
+            cachedLyricsHasBackground = cachedLyrics.contains { !($0.background?.isEmpty ?? true) }
+            cachedLyricsLookahead = WidgetLyricsPresentationPolicy.handoffLookahead(for: cachedLyrics)
+        }
+    }
     private var cachedLyricsHasBackground = false
+    private var cachedLyricsLookahead: TimeInterval = 0
     private var lyricsLoadTask: Task<Void, Never>?
     private var stateTickerTask: Task<Void, Never>?
     private var transportObservationArmed = false
@@ -130,7 +136,6 @@ final class WatchSessionBridge: NSObject {
             guard !lines.isEmpty else { self.refreshLyricsCache(for: song); return }
             self.cachedLyricsForSongID = songID
             self.cachedLyrics = lines
-            self.cachedLyricsHasBackground = lines.contains { !($0.background?.isEmpty ?? true) }
             self.pushIfMeaningfulChange()
         }
     }
@@ -276,9 +281,9 @@ final class WatchSessionBridge: NSObject {
         let isLoading = player.isLoading
         let isLiveStream = player.isLiveRadio
         let (title, artist, _) = Self.text(for: song, player: player, library: library)
-        let lyric = isLiveStream ? "" : currentLyricLine(song: song, time: player.currentTime)
+        let sample = playbackSample(song: song, player: player)
         let accentSignature = currentAccentSignature()
-        let extras = currentExtras(song: song, time: player.currentTime)
+        let extras = sample.extras
 
         let songChanged = songID != lastPushedSongID
         let coreStateChanged = songChanged
@@ -289,7 +294,7 @@ final class WatchSessionBridge: NSObject {
             || artist != lastPushedArtist
             || accentSignature != lastPushedAccentSignature
             || extras.withoutTransientFields != lastPushedExtras?.withoutTransientFields
-        let lyricOrTransientChanged = lyric != lastPushedLyric || extras != lastPushedExtras
+        let lyricOrTransientChanged = sample.lyric != lastPushedLyric || extras != lastPushedExtras
 
         guard WatchBridgeDeliveryPolicy.shouldDeliverStateUpdate(
             force: force,
@@ -308,7 +313,7 @@ final class WatchSessionBridge: NSObject {
         lastPushedIsLiveStream = isLiveStream
         lastPushedTitle = title
         lastPushedArtist = artist
-        lastPushedLyric = lyric
+        lastPushedLyric = sample.lyric
         lastPushedAccentSignature = accentSignature
         lastPushedExtras = extras
 
@@ -321,12 +326,12 @@ final class WatchSessionBridge: NSObject {
             currentSongID: song?.id
         )
         push(song: song, isPlaying: isPlaying, isLoading: isLoading,
-             lyric: lyric, includeCover: needCover)
+             sample: sample, includeCover: needCover)
     }
 
     private func push(song: Song?, isPlaying: Bool, isLoading: Bool,
-                      lyric: String, includeCover: Bool) {
-        var payload = stateScalars(song: song, isPlaying: isPlaying, isLoading: isLoading, lyric: lyric)
+                      sample: WatchPlaybackSample, includeCover: Bool) {
+        var payload = stateScalars(song: song, isPlaying: isPlaying, isLoading: isLoading, sample: sample)
         let cached = includeCover && song?.id == lastCoverJPEGSongID ? lastCoverJPEG : nil
         if let cached { payload["coverJPEG"] = cached }
         plog("⌚️ deliver payload reachable=\(session?.isReachable ?? false) playing=\(isPlaying) loading=\(isLoading) cover=\(includeCover)")
@@ -374,8 +379,9 @@ final class WatchSessionBridge: NSObject {
                     bridge.lastCoverJPEG = nil
                     bridge.lastCoverJPEGSongID = nil
                 }
+                let sample = bridge.playbackSample(song: current, player: player)
                 var withCover = bridge.stateScalars(song: current, isPlaying: player.isPlaying,
-                                                   isLoading: player.isLoading, lyric: bridge.lastPushedLyric)
+                                                   isLoading: player.isLoading, sample: sample)
                 withCover["coverJPEG"] = cover ?? Data()
                 bridge.deliver(withCover)
             }
@@ -384,11 +390,9 @@ final class WatchSessionBridge: NSObject {
 
     /// 首发和封面补发使用同一份字段，避免手表因缺字段回落默认值。
     private func stateScalars(song: Song?, isPlaying: Bool, isLoading: Bool,
-                              lyric: String) -> [String: Any] {
+                              sample: WatchPlaybackSample) -> [String: Any] {
         let (r, g, b) = currentAccentRGB()
-        let extras = currentExtras(song: song, time: player?.currentTime ?? 0)
-        // currentTimeAnchor 用 Date() (推送时刻), 不用 player 内部 anchor ──
-        // player anchor 可能是几秒前的, 让 watch 外推得到未来时间, 跳变就来了。
+        let extras = sample.extras
         let text = Self.text(for: song, player: player, library: library)
         var payload: [String: Any] = [
             "type": "state",
@@ -400,13 +404,20 @@ final class WatchSessionBridge: NSObject {
             "isLoading": isLoading,
             "isLiveStream": player?.isLiveRadio ?? false,
             "duration": player?.isLiveRadio == true ? 0 : (player?.duration ?? 0),
-            "currentTime": player?.currentTime ?? 0,
-            "currentTimeAnchor": Date().timeIntervalSince1970,
+            "currentTime": sample.position,
+            "currentTimeAnchor": sample.anchor.timeIntervalSince1970,
             "queueCount": player?.isLiveRadio == true ? 0 : (player?.queueCount ?? 0),
-            "currentLyric": player?.isLiveRadio == true ? "" : lyric,
+            "currentLyric": sample.lyric,
             "accentR": r, "accentG": g, "accentB": b,
         ]
         payload.merge(extras.payload) { _, new in new }
+        if session?.isReachable == true, let next = extras.lyricNextIndex {
+            payload["lyricWindow"] = WatchLyricWindow.payload(
+                next: next, count: cachedLyrics.count,
+                timestamp: { WidgetLyricsPresentationPolicy.displayTime(of: cachedLyrics[$0], lookahead: cachedLyricsLookahead) },
+                text: { cachedLyrics[$0].text }
+            )
+        }
         return payload
     }
 
@@ -589,7 +600,7 @@ final class WatchSessionBridge: NSObject {
 
     /// 手表上除歌名、进度以外的状态。电台只有切台, 有声内容换成快进快退,
     /// 喜欢的口径和锁屏那颗心一样(曲库里的歌和播客单集)。
-    private func currentExtras(song: Song?, time: TimeInterval) -> WatchStateExtras {
+    private func currentExtras(song: Song?) -> WatchStateExtras {
         var extras = WatchStateExtras()
         if let renderer = player?.castingRenderer {
             extras.outputName = renderer.friendlyName
@@ -603,11 +614,7 @@ final class WatchSessionBridge: NSObject {
         extras.canSwitchStation = player.canSwitchRadioStation
         populateSpokenWordEffectsExtras(&extras, player: player)
         guard !player.isLiveRadio else { return extras }
-        // 倍速播放时手表按这个速度往前推进度, 表盘进度圈也按它算哪一刻放完。
-        // 走系统播放器时倍速不生效 (会先退回 PCM 引擎), 按 1 倍报。
-        if !player.isSystemAudioPlaybackActive {
-            extras.playbackRate = Double(player.requestedPlaybackRate)
-        }
+        extras.playbackRate = player.widgetPlaybackClockRate
         let like = likeState(for: song)
         extras.canLike = like.canLike
         extras.isLiked = like.isLiked
@@ -624,10 +631,6 @@ final class WatchSessionBridge: NSObject {
             ).rawValue
             // 和队列页那颗键一样: 不到两首时随机打不开。
             extras.allowsShuffle = player.queueCount >= 2
-        }
-        if song.id == cachedLyricsForSongID, !cachedLyrics.isEmpty {
-            extras.hasLyrics = true
-            extras.nextLyric = nextLyricLine(time: time)
         }
         return extras
     }
@@ -663,35 +666,17 @@ final class WatchSessionBridge: NSObject {
         player.applyPlaybackOrderMode(mode)
     }
 
-    /// 当前这句之后的下一句(手表歌词面板里淡显在下面)。
-    private func nextLyricLine(time: TimeInterval) -> String {
-        guard let index = cachedLyrics.firstIndex(where: { $0.timestamp > time }) else { return "" }
-        return cachedLyrics[index].text
-    }
-
-    /// 从缓存的歌词数组里找当前 time 应该高亮的行。无歌词返回空字符串。
-    /// 缓存由 `refreshLyricsCache` 在换歌时异步填充, 这里只 sync 查找。
-    private func currentLyricLine(song: Song?, time: TimeInterval) -> String {
-        guard let song, song.id == cachedLyricsForSongID, !cachedLyrics.isEmpty else {
-            return ""
-        }
-        var lower = 0
-        var upper = cachedLyrics.count
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            if cachedLyrics[middle].timestamp <= time {
-                lower = middle + 1
-            } else {
-                upper = middle
-            }
-        }
-        guard lower > 0 else { return "" }
-        let line = cachedLyrics[lower - 1]
-        guard cachedLyricsHasBackground else { return line.text }
-        let activeBackground = cachedLyrics
-            .flatMap { $0.background ?? [] }
-            .filter { LyricVoiceTimelinePolicy.isActive($0, at: time) }
-        return ([line.text] + activeBackground.map(\.text)).joined(separator: "\n")
+    private func playbackSample(song: Song?, player: AudioPlayerService) -> WatchPlaybackSample {
+        let extras = currentExtras(song: song)
+        let anchor = Date()
+        let position = player.isLiveRadio ? player.currentTime
+            : player.interpolatedTime(at: anchor, rate: extras.playbackRate)
+        let includeLyrics = !player.isLiveRadio && song != nil && song?.id == cachedLyricsForSongID
+        return WatchPlaybackSample(
+            anchor: anchor, position: position, extras: extras,
+            lyrics: includeLyrics ? cachedLyrics : [], hasBackground: cachedLyricsHasBackground,
+            lookahead: cachedLyricsLookahead
+        )
     }
 
     /// 与播放页共用歌词加载路径，包含按歌曲 ID 缓存及来源侧车歌词。
@@ -700,13 +685,11 @@ final class WatchSessionBridge: NSObject {
         lyricsLoadTask = nil
         if song?.id != cachedLyricsForSongID {
             cachedLyrics = []
-            cachedLyricsHasBackground = false
             cachedLyricsForSongID = nil
         }
         guard let song else {
             cachedLyricsForSongID = nil
             cachedLyrics = []
-            cachedLyricsHasBackground = false
             return
         }
         let songID = song.id
@@ -715,7 +698,6 @@ final class WatchSessionBridge: NSObject {
             guard !Task.isCancelled, let self, self.player?.currentSong?.id == songID else { return }
             self.cachedLyricsForSongID = songID
             self.cachedLyrics = lines
-            self.cachedLyricsHasBackground = lines.contains { !($0.background?.isEmpty ?? true) }
             self.lyricsLoadTask = nil
             self.pushIfMeaningfulChange()
         }

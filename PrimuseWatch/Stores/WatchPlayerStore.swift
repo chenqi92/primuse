@@ -73,7 +73,7 @@ final class WatchPlayerStore: NSObject, WCSessionDelegate {
     /// 已经处理过的最近一次音量变化 (iPhone 的时间戳), 同一次变化随后续状态重复推来时不再算。
     private var lastVolumeChangedAt: TimeInterval = 0
 
-    /// 收到 context 时的本地基准时刻, 用来本地外推 currentTime (100ms 一刷)。
+    @ObservationIgnored private var phoneLyrics: WatchLyricWindow?
     private var sentTimeAnchor: TimeInterval = 0
     private var sentCurrentTime: TimeInterval = 0
     /// iPhone 那边的实际倍速 (有声书常开 1.5、2 倍), 外推进度按它走。
@@ -178,8 +178,7 @@ extension WatchPlayerStore {
     var isOfflinePlayback: Bool { offlinePlayer.current != nil }
     var showsPhoneDisconnected: Bool { showsDisconnected && !isOfflinePlayback }
 
-    /// 抬腕在前台每 100ms 外推一次; 落腕常亮时每秒一次, 进度圈和离线歌词照常走(系统常亮本来
-    /// 就按秒刷新); 退到后台、暂停、加载中或没歌时停。
+    /// 进度与歌词共用前台 100ms、落腕常亮 1s 的时钟。后台、暂停、加载中或没歌时停。
     private var desiredTickerInterval: UInt64? {
         let uiActive: Bool
         #if DEBUG
@@ -189,33 +188,25 @@ extension WatchPlayerStore {
         #endif
         guard uiActive || isSceneDimmed else { return nil }
         let interval: UInt64 = uiActive ? 100_000_000 : 1_000_000_000
-        if isOfflinePlayback {
-            return offlinePlayer.isPlaying ? interval : nil
-        }
+        if isOfflinePlayback { return offlinePlayer.isPlaying ? interval : nil }
         return isPlaying && !isLoading && hasSong ? interval : nil
     }
 
     private func extrapolateCurrentTimeOnce() {
         if isOfflinePlayback {
-            guard offlinePlayer.current != nil else { return }
             let time = offlinePlayer.currentTime
             if abs(time - currentTime) >= 0.02 { currentTime = time }
             if !offlinePlayer.lyrics.isEmpty {
-                let lines = WatchOfflineLyric.visibleLines(offlinePlayer.lyrics, at: time)
-                if currentLyric != lines.current { currentLyric = lines.current }
-                if nextLyric != lines.next { nextLyric = lines.next }
+                showLyricLines(WatchOfflineLyric.visibleLines(offlinePlayer.lyrics, at: time))
             }
             return
         }
         guard isPlaying, !isLoading, hasSong else { return }
-        let extrapolated = sentCurrentTime
-            + (Date().timeIntervalSince1970 - sentTimeAnchor) * playbackRate
-        let nextTime = isLiveStream
-            ? max(0, extrapolated)
-            : min(duration, max(0, extrapolated))
-        if abs(nextTime - currentTime) >= 0.02 {
-            currentTime = nextTime
-        }
+        let nextTime = WatchPlaybackClock.position(sample: sentCurrentTime, anchor: sentTimeAnchor,
+            now: Date().timeIntervalSince1970, duration: isLiveStream ? 0 : duration,
+            rate: playbackRate, playing: isPlaying, loading: isLoading)
+        if abs(nextTime - currentTime) >= 0.02 { currentTime = nextTime }
+        if let phoneLyrics { showLyricLines(phoneLyrics.visibleLines(at: nextTime)) }
     }
 
     /// 按 `desiredTickerInterval` 外推 currentTime: 间隔变了就换一个任务, 不需要了就停。
@@ -282,11 +273,12 @@ extension WatchPlayerStore {
             sentTimeAnchor = Date().timeIntervalSince1970
         }
         refreshTicker()
-        send(["command": "togglePlayPause"]) { [weak self] in
-            guard let self else { return }
+        send(["command": "togglePlayPause"]) { [weak self, issued = lastUserToggleAt] in
+            guard let self, self.lastUserToggleAt == issued else { return }
             self.isPlaying = previousPlaying
             self.isLoading = previousLoading
             self.currentTime = previousCurrentTime
+            if let lyrics = self.phoneLyrics { self.showLyricLines(lyrics.visibleLines(at: previousCurrentTime)) }
             self.sentCurrentTime = previousSentTime
             self.sentTimeAnchor = previousAnchor
             self.refreshTicker()
@@ -341,11 +333,13 @@ extension WatchPlayerStore {
         let clamped = min(max(0, time), duration)
         lastUserSeekAt = Date()
         currentTime = clamped
+        if let phoneLyrics { showLyricLines(phoneLyrics.visibleLines(at: clamped)) }
         sentCurrentTime = clamped
         sentTimeAnchor = Date().timeIntervalSince1970
-        return { [weak self] in
-            guard let self else { return }
+        return { [weak self, issued = lastUserSeekAt] in
+            guard let self, self.lastUserSeekAt == issued else { return }
             self.currentTime = previousTime
+            if let lyrics = self.phoneLyrics { self.showLyricLines(lyrics.visibleLines(at: previousTime)) }
             self.sentCurrentTime = previousSentTime
             self.sentTimeAnchor = previousAnchor
         }
@@ -795,7 +789,7 @@ extension WatchPlayerStore {
 
         songID = snap.songID; title = snap.title; artist = snap.artist; album = snap.album
         isLoading = snap.isLoading; isLiveStream = snap.isLiveStream; duration = snap.duration
-        queueCount = snap.queueCount; currentLyric = snap.currentLyric; nextLyric = snap.nextLyric
+        queueCount = snap.queueCount
         hasLyrics = snap.hasLyrics
         accent = Color(red: snap.accentR, green: snap.accentG, blue: snap.accentB)
         accentIsLight = Self.isLight(r: snap.accentR, g: snap.accentG, b: snap.accentB)
@@ -816,9 +810,13 @@ extension WatchPlayerStore {
         if !(now.timeIntervalSince(lastUserLikeAt) < 1.5 && snap.isLiked != isLiked) { isLiked = snap.isLiked }
         let snapMode = WatchPlaybackMode(rawValue: snap.playbackMode) ?? .sequential
         if !(now.timeIntervalSince(lastUserModeAt) < 1.5 && snapMode != playbackMode) { playbackMode = snapMode }
-        if !(now.timeIntervalSince(lastUserToggleAt) < 1.0 && snap.isPlaying != isPlaying) { isPlaying = snap.isPlaying }
-        if !(now.timeIntervalSince(lastUserSeekAt) < 1.0 && abs(snap.currentTime - currentTime) > 2.0) {
-            sentCurrentTime = snap.currentTime; sentTimeAnchor = snap.currentTimeAnchor; currentTime = snap.currentTime
+        let staleToggle = now.timeIntervalSince(lastUserToggleAt) < 1.0 && snap.isPlaying != isPlaying
+        if !staleToggle { isPlaying = snap.isPlaying }
+        if !staleToggle, !(now.timeIntervalSince(lastUserSeekAt) < 1.0 && abs(snap.currentTime - currentTime) > 2.0) {
+            sentCurrentTime = snap.currentTime; sentTimeAnchor = snap.currentTimeAnchor
+            currentTime = isOffline ? snap.currentTime : snap.elapsed(at: now.timeIntervalSince1970, playing: isPlaying, position: snap.currentTime)
+            phoneLyrics = isOffline ? nil : snap.lyricWindow
+            showLyricLines(phoneLyrics?.visibleLines(at: currentTime) ?? (snap.currentLyric, snap.nextLyric))
         }
 
         switch cover {
@@ -837,7 +835,7 @@ extension WatchPlayerStore {
             rateThousandths: Int((snap.playbackRate * 1000).rounded())
         )
         let now = Date().timeIntervalSince1970
-        let elapsed = isOffline ? currentTime : snap.elapsed(at: now, playing: isPlaying, position: currentTime)
+        let elapsed = isOffline || updatesPlaybackInterface ? currentTime : snap.elapsed(at: now, playing: isPlaying, position: currentTime)
         let decision = WatchComplicationRefreshPolicy.evaluate(
             key: complicationKey, lastKey: lastComplicationKey, lastPosition: lastComplicationPosition,
             hasPendingCover: pendingComplicationCover != nil, isLiveStream: snap.isLiveStream,

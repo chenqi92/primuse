@@ -28,12 +28,20 @@ public enum WidgetLyricsPresentationPolicy {
 
     public static let timelineCapacity = 96
 
+    public static func handoffLookahead(for lines: [LyricLine]) -> TimeInterval {
+        lines.contains(where: \.containsWordLevelContent) ? 0.10 : 0.25
+    }
+
+    public static func displayTime(of line: LyricLine, lookahead: TimeInterval) -> TimeInterval {
+        line.isSynchronized ? line.timestamp - lookahead : line.timestamp
+    }
+
     /// Apply the same handoff as Now Playing to the cues, never to the playback
     /// clock shared with the progress bar. A seek can then reuse these cues.
     public static func displayLines(_ lines: [LyricLine]) -> [WidgetLyricLine] {
-        let lookahead: TimeInterval = lines.contains(where: \.containsWordLevelContent) ? 0.10 : 0.25
+        let lookahead = handoffLookahead(for: lines)
         return lines.map {
-            WidgetLyricLine(time: $0.isSynchronized ? $0.timestamp - lookahead : $0.timestamp, text: $0.text)
+            WidgetLyricLine(time: displayTime(of: $0, lookahead: lookahead), text: $0.text)
         }
     }
 
