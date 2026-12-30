@@ -17128,9 +17128,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
                     isSceneActive: isLyricsSceneActive,
                     externalWakeValue: lastLyricRowTapAt,
                     buttonForeground: appearance.secondary,
-                    buttonFill: appearance.primary.opacity(0.10),
+                    activeButtonForeground: appearance.primary,
                     badgeForeground: appearance.secondary,
-                    leadingPaddingWhenButtonsAbsent: 12,
                     onInteraction: { lastLyricRowTapAt = Date() }
                 )
                 Spacer(minLength: 8)
@@ -17139,7 +17138,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 translationStatusBadge
             }
             .modifier(LyricsAccessoryTopInset())
-            .padding(.leading, 12)
+            .padding(.leading, Self.lyricsHorizontalPadding)
             .padding(.trailing, translationStatusTrailingInset)
         }
     }

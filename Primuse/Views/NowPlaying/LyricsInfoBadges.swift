@@ -11,6 +11,7 @@ final class LyricsTransientHeaderActivity {
     private(set) var activeWakeToken: UInt64 = 1
     private(set) var dismissedWakeToken: UInt64?
     private(set) var isHoldingInteraction = false
+    var headerHeight: CGFloat = 0
     @ObservationIgnored private var lastPointerLocation: CGPoint?
     @ObservationIgnored private var lastWakeUptime: TimeInterval = -.infinity
 
@@ -62,11 +63,47 @@ extension LyricsTransientHeaderActivity {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var lyricsHeaderItemSpacing: CGFloat = 14
+}
+
+struct LyricsHeaderLabel: View {
+    let systemImage: String
+    let title: Text
+
+    var body: some View {
+        HStack(spacing: iconSpacing) {
+            Image(systemName: systemImage)
+                .font(.caption2.weight(.semibold))
+                .imageScale(systemImage == "abc" ? .small : .medium)
+                .accessibilityHidden(true)
+            title.font(Self.textFont).lineLimit(1)
+        }
+    }
+
+    private static var textFont: Font {
+        #if os(tvOS)
+        .caption.weight(.semibold)
+        #else
+        .caption.weight(.medium)
+        #endif
+    }
+
+    private var iconSpacing: CGFloat {
+        #if os(tvOS)
+        6
+        #else
+        4
+        #endif
+    }
+}
+
 /// 歌词顶栏的去胶囊只读属性微标（iOS、macOS、tvOS 共用）：标明「逐字 / 模拟逐字」与歌词来源。
 struct LyricsInfoBadges: View {
     let state: LyricsInfoBadgeState
     let foreground: Color
     var showsLegibilityShadow = false
+    @Environment(\.lyricsHeaderItemSpacing) private var itemSpacing
 
     init(
         state: LyricsInfoBadgeState,
@@ -102,12 +139,6 @@ struct LyricsInfoBadges: View {
                 if let timing = state.timing {
                     timingLabel(timing)
                 }
-                if state.timing != nil, state.source != nil {
-                    Text(verbatim: "·")
-                        .font(textFont)
-                        .foregroundStyle(foreground.opacity(0.55))
-                        .accessibilityHidden(true)
-                }
                 if let source = state.source {
                     sourceLabel(source)
                 }
@@ -127,67 +158,21 @@ struct LyricsInfoBadges: View {
     private func timingLabel(_ timing: LyricsInfoBadgeState.TimingKind) -> some View {
         switch timing {
         case .simulatedWord:
-            HStack(spacing: iconSpacing) {
-                Image(systemName: "waveform")
-                    .font(symbolFont)
-                Text("lyrics_simulated_word_badge")
-                    .font(textFont)
-                    .lineLimit(1)
-            }
-            .accessibilityIdentifier("simulatedWordLyricsBadge")
+            LyricsHeaderLabel(systemImage: "waveform", title: Text("lyrics_simulated_word_badge"))
+                .accessibilityIdentifier("simulatedWordLyricsBadge")
         case .wordLevel:
-            HStack(spacing: iconSpacing) {
-                Image(systemName: "waveform")
-                    .font(symbolFont)
-                Text("lyrics_word_level_badge")
-                    .font(textFont)
-                    .lineLimit(1)
-            }
+            LyricsHeaderLabel(systemImage: "waveform", title: Text("lyrics_word_level_badge"))
         }
     }
 
     private func sourceLabel(_ source: LyricsSourceBadge) -> some View {
         let title = source.displayTitle
-        return HStack(spacing: iconSpacing) {
-            Image(systemName: source.symbolName)
-                .font(symbolFont)
-            Text(verbatim: title)
-                .font(textFont)
-                .lineLimit(1)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: String(
-            format: String(localized: "lyrics_source_badge_a11y_format"),
-            title
-        )))
-    }
-
-    private var textFont: Font {
-        #if os(tvOS)
-        .caption.weight(.semibold)
-        #else
-        .caption.weight(.medium)
-        #endif
-    }
-
-    private var symbolFont: Font {
-        .caption2.weight(.semibold)
-    }
-
-    private var itemSpacing: CGFloat {
-        #if os(tvOS)
-        8
-        #else
-        6
-        #endif
-    }
-
-    private var iconSpacing: CGFloat {
-        #if os(tvOS)
-        6
-        #else
-        4
-        #endif
+        return LyricsHeaderLabel(systemImage: source.symbolName, title: Text(verbatim: title))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: String(
+                format: String(localized: "lyrics_source_badge_a11y_format"),
+                title
+            )))
     }
 
     private var verticalPadding: CGFloat {
@@ -346,9 +331,9 @@ struct LyricsTopLeadingHeader<WakeValue: Equatable>: View {
     var isSceneActive = true
     let externalWakeValue: WakeValue
     let buttonForeground: Color
-    let buttonFill: Color
+    let activeButtonForeground: Color
     let badgeForeground: Color
-    var leadingPaddingWhenButtonsAbsent: CGFloat = 0
+    @Environment(\.lyricsHeaderItemSpacing) private var itemSpacing
     var onInteraction: (() -> Void)? = nil
 
     private var hasCompanionButtons: Bool {
@@ -358,35 +343,40 @@ struct LyricsTopLeadingHeader<WakeValue: Equatable>: View {
     }
 
     var body: some View {
+        content
+            #if os(iOS)
+            .frame(minHeight: 44)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { activity.headerHeight = $0 }
+            #endif
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if !hasCompanionButtons {
             if !badgeState.isEmpty {
                 transientBadges
-                    .padding(.leading, leadingPaddingWhenButtonsAbsent)
             }
         } else if badgeState.isEmpty {
             companionButtons
         } else {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: horizontalSpacing) {
-                    companionButtons
-                    transientBadges
-                }
-                .fixedSize(horizontal: true, vertical: false)
+                row(spacing: itemSpacing)
+                row(spacing: 8)
                 VStack(alignment: .leading, spacing: 2) {
                     companionButtons
                     transientBadges
-                        .padding(.leading, leadingPaddingWhenButtonsAbsent)
                 }
             }
         }
     }
 
-    private var horizontalSpacing: CGFloat {
-        #if os(tvOS)
-        12
-        #else
-        8
-        #endif
+    private func row(spacing: CGFloat) -> some View {
+        HStack(spacing: spacing) {
+            companionButtons
+            transientBadges
+        }
+        .environment(\.lyricsHeaderItemSpacing, spacing)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var companionButtons: some View {
@@ -395,7 +385,7 @@ struct LyricsTopLeadingHeader<WakeValue: Equatable>: View {
             catalog: trackCatalog,
             songID: songID,
             foreground: buttonForeground,
-            fill: buttonFill,
+            activeForeground: activeButtonForeground,
             onInteraction: {
                 activity.wakeImmediate()
                 onInteraction?()
@@ -449,7 +439,7 @@ struct LyricsAdaptiveTopClearMask: View {
             LyricsInfoBadgeVisibilityPolicy.topClearHeight(
                 hasVisibleBadges: badgesVisible,
                 hasVisibleControls: hasPersistentTopControls,
-                reservedRowHeight: Double(reservedTopHeight)
+                reservedRowHeight: Double(max(reservedTopHeight, activity.headerHeight))
             )
         )
         GeometryReader { geometry in

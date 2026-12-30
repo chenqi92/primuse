@@ -1156,7 +1156,7 @@ struct MacNowPlayingView: View {
                     companionTracks: availableCompanionTracks, trackCatalog: availableTrackCatalog,
                     songID: player.currentSong?.id, isSceneActive: !isImmersiveStageActive && !isMusicVideoStageActive,
                     externalWakeValue: lastManualLyricsScroll, buttonForeground: playerSecondaryColor,
-                    buttonFill: playerGlassFill, badgeForeground: playerSecondaryColor
+                    activeButtonForeground: playerPrimaryColor, badgeForeground: playerSecondaryColor
                 )
                 Spacer(minLength: 8)
                 lyricsTranslationStatus

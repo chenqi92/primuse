@@ -36,7 +36,7 @@ struct TVLyricsTopHeader: View {
             isSceneActive: isSceneActive,
             externalWakeValue: clock.lastInteraction,
             buttonForeground: .white,
-            buttonFill: .white.opacity(0.1),
+            activeButtonForeground: .white,
             badgeForeground: .white.opacity(0.76),
             onInteraction: onInteraction
         )

@@ -48,7 +48,8 @@ struct LyricsCompanionTrackButtons: View {
     var catalog: LyricTrackCatalog = .empty
     var songID: String? = nil
     let foreground: Color
-    let fill: Color
+    let activeForeground: Color
+    @Environment(\.lyricsHeaderItemSpacing) private var itemSpacing
     var onInteraction: (() -> Void)? = nil
 
     private var showsLanguage: Bool { catalog.hasReplacementTracks }
@@ -61,7 +62,7 @@ struct LyricsCompanionTrackButtons: View {
             let selection = trackStore.selection(forSongID: songID)
             let translationSettings = LyricsTranslationSettingsStore.shared
             let romanizationSettings = LyricsRomanizationSettingsStore.shared
-            HStack(spacing: 6) {
+            HStack(spacing: itemSpacing) {
                 if showsLanguage {
                     languageControl(
                         selection: selection,
@@ -207,7 +208,7 @@ struct LyricsCompanionTrackButtons: View {
                 title: "lyrics_translation_section",
                 accessibilityTitle: "lyrics_bundled_translation_shown",
                 accessibilityValue: Text(isOn ? "a11y_value_on" : "a11y_value_off"),
-                systemImage: isOn ? "checkmark.circle.fill" : "circle",
+                systemImage: "character.bubble",
                 isSelected: isOn,
                 identifier: "lyricsBundledTranslationToggle"
             ) {
@@ -231,6 +232,7 @@ struct LyricsCompanionTrackButtons: View {
             button(
                 title: "lyrics_translation_section",
                 accessibilityTitle: "lyrics_bundled_translation_shown",
+                systemImage: "character.bubble",
                 isOn: isOn,
                 identifier: "lyricsBundledTranslationToggle"
             ) {
@@ -256,7 +258,7 @@ struct LyricsCompanionTrackButtons: View {
                 title: "lyrics_romanization_section",
                 accessibilityTitle: "lyrics_romanization_display",
                 accessibilityValue: Text(isOn ? "a11y_value_on" : "a11y_value_off"),
-                systemImage: isOn ? "checkmark.circle.fill" : "circle",
+                systemImage: "abc",
                 isSelected: isOn,
                 identifier: "lyricsRomanizationToggle"
             ) {
@@ -290,6 +292,7 @@ struct LyricsCompanionTrackButtons: View {
             button(
                 title: "lyrics_romanization_section",
                 accessibilityTitle: "lyrics_romanization_display",
+                systemImage: "abc",
                 isOn: isOn,
                 identifier: "lyricsRomanizationToggle"
             ) {
@@ -321,7 +324,7 @@ struct LyricsCompanionTrackButtons: View {
         Menu {
             content()
         } label: {
-            pillLabel(title: title, systemImage: systemImage)
+            trackLabel(title: title, systemImage: systemImage, isSelected: isSelected)
         }
         #if os(tvOS)
         .buttonStyle(.bordered)
@@ -345,6 +348,7 @@ struct LyricsCompanionTrackButtons: View {
     private func button(
         title: LocalizedStringKey,
         accessibilityTitle: LocalizedStringKey,
+        systemImage: String,
         isOn: Bool,
         identifier: String,
         action: @escaping () -> Void
@@ -353,7 +357,7 @@ struct LyricsCompanionTrackButtons: View {
             onInteraction?()
             action()
         } label: {
-            pillLabel(title: title, systemImage: isOn ? "checkmark.circle.fill" : "circle")
+            trackLabel(title: title, systemImage: systemImage, isSelected: isOn)
         }
         #if os(tvOS)
         .buttonStyle(.bordered)
@@ -368,22 +372,18 @@ struct LyricsCompanionTrackButtons: View {
         .accessibilityIdentifier(identifier)
     }
 
-    private func pillLabel(title: LocalizedStringKey, systemImage: String) -> some View {
-        Label {
-            Text(title).lineLimit(1)
-        } icon: {
-            Image(systemName: systemImage)
-        }
-        #if !os(tvOS)
-        .font(.caption2.weight(.semibold))
-        .foregroundStyle(foreground)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(fill, in: Capsule())
-        #if os(iOS)
-        .frame(minWidth: 44, minHeight: 44)
-        .contentShape(Rectangle())
-        #endif
-        #endif
+    private func trackLabel(title: LocalizedStringKey, systemImage: String, isSelected: Bool) -> some View {
+        LyricsHeaderLabel(systemImage: systemImage, title: Text(title))
+            #if os(tvOS)
+            .opacity(isSelected ? 1 : 0.68)
+            #else
+            .foregroundStyle(isSelected ? activeForeground : foreground)
+            #endif
+            #if os(iOS)
+            .frame(minWidth: 44, minHeight: 44)
+            #else
+            .padding(.vertical, 5)
+            #endif
+            .contentShape(Rectangle())
     }
 }

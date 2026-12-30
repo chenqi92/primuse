@@ -388,7 +388,7 @@ struct TVImmersivePlayerView: View {
                                 LyricsCompanionTrackButtons(
                                     tracks: catalog.tracks, catalog: catalog, songID: store.currentSongID,
                                     foreground: presentationEffect.prefersLightContent ? ImmersiveWatercolorInk.ink : .white,
-                                    fill: presentationEffect.prefersLightContent ? .white.opacity(0.45) : .black.opacity(0.25),
+                                    activeForeground: presentationEffect.prefersLightContent ? ImmersiveWatercolorInk.ink : .white,
                                     onInteraction: { scheduleChromeHide(); scheduleLowPower() }
                                 )
                             }

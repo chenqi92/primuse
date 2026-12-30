@@ -253,7 +253,7 @@ struct MacImmersivePlayerView: View {
                         LyricsCompanionTrackButtons(
                             tracks: companionTracks, catalog: trackCatalog, songID: player.currentSong?.id,
                             foreground: presentationEffect.prefersLightContent ? chromeInk.opacity(0.8) : .white.opacity(0.8),
-                            fill: presentationEffect.prefersLightContent ? .white.opacity(0.45) : .black.opacity(0.25),
+                            activeForeground: presentationEffect.prefersLightContent ? chromeInk : .white,
                             onInteraction: revealChrome
                         )
                     }
