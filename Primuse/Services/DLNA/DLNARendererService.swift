@@ -114,7 +114,7 @@ final class DLNARendererService {
     @ObservationIgnored private var httpRetryTask: Task<Void, Never>?
     /// NOTIFY alive 周期任务。`ssdp:byebye` 在 stop() 里同步发掉。
     private var notifyTask: Task<Void, Never>?
-    private var subscriptions: [String: Subscription] = [:]
+    @ObservationIgnored private var subscriptions: [String: GENASubscription] = [:]
     /// Player / volume 观察器, 状态变时触发 NOTIFY。在 start() 里 install。
     private var playerObservationToken: Task<Void, Never>?
     /// 自分配的设备 UUID,持久化到 UserDefaults 让重启后控制点不会把我们当
@@ -273,16 +273,6 @@ extension DLNARendererService {
     }
     private var ssdpSocket: Int32 { ssdpReceiver?.fileDescriptor ?? -1 }
 
-    /// GENA 订阅表 ── 控制点 SUBSCRIBE /event/<svc> 时这里加一条;
-    /// 状态变 (TransportState / Volume / Mute 等) 时按 service 路由 NOTIFY。
-    /// 简化掉 SEQ 字段递增 (用 monotonic counter), TIMEOUT 用固定 1800s。
-    private struct Subscription {
-        let sid: String
-        let service: String  // "AVTransport" | "RenderingControl"
-        let callbackURL: URL
-        var seq: UInt32 = 0
-        var expiresAt: Date
-    }
     struct TransportItem: Sendable {
         let uri: String
         var metadata: String
@@ -452,8 +442,8 @@ extension DLNARendererService {
         let now = Date()
         // 顺手清掉过期订阅 (控制点没 UNSUBSCRIBE 就掉线的常见情况)
         subscriptions = subscriptions.filter { $0.value.expiresAt > now }
-        for sub in subscriptions.values where sub.seq != 0 {
-            sendGenaNotify(sid: sub.sid)
+        for sub in subscriptions.values where sub.hasStarted {
+            sendGenaNotify(sub)
         }
     }
 
@@ -1724,41 +1714,38 @@ extension DLNARendererService {
         }
         subscriptions = subscriptions.filter { $0.value.expiresAt > Date() }
         if let existingSID = headers["sid"] {
-            guard var sub = subscriptions[existingSID], sub.service == service else {
+            guard let sub = subscriptions[existingSID], sub.service == service else {
                 await sendStatus(412, on: connection)
                 return
             }
             let timeoutSeconds = parseTimeout(headers["timeout"]) ?? 1800
             sub.expiresAt = Date().addingTimeInterval(TimeInterval(timeoutSeconds))
-            subscriptions[existingSID] = sub
             logEvent(.event, "RENEW \(service) (sid=\(existingSID.suffix(8)))")
             await sendSubscribeResponse(sid: existingSID, timeoutSeconds: timeoutSeconds, on: connection)
             return
         }
 
-        // CALLBACK 形如 "<http://192.168.1.20:7676/abcd>" 可能多个 URL,取第一个
-        guard let callbackHeader = headers["callback"],
-              let urlStr = callbackHeader.split(separator: "<").last?.split(separator: ">").first,
-              let callbackURL = URL(string: String(urlStr)),
-              isAllowedGENACallback(callbackURL, from: connection),
-              subscriptions.count < Self.maxSubscriptions else {
+        let callbacks = GENASubscription.callbackURLs(
+            header: headers["callback"] ?? "", peer: remoteHost(connection)
+        )
+        guard !callbacks.isEmpty, subscriptions.count < Self.maxSubscriptions else {
             await sendStatus(400, on: connection); return
         }
         let timeoutSeconds = parseTimeout(headers["timeout"]) ?? 1800
         let sid = "uuid:\(UUID().uuidString.lowercased())"
-        let sub = Subscription(
+        let sub = GENASubscription(
             sid: sid,
             service: service,
-            callbackURL: callbackURL,
+            callbacks: callbacks,
             expiresAt: Date().addingTimeInterval(TimeInterval(timeoutSeconds))
         )
         subscriptions[sid] = sub
-        logEvent(.event, "SUBSCRIBE \(service) → \(callbackURL.host ?? "?") (sid=\(sid.suffix(8)))")
+        logEvent(.event, "SUBSCRIBE \(service) callbacks=\(callbacks.count) (sid=\(sid.suffix(8)))")
         guard await sendSubscribeResponse(sid: sid, timeoutSeconds: timeoutSeconds, on: connection) else {
             subscriptions.removeValue(forKey: sid)
             return
         }
-        sendGenaNotify(sid: sid)
+        if subscriptions[sid] === sub { sendGenaNotify(sub) }
     }
 
     @discardableResult
@@ -1791,39 +1778,14 @@ extension DLNARendererService {
         await sendStatus(200, on: connection)
     }
 
-    /// 给指定 SID 发一次 NOTIFY。body 是 service 对应的 LastChange xml,
-    /// 包了一层 <e:propertyset>/<e:property>。
-    private func sendGenaNotify(sid: String) {
-        guard let sub = subscriptions[sid] else { return }
+    private func sendGenaNotify(_ sub: GENASubscription) {
         guard let body = makeEventBody(for: sub.service) else { return }
-        var newSub = sub
-        let sequence = newSub.seq
-        newSub.seq = sequence == .max ? 1 : sequence + 1
-        subscriptions[sid] = newSub
-
-        var request = URLRequest(url: sub.callbackURL)
-        request.httpMethod = "NOTIFY"
-        request.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
-        request.setValue("upnp:event", forHTTPHeaderField: "NT")
-        request.setValue("upnp:propchange", forHTTPHeaderField: "NTS")
-        request.setValue(sid, forHTTPHeaderField: "SID")
-        request.setValue(String(sequence), forHTTPHeaderField: "SEQ")
-        request.httpBody = body.data(using: .utf8)
-        request.timeoutInterval = 5
-        let callbackURL = sub.callbackURL
-        URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
-            let status = (response as? HTTPURLResponse)?.statusCode
-            guard error != nil || status.map({ !(200 ..< 300).contains($0) }) == true else { return }
-            Task { @MainActor in
-                guard self?.subscriptions[sid]?.callbackURL == callbackURL else { return }
-                if status == 412 {
-                    self?.subscriptions.removeValue(forKey: sid)
-                    self?.logEvent(.event, "GENA subscription rejected (sid=\(sid.suffix(8)))")
-                } else {
-                    self?.logEvent(.event, "GENA notification undelivered (sid=\(sid.suffix(8)))")
-                }
-            }
-        }.resume()
+        let atEnd = sub.service == "AVTransport" && didFinishReceivingTrack
+        sub.notify(body: body, atEnd: atEnd) { [weak self, weak sub] detail, rejected in
+            guard let self, let sub, self.subscriptions[sub.sid] === sub else { return }
+            if rejected { self.subscriptions.removeValue(forKey: sub.sid) }
+            self.logEvent(.event, detail)
+        }
     }
 
     func makeEventBody(for service: String) -> String? {
@@ -1916,24 +1878,6 @@ extension DLNARendererService {
         if trimmed == "infinite" { return Self.maxSubscriptionTimeout }
         guard let requested = Int(trimmed), requested > 0 else { return nil }
         return min(max(requested, Self.minSubscriptionTimeout), Self.maxSubscriptionTimeout)
-    }
-
-    /// 回调必须指向发起订阅的同一台局域网控制设备，避免通过 CALLBACK
-    /// 探测或请求任意内网服务。
-    private func isAllowedGENACallback(_ url: URL, from connection: NWConnection) -> Bool {
-        guard url.scheme?.lowercased() == "http",
-              url.user == nil,
-              url.password == nil,
-              let callbackHost = url.host else { return false }
-        return normalizedNetworkHost(callbackHost) == normalizedNetworkHost(remoteHost(connection))
-    }
-
-    private func normalizedNetworkHost(_ value: String) -> String {
-        var host = value.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
-        if let zone = host.firstIndex(of: "%") {
-            host = String(host[..<zone])
-        }
-        return host
     }
 
     private func handleAVTransportAction(raw: String, connection: NWConnection, controllerID: String) async {
@@ -2047,8 +1991,9 @@ extension DLNARendererService {
             await sendSOAP(action: "GetMediaInfo", body: body, on: connection)
         case "GetPositionInfo":
             let current = currentTransportItem
-            let cur = formatTime(player.currentTime)
-            let dur = formatTime(DLNARendererTransportPolicy.effectiveDuration(playerDuration: player.duration, itemDuration: current?.duration))
+            let duration = DLNARendererTransportPolicy.effectiveDuration(playerDuration: player.duration, itemDuration: current?.duration)
+            let cur = formatTime(reportedPosition(duration: duration))
+            let dur = formatTime(duration)
             let body = """
             <Track>\(current == nil ? 0 : 1)</Track>
             <TrackDuration>\(dur)</TrackDuration>

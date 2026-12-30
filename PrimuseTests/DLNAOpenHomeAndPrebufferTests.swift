@@ -76,6 +76,212 @@ final class DLNAOpenHomeAndPrebufferTests: XCTestCase {
         return (code, String(data: data, encoding: .utf8) ?? "")
     }
 
+    func testAVTransportPollingAcrossTrackEndAndSelectionOfNextURI() async throws {
+        let player = AudioPlayerService(activateAudioSession: { _ in })
+        let renderer = DLNARendererService(player: player)
+        let (listener, baseURL) = try await listen { connection in
+            Task { @MainActor in renderer.handleHTTPConnection(connection) }
+        }
+        let session = URLSession(configuration: .ephemeral)
+        defer { listener.cancel(); session.invalidateAndCancel() }
+        func query(_ action: String, _ arguments: String = "") async throws -> String {
+            let (code, body) = try await postSOAP(
+                baseURL: baseURL, path: "control/AVTransport",
+                serviceType: "urn:schemas-upnp-org:service:AVTransport:1", action: action,
+                innerXML: "<InstanceID>0</InstanceID>" + arguments, session: session
+            )
+            XCTAssertEqual(code, 200)
+            return body
+        }
+        let first = baseURL.appendingPathComponent("one.flac")
+        let next = baseURL.appendingPathComponent("two.flac")
+        _ = try await query("SetAVTransportURI", "<CurrentURI>\(first)</CurrentURI><CurrentURIMetaData/>")
+        let item = try XCTUnwrap(renderer.currentTransportItem)
+        let song = renderer.makeDLNASong(from: item, fileSize: 0)
+        player.currentSong = song
+        player.queueEntries = [QueueEntry(song: song)]
+        player.currentIndex = 0
+        player.duration = 240.9
+        player.currentTime = 232
+        let paused = try await query("GetPositionInfo")
+        XCTAssertTrue(paused.contains("<RelTime>00:03:52</RelTime>"))
+        player.registerPlayIntent()
+        player.isPlaying = true
+        let ticket = player.beginAutomaticAdvanceTransport(itemID: song.id, reason: "receiver")
+        await player.handleTrackEnd(advanceTicket: ticket, trigger: "final-buffer", transportIsActive: true)
+        let state = try await query("GetTransportInfo")
+        XCTAssertTrue(state.contains("<CurrentTransportState>STOPPED</CurrentTransportState>"))
+        for _ in 0..<2 {
+            let end = try await query("GetPositionInfo")
+            XCTAssertTrue(end.contains("<TrackDuration>00:04:00</TrackDuration>"))
+            XCTAssertTrue(end.contains("<RelTime>00:04:00</RelTime>"))
+            XCTAssertTrue(end.contains("<AbsTime>00:04:00</AbsTime>"))
+            XCTAssertTrue(end.contains("<TrackURI>\(first)</TrackURI>"))
+        }
+        XCTAssertEqual(player.currentTime, 0)
+        player.duration = 0
+        renderer.currentTransportItem?.duration = 211
+        let fallback = try await query("GetPositionInfo")
+        XCTAssertTrue(fallback.contains("<RelTime>00:03:31</RelTime>"))
+        _ = try await query("SetAVTransportURI", "<CurrentURI>\(next)</CurrentURI><CurrentURIMetaData/>")
+        let ready = try await query("GetPositionInfo")
+        XCTAssertTrue(ready.contains("<TrackURI>\(next)</TrackURI>"))
+        XCTAssertTrue(ready.contains("<RelTime>00:00:00</RelTime>"))
+    }
+
+    func testAVTransportDoesNotReportCompletionForStopsOrUnrelatedMedia() throws {
+        let player = AudioPlayerService(activateAudioSession: { _ in })
+        let renderer = DLNARendererService(player: player)
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1/one.mp3"))
+        let item = DLNARendererService.TransportItem(uri: url.absoluteString, metadata: "", title: "One", artist: nil, url: url)
+        renderer.currentTransportItem = item
+        player.currentSong = renderer.makeDLNASong(from: item, fileSize: 0)
+        player.duration = 182
+        player.stopAtTrackEnd(asAsked: true)
+        XCTAssertEqual(renderer.reportedPosition(duration: 182), 0)
+        player.stopAtTrackEnd()
+        XCTAssertEqual(renderer.reportedPosition(duration: 0), 0)
+        player.isLoading = true
+        XCTAssertEqual(renderer.reportedPosition(duration: 182), 0)
+        player.isLoading = false
+        player.currentSong = Song(id: "two", title: "Two", fileFormat: .mp3, filePath: "http://127.0.0.1/two.mp3", sourceID: "dlna")
+        XCTAssertEqual(renderer.reportedPosition(duration: 182), 0)
+        player.currentSong = Song(id: "local", title: "Local", fileFormat: .mp3, filePath: url.absoluteString, sourceID: "local")
+        XCTAssertEqual(renderer.reportedPosition(duration: 182), 0)
+    }
+
+    func testGENARestrictsFallbackAddressesToSubscriberAndPreservesOrder() {
+        let callbacks = DLNARendererService.GENASubscription.callbackURLs(
+            header: "<http://127.0.0.1:1111/a><http://127.0.0.2/b><http://user@127.0.0.1/x>" +
+                "<http://127.0.0.1:1111/a><https://127.0.0.1/y><http://127.0.0.1:2222/c>",
+            peer: "127.0.0.1"
+        )
+        XCTAssertEqual(callbacks.map(\.absoluteString), ["http://127.0.0.1:1111/a", "http://127.0.0.1:2222/c"])
+    }
+
+    func testGENAUsesAdvertisedBackupButNeverFollowsRedirect() async throws {
+        let destination = try LocalCloudServer(response: .init(status: 200))
+        defer { destination.stop() }
+        let url = try await destination.start()
+        let redirect = try LocalCloudServer(response: .init(status: 307, headers: ["Location": url.absoluteString]))
+        defer { redirect.stop() }
+        let redirectURL = try await redirect.start()
+        let unavailable = try LocalCloudServer(response: .init(status: 503))
+        defer { unavailable.stop() }
+        let unavailableURL = try await unavailable.start()
+        let sub = DLNARendererService.GENASubscription(
+            sid: "uuid:fixture", service: "AVTransport",
+            callbacks: [unavailableURL, redirectURL], expiresAt: Date().addingTimeInterval(60)
+        )
+        var results: [String] = []
+        sub.notify(body: "<state/>", atEnd: true) { detail, _ in results.append(detail) }
+        defer { withExtendedLifetime(sub) {} }
+        try await waitUntil { results.count == 2 }
+        XCTAssertTrue(results[0].contains("seq=0 end=true attempt=1 http=503"))
+        XCTAssertTrue(results[1].contains("seq=0 end=true attempt=2 http=307"))
+        XCTAssertEqual(destination.requestCount, 0)
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<400 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw URLError(.timedOut)
+    }
+
+    @MainActor private final class EventReceiver {
+        var requests: [String] = []
+        var held: NWConnection?
+
+        func accept(_ connection: NWConnection, buffer: Data = Data()) {
+            if buffer.isEmpty { connection.start(queue: .main) }
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, done, error in
+                guard let data, error == nil else { connection.cancel(); return }
+                Task { @MainActor in
+                    let received = buffer + data
+                    let raw = String(decoding: received, as: UTF8.self)
+                    guard raw.contains("</e:propertyset>") else {
+                        if done || received.count > 65536 { connection.cancel(); return }
+                        self.accept(connection, buffer: received)
+                        return
+                    }
+                    self.requests.append(raw)
+                    switch self.requests.count {
+                    case 1: self.held = connection
+                    case 2: self.respond(connection, status: 503)
+                    case 3: self.respond(connection, status: 200)
+                    default: self.respond(connection, status: 412)
+                    }
+                }
+            }
+        }
+
+        func respond(_ connection: NWConnection, status: Int) {
+            let bytes = Data("HTTP/1.1 \(status) Fixture\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".utf8)
+            connection.send(content: bytes, completion: .contentProcessed { _ in connection.cancel() })
+        }
+    }
+
+    func testGENAOrdersEventsRetriesTrackEndAndRetiresRejectedSubscription() async throws {
+        let player = AudioPlayerService(activateAudioSession: { _ in })
+        let renderer = DLNARendererService(player: player)
+        let (listener, baseURL) = try await listen { connection in
+            Task { @MainActor in renderer.handleHTTPConnection(connection) }
+        }
+        defer { listener.cancel() }
+        let events = EventReceiver()
+        let (callback, callbackURL) = try await listen { connection in
+            Task { @MainActor in events.accept(connection) }
+        }
+        defer { events.held?.cancel(); callback.cancel() }
+        let media = baseURL.appendingPathComponent("one.flac")
+        let item = DLNARendererService.TransportItem(uri: media.absoluteString, metadata: "", title: "One", artist: nil, url: media)
+        renderer.currentTransportItem = item
+        player.currentSong = renderer.makeDLNASong(from: item, fileSize: 0)
+        player.duration = 240
+        player.isPlaying = true
+        let url = baseURL.appendingPathComponent("event/AVTransport")
+        var request = URLRequest(url: url, timeoutInterval: 3)
+        request.httpMethod = "SUBSCRIBE"
+        request.setValue("upnp:event", forHTTPHeaderField: "NT")
+        request.setValue("<\(callbackURL)/events>", forHTTPHeaderField: "CALLBACK")
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let (_, response) = try await session.data(for: request)
+        let sid = try XCTUnwrap((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "SID"))
+        try await waitUntil { events.held != nil }
+        player.isPlaying = false
+        renderer.notifyAllSubscribers()
+        player.stopAtTrackEnd()
+        renderer.notifyAllSubscribers()
+        renderer.notifyAllSubscribers()
+        events.respond(try XCTUnwrap(events.held), status: 200)
+        try await waitUntil { renderer.recentEvents.contains { $0.detail.contains("attempt=2 http=200") } }
+        XCTAssertEqual(events.requests.count, 3)
+        let first = try XCTUnwrap(events.requests.first)
+        XCTAssertTrue(first.hasPrefix("NOTIFY /events HTTP/1.1"))
+        XCTAssertEqual(renderer.headerValue("sid", in: first), sid)
+        XCTAssertEqual(renderer.headerValue("seq", in: first), "0")
+        XCTAssertTrue(first.contains("TransportState val=&quot;PLAYING&quot;"))
+        for event in events.requests.dropFirst() {
+            XCTAssertEqual(renderer.headerValue("seq", in: event), "1")
+            XCTAssertEqual(renderer.headerValue("sid", in: event), sid)
+            XCTAssertTrue(event.contains("TransportState val=&quot;STOPPED&quot;"))
+        }
+        XCTAssertTrue(renderer.recentEvents.contains { $0.detail.contains("end=true attempt=1 http=503") })
+        renderer.notifyAllSubscribers()
+        player.isAtTrackEnd = false
+        renderer.notifyAllSubscribers()
+        try await waitUntil { renderer.recentEvents.contains { $0.detail.contains("http=412") } }
+        XCTAssertEqual(events.requests.count, 4)
+        var renew = URLRequest(url: url, timeoutInterval: 3)
+        renew.httpMethod = "SUBSCRIBE"
+        renew.setValue(sid, forHTTPHeaderField: "SID")
+        let (_, expired) = try await session.data(for: renew)
+        XCTAssertEqual((expired as? HTTPURLResponse)?.statusCode, 412)
+    }
+
     func testOpenHomeServicesSCPDPlaylistSOAPAndGENAEvents() async throws {
         let player = AudioPlayerService(activateAudioSession: { _ in })
         let renderer = DLNARendererService(player: player)

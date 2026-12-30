@@ -2,6 +2,20 @@ import Foundation
 import PrimuseKit
 
 extension DLNARendererService {
+    /// 本机播完归零以便重播。控制点两次轮询可能跨过曲尾，仍需看到同一首歌的最终位置。
+    var didFinishReceivingTrack: Bool {
+        guard player.isAtTrackEnd, transportState == "STOPPED",
+              player.askedStopCommand != player.castingCommandGeneration,
+              let song = player.currentSong, song.sourceID == AudioPlayerService.dlnaSourceID,
+              let item = currentTransportItem else { return false }
+        return song.filePath == item.uri
+    }
+
+    func reportedPosition(duration: TimeInterval) -> TimeInterval {
+        guard didFinishReceivingTrack, duration > 0 else { return player.currentTime }
+        return duration
+    }
+
     /// 根据 (DLNA running, keepAlive 开关, 曲间交接宽限期, 真歌是否在播, 是否正向外投送) 调度静音保活。
     func syncKeepAliveState() {
         let receiverKeepAlive = DLNARendererTransportPolicy.shouldMaintainReceiverKeepAlive(
@@ -27,6 +41,10 @@ extension DLNARendererService {
         }
         trackEndHandoffGraceTask?.cancel()
         isInTrackEndHandoffGrace = true
+        let duration = DLNARendererTransportPolicy.effectiveDuration(
+            playerDuration: player.duration, itemDuration: currentTransportItem?.duration
+        )
+        logEvent(.event, "AVTransport end state=\(transportState) position=\(formatTime(reportedPosition(duration: duration)))/\(formatTime(duration))")
         syncKeepAliveState()
         let seconds = DLNARendererTransportPolicy.handoffKeepAliveGraceSeconds
         trackEndHandoffGraceTask = Task { @MainActor [weak self] in
