@@ -15,6 +15,12 @@ struct PlaylistResumeOfferPresentation: Equatable {
         String(format: String(localized: "playlist_resume_heading_format"), number)
     }
 
+    func reconciled(with rows: [Song?]) -> Self? {
+        guard let index = rows.firstIndex(where: { $0?.id == song.id }), let current = rows[index],
+              position > 0 || rows[..<index].contains(where: { $0 != nil }) else { return nil }
+        return Self(playlistID: playlistID, song: current, number: index + 1, position: position)
+    }
+
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.playlistID == rhs.playlistID && lhs.song.id == rhs.song.id
             && lhs.number == rhs.number && lhs.position == rhs.position
@@ -27,7 +33,7 @@ struct PlaylistResumeOfferPresentation: Equatable {
 /// - `revision`:列表内容的版本。打开时列表还空着(曲库、智能歌单的匹配还没出来)就等它变了再看。
 /// - `isEnabled`:页面是平常的样子(不在找歌、多选、重排,不是带着要定位的歌进来的)。打开时不是,这次就不提;
 ///   提示露着时进了这些状态也收起。
-/// - `rows`:眼前这一列,按显示的先后;置灰的占位传 nil(编号照数,不参与匹配)。只在打开时和换歌时取一次。
+/// - `rows`:眼前这一列,按显示的先后;置灰的占位传 nil(编号照数,不参与匹配)。
 /// - `toasts`:这一页自己的提示条。它露出来时这条先让开,免得叠在一起。
 /// - `onResume` / `onRestart`:页面自己的「点这一首」与「按顺序播放全部」,队列和最近播放照常记成这张歌单。
 struct PlaylistResumeOfferModifier<Revision: Equatable>: ViewModifier {
@@ -78,10 +84,7 @@ struct PlaylistResumeOfferModifier<Revision: Equatable>: ViewModifier {
                         PlaylistResumeHint(
                             offer: presented,
                             onResume: { resume(presented) },
-                            onRestart: {
-                                dismiss()
-                                onRestart()
-                            },
+                            onRestart: { restart(presented) },
                             onClose: dismiss
                         )
                         .padding(.horizontal, 16)
@@ -93,7 +96,7 @@ struct PlaylistResumeOfferModifier<Revision: Equatable>: ViewModifier {
                 .pmAnimation(.toast, value: presented != nil)
             }
             .task(id: Trigger(playlistID: playlistID, revision: revision)) { consider() }
-            .task(id: pending) { await floatInPending() }
+            .task(id: pending?.playlistID) { await floatInPending() }
             .onChange(of: isEnabled) { _, enabled in
                 if !enabled { dismiss() }
             }
@@ -106,7 +109,14 @@ struct PlaylistResumeOfferModifier<Revision: Equatable>: ViewModifier {
     }
 
     private func consider() {
-        guard consideredPlaylistID != playlistID else { return }
+        guard consideredPlaylistID != playlistID else {
+            if let offer = pending {
+                pending = offer.reconciled(with: rows())
+            } else if let offer = presented {
+                presented = offer.reconciled(with: rows())
+            }
+            return
+        }
         presented = nil
         pending = nil
         let shown = rows()
@@ -126,18 +136,31 @@ struct PlaylistResumeOfferModifier<Revision: Equatable>: ViewModifier {
 
     /// 单独一个任务等:等的时候列表内容变了(上面的任务重开)也不会从头再等。
     private func floatInPending() async {
-        guard let waiting = pending, waiting.playlistID == playlistID else { return }
+        guard pending?.playlistID == playlistID else { return }
         try? await Task.sleep(for: Self.entranceDelay)
-        guard !Task.isCancelled, pending == waiting else { return }
+        guard !Task.isCancelled, let waiting = pending, waiting.playlistID == playlistID else { return }
         pending = nil
         guard player.currentSong?.id != waiting.song.id else { return }
         presented = waiting
         // 浮在底部的提示读屏不会自己读到,说一声。
-        AccessibilityNotification.Announcement(waiting.heading).post()
+        if toasts?.current == nil { AccessibilityNotification.Announcement(waiting.heading).post() }
+    }
+
+    private func take(_ offer: PlaylistResumeOfferPresentation) -> PlaylistResumeOfferPresentation? {
+        guard isEnabled, toasts?.current == nil, offer.playlistID == playlistID,
+              presented?.playlistID == playlistID, presented?.song.id == offer.song.id else { return nil }
+        dismiss()
+        guard player.currentSong?.id != offer.song.id else { return nil }
+        return offer.reconciled(with: rows())
+    }
+
+    private func restart(_ offer: PlaylistResumeOfferPresentation) {
+        guard take(offer) != nil else { return }
+        onRestart()
     }
 
     private func resume(_ offer: PlaylistResumeOfferPresentation) {
-        dismiss()
+        guard let offer = take(offer) else { return }
         PlaylistResumeRecorder.shared.arm(playlistID: offer.playlistID, songID: offer.song.id, position: offer.position)
         onResume(offer.song)
     }

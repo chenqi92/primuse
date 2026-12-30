@@ -75,4 +75,40 @@ final class RecentPlaybackHistoryTests: XCTestCase {
         XCTAssertEqual(merged.prefix(3).map(\.id), ["song:s0", "album:a1", "song:s1"])
         XCTAssertLessThan(RecentPlaybackHistory.sectionHistoryWindow, RecentPlaybackHistory.pageHistoryWindow)
     }
+
+    func testInvalidDatesAndEmptySongIDsCannotContributeAlbums() throws {
+        let old = Date(timeIntervalSinceReferenceDate: -123)
+        let merged = RecentPlaybackHistory.merging(recorded: [
+            .init(kind: .artist, entityID: " \t", playedAt: old),
+            .init(kind: .playlist, entityID: "q", playedAt: .init(timeIntervalSinceReferenceDate: .nan)),
+            .init(kind: .song, entityID: "a", playedAt: old)
+        ], heard: [
+            .init(songID: " \n", albumID: "ghost", playedAt: old),
+            .init(songID: "s", albumID: "other", playedAt: .init(timeIntervalSinceReferenceDate: .infinity)),
+            .init(songID: " a ", albumID: "a", playedAt: old)
+        ], songsOnly: false, limit: 4)
+        XCTAssertEqual(merged.map(\.id), ["album:a", "song: a ", "song:a"])
+        XCTAssertNoThrow(try JSONEncoder().encode(merged))
+    }
+
+    func testRepeatedPlaysMatchNewestFirstScanForEveryLimit() {
+        var seed: UInt64 = 91
+        let kinds: [RecentPlaybackItem.Kind] = [.song, .artist, .playlist, .album]
+        let input = (0..<512).map { _ -> RecentPlaybackItem in
+            seed = seed &* 6364136223846793005 &+ 1
+            let kind = kinds[Int(seed >> 48) % 4]
+            return .init(kind: kind, entityID: String(seed % 17),
+                         playedAt: Date(timeIntervalSinceReferenceDate: Double(seed % 23)))
+        }
+        var seen = Set<String>()
+        let unique = input.sorted {
+            $0.playedAt == $1.playedAt ? $0.id < $1.id : $0.playedAt > $1.playedAt
+        }.filter { seen.insert($0.id).inserted }
+        for limit in [-1, 0, 1, 20, 100] {
+            let result = RecentPlaybackHistory.merging(input, limit: limit)
+            XCTAssertEqual(result, Array(unique.prefix(max(0, limit))))
+            XCTAssertEqual(RecentPlaybackHistory.merging(input.reversed(), limit: limit), result)
+            XCTAssertEqual(RecentPlaybackHistory.merging(result, limit: limit), result)
+        }
+    }
 }

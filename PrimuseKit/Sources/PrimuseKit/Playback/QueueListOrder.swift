@@ -47,19 +47,30 @@ public enum QueueListOrder: String, Sendable, CaseIterable {
         historyLimit: Int,
         nextRound: () -> [Int]
     ) -> QueueListArrangement {
-        let shuffled = shuffledIndices?.isEmpty == false ? shuffledIndices : nil
+        let queueCount = max(0, queueCount)
+        let currentIndex = min(max(-1, currentIndex), min(queueCount, Int.max - 1))
+        // 恢复队列时歌曲可能已经挪位。两段必须按同一个游标切开，找不到当前歌曲时按原队列展示。
+        let cursor = shuffledIndices.flatMap { indices -> Int? in
+            guard (0..<queueCount).contains(currentIndex) else { return nil }
+            if indices.indices.contains(shufflePosition), indices[shufflePosition] == currentIndex {
+                return shufflePosition
+            }
+            return indices.firstIndex(of: currentIndex)
+        }
+        let shuffled = cursor == nil ? nil : shuffledIndices
+        let resolvedPosition = cursor ?? 0
         let before = QueuePresentationPolicy.recentPlayedOccurrences(
             queueCount: queueCount,
             currentIndex: currentIndex,
             shuffledIndices: shuffled,
-            shufflePosition: shufflePosition,
+            shufflePosition: resolvedPosition,
             limit: historyLimit
         )
         let upcoming = QueuePresentationPolicy.upcomingOccurrences(
             queueCount: queueCount,
             currentIndex: currentIndex,
             shuffledIndices: shuffled,
-            shufflePosition: shufflePosition,
+            shufflePosition: resolvedPosition,
             nextRoundIndices: previewsNextRound && repeatsAll && shuffled != nil ? nextRound() : nil
         )
         return QueueListArrangement(

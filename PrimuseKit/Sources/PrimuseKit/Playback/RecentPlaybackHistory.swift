@@ -18,10 +18,7 @@ public enum RecentPlaybackHistory {
     public static let limit = 40
 
     public static func merging(_ items: [RecentPlaybackItem], limit: Int = limit) -> [RecentPlaybackItem] {
-        var seen = Set<String>()
-        return Array(items.sorted {
-            $0.playedAt == $1.playedAt ? $0.id < $1.id : $0.playedAt > $1.playedAt
-        }.filter { !$0.entityID.isEmpty && seen.insert($0.id).inserted }.prefix(max(0, limit)))
+        merging(recorded: items, heard: [], songsOnly: false, limit: limit)
     }
 }
 
@@ -52,14 +49,26 @@ extension RecentPlaybackHistory {
     public static func merging(
         recorded: [RecentPlaybackItem], heard: [HeardSong], songsOnly: Bool, limit: Int
     ) -> [RecentPlaybackItem] {
-        var items = songsOnly ? recorded.filter { $0.kind == .song } : recorded
-        items.reserveCapacity(items.count + heard.count * (songsOnly ? 1 : 2))
-        for song in heard {
-            items.append(RecentPlaybackItem(kind: .song, entityID: song.songID, playedAt: song.playedAt))
+        guard limit > 0 else { return [] }
+        var newest: [String: RecentPlaybackItem] = [:]
+        func record(_ item: RecentPlaybackItem) {
+            guard item.playedAt.timeIntervalSinceReferenceDate.isFinite,
+                  item.entityID.contains(where: { !$0.isWhitespace }) else { return }
+            let id = item.id
+            if let existing = newest[id], existing.playedAt.timeIntervalSince(item.playedAt) >= 0 { return }
+            newest[id] = item
+        }
+        for item in recorded where !songsOnly || item.kind == .song {
+            record(item)
+        }
+        for song in heard where song.songID.contains(where: { !$0.isWhitespace }) {
+            record(.init(kind: .song, entityID: song.songID, playedAt: song.playedAt))
             if !songsOnly, let albumID = song.albumID {
-                items.append(RecentPlaybackItem(kind: .album, entityID: albumID, playedAt: song.playedAt))
+                record(.init(kind: .album, entityID: albumID, playedAt: song.playedAt))
             }
         }
-        return merging(items, limit: limit)
+        return Array(newest.values.sorted {
+            $0.playedAt == $1.playedAt ? $0.id < $1.id : $0.playedAt > $1.playedAt
+        }.prefix(limit))
     }
 }

@@ -136,19 +136,20 @@ public enum SongPlaybackRangePolicy {
     /// "1:05", "1:02:03"; with `showsTenths`, "1:05.4" when the time is not
     /// on a whole second.
     public static func timeLabel(_ time: TimeInterval, showsTenths: Bool = false) -> String {
-        let finite = time.isFinite ? max(0, time) : 0
-        let tenths = Int((finite * 10).rounded())
-        let wholeSeconds = showsTenths ? tenths / 10 : Int(finite.rounded(.down))
+        guard time.isFinite, time >= 0,
+              var wholeSeconds = UInt64(exactly: time.rounded(.down)) else { return "0:00" }
+        var decimal: UInt64 = 0
+        if showsTenths, time != time.rounded(.down), let tenths = UInt64(exactly: (time * 10).rounded()) {
+            wholeSeconds = tenths / 10
+            decimal = tenths % 10
+        }
         let hours = wholeSeconds / 3600
         let minutes = (wholeSeconds % 3600) / 60
         let seconds = wholeSeconds % 60
-        var label = hours > 0
-            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
-            : String(format: "%d:%02d", minutes, seconds)
-        if showsTenths, tenths % 10 != 0 {
-            label += ".\(tenths % 10)"
-        }
-        return label
+        func padded(_ value: UInt64) -> String { value < 10 ? "0\(value)" : String(value) }
+        let head = hours > 0 ? "\(hours):\(padded(minutes))" : String(minutes)
+        let label = "\(head):\(padded(seconds))"
+        return decimal == 0 ? label : "\(label).\(decimal)"
     }
 
     /// "0:30 – 2:45".

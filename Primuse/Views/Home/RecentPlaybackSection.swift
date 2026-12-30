@@ -20,37 +20,49 @@ struct RecentPlaybackSection<Trailing: View>: View {
     @Environment(SourceManager.self) private var sourceManager
     @State private var loaded: (key: RecentPlaybackTiles.PageKey, tiles: [RecentPlaybackTile])?
 
-    var body: some View {
-        let key = RecentPlaybackTiles.pageKey(
+    private var pageKey: RecentPlaybackTiles.PageKey {
+        RecentPlaybackTiles.pageKey(
             songsOnly: songsOnly, library: library, sourceManager: sourceManager, sectionLimit: limit
         )
+    }
+
+    var body: some View {
+        let key = pageKey
         VStack(spacing: 0) {
             HomeOfflinePlayable(tiles, song: \.song) { shown in
                 if !shown.isEmpty { section(shown) }
             }
         }
         .task(id: key) {
-            guard key.isUsable, key != loaded?.key else { return }
-            if loaded?.key.songsOnly == key.songsOnly {
-                try? await Task.sleep(for: .milliseconds(250))
+            guard limit > 0, key.isUsable, key != loaded?.key else { return }
+            if loaded?.key.songsOnly == key.songsOnly, loaded?.key.isOfflineModeActive == key.isOfflineModeActive {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             }
+            guard !Task.isCancelled, key == pageKey else { return }
             guard let tiles = await library.untilTheCatalogAnswers({
                 await RecentPlaybackTiles.pageTiles(
                     songsOnly: key.songsOnly, library: library, player: player, sectionLimit: key.sectionLimit
                 )
-            }) else { return }
+            }), !Task.isCancelled, key == pageKey else { return }
             loaded = (key, tiles)
         }
     }
 
     private var tiles: [RecentPlaybackTile] {
+        guard limit > 0 else { return [] }
         let visibility = library.songVisibility
-        if library.isUsable, let loaded, loaded.key.songsOnly == songsOnly {
+        if library.isUsable, let loaded, loaded.key.songsOnly == songsOnly,
+           loaded.key.isOfflineModeActive == sourceManager.isGlobalOfflineMode {
             return Array(loaded.tiles.filter { $0.song.map { visibility.shows($0) } ?? true }.prefix(limit))
         }
-        return startupSongs.prefix(limit).filter {
-            $0.isPlayable && visibility.shows($0)
-        }.map { RecentPlaybackTile(id: "song:\($0.id)", content: .song($0), playedAt: nil) }
+        var seen = Set<String>()
+        var result: [RecentPlaybackTile] = []
+        for song in startupSongs where song.isPlayable && visibility.shows(song) {
+            guard seen.insert(song.id).inserted else { continue }
+            result.append(RecentPlaybackTile(id: "song:\(song.id)", content: .song(song), playedAt: nil))
+            if result.count == limit { break }
+        }
+        return result
     }
 
     /// 卡片用 `LazyItemCell`:Mac 首页把这一块放在 `LazyVStack` 里,异步渲染帧会在别的线程上现建格子。

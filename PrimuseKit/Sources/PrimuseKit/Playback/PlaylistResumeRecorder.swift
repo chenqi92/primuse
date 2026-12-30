@@ -60,7 +60,13 @@ extension PlaylistResumeLedger {
 
     /// 记下一张歌单的位置。换了一首（或这张歌单原来没记过）时 `revision` 加一，只改秒数时不加。
     public func save(_ point: PlaylistResumePoint) {
-        guard !point.playlistID.isEmpty, !point.songID.isEmpty else { return }
+        guard !point.playlistID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !point.songID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              point.position.isFinite, point.updatedAt.timeIntervalSinceReferenceDate.isFinite else { return }
+        let point = PlaylistResumePoint(
+            playlistID: point.playlistID, songID: point.songID, position: max(0, point.position),
+            duration: point.duration.isFinite ? max(0, point.duration) : 0, updatedAt: point.updatedAt
+        )
         let changedSong = points[point.playlistID]?.songID != point.songID
         points[point.playlistID] = point
         if points.count > PlaylistResumePolicy.capacity {

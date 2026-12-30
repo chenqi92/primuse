@@ -24,6 +24,8 @@ struct ListeningHistoryView: View {
         var last: PlayHistoryStore.Entry?
         var page = 0
         var loading = false
+        var generation: UInt64 = 0
+        var refreshFailed = false
         // crash-pattern: allow song-id-collection-property 仅当前页 50 条历史的本机候选
         var resolvedSongIDs: [String: String] = [:]
         fileprivate var loaded: Request?
@@ -65,9 +67,21 @@ struct ListeningHistoryView: View {
                 } else {
                     historyList
                 }
+            } else if model.refreshFailed {
+                Button("retry") { Task { await refresh(request) } }
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if model.refreshFailed, model.timeline != nil {
+                Button("retry") { Task { await refresh(request) } }
+                    .buttonStyle(.bordered)
+                    .padding()
+                    .frame(maxWidth: .infinity)
             }
         }
         .pmExtendsUnderVerticalBar()
@@ -75,6 +89,10 @@ struct ListeningHistoryView: View {
         .navigationTitle("stats_title")
         #endif
         .task(id: request) { await refresh(request) }
+        .onDisappear {
+            model.generation &+= 1
+            model.loading = false
+        }
         .task(id: resolutionRequest) { await resolveMissingSongs(resolutionRequest) }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             today = calendar.startOfDay(for: Date())
@@ -172,12 +190,24 @@ struct ListeningHistoryView: View {
     }
 
     private func refresh(_ request: Request, moving: Int = 0) async {
-        guard moving != 0 || request != model.loaded else { return }
+        guard !Task.isCancelled, request == self.request else { return }
+        if moving != 0 {
+            guard !model.loading, request == model.loaded,
+                  moving > 0 ? model.hasNext : model.hasPrevious else { return }
+        } else if request == model.loaded {
+            model.refreshFailed = false
+            return
+        }
+        model.generation &+= 1
+        let generation = model.generation
+        var isCurrent: Bool { !Task.isCancelled && generation == model.generation && request == self.request }
         let first = model.first, last = model.last
         model.loading = true
-        defer { model.loading = false }
+        model.refreshFailed = false
+        defer { if generation == model.generation { model.loading = false } }
         do {
             let ledger = try await store.historyDatabase()
+            guard isCurrent else { return }
             let (entries, totals, more) = try await Task.detached(priority: .userInitiated) {
                 let records = try ledger.page(
                     before: moving > 0 ? last.map { ($0.playedAt,$0.id) } : nil,
@@ -188,7 +218,11 @@ struct ListeningHistoryView: View {
                 let totals = try ledger.dayTotals(entries.map(\.playedAt),calendar:request.calendar)
                 return (entries,totals,records.count > 50)
             }.value
-            guard !Task.isCancelled, request == self.request else { return }
+            guard isCurrent else { return }
+            if moving != 0, entries.isEmpty {
+                if moving > 0 { model.hasNext = false } else { model.hasPrevious = false }
+                return
+            }
             model.timeline = Timeline(entries:entries,calendar:request.calendar,
                                       playedAt:{ $0.playedAt },listenedSeconds:{ $0.listenedSec })
             model.totals = totals
@@ -200,6 +234,8 @@ struct ListeningHistoryView: View {
             model.last = entries.last
             model.loaded = request
         } catch {
+            guard isCurrent else { return }
+            if moving == 0 { model.refreshFailed = true }
             plog("Listening history: \(error.localizedDescription)")
         }
     }

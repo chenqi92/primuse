@@ -138,4 +138,42 @@ struct QueueListOrderTests {
         let outside = QueueListOrder.kept.traversalAfterTap(indices: round, anchorPosition: 2, tappedPosition: 9)
         #expect(outside.indices == round && outside.position == 2)
     }
+
+    @Test func staleShufflePositionFindsCurrentSongBeforeSlicingBothSections() {
+        for position in [Int.min, 0, 1, 2, Int.max] {
+            let result = QueueListOrder.playbackSections.arrangement(
+                queueCount: 5, currentIndex: 4, shuffledIndices: [1, 0, 4, 3, 2], shufflePosition: position,
+                repeatsAll: true, historyLimit: 1, nextRound: { [4, 1, 2, 0, 3] }
+            )
+            #expect(result.layout.playedCount == 2)
+            #expect(result.rowsBeforeCurrent.map(\.queueIndex) == [0])
+            #expect(result.upcoming.map(\.queueIndex) == [3, 2, 4, 1, 2, 0, 3])
+            #expect(result.upcoming.map(\.roundOffset) == [0, 0, 1, 1, 1, 1, 1])
+        }
+    }
+
+    @Test func missingShuffleAnchorKeepsEveryLinearRowWithoutPreview() {
+        let cases: [(Int, [Int], [Int])] = [
+            (Int.min, [], [0, 1, 2, 3]), (1, [0], [2, 3]), (Int.max, [0, 1, 2, 3], [])
+        ]
+        for (current, history, upcoming) in cases {
+            var requests = 0
+            let result = QueueListOrder.playbackSections.arrangement(
+                queueCount: 4, currentIndex: current, shuffledIndices: [2, 0, 3], shufflePosition: 1,
+                repeatsAll: true, historyLimit: 10, nextRound: { requests += 1; return [1] }
+            )
+            #expect(requests == 0)
+            #expect(result.rowsBeforeCurrent.map(\.queueIndex) == history)
+            #expect(result.upcoming.map(\.queueIndex) == upcoming)
+        }
+    }
+
+    @Test func validDuplicateAnchorKeepsItsOwnPosition() {
+        let result = QueueListOrder.kept.arrangement(
+            queueCount: 4, currentIndex: 2, shuffledIndices: [2, 3, 2, 1, 0], shufflePosition: 2,
+            repeatsAll: false, historyLimit: 2, nextRound: { [] }
+        )
+        #expect(result.rowsBeforeCurrent.map(\.queueIndex) == [3])
+        #expect(result.upcoming.map(\.queueIndex) == [1, 0])
+    }
 }
