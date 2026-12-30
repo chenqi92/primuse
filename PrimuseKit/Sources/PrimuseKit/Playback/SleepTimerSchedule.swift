@@ -27,7 +27,28 @@ public enum SleepTimerSchedulePolicy {
 
     /// The custom length picked on the hour and minute wheels.
     public static func duration(hours: Int, minutes: Int) -> TimeInterval {
-        clampedDuration(TimeInterval(max(0, hours) * 3600 + max(0, minutes) * 60))
+        clampedDuration(TimeInterval(max(0, hours)) * 3600 + TimeInterval(max(0, minutes)) * 60)
+    }
+
+    public static func clampedMinuteOfDay(_ minute: Int) -> Int {
+        min(max(minute, 0), 1439)
+    }
+
+    /// Use a day with a complete clock for the picker, so even a skipped hour remains selectable.
+    public static func pickerDate(minuteOfDay: Int, now: Date = Date(), calendar: Calendar = .current) -> Date {
+        let minute = clampedMinuteOfDay(minuteOfDay)
+        let day = calendar.dateInterval(of: .day, for: now)
+        let anchor = day.map { $0.duration == 86_400 ? $0.start : $0.end } ?? calendar.startOfDay(for: now)
+        return calendar.nextDate(
+            after: anchor.addingTimeInterval(-1),
+            matching: DateComponents(hour: minute / 60, minute: minute % 60, second: 0),
+            matchingPolicy: .strict
+        ) ?? now
+    }
+
+    public static func nextOccurrence(minuteOfDay: Int, after now: Date, calendar: Calendar = .current) -> Date {
+        let minute = clampedMinuteOfDay(minuteOfDay)
+        return nextOccurrence(hour: minute / 60, minute: minute % 60, after: now, calendar: calendar)
     }
 
     /// The next moment the clock shows `hour:minute` at least
@@ -80,7 +101,7 @@ public enum SleepTimerSchedulePolicy {
     /// not running (or has just run out) starts from now; the result never
     /// lies beyond the longest custom timer from now.
     public static func extendedEndDate(_ end: Date?, byMinutes minutes: Int, now: Date) -> Date {
-        let extra = TimeInterval(max(0, minutes) * 60)
+        let extra = TimeInterval(max(0, minutes)) * 60
         let base = end.map { max($0, now) } ?? now
         return min(base.addingTimeInterval(extra), now.addingTimeInterval(maximumDuration))
     }

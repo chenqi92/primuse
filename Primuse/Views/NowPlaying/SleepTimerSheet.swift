@@ -585,8 +585,7 @@ struct SleepTimerSheet: View {
 
     private var clockTime: Binding<Date> {
         Binding(
-            snapshot: Calendar.current.startOfDay(for: Date())
-                .addingTimeInterval(TimeInterval(clockMinuteOfDay * 60)),
+            snapshot: SleepTimerSchedulePolicy.pickerDate(minuteOfDay: clockMinuteOfDay),
             set: { date in
                 let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
                 clockMinuteOfDay = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
@@ -602,11 +601,7 @@ struct SleepTimerSheet: View {
                 minutes: customMinutes % 60
             ))
         case .clock:
-            return SleepTimerSchedulePolicy.nextOccurrence(
-                hour: clockMinuteOfDay / 60,
-                minute: clockMinuteOfDay % 60,
-                after: now
-            )
+            return SleepTimerSchedulePolicy.nextOccurrence(minuteOfDay: clockMinuteOfDay, after: now)
         }
     }
 
@@ -737,7 +732,7 @@ private struct ClockWheelPicker: UIViewRepresentable {
         picker.datePickerMode = .time
         picker.preferredDatePickerStyle = .wheels
         picker.translatesAutoresizingMaskIntoConstraints = false
-        picker.date = Self.date(minuteOfDay: minuteOfDay)
+        picker.date = SleepTimerSchedulePolicy.pickerDate(minuteOfDay: minuteOfDay)
         picker.addTarget(context.coordinator, action: #selector(Coordinator.valueChanged(_:)), for: .valueChanged)
         container.addSubview(picker)
         NSLayoutConstraint.activate([
@@ -752,18 +747,8 @@ private struct ClockWheelPicker: UIViewRepresentable {
     func updateUIView(_ container: UIView, context: Context) {
         context.coordinator.minuteOfDay = $minuteOfDay
         guard let picker = context.coordinator.picker,
-              Self.minuteOfDay(of: picker.date) != minuteOfDay else { return }
-        picker.setDate(Self.date(minuteOfDay: minuteOfDay), animated: false)
-    }
-
-    private static func date(minuteOfDay: Int) -> Date {
-        let now = Date()
-        return Calendar.current.date(
-            bySettingHour: minuteOfDay / 60,
-            minute: minuteOfDay % 60,
-            second: 0,
-            of: now
-        ) ?? now
+              Self.minuteOfDay(of: picker.date) != SleepTimerSchedulePolicy.clampedMinuteOfDay(minuteOfDay) else { return }
+        picker.setDate(SleepTimerSchedulePolicy.pickerDate(minuteOfDay: minuteOfDay), animated: false)
     }
 
     fileprivate static func minuteOfDay(of date: Date) -> Int {

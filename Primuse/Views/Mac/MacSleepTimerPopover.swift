@@ -37,7 +37,7 @@ struct MacSleepTimerPopover: View {
     }
 
     private var effectiveCustomMinutes: Int {
-        max(1, customMinutes)
+        min(max(1, customMinutes), Int(SleepTimerSchedulePolicy.maximumDuration / 60))
     }
 
     private var customMinutesSliderBinding: Binding<Double> {
@@ -281,7 +281,7 @@ struct MacSleepTimerPopover: View {
 
     private var clockTime: Binding<Date> {
         Binding(
-            snapshot: Calendar.current.startOfDay(for: Date()).addingTimeInterval(TimeInterval(clockMinuteOfDay * 60)),
+            snapshot: SleepTimerSchedulePolicy.pickerDate(minuteOfDay: clockMinuteOfDay),
             set: { date in
                 let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
                 clockMinuteOfDay = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
@@ -290,7 +290,7 @@ struct MacSleepTimerPopover: View {
     }
 
     private func clockEndDate(now: Date) -> Date {
-        SleepTimerSchedulePolicy.nextOccurrence(hour: clockMinuteOfDay / 60, minute: clockMinuteOfDay % 60, after: now)
+        SleepTimerSchedulePolicy.nextOccurrence(minuteOfDay: clockMinuteOfDay, after: now)
     }
 
     /// 「到几点停」:比现在早的时刻算明天,旁边写清是今天还是明天。
