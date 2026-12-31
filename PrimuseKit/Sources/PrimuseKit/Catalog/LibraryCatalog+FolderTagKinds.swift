@@ -25,6 +25,8 @@ struct FolderTagLedger: Codable, Equatable, Sendable {
     var target: String
     /// 标签之外的输入。
     var rest: String
+    /// 旧目录没有单列这项，只能用内存里的上一份输入与指纹核对。
+    var catalogPathSourceIDs: Set<String>?
     var tags: [String: SpokenWordFolderRules.SourceTags]
     /// 还没判完的几处;空的就是都判完了。
     var pending: [Scope]
@@ -145,19 +147,56 @@ extension LibraryCatalog {
     /// 目录里的分组正是按 `configuration` 建好的:记下它的标签。已经记着同一份时不写。
     static func noteFolderTags(of configuration: LibraryGroupingConfiguration, in db: Database) throws {
         let fingerprint = configuration.fingerprint
-        if let ledger = try folderTagLedger(in: db), ledger.target == fingerprint, ledger.pending.isEmpty { return }
+        let paths = configuration.classification.catalogPathSourceIDs
+        if let ledger = try folderTagLedger(in: db), ledger.target == fingerprint, ledger.pending.isEmpty,
+           ledger.catalogPathSourceIDs == paths { return }
         try setFolderTagLedger(FolderTagLedger(
             stored: fingerprint, target: fingerprint, rest: configuration.fingerprintWithoutFolderTags,
-            tags: configuration.classification.folderRules.sourceTags, pending: []
+            catalogPathSourceIDs: paths, tags: configuration.classification.folderRules.sourceTags, pending: []
         ), in: db)
+    }
+
+    /// 条目路径是否代表文件夹只影响归书。增删服务器时，先用旧来源集合还原指纹，再查变动来源，
+    /// 连停用的来源也要查；已有有声书或播客时保留完整的归书流程。
+    static func onlyUnneededBookPathsChanged(
+        _ configuration: LibraryGroupingConfiguration, previousIDs: Set<String>,
+        stored: String, ignoringFolderTags: Bool = false, in db: Database
+    ) throws -> Bool {
+        let changed = previousIDs.symmetricDifference(configuration.classification.catalogPathSourceIDs)
+        guard !changed.isEmpty else { return false }
+        var before = configuration
+        before.classification.catalogPathSourceIDs = previousIDs
+        guard (ignoringFolderTags ? before.fingerprintWithoutFolderTags : before.fingerprint) == stored else { return false }
+        let kinds = GroupingMaintenance.spokenKinds
+        let query = try db.cachedStatement(sql: """
+            SELECT 1 FROM song WHERE sourceKey = (SELECT key FROM source WHERE id = ?)
+                AND kind IN (\(placeholders(kinds.count))) LIMIT 1
+            """)
+        for id in changed {
+            if try Int.fetchOne(query, arguments: [id] + StatementArguments(kinds)) != nil {
+                return false
+            }
+        }
+        return true
     }
 
     // MARK: - Reclassifying
 
-    /// 新输入与目录里的分组是不是只差文件夹标签(`reclassifyTaggedFolders` 接得下)。只读几行 meta。
+    private static func matchingFolderTagLedger(
+        for configuration: LibraryGroupingConfiguration, previous: LibraryGroupingConfiguration, in db: Database
+    ) throws -> FolderTagLedger? {
+        guard let ledger = try folderTagLedger(in: db),
+              try ledger.rest == configuration.fingerprintWithoutFolderTags || onlyUnneededBookPathsChanged(
+                configuration, previousIDs: ledger.catalogPathSourceIDs ?? previous.classification.catalogPathSourceIDs,
+                stored: ledger.rest, ignoringFolderTags: true, in: db
+              ) else { return nil }
+        return ledger
+    }
+
+    /// 新输入与目录里的分组是不是只差需要重判的文件夹标签。
     public func differsOnlyInFolderTags(from configuration: LibraryGroupingConfiguration) throws -> Bool {
-        let rest = configuration.fingerprintWithoutFolderTags
-        return try pool.read { db in try Self.folderTagLedger(in: db)?.rest == rest }
+        let previous = groupingConfiguration
+        return try pool.read { db in try Self.matchingFolderTagLedger(for: configuration, previous: previous, in: db) != nil }
     }
 
     /// 新输入与目录里的分组只差文件夹标签时,只重判标签变了的地方,返回一共改了几首的类别(停下过的几次合起来算);
@@ -208,13 +247,12 @@ extension LibraryCatalog {
         to configuration: LibraryGroupingConfiguration, previous: LibraryGroupingConfiguration
     ) throws -> FolderTagProgress? {
         let target = configuration.fingerprint
-        let rest = configuration.fingerprintWithoutFolderTags
         let rules = configuration.classification.folderRules
         let tags = rules.sourceTags
         let previousTarget = previous.fingerprint
         let unfinished = folderTagProgress.withLock { $0 }
         let progress = try pool.write { db -> FolderTagProgress? in
-            guard var ledger = try Self.folderTagLedger(in: db), ledger.rest == rest else { return nil }
+            guard var ledger = try Self.matchingFolderTagLedger(for: configuration, previous: previous, in: db) else { return nil }
             let known = unfinished?.target == ledger.target ? unfinished?.steps ?? [] : []
             let changedSoFar = unfinished?.changed ?? 0
             if ledger.target == target {
@@ -244,6 +282,8 @@ extension LibraryCatalog {
                 FolderTagProgress.Step(scope: scope, files: scope.folder == nil ? changedFiles(sourceID: scope.sourceID) : nil)
             }
             ledger.tags = tags
+            ledger.rest = configuration.fingerprintWithoutFolderTags
+            ledger.catalogPathSourceIDs = configuration.classification.catalogPathSourceIDs
             ledger.target = target
             ledger.pending = scopes
             ledger.stored = scopes.isEmpty ? target : FolderTagLedger.unfinishedMark(target: target)

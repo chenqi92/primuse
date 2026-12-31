@@ -118,6 +118,8 @@ struct LibraryCatalogMirrorStatistics: Sendable, Equatable {
     var journalCatchUpFallbacks = 0
     var resyncFallbacksToImport = 0
     var groupingRebuilds = 0
+    /// 重建批次间的进度。整次重建可能比扫描的无进展超时长得多。
+    var groupingBatchProgress = 0
     /// 只换了文件夹标签、只重判那些文件夹里的歌的次数。
     var folderTagPasses = 0
     var frozenReads = 0

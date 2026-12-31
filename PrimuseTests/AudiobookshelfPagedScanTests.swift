@@ -100,6 +100,72 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         ])
     }
 
+    #if DEBUG
+    func testFrozenCatalogFinishesTheSameManualWalkWithoutContactingTheServerAgain() async throws {
+        try await checkFrozenFinalCommit(cancel: false)
+    }
+
+    func testCancellingWhileFrozenDoesNotPublishTheOldWalkAfterThaw() async throws {
+        try await checkFrozenFinalCommit(cancel: true)
+    }
+
+    private func checkFrozenFinalCommit(cancel: Bool) async throws {
+        await seedServer()
+        let rig = try makeRig(cancel ? "abs-cancel-grouping" : "abs-wait-grouping")
+        let mirror = try XCTUnwrap(rig.library.catalogHost?.mirror)
+        let sourceID = rig.source.id
+        var finalAttempts = 0
+        ScanService.pagedCommitEventsForTesting = { event in
+            guard event == "final" else { return }
+            finalAttempts += 1
+            ScanService.pagedCommitAcknowledgementPatienceForTesting = .milliseconds(400)
+            do {
+                try mirror.freezeReadsOrMakeUnreadable(XCTUnwrap(mirror.caughtUpCatalog))
+            } catch {
+                XCTFail("Could not freeze catalog: \(error)")
+            }
+        }
+        defer {
+            ScanService.pagedCommitEventsForTesting = nil
+            ScanService.pagedCommitAcknowledgementPatienceForTesting = nil
+            mirror.releaseFrozenView(reason: "test cleanup")
+        }
+        XCTAssertTrue(rig.scan.scanSource(
+            rig.source, mode: .deep, sourceManager: rig.manager, library: rig.library, sourceStore: rig.store,
+            requestsContinuedProcessing: false
+        ))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while finalAttempts == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(mirror.readsAreFrozen)
+        let listRequests = await server.listRequests
+        XCTAssertGreaterThan(listRequests, 0)
+        // 冻结时间超过一次无进展超时，期间重建仍在分批推进。
+        for _ in 0..<5 {
+            try await Task.sleep(for: .milliseconds(130))
+            mirror.lock.withLock { mirror.state.statistics.groupingBatchProgress += 1 }
+        }
+        XCTAssertEqual(rig.scan.scanStates[sourceID]?.isScanning, true)
+        XCTAssertNil(rig.scan.syncStates[sourceID]?.lastSuccessfulSyncAt)
+        XCTAssertNotNil(rig.scan.checkpoints[sourceID]?.subsonicCatalogState)
+        if cancel { rig.scan.cancelScan(for: sourceID, automaticallyResumes: false) }
+        mirror.releaseFrozenView(reason: "test")
+        await rig.scan.waitForActiveScansToComplete()
+        let after = await server.listRequests
+        XCTAssertEqual(after, listRequests)
+        XCTAssertEqual(finalAttempts, 1)
+        if cancel {
+            XCTAssertNil(rig.scan.syncStates[sourceID]?.lastSuccessfulSyncAt)
+        } else {
+            XCTAssertEqual(rig.scan.syncStates[sourceID]?.scanEpoch, 1)
+            XCTAssertNil(rig.scan.checkpoints[sourceID])
+            XCTAssertNil(rig.scan.scanStates[sourceID]?.failureMessage)
+            XCTAssertEqual(songCount(rig), 7)
+        }
+    }
+    #endif
+
     func testWalkScansOnlyBookAndShowEntriesWithoutExpandingTracks() async throws {
         await seedServer()
         let rig = try makeRig("abs-book-entries")
@@ -487,6 +553,7 @@ actor FakeAudiobookshelfServer {
     func omitItemTotals() { sendsTotals = false }
     private(set) var expandedBatches: [[String]] = []
     private(set) var statsRequests = 0
+    private(set) var listRequests = 0
 
     func addLibrary(id: String, name: String, mediaType: String, items: [Item]) {
         let base = libraries.reduce(0) { $0 + $1.items.count }
@@ -547,11 +614,13 @@ actor FakeAudiobookshelfServer {
         )
         switch parts {
         case ["api", "libraries"]:
+            listRequests += 1
             let listed = libraries.enumerated().map { index, library -> [String: Any] in
                 ["id": library.id, "name": library.name, "mediaType": library.mediaType, "displayOrder": index]
             }
             return try Self.json(url, ["libraries": listed] as [String: Any])
         case let path where path.count == 4 && path[1] == "libraries" && path[3] == "items":
+            listRequests += 1
             guard let library = libraries.first(where: { $0.id == path[2] }) else { return try Self.json(url, [String: Any](), status: 404) }
             let limit = Int(query["limit"] ?? "") ?? 0
             let page = Int(query["page"] ?? "") ?? 0

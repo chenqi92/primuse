@@ -134,22 +134,37 @@ extension ScanService {
         return .seconds(60)
     }
 
-    /// 等目录把到目前为止登记的写入都确认。目录停止跟写、一整份替换挡着或 60 秒没有进展时抛可续的失败。
+    /// 写入确认后还要等实时目录恢复。冻结视图可能看不见刚刚落地的行，不能拿它比对或剪枝。
     func waitForPagedBatchAcknowledged(
         library: MusicLibrary, failureBaseline: Int, sourceID: String, generation: Int
     ) async throws {
         guard let host = library.catalogHost else { throw PagedBatchedCommitFailure.cannotApply }
         let writes = host.pendingWrites
         let mirror = host.mirror
+        if mirror.readsAreFrozen {
+            plog("📚 Paged commit: waiting for grouping source=\(LogRedactionPolicy.digest(sourceID))")
+        }
         let outcome = try await PagedCommitAcknowledgementWait.run(
             patience: Self.pagedCommitAcknowledgementPatience,
-            pendingCount: { writes.pendingCount },
-            committedChunks: { mirror.statistics.committedWriteChunks },
+            pendingCount: { writes.pendingCount + (mirror.readsAreFrozen ? 1 : 0) },
+            committedChunks: {
+                let stats = mirror.statistics
+                return stats.committedWriteChunks + stats.groupingBatchProgress
+            },
             onProgress: { notePagedWorkProgress(sourceID: sourceID, generation: generation) },
-            mirrorHasFailed: { !writes.answersLikeMemory || mirror.statistics.failures > failureBaseline },
-            waitStep: { await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: .seconds(5)) },
+            mirrorHasFailed: { mirror.isStopped || !writes.answersLikeMemory || mirror.statistics.failures > failureBaseline },
+            waitStep: {
+                guard self.isCurrentScan(sourceID, generation: generation) else { return true }
+                if writes.pendingCount > 0 {
+                    _ = await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: .seconds(5))
+                } else {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                return writes.pendingCount == 0 && !mirror.readsAreFrozen
+            },
             now: { ContinuousClock.now }
         )
+        try Task.checkCancellation()
         guard isCurrentScan(sourceID, generation: generation) else { throw CancellationError() }
         notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
         switch outcome {
@@ -180,7 +195,23 @@ extension ScanService {
         }
         if !library.isUsable { await library.whenUsable() }
         notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
-        let failureBaseline = library.catalogHost?.mirror.statistics.failures ?? 0
+        guard let host = library.catalogHost else { throw PagedBatchedCommitFailure.cannotApply }
+        let mirror = host.mirror
+        let failureBaseline = mirror.statistics.failures
+        func liveCatalog() async throws -> LibraryCatalog {
+            while true {
+                try stillCurrent()
+                if mirror.readsAreFrozen || host.pendingWrites.pendingCount > 0 {
+                    try await waitForPagedBatchAcknowledged(
+                        library: library, failureBaseline: failureBaseline, sourceID: sourceID, generation: generation
+                    )
+                    continue
+                }
+                guard let lookup = scanCatalogLookup(library), lookup.pendingWrites.answersLikeMemory,
+                      mirror.statistics.failures == failureBaseline else { throw PagedBatchedCommitFailure.cannotApply }
+                if !lookup.catalog.isFrozenView { return lookup.catalog }
+            }
+        }
         try await waitForPagedBatchAcknowledged(
             library: library, failureBaseline: failureBaseline, sourceID: sourceID, generation: generation
         )
@@ -211,11 +242,8 @@ extension ScanService {
         }
         publishPagedComparisonProgress(commit.stageSnapshot, comparedCount: cursor + 1)
         while true {
-            try stillCurrent()
-            guard let lookup = scanCatalogLookup(library), lookup.pendingWrites.answersLikeMemory else {
-                throw PagedBatchedCommitFailure.cannotApply
-            }
-            let catalog = lookup.catalog
+            let catalog = try await liveCatalog()
+            let freezeCount = mirror.statistics.frozenReads
             let admits = Self.deviceExclusionFilter(
                 exclusions: library.deviceLocalExcludedSongIdentities,
                 prefix: library.sourceIdentityResolver?(sourceID)
@@ -252,6 +280,8 @@ extension ScanService {
                     return byID
                 }
             }
+            // 比对期间切过快照，只重读当前这一批暂存，已确认的前缀和服务端页都不用重走。
+            if mirror.readsAreFrozen || mirror.statistics.frozenReads != freezeCount { continue }
             cursor = batch.lastOrderKey
             if !batch.upserts.isEmpty {
                 try stillCurrent()
@@ -314,12 +344,20 @@ extension ScanService {
         var deletionPlan = ServerCatalogDeletionConfirmationPolicy.Plan()
         var folded = FoldedChapters()
         if !driftObserved {
-            let absence = try await absentFromStage(
-                commit, retained: retained, admits: Self.deviceExclusionFilter(
-                    exclusions: library.deviceLocalExcludedSongIdentities,
-                    prefix: library.sourceIdentityResolver?(sourceID)
+            let absence: (missing: Set<String>, folded: FoldedChapters, existingCount: Int)
+            while true {
+                let catalog = try await liveCatalog()
+                let freezeCount = mirror.statistics.frozenReads
+                let result = try await absentFromStage(
+                    commit, catalog: catalog, retained: retained, admits: Self.deviceExclusionFilter(
+                        exclusions: library.deviceLocalExcludedSongIdentities,
+                        prefix: library.sourceIdentityResolver?(sourceID)
+                    )
                 )
-            )
+                guard !mirror.readsAreFrozen, mirror.statistics.frozenReads == freezeCount else { continue }
+                absence = result
+                break
+            }
             // 证词按这一次完整走查记,不按服务端修订记(同单次提交,见 #155)。
             let evidenceRevision = ServerCatalogDeletionConfirmationPolicy.walkObservationRevision(
                 catalogRevision: commit.initialRevision, stageSessionID: commit.stageSnapshot.stageSessionID
@@ -356,22 +394,25 @@ extension ScanService {
             // 单次提交对「一次删多少」有上限(超过就退回整批 `addSongs`),因为它要把被删的行一次读进内存。这里删除本身
             // 按批读、按批删、每批等目录确认,用不着上限:设了反而会让「服务端确实删了五万首以上」的源每一轮都失败。
             let keptRetained = retained.subtracting(confirmed).subtracting(folded.ids)
-            func removeBatch(_ ids: [String]) async throws {
+            func removeBatch(_ ids: [String], isFinal: Bool = false) async throws {
                 try stillCurrent()
                 #if DEBUG
-                Self.pagedCommitEventsForTesting?("removals \(ids.count)")
+                Self.pagedCommitEventsForTesting?(isFinal ? "final" : "removals \(ids.count)")
                 #endif
-                guard library.removingConfirmedGoneRows(
-                    ids, sourceID: sourceID, keptRetainedIDs: keptRetained, isFinal: false
-                ) else { throw PagedBatchedCommitFailure.cannotApply }
+                while true {
+                    _ = try await liveCatalog()
+                    if library.removingConfirmedGoneRows(
+                        ids, sourceID: sourceID, keptRetainedIDs: keptRetained, isFinal: isFinal
+                    ) { break }
+                    guard mirror.readsAreFrozen else { throw PagedBatchedCommitFailure.cannotApply }
+                }
                 try await waitForPagedBatchAcknowledged(
                     library: library, failureBaseline: failureBaseline, sourceID: sourceID, generation: generation
                 )
             }
             var position = 0
             while position < folded.order.count {
-                try stillCurrent()
-                guard let catalog = scanCatalogLookup(library)?.catalog else { throw PagedBatchedCommitFailure.cannotApply }
+                let catalog = try await liveCatalog()
                 let rowids = folded.order.batch(startingAt: position, limit: batchSize)
                 let ids = try await Self.detachedForwardingCancellation {
                     try catalog.songIDs(atRowids: rowids).compactMap { $0 }
@@ -387,17 +428,8 @@ extension ScanService {
             for start in stride(from: 0, to: ordered.count, by: batchSize) {
                 try await removeBatch(Array(ordered[start..<min(ordered.count, start + batchSize)]))
             }
-            try stillCurrent()
-            #if DEBUG
-            Self.pagedCommitEventsForTesting?("final")
-            #endif
             // 没有要删的也走这一步:本机保留的行按「不在留下的 id 里」丢掉、发「目录已剪枝」的通知、立即维护索引。
-            guard library.removingConfirmedGoneRows(
-                [], sourceID: sourceID, keptRetainedIDs: keptRetained, isFinal: true
-            ) else { throw PagedBatchedCommitFailure.cannotApply }
-            try await waitForPagedBatchAcknowledged(
-                library: library, failureBaseline: failureBaseline, sourceID: sourceID, generation: generation
-            )
+            try await removeBatch([], isFinal: true)
         }
 
         // MARK: 同步状态、断点、收尾维护都在最后一批与删除之后
@@ -506,13 +538,9 @@ extension ScanService {
     /// 按库内顺序流式读,每 5,000 个 id 问一次暂存的指纹索引:撞指纹只会让一首歌被当成「还在」,不会被错删。
     /// 任何一边读不出来都抛错,不当成「没有缺席的」。
     private func absentFromStage(
-        _ commit: PagedBatchedCommit, retained: Set<String>, admits: @escaping @Sendable (Song) -> Bool
+        _ commit: PagedBatchedCommit, catalog: LibraryCatalog, retained: Set<String>, admits: @escaping @Sendable (Song) -> Bool
     ) async throws -> (missing: Set<String>, folded: FoldedChapters, existingCount: Int) {
         let library = commit.library
-        guard let lookup = scanCatalogLookup(library), lookup.pendingWrites.answersLikeMemory else {
-            throw PagedBatchedCommitFailure.cannotApply
-        }
-        let catalog = lookup.catalog
         let stagingStore = commit.stagingStore
         let sourceID = commit.source.id
         let isAudiobookshelf = commit.source.type == .audiobookshelf

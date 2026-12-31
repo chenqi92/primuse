@@ -30,10 +30,16 @@ extension LibraryCatalog {
 
     /// 目录里的分组是按这份输入建的(没有做到一半的整库重建、没有没判完的文件夹标签、指纹认得)时返回 true,把旧指纹换记成
     /// 新指纹,并记下此刻的文件夹标签(下次只换标签时才比得出换了哪几处)。
-    func recordGroupingIfCurrent(_ configuration: LibraryGroupingConfiguration, in db: Database) throws -> Bool {
+    func recordGroupingIfCurrent(
+        _ configuration: LibraryGroupingConfiguration, previous: LibraryGroupingConfiguration, in db: Database
+    ) throws -> Bool {
         guard try Self.metaValue(MetaKey.groupingRebuildPhase, in: db) == nil,
-              let stored = try Self.metaValue(MetaKey.groupingFingerprint, in: db),
-              try Self.acceptedGroupingFingerprints(for: configuration, in: db).contains(stored) else { return false }
+              let stored = try Self.metaValue(MetaKey.groupingFingerprint, in: db) else { return false }
+        if try !Self.acceptedGroupingFingerprints(for: configuration, in: db).contains(stored) {
+            let paths = try Self.folderTagLedger(in: db)?.catalogPathSourceIDs ?? previous.classification.catalogPathSourceIDs
+            guard try Self.onlyUnneededBookPathsChanged(configuration, previousIDs: paths, stored: stored, in: db)
+            else { return false }
+        }
         if stored != configuration.fingerprint {
             try Self.setMeta(MetaKey.groupingFingerprint, configuration.fingerprint, in: db)
         }

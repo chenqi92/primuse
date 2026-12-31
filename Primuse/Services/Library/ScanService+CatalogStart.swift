@@ -505,17 +505,24 @@ extension ScanService {
 
     /// 提交前要一份安定的目录读。目录只是一时答不了(为配置变更冻结着读取、路上的写还没被确认)时等它,
     /// 不让整轮扫描为这一会儿报成「音乐源响应异常」:分页都已经暂存好,只差这一步,大曲库上重新分组要好几秒。
-    /// 每 250 毫秒问一次,至多等 `patience`;扫描被取消、换了代即停;目录根本没有可问的句柄时不等。
+    /// 每 250 毫秒问一次，连续 `patience` 没有重建进展才超时；扫描被取消、换了代即停。
     func settledCatalogReadForPagedCommit(
         sourceID: String, generation: Int, library: MusicLibrary,
         patience: Duration = ScanService.pagedCommitCatalogPatience
     ) async -> MusicLibrary.ServerSyncReadToken? {
-        let deadline = ContinuousClock.now + patience
+        var deadline = ContinuousClock.now + patience
+        let mirror = library.catalogHost?.mirror
+        var progress = mirror?.statistics.groupingBatchProgress
         var waited = false
         while true {
             if let token = await library.settledAuthoritativeServerSyncRead() {
                 if waited { plog("📚 Paged commit: the catalog settled source=\(LogRedactionPolicy.digest(sourceID))") }
                 return token
+            }
+            if let mirror, mirror.readsAreFrozen, mirror.statistics.groupingBatchProgress != progress {
+                progress = mirror.statistics.groupingBatchProgress
+                deadline = ContinuousClock.now + patience
+                notePagedWorkProgress(sourceID: sourceID, generation: generation)
             }
             guard library.catalogHost != nil || scanCatalogLookup(library) != nil,
                   ContinuousClock.now < deadline, !Task.isCancelled,

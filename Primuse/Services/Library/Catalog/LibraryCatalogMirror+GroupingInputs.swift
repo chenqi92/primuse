@@ -50,7 +50,10 @@ extension LibraryCatalogMirror {
             return thawed || reconciled || rows > 0
         }
         try freezeReadsOrMakeUnreadable(catalog)
-        try catalog.setGroupingConfiguration(inputs.grouping, isCancelled: isCancelled, restBetweenBatches: rest)
+        try catalog.setGroupingConfiguration(inputs.grouping, isCancelled: isCancelled) {
+            lock.withLock { state.statistics.groupingBatchProgress += 1 }
+            rest()
+        }
         guard isAuthoritative else {
             lock.withLock { state.appliedInputs = inputs }
             return false

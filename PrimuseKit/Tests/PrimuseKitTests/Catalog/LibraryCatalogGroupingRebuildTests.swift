@@ -10,6 +10,59 @@ import Testing
 struct LibraryCatalogGroupingRebuildTests {
     typealias Differential = LibraryGroupingDifferentialTests
 
+    @Test("Adding and removing music servers preserves grouping across reopen and simultaneous shelf changes")
+    func serverPathsWithoutBooks() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        var config = LibraryGroupingConfiguration()
+        try catalog.apply(upserts: [
+            Differential.song("other", path: "/a/1.flac", album: "Album", artist: "Artist"),
+            Differential.song("book", source: "abs", path: "/books/1", album: "Book", artist: "Author")
+        ])
+        let generation = try catalog.groupingGeneration()
+        config.classification.catalogPathSourceIDs = ["emby"]
+        #expect(try catalog.adoptGroupingConfigurationIfCurrent(config))
+        try catalog.apply(upserts: [
+            Differential.song("track", source: "emby", path: "/audio/1", album: "Album", artist: "Artist")
+        ])
+        config.classification.catalogPathSourceIDs.insert("plex")
+        config.classification.folderRules = SpokenWordFolderRules(
+            folders: [:], sources: [], declaredSpokenWordSourceIDs: ["abs"]
+        )
+        #expect(try catalog.differsOnlyInFolderTags(from: config))
+        try catalog.setGroupingConfiguration(config)
+        #expect(try catalog.bookPlacement(songID: "book")?.kind == .spokenWord)
+        let reopened = try LibraryCatalog(path: temporary.path)
+        config.classification.catalogPathSourceIDs.remove("emby")
+        #expect(try reopened.adoptGroupingConfigurationIfCurrent(config))
+        #expect(try reopened.groupingGeneration() == generation)
+        #expect(try !reopened.groupingNeedsRebuild)
+        let before = try Differential.catalogSnapshot(reopened)
+        try reopened.rebuildGrouping()
+        #expect(try Differential.catalogSnapshot(reopened) == before)
+    }
+
+    @Test("Existing books and unrelated grouping changes still require regrouping")
+    func serverPathsWithBooks() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        var config = LibraryGroupingConfiguration()
+        config.classification.overrides["book"] = .spokenWord
+        try catalog.setGroupingConfiguration(config)
+        try catalog.apply(upserts: [Differential.song("book", source: "emby", path: "/a/1", album: "Book", artist: "Author")])
+        try catalog.setSourcesEnabled(enabling: [], disabling: ["emby"])
+        let generation = try catalog.groupingGeneration()
+        config.classification.catalogPathSourceIDs.insert("emby")
+        #expect(try !catalog.adoptGroupingConfigurationIfCurrent(config))
+        #expect(try !catalog.differsOnlyInFolderTags(from: config))
+        try catalog.setGroupingConfiguration(config)
+        #expect(try catalog.groupingGeneration() > generation)
+        config.classification.catalogPathSourceIDs.insert("plex")
+        config.unknownArtist = "Uncredited"
+        #expect(try !catalog.adoptGroupingConfigurationIfCurrent(config))
+        #expect(try !catalog.differsOnlyInFolderTags(from: config))
+    }
+
     @Test("Upgrading the previous grouping splits old singles without rebuilding unaffected albums")
     func upgradeSameNamedSingles() throws {
         let temporary = try TemporaryCatalog()

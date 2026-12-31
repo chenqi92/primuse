@@ -15,7 +15,7 @@ extension LibraryCatalog {
         let previous = groupingConfiguration
         replaceGroupingConfiguration(configuration)
         if try pool.write({ db in
-            try recordGroupingIfCurrent(configuration, in: db)
+            try recordGroupingIfCurrent(configuration, previous: previous, in: db)
                 || upgradeSingleGrouping(configuration, in: db, isCancelled: isCancelled)
         }) {
             try reconcileCollectionOnlyKinds()
@@ -77,7 +77,8 @@ extension LibraryCatalog {
     /// `reconcileCollectionOnlyKinds`。不是时什么都不动、返回 false(之后要用 `setGroupingConfiguration`)。
     /// 曲库还没发布、手上只有预估的输入时用:预估与目录里的一致才敢照着它写派生。
     public func adoptGroupingConfigurationIfCurrent(_ configuration: LibraryGroupingConfiguration) throws -> Bool {
-        guard try pool.write({ db in try recordGroupingIfCurrent(configuration, in: db) }) else { return false }
+        let previous = groupingConfiguration
+        guard try pool.write({ db in try recordGroupingIfCurrent(configuration, previous: previous, in: db) }) else { return false }
         replaceGroupingConfiguration(configuration)
         return true
     }
