@@ -132,6 +132,34 @@ struct AppVolumeControlState {
     }
 }
 
+/// 控制中心里连着按音量键时,晚一点才刷新另一个键。
+/// 被按的键在动作做完后由系统自己刷新;这时再要求重载两个键,键要等重载完才能按下一次。
+@MainActor
+final class AppVolumeControlReloads {
+    static let quietPeriod: Duration = .milliseconds(700)
+
+    private let reload: @MainActor (String) -> Void
+    private var pending: Task<Void, Never>?
+
+    init(reload: @escaping @MainActor (String) -> Void) { self.reload = reload }
+
+    /// `pressed`:刚按的那个键。音量调不了时两个键都要马上变灰。
+    func publish(_ state: AppVolumeControlState, in defaults: UserDefaults?, pressed: String) {
+        var changed: [String] = []
+        state.publish(in: defaults) { changed.append($0) }
+        let steps = [AppVolumeControlState.downKind, AppVolumeControlState.upKind]
+        guard state.position != nil else { return changed.forEach(reload) }
+        changed.filter { !steps.contains($0) }.forEach(reload)
+        guard changed.contains(where: { steps.contains($0) }) else { return }
+        pending?.cancel()
+        pending = Task { [reload] in
+            try? await Task.sleep(for: Self.quietPeriod)
+            guard !Task.isCancelled else { return }
+            steps.filter { $0 != pressed }.forEach(reload)
+        }
+    }
+}
+
 struct PrimuseAdjustAppVolumeIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "playback_app_volume"
     static let isDiscoverable = false

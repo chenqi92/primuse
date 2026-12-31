@@ -68,10 +68,12 @@ extension AudioPlayerService {
             }
             publish(self.audioControlState)
         }
+        let presses = AppVolumeControlReloads(reload: reload)
         bridge.adjustApplicationVolume = { [weak self] increase in
             guard let self else { return }
             self.adjustAppVolumeFromControlCenter(increase: increase)
-            publish(self.audioControlState)
+            presses.publish(self.audioControlState, in: defaults,
+                            pressed: increase ? AppVolumeControlState.upKind : AppVolumeControlState.downKind)
         }
         observeAppVolumeControls(publish)
     }

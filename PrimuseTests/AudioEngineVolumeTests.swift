@@ -500,8 +500,16 @@ final class AudioEngineVolumeTests: XCTestCase {
         XCTAssertEqual(player.audioEngine.userVolume, 0.2025, accuracy: 0.000001)
         XCTAssertEqual(defaults.float(forKey: "primuse_volume"), 0.2025, accuracy: 0.000001)
         XCTAssertEqual(AppVolumeControlState.percent(in: defaults), 45)
-        XCTAssertEqual(Set(reloads), [AppVolumeControlState.downKind, AppVolumeControlState.upKind])
+        XCTAssertEqual(reloads, [], "Reloading during a press keeps the button busy before the next one")
+        for expected in [40, 35] {
+            _ = try await PrimuseAdjustAppVolumeIntent(increase: false).perform()
+            XCTAssertEqual(AppVolumeControlState.percent(in: defaults), expected, "Every press counts at once")
+        }
+        XCTAssertEqual(reloads, [])
+        try await Task.sleep(for: AppVolumeControlReloads.quietPeriod + .milliseconds(400))
+        XCTAssertEqual(reloads, [AppVolumeControlState.upKind], "The other button catches up once, after the last press")
 
+        for _ in 0..<2 { _ = try await PrimuseAdjustAppVolumeIntent(increase: true).perform() }
         _ = try await PrimuseAdjustAppVolumeIntent(increase: true).perform()
         XCTAssertEqual(AppVolumeControlState.percent(in: defaults), 50)
         XCTAssertEqual(player.audioEngine.userVolume, 0.25, accuracy: 0.000001)
