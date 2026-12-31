@@ -4254,7 +4254,7 @@ private final class FixtureRangeConnector: MusicSourceConnector, @unchecked Send
     func requests() async -> [FixtureRangeRequest] { await recorder.requests() }
 }
 
-private actor TranscodeFallbackConnector: NetworkAdaptiveTranscodingConnector {
+actor TranscodeFallbackConnector: NetworkAdaptiveTranscodingConnector {
     let sourceID: String
     let port: UInt16
     private(set) var plans: [SourceTranscodePlan] = []

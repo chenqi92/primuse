@@ -5865,15 +5865,12 @@ extension SourceManager {
         } ?? false
         if !isPlainLocalSource {
             _ = await ensureAudioCacheScopeValidated(for: song.sourceID)
-            // Priority 1: Cached local file (instant playback). 必须在 connect() 之前判断:
-            // 源不可达(断网 / NAS 关机 / 登录态失效)时 connect() 会抛错。连本地
-            // sourcesProvider 都不应挡在缓存前面，让完整离线文件成为真正的零网络路径。
-            if acquirePlaybackCacheLease,
-               let cached = await cachedURLWithPlaybackLease(for: song) {
-                return cached
-            }
-            if !acquirePlaybackCacheLease, let cached = cachedPlaybackURL(for: song) {
-                return cached
+            // 普通起播与离线播放优先本地副本。重建指定码率的流时，原文件不能代替转码产物。
+            if transcodePlanOverride?.isTranscode != true || isSourceManuallyOffline(song.sourceID) {
+                let cached = acquirePlaybackCacheLease
+                    ? await cachedURLWithPlaybackLease(for: song)
+                    : cachedPlaybackURL(for: song)
+                if let cached { return cached }
             }
         }
 

@@ -170,6 +170,49 @@ extension AudioPlayerService {
         return AVAudioFormat.standardFloatPCM(sampleRate: rate, channels: base.channelCount) ?? base
     }
 
+    /// A progressive stream may have started playing before it has a seekable
+    /// file. Rebuild against the requested representation, keeping its URL for
+    /// output negotiation and the matching complete file for decoding.
+    func resolvedSeekURL(
+        for song: Song, playID id: UUID, sourceStreamEpoch: UInt64, allowDownload: Bool
+    ) async throws -> URL {
+        var plan = activeTranscodePlan
+        while true {
+            let url: URL
+            do {
+                url = try await resolvedURL(for: song, transcodePlanOverride: plan)
+            } catch {
+                guard !Task.isCancelled, playID == id, plan.isTranscode,
+                      sourceManager?.cachedPlaybackURL(for: song) != nil else { throw error }
+                plan = .original
+                continue
+            }
+            guard !Task.isCancelled, playID == id else { throw CancellationError() }
+            let resolved = AdaptiveStreamQualityPolicy.plan(fromResolvedURL: url)
+            guard allowDownload, let bitRate = resolved.transcodedBitRateKbps,
+                  let manager = sourceManager else { return url }
+            if activeDecoderKind == .httpStream || activeDecoderKind == .cloudStream {
+                guard await manager.cancelStreamingSessionForMaterialization(
+                    for: song, expectedStreamEpoch: sourceStreamEpoch
+                ), !Task.isCancelled, playID == id else { throw CancellationError() }
+            }
+            let file = await manager.materializeAdaptiveTranscode(
+                song: song, bitRateKbps: bitRate, streamURL: url, sourceStreamEpoch: sourceStreamEpoch,
+                cancelWithCaller: true
+            )
+            guard !Task.isCancelled, playID == id, CloudPlaybackSource.isStreamEpochTicketCurrent(
+                sourceID: song.sourceID, ticket: sourceStreamEpoch
+            ) else { throw CancellationError() }
+            if file != nil { return url }
+            guard resolved == plan, let format = resolved.transcodedFormat,
+                  manager.isAdaptiveTranscodeRejected(songID: song.id, format: format),
+                  let fallback = AdaptiveStreamQualityPolicy.fallbackPlan(
+                    after: plan, requiresServerTranscode: SubsonicSource.requiresServerTranscode(song.fileFormat)
+                  ) else { throw URLError(.cannotLoadFromNetwork) }
+            plan = fallback
+        }
+    }
+
     /// Chooses the decoder for a mid-track rebuild (`seek`) after output
     /// negotiation has settled. Ensures DSD128+ tracks switch cleanly between
     /// `NativeAudioDecoder` (DoP) and `FFmpegAudioDecoder` (PCM) when toggling

@@ -4091,37 +4091,31 @@ extension AudioPlayerService {
     }
 
     func applyStreamQualityPreference(_ preference: StreamQualityPreference) async {
-        if SourceManager.isCellularStreamQualityActive() {
-            if playbackSettings.cellularStreamQuality != preference {
-                playbackSettings.cellularStreamQuality = preference
-            }
-        } else if playbackSettings.wifiStreamQuality != preference {
-            playbackSettings.wifiStreamQuality = preference
+        if activeStreamQualityPreference != preference {
+            if SourceManager.isCellularStreamQualityActive() { playbackSettings.cellularStreamQuality = preference }
+            else { playbackSettings.wifiStreamQuality = preference }
         }
         invalidatePreparedQueueSuccessor()
-        guard let song = currentSong,
-              !isLiveRadio,
-              !isSystemAudioPlaybackActive,
-              !isCastingMode,
-              let sourceManager else {
-            return
-        }
-        let newPlan = await sourceManager.transcodePlan(for: song)
-        guard currentSong?.id == song.id else { return }
+        guard let song = currentSong, let sourceManager,
+              !isLiveRadio, !isSystemMediaPlaybackActive, !isCastingMode else { return }
+        let requestID = playID
+        let newPlan = await sourceManager.transcodePlan(for: song, settings: playbackSettings.snapshot())
+        guard !Task.isCancelled, playID == requestID, currentSong?.id == song.id,
+              activeStreamQualityPreference == preference else { return }
         if newPlan == activeTranscodePlan {
             if isPlaying { prefetchNextSong() }
             return
         }
-        let resumeTime = currentTime
-        let shouldPlay = isPlaying || isLoading
+        prefetchTask?.cancel()
+        let shouldPlay = isPlaying || (isLoading && interruptionResumePolicy.playbackIsIntended)
         if !shouldPlay {
             decodingTask?.cancel()
             decodingTask = nil
             audioEngine.stopPlayback()
             hasPreparedLocalPlayback = false
             activeTranscodePlan = newPlan
-            currentTime = resumeTime
-            pendingRecoveryTime = resumeTime
+            pendingRecoveryTime = currentTime
+            pendingRecoveryIsColdSessionRestore = false
             needsPlaybackRecovery = true
             isLoading = false
             isPlaying = false
@@ -4130,12 +4124,12 @@ extension AudioPlayerService {
             updatePlaybackState()
             return
         }
-        await play(song: song)
-        guard currentSong?.id == song.id else { return }
-        if resumeTime > 0 {
-            await waitForPlaybackPipelineSettled(maxWait: .seconds(15))
-            guard currentSong?.id == song.id else { return }
-            seek(to: resumeTime, startPlaying: true)
+        if currentTime > 0 || isPlaying {
+            retireStreamingDownloadPreparation()
+            activeTranscodePlan = newPlan
+            seek(to: currentTime, startPlaying: true, isRecovery: true, isQualityChange: true)
+        } else {
+            await play(song: song)
         }
     }
 
@@ -8000,8 +7994,10 @@ extension AudioPlayerService {
     }
 
     func usesFFmpegDecoder(for song: Song, url: URL) async -> Bool {
-        // 离线副本的 AAC / MP3 / Opus 均走原生解码，不沿用原文件的格式。
-        if OfflineCompactArtifact.isCompactURL(url) || url.deletingLastPathComponent().lastPathComponent == AdaptiveStreamQualityPolicy.transcodeCacheDirectoryName { return false }
+        if OfflineCompactArtifact.isCompactURL(url) { return false }
+        if url.deletingLastPathComponent().lastPathComponent == AdaptiveStreamQualityPolicy.transcodeCacheDirectoryName {
+            return await FileFormatRouter.decoder(for: url) is FFmpegAudioDecoder
+        }
         // Persisted format knowledge is authoritative and avoids re-reading a
         // dead mount merely to rediscover DTS-CD content.
         if FileFormatRouter.decoder(for: song.audioDecodingFormat) is FFmpegAudioDecoder {

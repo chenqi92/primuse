@@ -701,6 +701,7 @@ extension AudioPlayerService {
         to time: TimeInterval,
         startPlaying: Bool? = nil,
         isRecovery: Bool = false,
+        isQualityChange: Bool = false,
         isConfigurationRecovery: Bool = false,
         isColdSessionRestore: Bool = false,
         reacquiringLocalRouteFocus: Bool = false
@@ -994,7 +995,12 @@ extension AudioPlayerService {
                 if let mix = embeddedKaraokeFile, mix.songID == song.id, isKaraokeSessionActive {
                     url = mix.url
                 } else {
-                    url = try await resolvedURL(for: song, transcodePlanOverride: activeTranscodePlan)
+                    url = try await resolvedSeekURL(
+                        for: song, playID: id, sourceStreamEpoch: sourceStreamEpoch,
+                        allowDownload: isRecovery && !isColdSessionRestore
+                    )
+                    guard !Task.isCancelled, playID == id else { return }
+                    activeTranscodePlan = AdaptiveStreamQualityPolicy.plan(fromResolvedURL: url)
                 }
                 guard !Task.isCancelled, playID == id else { return }
                 if url.isFileURL, await UbiquitousPlaybackFile.needsDownload(url) {
@@ -1051,10 +1057,10 @@ extension AudioPlayerService {
                 // Use the same decoder that was used for initial playback.
                 // For streaming, require the cached local file — can't seek in remote streams.
                 let seekURL: URL
-                let seekDecoderKind = activeDecoderKind
+                var seekDecoderKind = activeDecoderKind
                 if activeDecoderKind == .streaming {
                     var cached = completedFullDownloadURL(for: song)
-                    if cached == nil, isRecovery, !isColdSessionRestore {
+                    if cached == nil, !activeTranscodePlan.isTranscode, isRecovery, !isColdSessionRestore {
                         cached = await materializeCachedURLForPlaybackRecovery(
                             song,
                             trigger: "streaming-recovery-seek"
@@ -1074,12 +1080,14 @@ extension AudioPlayerService {
                         return
                     }
                     seekURL = cached
+                    if await usesFFmpegDecoder(for: song, url: cached) { seekDecoderKind = .ffmpeg }
+                    guard !Task.isCancelled, playID == id else { return }
                 } else {
                     seekURL = url
                 }
 
                 let rawStream: AudioBufferStream
-                let onResolveLength = makeResolveLengthCallback(for: song)
+                let onResolveLength = activeTranscodePlan.isTranscode ? nil : makeResolveLengthCallback(for: song)
                 var decoderPerformedSeek = false
                 var decoderSourceStartTime: TimeInterval = 0
                 let physicalSeekTime = max(
@@ -1087,7 +1095,7 @@ extension AudioPlayerService {
                     (song.cueStartTime ?? 0) + targetTime
                 )
                 switch seekDecoderKind {
-                case .native:
+                case .native, .streaming:
                     decoderPerformedSeek = true
                     decoderSourceStartTime = physicalSeekTime
                     rawStream = nativeDecoder.decode(
@@ -1097,30 +1105,6 @@ extension AudioPlayerService {
                         startingAt: physicalSeekTime,
                         onResolveSourceLength: onResolveLength
                     )
-                case .streaming:
-                    // Custom formats enter through the full-download fallback.
-                    // Once cached, FFmpeg can seek at the demuxer level.
-                    if await usesFFmpegDecoder(for: song, url: seekURL) {
-                        guard !Task.isCancelled, playID == id else { return }
-                        decoderPerformedSeek = true
-                        decoderSourceStartTime = physicalSeekTime
-                        rawStream = ffmpegDecoder.decode(
-                            from: seekURL,
-                            outputFormat: outputFormat,
-                            startingAt: physicalSeekTime,
-                            onResolveSourceLength: onResolveLength
-                        )
-                    } else {
-                        decoderPerformedSeek = true
-                        decoderSourceStartTime = physicalSeekTime
-                        rawStream = nativeDecoder.decode(
-                            from: seekURL,
-                            outputFormat: outputFormat,
-                            dsdMode: activeDSDPlaybackMode,
-                            startingAt: physicalSeekTime,
-                            onResolveSourceLength: onResolveLength
-                        )
-                    }
                 case .ffmpeg:
                     decoderPerformedSeek = true
                     decoderSourceStartTime = physicalSeekTime
@@ -1286,6 +1270,19 @@ extension AudioPlayerService {
                             secondPlayableBuffer = try await iteratorBox.next()
                         }
                         break firstBufferSearch
+                    } catch where seekDecoderKind == .streaming && activeTranscodePlan.isTranscode
+                        && !OperationCancellationPolicy.isCancellation(error) && !SourceManager.isMissingFileError(error) {
+                        guard !Task.isCancelled, playID == id else { return }
+                        seekDecoderKind = .ffmpeg
+                        let fallback = ffmpegDecoder.decode(
+                            from: seekURL, outputFormat: outputFormat, startingAt: physicalSeekTime,
+                            onResolveSourceLength: nil
+                        )
+                        iteratorBox = BufferIteratorBox(smartSpeedProcessed(
+                            segmented(fallback, for: song, sourceStartTime: physicalSeekTime), for: song
+                        ).makeAsyncIterator())
+                        firstPlayableBuffer = nil
+                        secondPlayableBuffer = nil
                     } catch where !rangeSeekRejected
                         && (seekDecoderKind == .cloudStream || seekDecoderKind == .httpStream)
                         && !OperationCancellationPolicy.isCancellation(error)
@@ -1478,6 +1475,7 @@ extension AudioPlayerService {
                 if isRecovery, didStartPlayback || !shouldStartPlaying {
                     clearPendingPlaybackRecovery()
                 }
+                if isQualityChange, didStartPlayback { prefetchNextSong() }
                 updateNowPlayingInfo()
                 updatePlaybackState()
 

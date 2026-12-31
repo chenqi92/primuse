@@ -94,6 +94,150 @@ final class NowPlayingAudioTagSettingsTests: XCTestCase {
         }
     }
 
+    private func qualityPlayer(port: UInt16) throws -> (AudioPlayerService, SourceManager, Song) {
+        let name = "QualitySwitch." + UUID().uuidString
+        let source = MusicSource(id: name, name: "Music", type: .navidrome, host: "127.0.0.1", port: Int(port))
+        let connector = TranscodeFallbackConnector(sourceID: source.id, port: port)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let settings = PlaybackSettingsStore(defaults: defaults)
+        settings.streamTranscodeFormat = .aac
+        settings.outputMode = .effects
+        settings.prewarmQueueCount = 0
+        settings.replayGainEnabled = false
+        let player = AudioPlayerService(
+            sourceManager: manager, playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json"))
+        )
+        let song = Song(id: name, title: "River", duration: 24, fileFormat: .flac,
+                        filePath: "/river.flac", sourceID: name, fileSize: 3_000_000, bitRate: 1_000)
+        player.currentSong = song
+        player.duration = song.duration
+        player.currentTime = 7
+        addTeardownBlock { @MainActor in
+            player.stop()
+            CloudPlaybackSource.cancelSessions(sourceID: name)
+            for rate in [128, 192, 320] {
+                if let file = manager.completedAdaptiveTranscodeURL(for: song, bitRateKbps: rate, format: .aac) {
+                    try? FileManager.default.removeItem(at: file)
+                }
+            }
+            UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        return (player, manager, song)
+    }
+
+    func testPausedQualityChangeKeepsPositionAndUsesTheDownloadedContainer() async throws {
+        let (player, manager, song) = try qualityPlayer(port: 1)
+        await player.applyStreamQualityPreference(.kbps192)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(player.isLoading)
+        XCTAssertTrue(player.needsPlaybackRecovery)
+        XCTAssertEqual(player.pendingRecoveryTime, 7)
+        XCTAssertEqual(player.activeTranscodePlan, .transcode(bitRateKbps: 192, format: .aac))
+        let aac = manager.adaptiveTranscodeFileURL(for: song, bitRateKbps: 192, format: .aac)
+        let usesFFmpeg = await player.usesFFmpegDecoder(for: song, url: aac)
+        XCTAssertTrue(usesFFmpeg)
+        let original = await player.usesFFmpegDecoder(for: song, url: URL(fileURLWithPath: song.filePath))
+        XCTAssertFalse(original)
+    }
+
+    func testRapidChangesAndPauseRetireThePendingTranscodeWithoutRestarting() async throws {
+        let server = try ScriptedHTTPServer(script: [], otherwise: .hold(Data()))
+        defer { server.stop() }
+        let endpoint = try await server.start()
+        let (player, manager, song) = try qualityPlayer(port: UInt16(try XCTUnwrap(endpoint.port)))
+        player.registerPlayIntent()
+        player.isPlaying = true
+        for (index, quality) in [StreamQualityPreference.kbps320, .kbps128, .kbps320].enumerated() {
+            await player.applyStreamQualityPreference(quality)
+            for _ in 0..<200 where server.requestCount <= index { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(server.requestCount, index + 1)
+            XCTAssertTrue(player.isLoading)
+            XCTAssertEqual(player.currentTime, 7, accuracy: 0.1)
+            XCTAssertEqual(player.activeTranscodePlan.transcodedBitRateKbps, quality.targetBitRateKbps)
+        }
+        player.pause()
+        for _ in 0..<200 where manager.adaptiveTranscodeMaterialization != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(manager.adaptiveTranscodeMaterialization)
+        XCTAssertNil(player.completedFullDownloadURL(for: song))
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(player.isLoading)
+        XCTAssertTrue(player.needsPlaybackRecovery)
+        XCTAssertEqual(player.pendingRecoveryTime, 7)
+        XCTAssertNil(player.lastPlaybackError)
+    }
+
+    func testExplicitTranscodeDoesNotReplaceOrReuseTheOriginalCache() async throws {
+        let server = try ScriptedHTTPServer(script: [], otherwise: .closeWithoutReply)
+        defer { server.stop() }
+        let endpoint = try await server.start()
+        let (_, manager, song) = try qualityPlayer(port: UInt16(try XCTUnwrap(endpoint.port)))
+        _ = await manager.ensureAudioCacheScopeValidated(for: song.sourceID)
+        let cached = manager.cacheURL(for: song)
+        try FileManager.default.createDirectory(at: cached.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: Int(song.fileSize)).write(to: cached, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: cached) }
+        let selection = SourceTranscodePlan.transcode(bitRateKbps: 128, format: .aac)
+        let url = try await manager.resolveURL(for: song, acquirePlaybackCacheLease: false, transcodePlanOverride: selection)
+        XCTAssertEqual(AdaptiveStreamQualityPolicy.plan(fromResolvedURL: url), selection)
+        let ordinary = try await manager.resolveURL(for: song, acquirePlaybackCacheLease: false)
+        XCTAssertEqual(ordinary, cached)
+        XCTAssertEqual(server.requestCount, 0)
+    }
+
+    func testSwitchAndInterruptedResumeSeekInTheSameAACWithoutFetchingOriginal() async throws {
+        guard let path = ProcessInfo.processInfo.environment["PRIMUSE_AAC_MUSIC_FIXTURE"] else {
+            throw XCTSkip("Requires 24 seconds of ordinary ADTS AAC music for muted playback")
+        }
+        let music = try Data(contentsOf: URL(fileURLWithPath: path))
+        var response = Data("HTTP/1.1 200 OK\r\nContent-Type: audio/aac\r\nContent-Length: \(music.count)\r\nConnection: close\r\n\r\n".utf8)
+        response.append(music)
+        let server = try ScriptedHTTPServer(script: [.hold(response)], otherwise: .closeWithoutReply)
+        defer { server.stop() }
+        let endpoint = try await server.start()
+        let (player, manager, song) = try qualityPlayer(port: UInt16(try XCTUnwrap(endpoint.port)))
+        let savedHistory = PlayHistoryStore.shared.isRecordingSuspended
+        let savedScrobble = ScrobbleService.shared.isSuspended
+        PlayHistoryStore.shared.isRecordingSuspended = true
+        ScrobbleService.shared.isSuspended = true
+        defer {
+            player.stop()
+            PlayHistoryStore.shared.isRecordingSuspended = savedHistory
+            ScrobbleService.shared.isSuspended = savedScrobble
+        }
+        player.audioEngine.setVolume(0, persist: false)
+        player.registerPlayIntent()
+        player.isPlaying = true
+        await player.applyStreamQualityPreference(.kbps128)
+        for _ in 0..<250 where server.requestCount == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(server.requestCount, 1)
+        XCTAssertEqual(player.currentTime, 7, accuracy: 0.1)
+        XCTAssertTrue(player.isLoading)
+        XCTAssertNil(player.completedFullDownloadURL(for: song))
+        server.releaseHeld()
+        await player.seekTask?.value
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertEqual(player.currentTime, 7, accuracy: 0.5)
+        let cached = try XCTUnwrap(player.completedFullDownloadURL(for: song))
+        XCTAssertEqual(cached, manager.adaptiveTranscodeFileURL(for: song, bitRateKbps: 128, format: .aac))
+        XCTAssertEqual(try Data(contentsOf: cached), music)
+        player.seek(to: 13, startPlaying: true, isRecovery: true)
+        await player.seekTask?.value
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertEqual(player.currentTime, 13, accuracy: 0.5)
+        XCTAssertFalse(player.needsPlaybackRecovery)
+        XCTAssertNil(player.lastPlaybackError)
+        XCTAssertNil(manager.cachedURL(for: song))
+        XCTAssertEqual(server.requestCount, 1)
+    }
+
     #if os(iOS)
     private func actions(
         format: AudioFormat = .flac, bitRate: Int = 1_411,

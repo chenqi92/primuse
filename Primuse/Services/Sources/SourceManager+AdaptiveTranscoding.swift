@@ -77,12 +77,12 @@ extension SourceManager {
     /// 只对支持服务端转码的来源返回非 `.original`。所有判定条件都在
     /// `AdaptiveStreamQualityPolicy` 这个纯函数里, 取流路由与 URL 拼装
     /// 共用同一个结论, 不会各算各的。
-    func transcodePlan(for song: Song, source: MusicSource) -> SourceTranscodePlan {
+    func transcodePlan(for song: Song, source: MusicSource, settings: PlaybackSettings? = nil) -> SourceTranscodePlan {
         guard Self.supportsAdaptiveTranscoding(source.type) else { return .original }
         if source.type.isMediaServer, requiresConnectorBackedHTTPTransportForTranscoding(for: source) {
             return .original
         }
-        let settings = PlaybackSettings.load()
+        let settings = settings ?? PlaybackSettings.load()
         let format = settings.streamTranscodeFormat
         if isAdaptiveTranscodeRejected(songID: song.id, format: format) {
             return .original
@@ -138,12 +138,12 @@ extension SourceManager {
         return true
     }
 
-    func transcodePlan(for song: Song) async -> SourceTranscodePlan {
+    func transcodePlan(for song: Song, settings: PlaybackSettings? = nil) async -> SourceTranscodePlan {
         guard let source = (try? await sourcesProvider())?
             .first(where: { $0.id == song.sourceID && !$0.isDeleted }) else {
             return .original
         }
-        return transcodePlan(for: song, source: source)
+        return transcodePlan(for: song, source: source, settings: settings)
     }
 
     /// 服务端转码产物的落盘位置。
@@ -195,7 +195,8 @@ extension SourceManager {
         song: Song,
         bitRateKbps: Int,
         streamURL: URL,
-        sourceStreamEpoch: UInt64
+        sourceStreamEpoch: UInt64,
+        cancelWithCaller: Bool = false
     ) async -> URL? {
         let format = AdaptiveStreamQualityPolicy.plan(fromResolvedURL: streamURL).transcodedFormat ?? .mp3
         let destination = adaptiveTranscodeFileURL(for: song, bitRateKbps: bitRateKbps, format: format)
@@ -205,7 +206,7 @@ extension SourceManager {
             return destination
         }
         if let existing = adaptiveTranscodeMaterialization {
-            if existing.name == name {
+            if existing.name == name, !existing.task.isCancelled {
                 return await existing.task.value
             }
             existing.control.cancel()
@@ -240,8 +241,15 @@ extension SourceManager {
             }
         }
         adaptiveTranscodeMaterialization = (name, task, control)
-        let result = await task.value
-        if adaptiveTranscodeMaterialization?.name == name {
+        let result = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            guard cancelWithCaller else { return }
+            control.cancel()
+            task.cancel()
+        }
+        // 快速切换后可能又回到同一码率，只能清除这一轮自己的下载。
+        if adaptiveTranscodeMaterialization?.control === control {
             adaptiveTranscodeMaterialization = nil
         }
         if rejectedPayload {
