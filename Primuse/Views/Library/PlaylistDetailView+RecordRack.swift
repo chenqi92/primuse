@@ -13,11 +13,14 @@ enum PlaylistDetailDisplayPreferences {
     static let recordRackKey = "primuse.playlist.recordRack.v1"
     static let compactHeaderKey = "primuse.playlist.compactHeader.v1"
     static let hidesHeaderCommentsKey = "primuse.playlist.hidesHeaderComments.v1"
+    static let hidesDownloadControlKey = "primuse.playlist.hidesDownloadControl.v1"
+    static let resumePromptKey = "primuse.playlist.resumePrompt.v1"
 }
 
 /// 歌单页「⋯」里的「显示」一组,和专辑页「⋯」里的「歌曲封面」一样就地开关。Mac 的歌单是曲目表,
 /// 专辑、时长两列在表头的列设置里开关;底色与唱片架只有 iPhone / iPad 的歌单页有。
 struct PlaylistRowDisplayMenuSection: View {
+    let supportsAlwaysDownload: Bool
     @AppStorage(PlaylistDetailDisplayPreferences.showsAlbumKey) private var showsAlbum = true
     @AppStorage(PlaylistDetailDisplayPreferences.showsDurationKey) private var showsDuration = true
     #if os(iOS)
@@ -29,6 +32,10 @@ struct PlaylistRowDisplayMenuSection: View {
     private var prefersCompactHeader = false
     @AppStorage(PlaylistDetailDisplayPreferences.hidesHeaderCommentsKey)
     private var hidesHeaderComments = false
+    @AppStorage(PlaylistDetailDisplayPreferences.hidesDownloadControlKey)
+    private var hidesDownloadControl = false
+    @AppStorage(PlaylistDetailDisplayPreferences.resumePromptKey)
+    private var resumePrompt = PlaylistResumePrompt.always
     #endif
 
     var body: some View {
@@ -43,6 +50,19 @@ struct PlaylistRowDisplayMenuSection: View {
             Toggle(isOn: $hidesHeaderComments) {
                 Label("playlist_hide_header_comments", systemImage: "text.bubble")
             }
+            if supportsAlwaysDownload {
+                Toggle(isOn: $hidesDownloadControl) {
+                    Label("playlist_hide_download_control", systemImage: "arrow.down.circle")
+                }
+            }
+            Picker(selection: $resumePrompt) {
+                Text("playlist_resume_prompt_always").tag(PlaylistResumePrompt.always)
+                Text("playlist_resume_prompt_last_day").tag(PlaylistResumePrompt.lastDay)
+                Text("playlist_resume_prompt_never").tag(PlaylistResumePrompt.never)
+            } label: {
+                Label("playlist_resume_prompt", systemImage: "play.circle")
+            }
+            .pickerStyle(.menu)
             #endif
             Toggle(isOn: $showsAlbum) {
                 Label("album_label", systemImage: "square.stack")

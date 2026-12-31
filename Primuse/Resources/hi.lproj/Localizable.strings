@@ -9484,6 +9484,11 @@
 "playlist_display_mode_covers" = "कवर";
 "playlist_compact_header" = "कॉम्पैक्ट हेडर";
 "playlist_hide_header_comments" = "विवरण और टिप्पणियाँ छिपाएँ";
+"playlist_hide_download_control" = "“हमेशा डाउनलोड करें” स्विच छिपाएँ";
+"playlist_resume_prompt" = "प्लेलिस्ट फिर से शुरू करने का सुझाव";
+"playlist_resume_prompt_always" = "हमेशा";
+"playlist_resume_prompt_last_day" = "सिर्फ़ पिछले 24 घंटों में सुनी गई प्लेलिस्ट";
+"playlist_resume_prompt_never" = "बंद";
 "folder_search_placeholder" = "इस फ़ोल्डर में खोजें";
 "folder_search_subfolders_section" = "उप-फ़ोल्डरों में";
 

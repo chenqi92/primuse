@@ -7,6 +7,7 @@ import AppKit
 #endif
 
 struct PlaylistDetailView: View {
+    @AppStorage(PlaylistDetailDisplayPreferences.hidesDownloadControlKey) private var hidesDownloadControl = false
     @AppStorage(LibraryRowNumberPreferences.storageKey)
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @AppStorage(PlaylistDetailDisplayPreferences.showsAlbumKey) private var showsRowAlbum = true
@@ -892,7 +893,6 @@ struct PlaylistDetailView: View {
         LibraryPinStorage.decode(favoritesRawValue).contains(favoritePin)
     }
 
-    /// Mac 头部那颗心：和 iPhone 头部、歌单列表长按菜单里的收藏是同一件事。
     private var playlistFavorite: LibraryDetailFavoriteToggle {
         let pin = favoritePin
         let isFavorite = isCollected
@@ -1020,6 +1020,12 @@ struct PlaylistDetailView: View {
                 Label("filter_offline_available", systemImage: "wifi.slash")
             }
             .disabled(sourceManager.isGlobalOfflineMode)
+            if supportsAlwaysDownload {
+                Toggle(isOn: alwaysDownloadBinding) {
+                    Label("playlist_always_download", systemImage: "arrow.down.circle")
+                }
+                .accessibilityIdentifier("playlistDetail.alwaysDownload")
+            }
             // 文件夹歌单只改曲序。服务器歌单只有能写回服务器的才给入口。
             if allowsReordering {
                 Button {
@@ -1069,7 +1075,7 @@ struct PlaylistDetailView: View {
             }
         }
 
-        PlaylistRowDisplayMenuSection()
+        PlaylistRowDisplayMenuSection(supportsAlwaysDownload: supportsAlwaysDownload)
 
         Section {
             Button(role: .destructive) {
@@ -1118,10 +1124,10 @@ struct PlaylistDetailView: View {
                     .padding(.horizontal)
             }
 
-            if supportsAlwaysDownload {
+            if supportsAlwaysDownload && !hidesDownloadControl {
                 alwaysDownloadControl
                     .padding(.horizontal)
-                    .pmFadeTransition(motion: .list)
+                    .transition(.identity)
             }
         }
 
@@ -1301,87 +1307,14 @@ struct PlaylistDetailView: View {
         .padding(.horizontal, bandHorizontalPadding)
     }
 
-    /// Action buttons ── 主按钮"播放全部"占大头, 旁边两个紧凑图标按钮。
-    /// 三按钮等分时中文 label 在 iPhone 上挤换行 / 截断, 这套 Apple Music
-    /// 风格的 1+2 布局更稳。
-    ///
-    /// 窄栏里（iPhone Duo 两栏的左栏）或 375 点宽的手机上长文案的语言里连「播放全部」都放不下时，
-    /// 主按钮只留图标，文字不折行。放得下的屏幕与原来一致。
     private var playlistActionButtons: some View {
-        LibraryDetailAdaptiveActionRow(adaptsAtAnyWidth: true) {
-            playlistActionButtonRow(showsPlayTitle: true)
-        } reduced: {
-            playlistActionButtonRow(showsPlayTitle: false)
-        } minimal: {
-            playlistActionButtonRow(showsPlayTitle: false)
-        }
-    }
-
-    private func playlistActionButtonRow(showsPlayTitle: Bool) -> some View {
-        HStack(spacing: 10) {
-            Button {
-                playAll()
-            } label: {
-                if showsPlayTitle {
-                    Label("play_all", systemImage: "play.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                } else {
-                    Label("play_all", systemImage: "play.fill")
-                        .labelStyle(.iconOnly)
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .prominentLabelOnAccent()
-            .controlSize(.large)
-            .disabled(!songAvailability.hasPlayable)
-
-            Button {
-                playAll(shuffled: true)
-            } label: {
-                Image(systemName: "shuffle")
-                    .font(.headline)
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .disabled(!songAvailability.hasPlayable)
-            .accessibilityLabel(Text("shuffle"))
-
-            let isFavorite = isCollected
-            Button {
-                PMHaptics.likeToggled(isLiked: !isFavorite)
-                FavoriteCollectionStore.shared.setCollected(!isFavorite, favoritePin, library: library)
-            } label: {
-                Image(systemName: LikeSymbolStyle.current.symbol(isLiked: isFavorite))
-                    .font(.headline)
-                    .frame(width: 24, height: 24)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .accessibilityLabel(Text(isFavorite ? "library_favorite_unlike" : "library_favorite_like"))
-            .accessibilityAddTraits(isFavorite ? .isSelected : [])
-            .accessibilityIdentifier("playlistDetail.favorite")
-
-            if songAvailability.hasDownloadable {
-                // 下着的时候同一颗键停下这一轮(#336):几千首的歌单误点了不用再杀掉 App。
-                let isDownloading = sourceManager.activeOfflineBatchOwnerIDs.contains(offlineBatchOwnerID)
-                Button {
-                    toggleOfflineBatch()
-                } label: {
-                    Image(systemName: isDownloading ? "stop.circle" : "arrow.down.circle")
-                        .font(.headline)
-                        .frame(width: 24, height: 24)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .accessibilityLabel(Text(isDownloading ? "offline_download_stop" : "offline_download"))
-            }
-        }
+        let availability = songAvailability
+        return PlaylistHeaderActions(
+            canPlay: availability.hasPlayable, favorite: playlistFavorite,
+            downloading: availability.hasDownloadable
+                ? sourceManager.activeOfflineBatchOwnerIDs.contains(offlineBatchOwnerID) : nil,
+            play: { playAll() }, shuffle: { playAll(shuffled: true) }, download: toggleOfflineBatch
+        )
     }
 
     @ViewBuilder
@@ -1516,6 +1449,7 @@ struct PlaylistDetailView: View {
                 .toggleStyle(.switch)
                 .accessibilityLabel(Text("playlist_always_download"))
                 .accessibilityHint(Text("playlist_always_download_description"))
+                .accessibilityIdentifier("playlistDetail.alwaysDownloadHeader")
         }
         .padding(14)
         .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))

@@ -9578,6 +9578,11 @@
 "playlist_display_mode_covers" = "커버";
 "playlist_compact_header" = "컴팩트 헤더";
 "playlist_hide_header_comments" = "설명 및 댓글 숨기기";
+"playlist_hide_download_control" = "‘항상 오프라인으로 유지’ 스위치 가리기";
+"playlist_resume_prompt" = "플레이리스트 이어 듣기 제안";
+"playlist_resume_prompt_always" = "항상";
+"playlist_resume_prompt_last_day" = "지난 24시간 내에 재생한 경우만";
+"playlist_resume_prompt_never" = "끔";
 "folder_search_placeholder" = "이 폴더에서 검색";
 "folder_search_subfolders_section" = "하위 폴더";
 

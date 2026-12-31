@@ -9578,6 +9578,11 @@
 "playlist_display_mode_covers" = "Pochettes";
 "playlist_compact_header" = "En-tête compact";
 "playlist_hide_header_comments" = "Masquer la description et les commentaires";
+"playlist_hide_download_control" = "Masquer le bouton « Toujours disponible hors ligne »";
+"playlist_resume_prompt" = "Reprise de la playlist";
+"playlist_resume_prompt_always" = "Toujours proposer";
+"playlist_resume_prompt_last_day" = "Si écoutée dans les dernières 24 h";
+"playlist_resume_prompt_never" = "Ne jamais proposer";
 "folder_search_placeholder" = "Rechercher dans ce dossier";
 "folder_search_subfolders_section" = "Dans les sous-dossiers";
 

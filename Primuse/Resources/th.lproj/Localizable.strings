@@ -9484,6 +9484,11 @@
 "playlist_display_mode_covers" = "ปก";
 "playlist_compact_header" = "ส่วนหัวแบบกะทัดรัด";
 "playlist_hide_header_comments" = "ซ่อนคำอธิบายและความคิดเห็น";
+"playlist_hide_download_control" = "ซ่อนสวิตช์ “ดาวน์โหลดเสมอ”";
+"playlist_resume_prompt" = "แนะนำให้เล่นเพลย์ลิสต์ต่อ";
+"playlist_resume_prompt_always" = "เสมอ";
+"playlist_resume_prompt_last_day" = "เฉพาะที่เล่นในช่วง 24 ชั่วโมงที่ผ่านมา";
+"playlist_resume_prompt_never" = "ปิด";
 "folder_search_placeholder" = "ค้นหาในโฟลเดอร์นี้";
 "folder_search_subfolders_section" = "ในโฟลเดอร์ย่อย";
 

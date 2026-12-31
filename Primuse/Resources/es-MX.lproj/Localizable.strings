@@ -9484,6 +9484,11 @@
 "playlist_display_mode_covers" = "Portadas";
 "playlist_compact_header" = "Encabezado compacto";
 "playlist_hide_header_comments" = "Ocultar descripción y comentarios";
+"playlist_hide_download_control" = "Ocultar el interruptor «Descargar siempre»";
+"playlist_resume_prompt" = "Aviso para reanudar la lista";
+"playlist_resume_prompt_always" = "Siempre";
+"playlist_resume_prompt_last_day" = "Solo si se reprodujo en las últimas 24 horas";
+"playlist_resume_prompt_never" = "Desactivado";
 "folder_search_placeholder" = "Buscar en esta carpeta";
 "folder_search_subfolders_section" = "En subcarpetas";
 

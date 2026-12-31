@@ -9578,6 +9578,11 @@
 "playlist_display_mode_covers" = "Cover";
 "playlist_compact_header" = "Kompakte Kopfzeile";
 "playlist_hide_header_comments" = "Kommentare & Beschreibung ausblenden";
+"playlist_hide_download_control" = "„Immer offline verfügbar“ ausblenden";
+"playlist_resume_prompt" = "Fortsetzen der Playlist anbieten";
+"playlist_resume_prompt_always" = "Immer";
+"playlist_resume_prompt_last_day" = "Bei Wiedergabe in den letzten 24 Std.";
+"playlist_resume_prompt_never" = "Nie";
 "folder_search_placeholder" = "In diesem Ordner suchen";
 "folder_search_subfolders_section" = "In Unterordnern";
 

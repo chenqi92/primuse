@@ -9484,6 +9484,11 @@
 "playlist_display_mode_covers" = "Capas";
 "playlist_compact_header" = "Cabeçalho compacto";
 "playlist_hide_header_comments" = "Ocultar descrição e comentários";
+"playlist_hide_download_control" = "Ocultar botão “Sempre baixar”";
+"playlist_resume_prompt" = "Sugerir retomar a playlist";
+"playlist_resume_prompt_always" = "Sempre";
+"playlist_resume_prompt_last_day" = "Se reproduzida nas últimas 24 horas";
+"playlist_resume_prompt_never" = "Nunca";
 "folder_search_placeholder" = "Buscar nesta pasta";
 "folder_search_subfolders_section" = "Em subpastas";
 

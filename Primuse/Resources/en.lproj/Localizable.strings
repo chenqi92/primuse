@@ -9347,6 +9347,11 @@
 "playlist_display_mode_covers" = "Covers";
 "playlist_compact_header" = "Compact Header";
 "playlist_hide_header_comments" = "Hide Description & Comments";
+"playlist_hide_download_control" = "Hide “Always Download” Switch";
+"playlist_resume_prompt" = "Resume Playlist Prompt";
+"playlist_resume_prompt_always" = "Always";
+"playlist_resume_prompt_last_day" = "Played in the Last 24 Hours";
+"playlist_resume_prompt_never" = "Off";
 "folder_search_placeholder" = "Search in this folder";
 "folder_search_subfolders_section" = "In Subfolders";
 

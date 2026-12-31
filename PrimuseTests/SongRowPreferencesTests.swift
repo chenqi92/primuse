@@ -522,6 +522,78 @@ final class SongRowPreferencesTests: XCTestCase {
         ))
     }
 
+    func testPlaylistHeaderKeepsAllFourButtonsInsideTheArtworkColumn() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        defer {
+            AccessibilityTreeForTests.tearDown(window)
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+        }
+        var taps = 0
+        let actions = PlaylistHeaderActions(
+            canPlay: true, favorite: .init(isLiked: false, toggle: {}),
+            downloading: false, play: {}, shuffle: {}, download: { taps += 1 }
+        )
+        for (width, typeSize) in [(CGFloat(320), DynamicTypeSize.large), (375, .large), (393, .large),
+                                  (413, .accessibility2), (740, .large)] {
+            let header = HStack(alignment: .top, spacing: 14) {
+                Color.gray.frame(width: 116, height: 116)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Heavy_Español").font(.title2.bold()).lineLimit(2)
+                    Text("37 canciones").font(.caption)
+                    actions
+                }
+            }
+            .padding(.horizontal, 16)
+            .environment(\.locale, Locale(identifier: "es-MX"))
+            .dynamicTypeSize(typeSize)
+            let host = UIHostingController(rootView: header)
+            let size = host.sizeThatFits(in: CGSize(width: width, height: 600))
+            XCTAssertLessThanOrEqual(size.width, width + 0.5, "Header exceeds \(width) pt")
+            window.rootViewController = host
+            window.frame = CGRect(x: 0, y: 0, width: width, height: 600)
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(100))
+            let buttons = AccessibilityTreeForTests.all(in: host.view) {
+                $0.accessibilityTraits.contains(.button) && !$0.accessibilityFrame.isEmpty
+            }
+            XCTAssertEqual(buttons.count, 4)
+            let screen = window.convert(window.bounds, to: scene.screen.coordinateSpace)
+            for button in buttons {
+                let frame = button.accessibilityFrame
+                XCTAssertGreaterThanOrEqual(frame.minX, screen.minX + 16 + 116 + 14 - 1)
+                XCTAssertLessThanOrEqual(frame.maxX, screen.maxX - 15)
+                XCTAssertGreaterThanOrEqual(frame.width, 44)
+                XCTAssertGreaterThanOrEqual(frame.height, 44)
+            }
+            if width == 393 {
+                let download = try XCTUnwrap(buttons.first {
+                    AccessibilityTreeForTests.identifier(of: $0) == "playlistDetail.download"
+                })
+                XCTAssertTrue(download.accessibilityActivate())
+                XCTAssertEqual(taps, 1)
+            }
+        }
+    }
+
+    func testPlaylistResumePromptTimeWindowDoesNotDiscardOlderPositions() throws {
+        let ledger = PlaylistResumeLedger(defaults: try makeDefaults())
+        let now = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        let point = PlaylistResumePoint(playlistID: "mix", songID: "b", position: 73, updatedAt: now)
+        ledger.save(point)
+        XCTAssertTrue(PlaylistResumePrompt.lastDay.allows(point, now: now))
+        XCTAssertTrue(PlaylistResumePrompt.lastDay.allows(point, now: now.addingTimeInterval(86_400)))
+        let later = now.addingTimeInterval(86_401)
+        XCTAssertFalse(PlaylistResumePrompt.lastDay.allows(point, now: later))
+        XCTAssertFalse(PlaylistResumePrompt.lastDay.allows(point, now: now.addingTimeInterval(-1)))
+        XCTAssertFalse(PlaylistResumePrompt.never.allows(point, now: now))
+        let stored = try XCTUnwrap(ledger.point(for: "mix"))
+        XCTAssertTrue(PlaylistResumePrompt.always.allows(stored, now: later))
+        XCTAssertEqual(PlaylistResumePolicy.offer(point: stored, songIDs: ["a", "b"], currentSongID: nil)?.position, 73)
+    }
+
     func testSongRowOfflineCheckmarkIsSlightlySmallerWithoutAffectingOtherStatesOrSpace() {
         XCTAssertEqual(OfflineAudioStatusBadge.checkmarkFont(compact: false), .callout)
         XCTAssertEqual(OfflineAudioStatusBadge.checkmarkFont(compact: true), .footnote)
@@ -550,6 +622,88 @@ final class SongRowPreferencesTests: XCTestCase {
 
         let reservedCompact = badgeSize(state: .pinned, reservesSpace: true, compact: true)
         XCTAssertEqual(reservedCompact.width, 20, accuracy: 0.5)
+    }
+}
+
+@MainActor
+final class PlaylistHeaderDisplayTests: LibraryReleasedTwinTestCase {
+    func testHidingAlwaysDownloadLeavesTheDownloadActionAndSettingAlone() async throws {
+        let suite = "PlaylistHeader.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: PlaylistDetailDisplayPreferences.compactHeaderKey)
+        let songs = (1...12).map { index in
+            Song(id: "header-\(index)", title: "Track \(index)", albumTitle: "Heavy", artistName: "River",
+                 duration: 234, fileFormat: .flac, filePath: "/tracks/\(index).flac",
+                 sourceID: Self.sourceA, fileSize: 24_000_000)
+        }
+        let (library, _) = try makeTwin("header", songs: songs)
+        let playlist = library.createPlaylist(name: "Heavy_Español", songIDs: songs.map(\.id))
+        await library.waitForCatalogMirror()
+        let sources = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+        sources.add(MusicSource(id: Self.sourceA, name: "Music", type: .navidrome))
+        let services = AppServices.shared
+        let player = services.playerService
+        let root = NavigationStack { PlaylistDetailView(playlist: playlist) }
+            .environment(player).environment(library).environment(services.sourceManager).environment(sources)
+            .environment(services.metadataBackfill).environment(services.scraperService)
+            .environment(services.scraperSettingsStore).environment(services.themeService)
+            .environment(services.coverTintProvider).environment(services.playbackSettingsStore)
+            .environment(services.scanService).environment(services.batchRemoval)
+            .environment(services.musicIntelligence).environment(services.updateChecker)
+            .environment(services.serverListeningStats).environment(services.radioStationsStore)
+            .environment(services.appleMusic).environment(services.dlnaRenderer)
+            .environment(services.audioCacheSync).environment(services.duplicateCleanup)
+            .environment(services.serverCatalogAutoRefresh).environment(services.cloudSync)
+            .environment(services.appleMusicLibrary).environment(services.visualizer)
+            .environment(player.audioEngine).environment(player.equalizerService).environment(player.audioEffectsService)
+            .environment(\.locale, Locale(identifier: "es-MX"))
+            .defaultAppStorage(defaults)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        defer {
+            window.rootViewController = nil
+            AccessibilityTreeForTests.tearDown(window)
+        }
+        window.frame = CGRect(x: 0, y: 0, width: 375, height: 812)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.isHidden = false
+
+        func item(_ id: String) -> NSObject? {
+            AccessibilityTreeForTests.first(in: window) {
+                AccessibilityTreeForTests.identifier(of: $0) == id && !$0.accessibilityFrame.isEmpty
+            }
+        }
+        let control = "playlistDetail.alwaysDownloadHeader"
+        for (step, hidden) in [false, true, false].enumerated() {
+            defaults.set(hidden, forKey: PlaylistDetailDisplayPreferences.hidesDownloadControlKey)
+            for _ in 0..<40 {
+                try await Task.sleep(for: .milliseconds(50))
+                if item("playlistDetail.download") != nil, (item(control) == nil) == hidden { break }
+            }
+            XCTAssertEqual(item(control) == nil, hidden)
+            let download = try XCTUnwrap(item("playlistDetail.download"))
+            let bounds = window.convert(window.bounds, to: scene.screen.coordinateSpace)
+            XCTAssertLessThanOrEqual(download.accessibilityFrame.maxX, bounds.maxX - 15)
+            let firstTrack = try XCTUnwrap(AccessibilityTreeForTests.first(in: window) {
+                $0.accessibilityLabel?.contains("Track 1 —") == true && !$0.accessibilityFrame.isEmpty
+            })
+            XCTAssertLessThanOrEqual(firstTrack.accessibilityFrame.maxX, bounds.maxX + 0.5)
+            if let toggle = item(control) {
+                XCTAssertLessThanOrEqual(toggle.accessibilityFrame.maxX, bounds.maxX - 15)
+                XCTAssertLessThan(toggle.accessibilityFrame.maxY, firstTrack.accessibilityFrame.minY)
+            }
+            XCTAssertFalse(services.alwaysDownload.isEnabled(for: playlist.id))
+            if step == 0 {
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let attachment = XCTAttachment(image: image)
+                attachment.name = "Playlist-compact-375"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        }
     }
 }
 

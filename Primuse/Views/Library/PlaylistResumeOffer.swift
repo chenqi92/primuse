@@ -1,6 +1,18 @@
 import PrimuseKit
 import SwiftUI
 
+enum PlaylistResumePrompt: String {
+    case always, lastDay, never
+
+    func allows(_ point: PlaylistResumePoint, now: Date = .now) -> Bool {
+        switch self {
+        case .always: return true
+        case .lastDay: return (0...86_400).contains(now.timeIntervalSince(point.updatedAt))
+        case .never: return false
+        }
+    }
+}
+
 /// 定下来要提议接着听的那一首。
 struct PlaylistResumeOfferPresentation: Equatable {
     let playlistID: String
@@ -62,6 +74,12 @@ struct PlaylistResumeOfferModifier<Revision: Equatable>: ViewModifier {
     }
 
     @Environment(AudioPlayerService.self) private var player
+    #if os(iOS)
+    @AppStorage(PlaylistDetailDisplayPreferences.resumePromptKey)
+    private var resumePrompt = PlaylistResumePrompt.always
+    #else
+    private let resumePrompt = PlaylistResumePrompt.always
+    #endif
     /// 这一页(这张歌单)已经看过要不要提议了:一次打开只看一次。
     @State private var consideredPlaylistID: String?
     /// 定下来了、等页面推入的动画走完再浮上来。
@@ -100,6 +118,12 @@ struct PlaylistResumeOfferModifier<Revision: Equatable>: ViewModifier {
             .onChange(of: isEnabled) { _, enabled in
                 if !enabled { dismiss() }
             }
+            .onChange(of: resumePrompt) { _, prompt in
+                guard let point = PlaylistResumeLedger.shared.point(for: playlistID), prompt.allows(point) else {
+                    dismiss()
+                    return
+                }
+            }
             .onChange(of: player.currentSong?.id) { _, songID in
                 // 别的办法放起了这张歌单里的歌(点了一行、播放全部):不用再问。
                 guard pending != nil || presented != nil, let songID,
@@ -119,11 +143,16 @@ struct PlaylistResumeOfferModifier<Revision: Equatable>: ViewModifier {
         }
         presented = nil
         pending = nil
+        // 提示和自动定位一起关闭，让歌单从头部打开。播放进度仍由记录器保存。
+        guard isEnabled, let point = PlaylistResumeLedger.shared.point(for: playlistID), resumePrompt.allows(point) else {
+            consideredPlaylistID = playlistID
+            return
+        }
         let shown = rows()
         guard !shown.isEmpty else { return }
         consideredPlaylistID = playlistID
-        guard isEnabled, let offer = PlaylistResumePolicy.offer(
-            point: PlaylistResumeLedger.shared.point(for: playlistID),
+        guard let offer = PlaylistResumePolicy.offer(
+            point: point,
             songIDs: shown.compactMap { $0?.id },
             currentSongID: player.currentSong?.id
         ), let row = shown.firstIndex(where: { $0?.id == offer.songID }), let song = shown[row] else { return }

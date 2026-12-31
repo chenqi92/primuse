@@ -9484,6 +9484,11 @@
 "playlist_display_mode_covers" = "Обложки";
 "playlist_compact_header" = "Компактный заголовок";
 "playlist_hide_header_comments" = "Скрыть описание и комментарии";
+"playlist_hide_download_control" = "Скрыть переключатель «Всегда скачивать»";
+"playlist_resume_prompt" = "Предлагать продолжить плейлист";
+"playlist_resume_prompt_always" = "Всегда";
+"playlist_resume_prompt_last_day" = "Если слушали за последние 24 часа";
+"playlist_resume_prompt_never" = "Никогда";
 "folder_search_placeholder" = "Поиск в этой папке";
 "folder_search_subfolders_section" = "Во вложенных папках";
 

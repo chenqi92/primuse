@@ -9484,6 +9484,11 @@
 "playlist_display_mode_covers" = "Обкладинки";
 "playlist_compact_header" = "Компактний заголовок";
 "playlist_hide_header_comments" = "Приховати опис і коментарі";
+"playlist_hide_download_control" = "Сховати перемикач «Завжди завантажувати»";
+"playlist_resume_prompt" = "Пропонувати продовжити плейліст";
+"playlist_resume_prompt_always" = "Завжди";
+"playlist_resume_prompt_last_day" = "Якщо слухали протягом останніх 24 годин";
+"playlist_resume_prompt_never" = "Ніколи";
 "folder_search_placeholder" = "Пошук у цій папці";
 "folder_search_subfolders_section" = "У підпапках";
 

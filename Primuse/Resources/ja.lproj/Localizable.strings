@@ -9579,6 +9579,11 @@
 "playlist_display_mode_covers" = "カバー";
 "playlist_compact_header" = "コンパクトヘッダー";
 "playlist_hide_header_comments" = "説明とコメントを隠す";
+"playlist_hide_download_control" = "「常にダウンロード」のスイッチを隠す";
+"playlist_resume_prompt" = "プレイリストの再開を提案";
+"playlist_resume_prompt_always" = "常に表示";
+"playlist_resume_prompt_last_day" = "過去24時間以内に再生した場合のみ";
+"playlist_resume_prompt_never" = "オフ";
 "folder_search_placeholder" = "このフォルダ内を検索";
 "folder_search_subfolders_section" = "サブフォルダ内";
 
