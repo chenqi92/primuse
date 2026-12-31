@@ -9,6 +9,67 @@ import XCTest
 @testable import Primuse
 
 @MainActor
+@Observable
+private final class AmbientGridPlayback {
+    var songID = ""
+}
+
+@MainActor
+final class AmbientSoundGridTests: XCTestCase {
+    func testScrollingPastThePlayingRowDoesNotJumpToThePreviousGroup() async throws {
+        let groups = [11, 39, 38, 8].enumerated().map { index, count in
+            AmbientSoundGroup(id: "\(index)", title: "Group \(index)", songIDs: (0..<count).map { "\(index)-\($0)" })
+        }
+        let playback = AmbientGridPlayback()
+        let content = ScrollViewReader { _ in
+            let current = playback.songID
+            ScrollView {
+                VStack(spacing: 20) {
+                    Color.clear.frame(height: 140)
+                    AmbientSoundGrid(groups: groups) { group in
+                        Text(verbatim: group.id).frame(height: 24)
+                    } card: { _, id in
+                        Color.blue.aspectRatio(1, contentMode: .fit)
+                            .overlay { if current == id { Circle().stroke() } }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 440, height: 956)
+        defer { window.isHidden = true }
+        let host = UIHostingController(rootView: content)
+        window.rootViewController = host
+        window.isHidden = false
+        host.view.layoutIfNeeded()
+        func findScroll(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView { return scroll }
+            return view.subviews.lazy.compactMap { findScroll($0) }.first
+        }
+        let scroll = try XCTUnwrap(findScroll(host.view))
+        try await Task.sleep(for: .milliseconds(60))
+        // 440 点宽时每行两张 197 点的卡片，行距 14 点。前两组共 26 行。
+        let rowStride: CGFloat = 211
+        for row in 0..<43 {
+            if (26...33).contains(row) {
+                playback.songID = groups[2].songIDs[(row - 25) * 2 + 1]
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let target = CGFloat(row) * rowStride
+            scroll.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+            if scroll.contentOffset.y < target - rowStride {
+                XCTFail("Scrolled to \(target), jumped back to \(scroll.contentOffset.y)")
+                return
+            }
+        }
+    }
+}
+
+@MainActor
 final class AmbientSoundMixerTests: XCTestCase {
     private var temporaryDirectory: URL!
 

@@ -56,8 +56,6 @@ struct AmbientSoundBoard: View {
     @State private var isSelecting = false
     @State private var selectedSongIDs: Set<String> = [] // crash-pattern: allow song-id-collection-property bounded selected visible ambient sound IDs on AmbientSoundBoard
 
-    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 230), spacing: 14)]
-
     private var catalogKey: AmbientCatalogKey {
         let revisions = library.catalogHost?.revisions
         return AmbientCatalogKey(readable: revisions?.isReadable == true, revision: revisions?.songs ?? 0)
@@ -91,22 +89,17 @@ struct AmbientSoundBoard: View {
             } else if groups.count == 1, let onlyGroup = groups.first, onlyGroup.title == nil, songs.count > 1 {
                 looseGroupActionsRow(group: onlyGroup, songsByID: songsByID)
             }
-            ForEach(groups) { group in
-                VStack(alignment: .leading, spacing: 10) {
-                    if groups.count > 1 || group.title != nil {
-                        groupHeader(
-                            group,
-                            isFirstGroup: group.id == groups.first?.id,
-                            totalVisibleCount: songs.count,
-                            songsByID: songsByID
-                        )
-                    }
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-                        ForEach(group.songIDs, id: \.self) { songID in
-                            if let song = songsByID[songID] {
-                                card(song) { group.songIDs.compactMap { songsByID[$0] } }
-                            }
-                        }
+            if !groups.isEmpty {
+                AmbientSoundGrid(groups: groups) { group in
+                    groupHeader(
+                        group,
+                        isFirstGroup: group.id == groups.first?.id,
+                        totalVisibleCount: songs.count,
+                        songsByID: songsByID
+                    )
+                } card: { group, songID in
+                    if let song = songsByID[songID] {
+                        card(song) { group.songIDs.compactMap { songsByID[$0] } }
                     }
                 }
             }
@@ -484,6 +477,34 @@ struct AmbientSoundBoard: View {
                     }
                 }
                 SongOfflineMenuSection(song: song)
+            }
+        }
+    }
+}
+
+/// 各组共用一个懒加载网格。每组单独估高时，切换播放高亮后继续下滑会把滚动位置拉回上一组。
+struct AmbientSoundGrid<Header: View, Card: View>: View {
+    let groups: [AmbientSoundGroup]
+    @ViewBuilder let header: (AmbientSoundGroup) -> Header
+    @ViewBuilder let card: (AmbientSoundGroup, String) -> Card
+
+    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 230), spacing: 14)]
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+            ForEach(groups) { group in
+                Section {
+                    ForEach(group.songIDs, id: \.self) { songID in
+                        card(group, songID)
+                    }
+                } header: {
+                    if groups.count > 1 || group.title != nil {
+                        header(group)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, group.id == groups.first?.id ? 0 : 8)
+                            .padding(.bottom, -4)
+                    }
+                }
             }
         }
     }
