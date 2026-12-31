@@ -3,7 +3,7 @@ import Foundation
 public extension ScrapedMetadataMergePolicy.Candidate {
     init(_ fields: ScrapedMetadataMergePolicy.Fields) {
         self.init(title: fields.title, artist: fields.artist, albumArtist: fields.albumArtist,
-                  album: fields.albumTitle, year: fields.year, genres: fields.genre.map { [$0] },
+                  album: fields.albumTitle, year: fields.year, releaseDateTag: fields.releaseDateTag, genres: fields.genre.map { [$0] },
                   trackNumber: fields.trackNumber, discNumber: fields.discNumber)
     }
 }
@@ -27,7 +27,7 @@ public enum ScrapeField: String, CaseIterable, Codable, Sendable {
         case .artist: old.artist != new.artist || old.sourceArtistNames != new.sourceArtistNames
         case .album: old.albumTitle != new.albumTitle
         case .albumArtist: old.albumArtist != new.albumArtist
-        case .year: old.year != new.year
+        case .year: old.year != new.year || old.releaseDateTag != new.releaseDateTag
         case .track: old.trackNumber != new.trackNumber
         case .disc: old.discNumber != new.discNumber
         case .genre: old.genre != new.genre
@@ -124,7 +124,10 @@ public struct ScrapeFieldRequest: Sendable, Equatable, Codable {
         if fields.contains(.albumArtist), candidate.albumArtist?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
             result.albumArtist = proposed.albumArtist
         }
-        if fields.contains(.year), (candidate.year ?? 0) > 0 { result.year = proposed.year }
+        if fields.contains(.year), (candidate.year ?? 0) > 0 {
+            result.year = proposed.year
+            result.releaseDateTag = proposed.releaseDateTag
+        }
         if fields.contains(.track), (candidate.trackNumber ?? 0) > 0 { result.trackNumber = proposed.trackNumber }
         if fields.contains(.disc), (candidate.discNumber ?? 0) > 0 { result.discNumber = proposed.discNumber }
         if fields.contains(.genre) { result.genre = proposed.genre }

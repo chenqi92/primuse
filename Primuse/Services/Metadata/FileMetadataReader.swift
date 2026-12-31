@@ -918,6 +918,7 @@ enum FileMetadataReader {
         metadata.trackNumber = parsed.trackNumber
         metadata.discNumber = parsed.discNumber
         metadata.year = parsedYear(text(parsed.releaseDate))
+        metadata.includeReleaseDate(ArtistReleaseDate.detailTag(from: parsed.releaseDate))
         metadata.genre = text(parsed.userGenre)
             ?? parsed.predefinedGenreCode.flatMap(ID3GenreNames.name(forMP4GenreCode:))
         metadata.coverArtData = parsed.coverArtData
@@ -1205,14 +1206,11 @@ enum FileMetadataReader {
                     } else if let str = decodedText(value) {
                         metadata.discNumber = Int(str.split(separator: "/").first.map(String.init) ?? "")
                     }
-                case .id3MetadataYear, .id3MetadataRecordingTime:
-                    if let str = decodedText(value) {
-                        metadata.year = Int(String(str.prefix(4)))
-                    }
-                case .iTunesMetadataReleaseDate,
-                     .quickTimeMetadataYear,
-                     .quickTimeUserDataCreationDate:
-                    metadata.year = metadata.year ?? parsedYear(decodedText(value))
+                case .id3MetadataYear, .id3MetadataRecordingTime, .iTunesMetadataReleaseDate,
+                     .quickTimeMetadataYear, .quickTimeUserDataCreationDate:
+                    let date = decodedText(value)
+                    metadata.year = metadata.year ?? parsedYear(date)
+                    metadata.includeReleaseDate(ArtistReleaseDate.detailTag(from: date))
                 case .id3MetadataContentType:
                     // TCON 原样交出来：ID3v2.3 的 `(17)` 编号、ID3v2.4 的 NUL 多值都要换成流派名。
                     metadata.genre = ID3GenreNames.normalizedTCON(decodedText(value))
@@ -1505,6 +1503,7 @@ enum FileMetadataReader {
                 replayGainAlbumPeak: tags.replayGainAlbumPeak,
                 lyricsText: tags.lyrics
             )
+            fallback.includeReleaseDate(ArtistReleaseDate.detailTag(from: tags.releaseDate))
             if let additional = tags.additionalMetadata {
                 var values: [String: [String]] = [:]
                 for (key, item) in additional {
@@ -1694,6 +1693,7 @@ enum FileMetadataReader {
         metadata.trackNumber = metadata.trackNumber ?? text?.trackNumber
         metadata.discNumber = metadata.discNumber ?? text?.discNumber
         metadata.year = metadata.year ?? text?.year
+        metadata.includeReleaseDate(text?.releaseDateTag)
         // AVFoundation 读 TCON 只交出一个值时，原生解析拿到的几个流派为准（同 FLAC 的处理）。
         metadata.genre = GenreTagValues.names(in: text?.genre).count > GenreTagValues.names(in: metadata.genre).count
             ? text?.genre

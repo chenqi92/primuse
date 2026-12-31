@@ -654,7 +654,8 @@ enum EmbeddedMetadataWritebackCoordinator {
                     year: updated.year,
                     trackNumber: updated.trackNumber,
                     discNumber: updated.discNumber,
-                    albumArtist: updated.albumArtistName
+                    albumArtist: updated.albumArtistName,
+                    releaseDateTag: updated.releaseDateTag
                 )
                 : nil,
             coverData: writtenCover,

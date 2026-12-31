@@ -8,7 +8,16 @@ extension FileMetadataReader.Metadata {
         }
     }
 
+    mutating func includeReleaseDate(_ tag: Int?) {
+        guard let tag, let date = ArtistReleaseDate(tag: tag), year == nil || year == date.year else { return }
+        year = date.year
+        var content = contentMetadata ?? SongContentMetadata()
+        if content.releaseDateTag == nil || date.day != nil { content.releaseDateTag = tag }
+        contentMetadata = content
+    }
+
     mutating func mergeContentTags(_ tags: EmbeddedTagMetadata, inspectedCredits: Bool = false) {
+        includeReleaseDate(tags.releaseDateTag)
         contentMetadata = SongContentMetadata.filling(
             releaseType: tags.releaseType, albumVersion: tags.albumVersion,
             artistCredits: inspectedCredits || !tags.artistCredits.isEmpty ? tags.artistCredits : nil,

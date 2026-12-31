@@ -19,7 +19,7 @@ enum TagMetadataWritebackField: String, CaseIterable, Sendable, Hashable {
         case .artist: return String(localized: "tag_editor_artist")
         case .album: return String(localized: "tag_editor_album")
         case .genre: return String(localized: "tag_editor_genre")
-        case .year: return String(localized: "tag_editor_year")
+        case .year: return String(localized: "library_release_date_title")
         case .trackNumber: return String(localized: "tag_editor_track")
         case .discNumber: return String(localized: "tag_editor_disc")
         case .cover: return String(localized: "tag_editor_cover_section")
@@ -39,7 +39,7 @@ enum TagMetadataWritebackField: String, CaseIterable, Sendable, Hashable {
         }
         if original.albumTitle != updated.albumTitle { fields.insert(.album) }
         if original.genre != updated.genre { fields.insert(.genre) }
-        if original.year != updated.year { fields.insert(.year) }
+        if original.year != updated.year || original.releaseDateTag != updated.releaseDateTag { fields.insert(.year) }
         if original.trackNumber != updated.trackNumber { fields.insert(.trackNumber) }
         if original.discNumber != updated.discNumber { fields.insert(.discNumber) }
         if includesCover { fields.insert(.cover) }
@@ -64,7 +64,7 @@ enum TagMetadataWritebackField: String, CaseIterable, Sendable, Hashable {
         case .albumArtist: return song.albumArtistName
         case .album: return song.albumTitle
         case .genre: return song.genre
-        case .year: return song.year.map(String.init)
+        case .year: return song.releaseDateText
         case .trackNumber: return song.trackNumber.map(String.init)
         case .discNumber: return song.discNumber.map(String.init)
         case .cover: return nil
@@ -79,7 +79,7 @@ enum TagMetadataWritebackField: String, CaseIterable, Sendable, Hashable {
         case .albumArtist: return tags.albumArtist
         case .album: return tags.albumTitle
         case .genre: return tags.genre
-        case .year: return tags.year.map(String.init)
+        case .year: return ArtistReleaseDate.text(year: tags.year, detailTag: tags.releaseDateTag)
         case .trackNumber: return tags.trackNumber.map(String.init)
         case .discNumber: return tags.discNumber.map(String.init)
         case .cover: return nil
@@ -134,7 +134,9 @@ enum TagMetadataWritebackField: String, CaseIterable, Sendable, Hashable {
             song.albumArtistName = tags.albumArtist
         case .album: song.albumTitle = tags.albumTitle
         case .genre: song.genre = tags.genre
-        case .year: song.year = tags.year
+        case .year:
+            song.year = tags.year
+            song.releaseDateTag = tags.releaseDateTag
         case .trackNumber: song.trackNumber = tags.trackNumber
         case .discNumber: song.discNumber = tags.discNumber
         case .cover: break
@@ -153,7 +155,9 @@ enum TagMetadataWritebackField: String, CaseIterable, Sendable, Hashable {
             song.sourceAlbumArtistNames = source.sourceAlbumArtistNames
         case .album: song.albumTitle = source.albumTitle
         case .genre: song.genre = source.genre
-        case .year: song.year = source.year
+        case .year:
+            song.year = source.year
+            song.releaseDateTag = source.releaseDateTag
         case .trackNumber: song.trackNumber = source.trackNumber
         case .discNumber: song.discNumber = source.discNumber
         case .cover: break

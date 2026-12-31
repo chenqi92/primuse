@@ -4830,6 +4830,16 @@
 "server_auto_refresh" = "Odświeżaj automatycznie";
 "server_auto_refresh_description" = "Przy otwarciu, powrocie na pierwszy plan lub odświeżeniu Primuse sprawdza bibliotekę serwera i synchronizuje lokalny katalog tylko wtedy, gdy zawartość na serwerze się zmieniła. Nie uruchamia skanowania na serwerze.";
 "source_auto_refresh_description" = "Po włączeniu wybrane foldery są skanowane przyrostowo przy uruchomieniu lub powrocie na pierwszy plan, w wybranym odstępie czasu. Foldery lokalne są też aktualizowane po zmianie plików.";
+"source_auto_download_new_songs" = "Automatycznie pobieraj nowe utwory";
+"source_auto_download_destination" = "Zapisz w";
+"source_auto_download_destination_this_device" = "To urządzenie";
+"scrape_review_edit_metadata" = "Edytuj informacje o utworze";
+"scrape_manual_title_required" = "Podaj tytuł utworu";
+"scrape_manual_date_invalid" = "Wpisz poprawną datę, np. 2024-02-29";
+"scrape_manual_number_invalid" = "Wpisz liczbę całkowitą";
+"scrape_manual_number_range_format" = "Wpisz liczbę od %1$lld do %2$lld";
+"scrape_badge_manual" = "Własne";
+"source_auto_download_destination_unavailable" = "Chwilowo niedostępne";
 "source_auto_refresh_interval" = "Odstęp odświeżania";
 "server_scan_on_launch" = "Poproś o szybkie skanowanie na serwerze przy uruchamianiu";
 "server_scan_on_launch_description" = "Przy uruchamianiu Primuse prosi serwer o sprawdzenie zmian w bibliotece. Wymaga to uprawnień administratora. Jeśli serwer nie obsługuje tej funkcji lub nie masz uprawnień, Primuse sprawdza tylko stan skanowania.";

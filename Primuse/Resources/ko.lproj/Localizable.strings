@@ -4924,6 +4924,16 @@
 "server_auto_refresh" = "자동 새로고침";
 "server_auto_refresh_description" = "앱을 열거나 다시 앞으로 가져오거나 직접 새로고침할 때 서버의 보관함 상태를 확인하고, 서버 내용이 바뀐 경우에만 로컬 카탈로그를 동기화합니다. 서버 검색을 시작하지는 않습니다.";
 "source_auto_refresh_description" = "켜면 앱 실행 또는 포그라운드 복귀 시 선택한 간격으로 폴더를 증분 스캔합니다. 로컬 폴더는 파일이 변경될 때도 업데이트됩니다.";
+"source_auto_download_new_songs" = "새 노래 자동 다운로드";
+"source_auto_download_destination" = "저장 위치";
+"source_auto_download_destination_this_device" = "이 기기";
+"scrape_review_edit_metadata" = "노래 정보 편집";
+"scrape_manual_title_required" = "노래 제목을 입력하세요";
+"scrape_manual_date_invalid" = "올바른 날짜를 입력하세요(예시 2024-02-29)";
+"scrape_manual_number_invalid" = "정수를 입력하세요";
+"scrape_manual_number_range_format" = "%1$lld에서 %2$lld 사이의 숫자를 입력하세요";
+"scrape_badge_manual" = "사용자 설정";
+"source_auto_download_destination_unavailable" = "일시적으로 사용할 수 없음";
 "source_auto_refresh_interval" = "새로 고침 간격";
 "server_scan_on_launch" = "실행 시 서버에 빠른 스캔 요청";
 "server_scan_on_launch_description" = "Primuse를 실행할 때 서버에 보관함 변경 사항을 확인하도록 요청합니다. 관리자 권한이 필요합니다. 서버에서 지원하지 않거나 권한이 없으면 스캔 상태만 확인합니다.";

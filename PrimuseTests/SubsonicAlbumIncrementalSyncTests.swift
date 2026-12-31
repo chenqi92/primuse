@@ -69,8 +69,12 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
             reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
         ))
         scan.automaticScansAllowed = { true }
-        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library"),
+                                                     catalogMirroring: .enabled(startDelay: .zero)))
         await library.whenReady()
+        let before = try await walkPage()
+        library.addSongs(before, affectedSourceIDs: [sourceID], pruneMissingSongs: false)
+        await library.waitForCatalogMirror()
         let player = AudioPlayerService(
             library: library, playbackSettings: PlaybackSettingsStore(defaults: defaults),
             playbackSessionStore: PlaybackSessionStore(url: root.appendingPathComponent("session.json")),
@@ -98,6 +102,16 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
             refresh.setEnabled(false, for: sourceID)
             scraper.cancel()
         }
+        var downloads: [String] = []
+        let auto = SourceNewSongAutoDownloadCoordinator(
+            library: library, sourcesStore: store, sourceManager: manager, defaults: defaults,
+            network: network, isAutomaticRefreshEnabled: { [weak refresh] in refresh?.isEnabled(for: $0) == true },
+            localDownloader: { song, _ in
+                downloads.append(SubsonicSongIdentityCarryPolicy.serverSongID(fromPath: song.filePath) ?? "")
+                return .succeeded
+            }, workEligibilityProvider: { network.isOnUnmeteredNetwork }
+        )
+        refresh.sourceAutoDownload = auto
         var commits = 0
         scan.successfulSourceScanHandler = { [weak refresh] id, completion in
             commits += 1
@@ -107,6 +121,9 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
         XCTAssertEqual(commits, 0)
         XCTAssertEqual(store.source(id: sourceID)?.lastScannedAt, configuration.lastScannedAt)
         refresh.setApplicationActive(true)
+        auto.setEnabled(true, for: sourceID)
+        await auto.waitUntilIdle()
+        XCTAssertNotNil(auto.watermark(for: sourceID))
         // 冷启动时网络未就绪，恢复后仍须检查。只改曲目总数，服务器时钟还在同一秒。
         network.hasDeterminedPath = false
         network.isReachable = false
@@ -129,6 +146,8 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
         XCTAssertEqual(updated.songCount, 4)
         let count = await library.settledSongCount(forSourceID: sourceID)
         XCTAssertEqual(count, 4)
+        await auto.waitUntilIdle()
+        XCTAssertEqual(downloads, ["c1"])
         XCTAssertNil(refresh.lastCheckAfterScan(for: updated))
 
         let probes = server.statusRequests

@@ -4830,6 +4830,16 @@
 "server_auto_refresh" = "स्वतः ताज़ा करें";
 "server_auto_refresh_description" = "Primuse खुलने, फिर से सामने आने या आपके रीफ़्रेश करने पर सर्वर की लाइब्रेरी जाँचता है और स्थानीय सूची तभी सिंक करता है जब सर्वर की सामग्री बदली हो। यह सर्वर पर स्कैन शुरू नहीं करता।";
 "source_auto_refresh_description" = "चालू होने पर, ऐप शुरू करने या फ़ोरग्राउंड में लौटने पर चुने गए अंतराल के अनुसार फ़ोल्डरों का इन्क्रिमेंटल स्कैन होता है। स्थानीय फ़ोल्डर फ़ाइलें बदलने पर भी अपडेट होते हैं।";
+"source_auto_download_new_songs" = "नए गाने अपने आप डाउनलोड करें";
+"source_auto_download_destination" = "यहाँ सहेजें";
+"source_auto_download_destination_this_device" = "यह डिवाइस";
+"scrape_review_edit_metadata" = "गाने की जानकारी बदलें";
+"scrape_manual_title_required" = "गाने का शीर्षक लिखें";
+"scrape_manual_date_invalid" = "मान्य तारीख दर्ज करें, जैसे 2024-02-29";
+"scrape_manual_number_invalid" = "पूर्ण संख्या लिखें";
+"scrape_manual_number_range_format" = "%1$lld से %2$lld के बीच कोई संख्या लिखें";
+"scrape_badge_manual" = "कस्टम";
+"source_auto_download_destination_unavailable" = "अस्थायी रूप से अनुपलब्ध";
 "source_auto_refresh_interval" = "रीफ़्रेश अंतराल";
 "server_scan_on_launch" = "ऐप शुरू होने पर सर्वर से क्विक स्कैन का अनुरोध करें";
 "server_scan_on_launch_description" = "शुरू होने पर Primuse सर्वर से लाइब्रेरी में बदलावों की जाँच करने का अनुरोध करता है। इसके लिए एडमिन की अनुमति ज़रूरी है। अगर सर्वर इस सुविधा का समर्थन नहीं करता या आपके पास अनुमति नहीं है, तो Primuse सिर्फ़ स्कैन की स्थिति जाँचता है।";

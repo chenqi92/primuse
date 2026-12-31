@@ -67,7 +67,10 @@ extension BatchTagEditService {
         if changed.contains(.albumArtist) { target.albumArtistName = before.albumArtist }
         if changed.contains(.album) { target.albumTitle = before.albumTitle }
         if changed.contains(.genre) { target.genre = before.genre }
-        if changed.contains(.year) { target.year = before.year }
+        if changed.contains(.year) {
+            target.year = before.year
+            target.releaseDateTag = before.releaseDateTag
+        }
         if changed.contains(.trackNumber) { target.trackNumber = before.trackNumber }
         if changed.contains(.discNumber) { target.discNumber = before.discNumber }
         return target

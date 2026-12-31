@@ -1640,7 +1640,7 @@ public enum EmbeddedTagMetadataParser {
             releaseType: all("RELEASETYPE", "RELEASE TYPE", "MUSICBRAINZ_ALBUMTYPE", "MusicBrainz Album Type", "ALBUMTYPE")?.joined(separator: "; "),
             albumArtist: albumArtists?.joined(separator: "; "),
             trackNumber: track.flatMap(leadingInteger), discNumber: disc.flatMap(leadingInteger),
-            year: date.flatMap(year),
+            year: date.flatMap(year), releaseDateTag: ArtistReleaseDate.detailTag(from: date),
             genre: GenreTagValues.joined(all("GENRE") ?? all("WM/GENRE") ?? all("IGNR") ?? []),
             lyrics: lyricFields.lyrics, lyricsLanguageCode: lyricFields.lyricsLanguageCode,
             translatedLyrics: lyricFields.translatedLyrics,

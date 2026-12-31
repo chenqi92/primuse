@@ -15,6 +15,8 @@ public struct ID3TextMetadata: Equatable, Sendable {
     public var trackNumber: Int?
     public var discNumber: Int?
     public var year: Int?
+    public var releaseDateTag: Int?
+    fileprivate var legacyDayMonth: String?
     public var genre: String?
     /// TCOP。AVFoundation 读出来记进内容信息的版权; 不开 AVFoundation 时由这里补。
     public var copyright: String?
@@ -161,6 +163,11 @@ public enum ID3TextMetadataParser {
             apply(frameID: frameID, payload: payload, to: &result, genres: &genres, userTextValues: &userTextValues)
         }
 
+        if result.releaseDateTag == nil, let year = result.year, let raw = result.legacyDayMonth,
+           raw.count == 4, let day = Int(raw.prefix(2)), let month = Int(raw.suffix(2)) {
+            result.releaseDateTag = ArtistReleaseDate(year: year, month: month, day: day)?.detailTag
+        }
+        result.legacyDayMonth = nil
         if !genres.isEmpty {
             let names = ID3GenreNames.names(fromTCON: genres.joined(separator: "\0"))
             result.genre = GenreTagValues.joined(names)
@@ -304,7 +311,7 @@ public enum ID3TextMetadataParser {
     private static func isParsedTextFrame(_ frameID: String) -> Bool {
         switch frameID {
         case "TIT2", "TT2", "TPE1", "TP1", "TALB", "TAL", "TPE2", "TP2",
-             "TRCK", "TRK", "TPOS", "TPA", "TYER", "TDRC", "TYE", "TCON", "TCO":
+             "TRCK", "TRK", "TPOS", "TPA", "TYER", "TDRC", "TYE", "TDAT", "TDA", "TRDA", "TRD", "TCON", "TCO":
             return true
         default:
             return false
@@ -396,8 +403,13 @@ public enum ID3TextMetadataParser {
             result.trackNumber = result.trackNumber ?? leadingInt(value)
         case "TPOS", "TPA":
             result.discNumber = result.discNumber ?? leadingInt(value)
-        case "TYER", "TDRC", "TYE":
+        case "TYER", "TDRC", "TYE", "TRDA", "TRD":
             result.year = result.year ?? year(value)
+            if let tag = ArtistReleaseDate.detailTag(from: value), ArtistReleaseDate(tag: tag)?.year == result.year {
+                result.releaseDateTag = tag
+            }
+        case "TDAT", "TDA":
+            result.legacyDayMonth = value
         case "TCON", "TCO":
             genres.append(contentsOf: values)
         case "TCOP", "TCR":

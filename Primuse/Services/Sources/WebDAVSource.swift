@@ -1560,7 +1560,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         )
     }
 
-    private func resourceMetadata(at path: String) async throws -> WebDAVMultistatusEntry? {
+    func resourceMetadata(at path: String) async throws -> WebDAVMultistatusEntry? {
         let requestStartedAt = Date()
         let baseURL = try serverURL()
         let resourceURL = try fileURL(for: path)
@@ -1691,7 +1691,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         }
     }
 
-    private func send(fileAt localURL: URL, for request: URLRequest) async throws -> URLResponse {
+    func send(fileAt localURL: URL, for request: URLRequest) async throws -> URLResponse {
         if let url = request.url, TrustedHTTPTransport.requiresPlainSocket(for: url) {
             return try await send(data: Data(contentsOf: localURL), for: request)
         }

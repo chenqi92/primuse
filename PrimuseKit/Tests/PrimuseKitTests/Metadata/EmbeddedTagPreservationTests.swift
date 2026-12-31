@@ -32,6 +32,22 @@ struct EmbeddedTagPreservationTests {
 
     private func frames(_ data: Data) throws -> [Item] { try OrderedTagContainer.items(in: data, format: .mp3) }
 
+    @Test(arguments: [2, 3, 4])
+    func partialID3DatesKeepTheirPrecisionAndOriginalVersion(version: Int) throws {
+        let title = (version == 2 ? "TT2" : "TIT2", cat(Data([0]), ascii("Old Pier")))
+        var file = id3(version, [title]) + audio
+        for text in ["2024-02-29", "2024-03", "2024"] {
+            let date = try #require(ArtistReleaseDate(text: text))
+            file = try EmbeddedTagPreservation.settingID3Date(date, in: file)
+            let parsed = try #require(ID3TextMetadataParser.parse(file))
+            #expect(parsed.year == 2024)
+            #expect(parsed.releaseDateTag == date.detailTag)
+            #expect(parsed.title == "Old Pier")
+            #expect(file[3] == UInt8(version))
+            #expect(file.suffix(audio.count) == audio)
+        }
+    }
+
     @Test func anUpgradedTagGoesBackToItsOwnVersionWithOnlyTheAskedFramesConverted() throws {
         let volume = cat(ascii("album"), Data([0, 1, 2, 3]))
         let original = id3(3, [

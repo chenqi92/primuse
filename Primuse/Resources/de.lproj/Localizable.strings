@@ -4924,6 +4924,16 @@
 "server_auto_refresh" = "Automatisch aktualisieren";
 "server_auto_refresh_description" = "Beim Öffnen, bei der Rückkehr in den Vordergrund oder beim Aktualisieren prüft Primuse die Mediathek des Servers und synchronisiert den lokalen Katalog nur, wenn sich Serverinhalte geändert haben. Ein Serverscan wird nicht gestartet.";
 "source_auto_refresh_description" = "Wenn aktiviert, werden ausgewählte Ordner beim Start oder bei der Rückkehr in den Vordergrund im gewählten Intervall inkrementell gescannt. Lokale Ordner werden auch bei Dateiänderungen aktualisiert.";
+"source_auto_download_new_songs" = "Neue Titel automatisch laden";
+"source_auto_download_destination" = "Sichern in";
+"source_auto_download_destination_this_device" = "Dieses Gerät";
+"scrape_review_edit_metadata" = "Titelinfos bearbeiten";
+"scrape_manual_title_required" = "Gib einen Titel ein";
+"scrape_manual_date_invalid" = "Gib ein gültiges Datum ein, z. B. 2024-02-29";
+"scrape_manual_number_invalid" = "Gib eine ganze Zahl ein";
+"scrape_manual_number_range_format" = "Gib eine Zahl von %1$lld bis %2$lld ein";
+"scrape_badge_manual" = "Eigene Angabe";
+"source_auto_download_destination_unavailable" = "Vorübergehend nicht verfügbar";
 "source_auto_refresh_interval" = "Aktualisierungsintervall";
 "server_scan_on_launch" = "Beim Start schnellen Serverscan anfordern";
 "server_scan_on_launch_description" = "Beim Start fordert Primuse den Server auf, die Mediathek auf Änderungen zu prüfen. Dafür sind Administratorrechte erforderlich. Fehlen diese Rechte oder unterstützt der Server die Anfrage nicht, prüft Primuse nur den Scanstatus.";

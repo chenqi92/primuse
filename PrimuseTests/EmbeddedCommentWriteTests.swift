@@ -65,6 +65,19 @@ final class EmbeddedCommentWriteTests: XCTestCase {
         XCTAssertEqual(tags.artist, "Artist")
     }
 
+    func testReleaseDateRoundTripsInM4AAndFLAC() async throws {
+        let aac = try makeFixture(fileExtension: "m4a", settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100.0, AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 128_000,
+        ])
+        let flac = try makeFixture(fileExtension: "flac", settings: [
+            AVFormatIDKey: kAudioFormatFLAC, AVSampleRateKey: 44_100.0, AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 16,
+        ])
+        try await assertReleaseDateRoundTrip(at: aac)
+        try await assertReleaseDateRoundTrip(at: flac)
+    }
+
     func testCommentRoundTripsInM4A() async throws {
         let url = try makeFixture(fileExtension: "m4a", settings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC,
@@ -308,6 +321,10 @@ final class EmbeddedLyricsFieldWriteTests: XCTestCase {
             throw XCTSkip("The tag library cannot open the synthetic MP3 fixture: \(error)")
         }
         return url
+    }
+
+    func testMP3ReleaseDateRoundTripPreservesPartialDates() async throws {
+        try await assertReleaseDateRoundTrip(at: makeMP3(lyricsFrames: []))
     }
 
     func testMP3ReplaceAndRemoveTouchOnlyTheMatchingUSLTFrame() async throws {
@@ -573,5 +590,21 @@ final class EmbeddedLyricsFieldWriteTests: XCTestCase {
         tally.recordWriteback(result.outcome)
         let failed = tally.writebackFailed
         XCTAssertEqual(failed, 1)
+    }
+}
+
+private func assertReleaseDateRoundTrip(at url: URL) async throws {
+    for tag: Int? in [20240229, 202405, nil] {
+        let tags = EmbeddedMetadataEdits.Tags(title: "Song", artist: nil, albumTitle: nil, genre: nil, year: 2024,
+                                             trackNumber: nil, discNumber: nil, releaseDateTag: tag)
+        _ = try await EmbeddedMetadataWriter.writeAndVerify(
+            .init(tags: tags, coverData: nil, lyrics: .keep, changedFields: [.year]), to: url
+        )
+        let verified = try EmbeddedMetadataWriter.currentTags(at: url)
+        XCTAssertEqual(verified.year, 2024, url.pathExtension)
+        XCTAssertEqual(verified.releaseDateTag, tag, url.pathExtension)
+        let scanned = await FileMetadataReader.read(from: try Data(contentsOf: url), fileExtension: url.pathExtension)
+        XCTAssertEqual(scanned.year, 2024, url.pathExtension)
+        XCTAssertEqual(scanned.contentMetadata?.releaseDateTag, tag, url.pathExtension)
     }
 }

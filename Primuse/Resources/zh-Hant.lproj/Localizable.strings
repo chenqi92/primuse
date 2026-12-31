@@ -4901,6 +4901,16 @@
 "server_auto_refresh" = "自動重新整理";
 "server_auto_refresh_description" = "開啟 App、回到前景或手動重新整理時檢查伺服器的資料庫狀態，僅在伺服器內容變更時同步本機目錄，不會發起伺服器掃描。";
 "source_auto_refresh_description" = "開啟後，在啟動或回到前景時依所選間隔增量掃描已選目錄。本機目錄也會在檔案變更時更新。";
+"source_auto_download_new_songs" = "自動下載新歌";
+"source_auto_download_destination" = "儲存到";
+"source_auto_download_destination_this_device" = "本機";
+"scrape_review_edit_metadata" = "編輯歌曲資訊";
+"scrape_manual_title_required" = "請輸入歌曲名稱";
+"scrape_manual_date_invalid" = "請輸入有效日期，如 2024、2024-02 或 2024-02-29";
+"scrape_manual_number_invalid" = "請輸入整數";
+"scrape_manual_number_range_format" = "請輸入 %1$lld 到 %2$lld 之間的數字";
+"scrape_badge_manual" = "自訂";
+"source_auto_download_destination_unavailable" = "暫時無法使用";
 "source_auto_refresh_interval" = "重新整理間隔";
 "server_scan_on_launch" = "啟動時請求伺服器快速掃描";
 "server_scan_on_launch_description" = "啟動時請求伺服器檢查音樂資料庫的變更。需要管理員權限。伺服器不支援或權限不足時，只檢查掃描狀態。";

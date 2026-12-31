@@ -939,12 +939,12 @@ actor ScraperManager {
             }
             return fallback
         }
+        let dated = value(.year) { $0.year == nil ? nil : $0 }
         return ScraperDetail(
-            externalId: anchor.externalId, source: anchor.source,
-            title: value(.title, { $0.title }) ?? anchor.title,
+            externalId: anchor.externalId, source: anchor.source, title: value(.title, { $0.title }) ?? anchor.title,
             artist: value(.artist, { $0.artist }),
             albumArtist: value(.albumArtist, { $0.albumArtist }), album: value(.album, { $0.album }),
-            year: value(.year, { $0.year }), trackNumber: value(.track, { $0.trackNumber }),
+            year: dated?.year, releaseDateTag: dated?.releaseDateTag, trackNumber: value(.track, { $0.trackNumber }),
             discNumber: value(.disc, { $0.discNumber }), durationMs: anchor.durationMs,
             genres: value(.genre, { $0.genres }),
             coverUrl: ScraperIdentity.albumTier(release, anchor.album) == 2 ? nil : anchor.coverUrl,
@@ -999,7 +999,7 @@ actor ScraperManager {
             artist: preferredText(detail?.artist, fallback: searchItem.artist),
             albumArtist: preferredText(detail?.albumArtist, fallback: nil),
             album: preferredText(detail?.album, fallback: searchItem.album),
-            year: preferredPositiveInt(detail?.year, fallback: searchItem.year),
+            year: preferredPositiveInt(detail?.year, fallback: searchItem.year), releaseDateTag: detail?.year == nil ? searchItem.releaseDateTag : detail?.releaseDateTag,
             trackNumber: preferredPositiveInt(detail?.trackNumber, fallback: searchItem.trackNumber),
             discNumber: preferredPositiveInt(detail?.discNumber, fallback: nil),
             durationMs: preferredPositiveInt(detail?.durationMs, fallback: searchItem.durationMs),
@@ -1016,7 +1016,7 @@ actor ScraperManager {
             title: detail.title,
             artist: detail.artist,
             album: detail.album,
-            year: detail.year,
+            year: detail.year, releaseDateTag: detail.releaseDateTag,
             durationMs: detail.durationMs,
             coverUrl: detail.coverUrl,
             trackNumber: detail.trackNumber,

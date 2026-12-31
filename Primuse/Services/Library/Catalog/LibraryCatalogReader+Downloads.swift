@@ -35,4 +35,18 @@ extension LibraryCatalogReader {
             return result
         }
     }
+
+    /// 当前目录的新增歌曲水位(用于自动下载新歌)。目录正在导入时为 nil。
+    func sourceInsertWatermark() async throws -> LibraryCatalogSourceInsertWatermark? {
+        try await read { try $0.sourceInsertWatermark() }
+    }
+
+    /// `watermark` 之后新入库的指定源可播放音乐(有界分页)。目录重置或重导时为 nil。
+    func newlyInsertedMusicIDs(
+        sourceID: String,
+        after watermark: LibraryCatalogSourceInsertWatermark,
+        limit: Int
+    ) async throws -> LibraryCatalogInsertedMusicPage? {
+        try await read { try $0.newlyInsertedMusicIDs(sourceID: sourceID, after: watermark, limit: limit) }
+    }
 }

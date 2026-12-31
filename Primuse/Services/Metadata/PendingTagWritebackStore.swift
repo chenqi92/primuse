@@ -55,6 +55,7 @@ extension PendingTagWritebackStore {
         var sourceAlbumArtistNames: [String]?
         var genre: String?
         var year: Int?
+        var releaseDateTag: Int?
         var trackNumber: Int?
         var discNumber: Int?
 
@@ -67,6 +68,7 @@ extension PendingTagWritebackStore {
             sourceAlbumArtistNames = song.sourceAlbumArtistNames
             genre = song.genre
             year = song.year
+            releaseDateTag = song.releaseDateTag
             trackNumber = song.trackNumber
             discNumber = song.discNumber
         }
@@ -81,6 +83,7 @@ extension PendingTagWritebackStore {
             song.sourceAlbumArtistNames = sourceAlbumArtistNames
             song.genre = genre
             song.year = year
+            song.releaseDateTag = releaseDateTag
             song.trackNumber = trackNumber
             song.discNumber = discNumber
             return song

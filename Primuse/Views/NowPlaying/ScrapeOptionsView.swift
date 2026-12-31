@@ -161,6 +161,11 @@ private enum ScrapeEntryBlocker: Hashable {
     }
 }
 
+private struct ScrapeManualMetadataPresentation: Identifiable {
+    let id = UUID()
+    let form: ScrapeManualMetadataForm
+}
+
 struct ScrapeOptionsView: View {
     static let macSaveShortcut = KeyboardShortcut(.return, modifiers: .command)
 
@@ -190,6 +195,7 @@ struct ScrapeOptionsView: View {
     @State private var errorMessage: String?
     @State private var blocker: ScrapeEntryBlocker?
     @State private var showsRules = false
+    @State private var manualMetadataSheet: ScrapeManualMetadataPresentation?
     @AppStorage(ScrapeReviewLayout.candidateListDefaultsKey) private var usesCandidateList = false
     /// 结果页这份草稿是按哪几项、每个来源几条搜的；回选项页改了再回来就按新设置重搜。
     @State private var draftScope: ScrapeSearchScope?
@@ -302,6 +308,14 @@ struct ScrapeOptionsView: View {
                 Text(reason.message)
             }
             .sheet(isPresented: $showsRules) { ScrapeRulesEditor(settings: scraperSettings) }
+            .sheet(item: $manualMetadataSheet) { presentation in
+                ScrapeManualMetadataSheet(
+                    song: song,
+                    form: presentation.form,
+                    onApply: { applyManualMetadata($0) },
+                    onCancel: { manualMetadataSheet = nil }
+                )
+            }
     }
 
     /// 入口开不了时点了说明原因，并给一键解决的去处。
@@ -419,7 +433,7 @@ struct ScrapeOptionsView: View {
                         CachedArtworkView(coverRef: song.coverArtFileName, songID: song.id, size: 240, cornerRadius: 0,
                                           sourceID: song.sourceID, filePath: song.filePath, fileFormat: song.fileFormat,
                                           fillsProposedSize: true)
-                    }, loadsOriginalLyrics: loadCurrentLyrics)
+                    }, loadsOriginalLyrics: loadCurrentLyrics, onEditMetadata: openManualMetadataEditor)
                     .disabled(busy && !streamingResults)
                     .opacity(loading && !streamingResults ? 0.55 : 1)
                     .animation(.easeOut(duration: 0.2), value: loading)
@@ -437,6 +451,19 @@ struct ScrapeOptionsView: View {
                             .foregroundStyle(.tertiary)
                         Text("scrape_no_changes").font(.headline)
                         Text("no_scrape_results_desc").font(.subheadline).foregroundStyle(.secondary)
+                        Button(action: openManualMetadataEditor) {
+                            Label("scrape_review_edit_metadata", systemImage: "pencil")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        #if os(macOS)
+                        .buttonStyle(.macSheet)
+                        #else
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        #endif
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("scrape.review.editMetadata")
                     }
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
@@ -468,6 +495,11 @@ struct ScrapeOptionsView: View {
                         Text(verbatim: ScrapeReviewContext(song: song).subtitle(for: .title) ?? "")
                             .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                     }
+                    Spacer(minLength: 8)
+                    ScrapeReviewEditButton(hasManualEdits: draft?.activeManualFields.isEmpty == false) {
+                        openManualMetadataEditor()
+                    }
+                    .disabled(busy)
                 }
             }
             if draft != nil {
@@ -614,6 +646,29 @@ struct ScrapeOptionsView: View {
         draft = ScrapeReviewDraft(song: song, catalog: catalog, request: settings.reviewFields(for: song, parts: parts),
                                   defaults: settings.reviewDefaults(for: song, parts: parts))
         draftScope = currentScope
+        showingReview = true
+    }
+
+    private func openManualMetadataEditor() {
+        guard !busy || streamingResults else { return }
+        let base = draft ?? ScrapeReviewDraft.manualOnly(
+            song: song,
+            settings: scraperSettings.snapshot(),
+            parts: parts
+        )
+        manualMetadataSheet = ScrapeManualMetadataPresentation(form: ScrapeManualMetadataForm(draft: base))
+    }
+
+    private func applyManualMetadata(_ form: ScrapeManualMetadataForm) {
+        manualMetadataSheet = nil
+        var updated = draft ?? ScrapeReviewDraft.manualOnly(
+            song: song,
+            settings: scraperSettings.snapshot(),
+            parts: parts
+        )
+        guard updated.applyManualEdits(from: form) else { return }
+        draft = updated
+        if draftScope == nil { draftScope = currentScope }
         showingReview = true
     }
 

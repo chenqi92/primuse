@@ -4925,6 +4925,16 @@
 "server_auto_refresh" = "自動更新";
 "server_auto_refresh_description" = "起動時、フォアグラウンドに戻ったとき、または手動で更新したときにサーバーのライブラリ状態を確認し、サーバー側の内容が変わったときだけローカルのカタログを同期します。サーバースキャンは開始しません。";
 "source_auto_refresh_description" = "有効にすると、起動時またはフォアグラウンドに戻ったときに、選択した間隔でフォルダを差分スキャンします。ローカルフォルダはファイル変更時にも更新されます。";
+"source_auto_download_new_songs" = "新しい曲を自動でダウンロード";
+"source_auto_download_destination" = "保存先";
+"source_auto_download_destination_this_device" = "このデバイス";
+"scrape_review_edit_metadata" = "曲の情報を編集";
+"scrape_manual_title_required" = "曲名を入力してください";
+"scrape_manual_date_invalid" = "2024-02-29 のように有効な日付を入力してください";
+"scrape_manual_number_invalid" = "整数を入力してください";
+"scrape_manual_number_range_format" = "%1$lld〜%2$lld の数字を入力してください";
+"scrape_badge_manual" = "カスタム";
+"source_auto_download_destination_unavailable" = "一時的に利用できません";
 "source_auto_refresh_interval" = "更新間隔";
 "server_scan_on_launch" = "起動時にサーバーにクイックスキャンを要求";
 "server_scan_on_launch_description" = "起動時にライブラリの変更の確認をサーバーに要求します。管理者権限が必要です。サーバーが対応していない場合や権限がない場合は、スキャンの状態のみを確認します。";

@@ -67,6 +67,29 @@ final class TVMetadataOverrideStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
     }
 
+    func testManualEditWithoutMatchesOnlyOverridesEditedTagsOnReload() async throws {
+        let song = Song(id: "local-test", title: "Before", fileFormat: .flac, filePath: "one.flac", sourceID: "src")
+        var draft = ScrapeReviewDraft.manualOnly(song: song, settings: ScraperSettings())
+        var form = ScrapeManualMetadataForm(draft: draft)
+        form.setText("Folk", for: .genre)
+        form.setText("2024-02-29", for: .year)
+        XCTAssertTrue(draft.applyManualEdits(from: form))
+        var request = ScraperSettings().reviewFields(for: song, parts: .all)
+        request.fields.formIntersection(draft.selected.keys)
+        let chosen = request.merging(song.scrapeFields, candidate: .init(draft.proposedTags(on: song)))
+        let store = TVMetadataOverrideStore(directory: directory)
+        await store.record(songID: song.id, kind: .chosen, editedAt: Date(), fields: chosen, cover: nil,
+                           lyrics: nil, fieldRequest: request, originalFields: song.scrapeFields)
+        let entries = await TVMetadataOverrideStore(directory: directory).allEntries()
+        let entry = try XCTUnwrap(entries.first)
+        let incoming = ScrapedMetadataMergePolicy.Fields(title: "After", genre: "Pop")
+        let restored = entry.effectiveRequest.merging(incoming, candidate: .init(try XCTUnwrap(entry.fields)))
+        XCTAssertEqual(restored.genre, "Folk")
+        XCTAssertEqual(restored.year, 2024)
+        XCTAssertEqual(restored.releaseDateTag, 20240229)
+        XCTAssertEqual(restored.title, "After")
+    }
+
     func testMixedRulesReplayOnlyChangedFieldsAfterReload() async throws {
         let original = ScrapedMetadataMergePolicy.Fields(title: "Copper Sky", year: 1999)
         var local = original

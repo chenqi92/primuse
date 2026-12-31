@@ -92,6 +92,7 @@ struct SourceAutoRefreshCapsule: View {
         Menu {
             SourceAutoRefreshPicker(sourceID: source.id)
                 .pickerStyle(.inline)
+            SourceAutoDownloadMenuControls(source: source)
         } label: {
             SourceCardCapsuleLabel(
                 title: Text(verbatim: title),

@@ -12,6 +12,7 @@ struct ScrapeReviewCandidateListView<OriginalCover: View>: View {
     let onSelectCandidate: (ScrapeReviewCandidate) -> Void
     let onSelectOption: (String?, ScrapeField) -> Void
     let showLyrics: (ScrapeReviewLyrics) -> Void
+    var onEditMetadata: (() -> Void)? = nil
     @ViewBuilder var originalCover: () -> OriginalCover
 
     @State private var showsAllCandidates = false
@@ -25,7 +26,7 @@ struct ScrapeReviewCandidateListView<OriginalCover: View>: View {
             ScrapeReviewCompactFieldsCard(
                 draft: draft, originalLyrics: originalLyrics, currentContext: currentContext,
                 activeCandidateID: activeCandidateID ?? matchedID, busyNote: busyNote, images: images,
-                onSelectOption: onSelectOption, showLyrics: showLyrics, originalCover: originalCover
+                onSelectOption: onSelectOption, showLyrics: showLyrics, onEditMetadata: onEditMetadata, originalCover: originalCover
             )
         }
     }
@@ -117,6 +118,7 @@ private struct ScrapeReviewCompactFieldsCard<OriginalCover: View>: View {
     let images: ScrapeReviewImages
     let onSelectOption: (String?, ScrapeField) -> Void
     let showLyrics: (ScrapeReviewLyrics) -> Void
+    var onEditMetadata: (() -> Void)? = nil
     @ViewBuilder var originalCover: () -> OriginalCover
 
     @State private var coverMeta: [String: ScrapeReviewCoverMeta] = [:]
@@ -125,7 +127,13 @@ private struct ScrapeReviewCompactFieldsCard<OriginalCover: View>: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         VStack(alignment: .leading, spacing: 8) {
-            Text("metadata").font(.headline)
+            HStack(spacing: 8) {
+                Text("metadata").font(.headline)
+                Spacer(minLength: 8)
+                if let onEditMetadata {
+                    ScrapeReviewEditButton(hasManualEdits: !draft.activeManualFields.isEmpty, action: onEditMetadata)
+                }
+            }
             VStack(spacing: 0) {
                 ForEach(Array(draft.fields.enumerated()), id: \.element) { index, field in
                     if index > 0 { Divider().padding(.leading, 12) }
@@ -192,10 +200,15 @@ private struct ScrapeReviewCompactFieldsCard<OriginalCover: View>: View {
                 HStack(spacing: 6) {
                     fieldLabel(field)
                     if let display {
-                        let item = activeCandidateID.flatMap { draft.candidateItem(id: $0) }
-                        let source = item?.optionIDs[field] == display.id ? item?.sourceName : display.source
-                        Text(verbatim: source ?? String(localized: "cat_local")).font(.caption2)
-                            .foregroundStyle(source.map { ScrapeSourcePalette.color(for: $0) } ?? Color.secondary).lineLimit(1)
+                        if display.isManual {
+                            Text("scrape_badge_manual").font(.caption2.weight(.medium))
+                                .foregroundStyle(.tint).lineLimit(1)
+                        } else {
+                            let item = activeCandidateID.flatMap { draft.candidateItem(id: $0) }
+                            let source = item?.optionIDs[field] == display.id ? item?.sourceName : display.source
+                            Text(verbatim: source ?? String(localized: "cat_local")).font(.caption2)
+                                .foregroundStyle(source.map { ScrapeSourcePalette.color(for: $0) } ?? Color.secondary).lineLimit(1)
+                        }
                     }
                 }
                 if let display, case .text(let value) = display.value {
@@ -355,7 +368,9 @@ private struct ScrapeReviewCompactFieldsCard<OriginalCover: View>: View {
     }
 
     private func optionDetail(_ option: ScrapeReviewOption, field: ScrapeField) -> String {
-        let source = option.source ?? String(localized: "cat_local")
+        let source = option.isManual
+            ? String(localized: "scrape_badge_manual")
+            : (option.source ?? String(localized: "cat_local"))
         return scrapeReviewSubtitle(option, field: field, current: currentContext).map { "\(source) · \($0)" } ?? source
     }
 

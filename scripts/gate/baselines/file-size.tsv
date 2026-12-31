@@ -1,5 +1,5 @@
 # file-size 的棘轮基线：文件	行数。超过上限的文件只许变短；由 python3 -I scripts/gate/gate.py --update-baseline 生成。
-Primuse/App/AppServices.swift	3107
+Primuse/App/AppServices.swift	3082
 Primuse/App/CarPlaySceneDelegate.swift	2773
 Primuse/App/PlayMediaIntentHandler.swift	1543
 Primuse/App/PrimuseApp.swift	3477
@@ -50,7 +50,6 @@ Primuse/Services/Sources/LocalFileSource.swift	1861
 Primuse/Services/Sources/MediaServerSource.swift	6280
 Primuse/Services/Sources/MusicSourceProtocol.swift	2511
 Primuse/Services/Sources/NFSSource.swift	1048
-Primuse/Services/Sources/SMBSource.swift	1042
 Primuse/Services/Sources/SSLTrustStore.swift	1411
 Primuse/Services/Sources/SourceManager.swift	17889
 Primuse/Services/Sources/SourcesStore.swift	1449
@@ -86,7 +85,7 @@ Primuse/Views/Library/PlaylistDetailView.swift	2707
 Primuse/Views/Library/PlaylistListView.swift	1439
 Primuse/Views/Library/SongListView.swift	7028
 Primuse/Views/Library/SpokenWordLibraryView.swift	2973
-Primuse/Views/Library/TagEditorView.swift	2697
+Primuse/Views/Library/TagEditorView.swift	2684
 Primuse/Views/Mac/MacContentView.swift	1427
 Primuse/Views/Mac/MacHomeView.swift	2003
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2312
@@ -107,12 +106,12 @@ Primuse/Views/NowPlaying/LyricsTranslationTask.swift	1053
 Primuse/Views/NowPlaying/NowPlayingCarousel.swift	1672
 Primuse/Views/NowPlaying/NowPlayingView.swift	19763
 Primuse/Views/NowPlaying/PlayerTextFont.swift	1247
-Primuse/Views/NowPlaying/ScrapeFieldReviewView.swift	1098
+Primuse/Views/NowPlaying/ScrapeFieldReviewView.swift	1072
 Primuse/Views/NowPlaying/SpokenWordPlayerComponents.swift	3668
 Primuse/Views/Podcast/PodcastComponents.swift	1355
 Primuse/Views/Podcast/PodcastLibraryView.swift	1844
 Primuse/Views/Radio/RadioStationsView.swift	2118
-Primuse/Views/Radio/RadioSubscriptionsView.swift	1100
+Primuse/Views/Radio/RadioSubscriptionsView.swift	1097
 Primuse/Views/Search/SearchView.swift	5312
 Primuse/Views/Settings/AISettingsView.swift	2568
 Primuse/Views/Settings/DuplicateSongsView.swift	1778
@@ -128,7 +127,7 @@ Primuse/Views/Sources/AddSourceView.swift	2860
 Primuse/Views/Sources/BrowserChrome.swift	1285
 Primuse/Views/Sources/CloudDriveConnectionView.swift	1143
 Primuse/Views/Sources/ConnectionFlowView.swift	1728
-Primuse/Views/Sources/SourceFilesView.swift	1120
+Primuse/Views/Sources/SourceFilesView.swift	1119
 Primuse/Views/Sources/SourceMetadataStatusView.swift	1481
 Primuse/Views/Sources/SourcesView.swift	2222
 Primuse/Views/Sources/WiFiTransferSendView.swift	1024
@@ -150,7 +149,7 @@ PrimuseKit/Sources/PrimuseKit/Metadata/NativeAudioStreamParsers.swift	1114
 PrimuseKit/Sources/PrimuseKit/Metadata/TextEncodingRepair.swift	1123
 PrimuseKit/Sources/PrimuseKit/Models/AudioFormat.swift	1064
 PrimuseKit/Sources/PrimuseKit/Models/LyricLine.swift	3709
-PrimuseKit/Sources/PrimuseKit/Models/Song.swift	1554
+PrimuseKit/Sources/PrimuseKit/Models/Song.swift	1552
 PrimuseKit/Sources/PrimuseKit/Models/SourceSyncIndex.swift	2085
 PrimuseKit/Sources/PrimuseKit/Models/SourceSyncState.swift	1843
 PrimuseKit/Sources/PrimuseKit/Playback/PlaybackSessionSnapshot.swift	1065

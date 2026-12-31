@@ -128,10 +128,10 @@ final class TVMetadataScrapeService {
             guard await MetadataAssetStore.shared.cacheLyrics(lines, forSongID: original.id, force: true) else { return false }
             appliedLyrics = lines
         }
-
         guard var song = store.library.song(id: original.id) else { return false }
-        let current = song.scrapeFields
-        var chosen = request.merging(current, candidate: .init(draft.proposedTags(on: song)))
+        let current = song.scrapeFields, proposed = draft.proposedTags(on: song)
+        var chosen = request.merging(current, candidate: .init(proposed))
+        if request.fields.contains(.year) { chosen.releaseDateTag = proposed.releaseDateTag }
         if song.isCueTrack { chosen = ScrapeCueIdentityPolicy.protectingCueAlbumGrouping(chosen, original: current) }
         let appliedTags = !Self.sameVisibleTags(current, chosen)
         if appliedTags { song.applyScrapeFields(chosen) }
@@ -620,8 +620,8 @@ final class TVMetadataScrapeService {
             if let local = entry.fields {
                 let request = entry.effectiveRequest.needed(for: song.scrapeFields, hasCover: false, hasLyrics: false)
                 var replayed = request.merging(song.scrapeFields, candidate: .init(local))
-                // 旧版本补全时记下的 CUE 分轨标签可能带着在线结果的专辑艺术家、碟号,
-                // 照着回放会在每次装完快照后再把专辑拆一遍。
+                if request.overwrites.contains(.year), request.fields.contains(.year) { replayed.releaseDateTag = local.releaseDateTag }
+                // 旧版 CUE 分轨补全结果可能带着在线专辑艺术家、碟号，回放时保护原来的分组。
                 if song.isCueTrack {
                     replayed = ScrapeCueIdentityPolicy.protectingCueAlbumGrouping(
                         replayed, original: song.scrapeFields
@@ -766,7 +766,7 @@ final class TVMetadataScrapeService {
             && lhs.artist == rhs.artist
             && lhs.albumTitle == rhs.albumTitle
             && lhs.albumArtist == rhs.albumArtist
-            && lhs.year == rhs.year
+            && lhs.year == rhs.year && lhs.releaseDateTag == rhs.releaseDateTag
             && lhs.genre == rhs.genre
             && lhs.trackNumber == rhs.trackNumber
             && lhs.discNumber == rhs.discNumber

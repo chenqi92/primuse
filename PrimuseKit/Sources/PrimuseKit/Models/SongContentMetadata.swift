@@ -45,7 +45,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         case releaseType, iTunesAdvisory, copyright, isFileInspectionComplete
         case embeddedChapterCount = "chapters"
         case embeddedMediaTracks = "mediaTracks"
-        case comment, mood, language, composer, lyricist, bpm, albumVersion, artistCredits
+        case comment, mood, language, composer, lyricist, releaseDateTag, bpm, albumVersion, artistCredits
     }
 
     public init(from decoder: Decoder) throws {
@@ -64,6 +64,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
             language: try container.decodeIfPresent(String.self, forKey: .language),
             composer: try container.decodeIfPresent(String.self, forKey: .composer),
             lyricist: try container.decodeIfPresent(String.self, forKey: .lyricist),
+            releaseDateTag: try container.decodeIfPresent(Int.self, forKey: .releaseDateTag),
             bpm: try container.decodeIfPresent(Int.self, forKey: .bpm),
             albumVersion: try container.decodeIfPresent(String.self, forKey: .albumVersion),
             artistCredits: artistCredits
@@ -85,6 +86,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         try container.encodeIfPresent(language, forKey: .language)
         try container.encodeIfPresent(composer, forKey: .composer)
         try container.encodeIfPresent(lyricist, forKey: .lyricist)
+        try container.encodeIfPresent(releaseDateTag, forKey: .releaseDateTag)
         try container.encodeIfPresent(bpm, forKey: .bpm)
         try container.encodeIfPresent(albumVersion, forKey: .albumVersion)
         try container.encodeIfPresent(auxiliaryTags?.artistCredits, forKey: .artistCredits)
@@ -102,6 +104,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         language: String? = nil,
         composer: String? = nil,
         lyricist: String? = nil,
+        releaseDateTag: Int? = nil,
         bpm: Int? = nil,
         albumVersion: String? = nil,
         artistCredits: [TrackArtistCredit]? = nil
@@ -115,7 +118,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         self.artistCreditsInspected = artistCredits != nil
         self.auxiliaryTags = SongAuxiliaryTags(
             embeddedMediaTracks: embeddedMediaTracks, comment: comment, mood: mood,
-            language: language, composer: composer, lyricist: lyricist, bpm: bpm, albumVersion: albumVersion, artistCredits: artistCredits
+            language: language, composer: composer, lyricist: lyricist, releaseDateTag: releaseDateTag, bpm: bpm, albumVersion: albumVersion, artistCredits: artistCredits
         )
     }
 
@@ -134,8 +137,40 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         tags.composer = prior?.composer
         tags.lyricist = tags.lyricist ?? prior?.lyricist
         tags.bpm = prior?.bpm
+        tags.releaseDateTag = prior?.releaseDateTag
         var result = incoming ?? Self()
         result.auxiliaryTags = tags
         return result == Self() ? nil : result
     }
+}
+
+public extension SongContentMetadata {
+    var releaseDateTag: Int? {
+        get { auxiliaryTags?.releaseDateTag }
+        set {
+            guard newValue != releaseDateTag else { return }
+            var tags = auxiliaryTags ?? SongAuxiliaryTags()
+            tags.releaseDateTag = newValue
+            auxiliaryTags = tags
+        }
+    }
+}
+
+public extension Song {
+    var releaseDateTag: Int? {
+        get {
+            guard let tag = contentMetadata?.releaseDateTag, ArtistReleaseDate(tag: tag)?.year == year else { return nil }
+            return tag
+        }
+        set {
+            let date = ArtistReleaseDate(tag: newValue)
+            let tag = date?.year == year ? date?.detailTag : nil
+            guard contentMetadata?.releaseDateTag != tag else { return }
+            var metadata = contentMetadata ?? SongContentMetadata()
+            metadata.releaseDateTag = tag
+            contentMetadata = metadata == SongContentMetadata() ? nil : metadata
+        }
+    }
+
+    var releaseDateText: String? { ArtistReleaseDate.text(year: year, detailTag: releaseDateTag) }
 }

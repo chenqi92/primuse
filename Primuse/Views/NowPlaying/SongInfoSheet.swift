@@ -173,7 +173,7 @@ struct SongInfoSheet: View {
                         .accessibilityIdentifier("songInfo.row.\(row.id)")
                 }
                 if let genre = current.genre { infoRow(String(localized: "genre_label"), genre) }
-                if let year = current.year { infoRow(String(localized: "year_label"), "\(year)") }
+                if let date = current.releaseDateText { infoRow(String(localized: "library_release_date_title"), date) }
                 if let disc = current.discNumber { infoRow(String(localized: "disc_label"), "\(disc)") }
                 if let track = current.trackNumber { infoRow(String(localized: "track_label"), "\(track)") }
 
@@ -467,7 +467,7 @@ struct SongInfoSheet: View {
             rows.append(.init(id: row.id, label: row.label, value: row.value, monospace: false))
         }
         if let genre = current.genre { rows.append(.init(id: "genre", label: String(localized: "genre_label"), value: genre, monospace: false)) }
-        if let year = current.year { rows.append(.init(id: "year", label: String(localized: "year_label"), value: "\(year)", monospace: false)) }
+        if let date = current.releaseDateText { rows.append(.init(id: "year", label: String(localized: "library_release_date_title"), value: date, monospace: false)) }
         if let disc = current.discNumber { rows.append(.init(id: "disc", label: String(localized: "disc_label"), value: "\(disc)", monospace: false)) }
         if let track = current.trackNumber { rows.append(.init(id: "track", label: String(localized: "track_label"), value: "\(track)", monospace: false)) }
         rows.append(.init(id: "playCount", label: String(localized: "stats_play_count"), value: playbackStats.playCount.formatted(), monospace: false))

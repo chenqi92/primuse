@@ -32,6 +32,7 @@ struct TVSongMatchView: View {
     /// 一个能用的刮削源都没有：提示里给出去刮削源设置的入口。
     @State private var needsScraperSource = false
     @State private var showsScraperSettings = false
+    @State private var editingTags = false
 
     private var song: Song? { store.library.song(id: songID) }
 
@@ -50,6 +51,9 @@ struct TVSongMatchView: View {
                         }
                     }
                     Spacer()
+                    TVPillButton(title: String(localized: "edit"), systemImage: "pencil") { editingTags = true }
+                        .disabled(isSearching || song == nil)
+                        .accessibilityIdentifier("scrape.review.edit")
                     TVPillButton(title: String(localized: "cancel"), systemImage: "xmark") { protect { dismiss() } }
                     TVPillButton(title: String(localized: "save"), systemImage: "checkmark", style: .solid, action: save)
                         .disabled(isSaving || isSearching || draft?.hasChanges != true)
@@ -103,6 +107,15 @@ struct TVSongMatchView: View {
         .tvFullScreenCover(isPresented: $showsScraperSettings, onDismiss: { search() }) {
             TVScraperSettingsView().environment(store)
         }
+        .tvFullScreenCover(isPresented: $editingTags) {
+            if let song {
+                let preview = draft ?? ScrapeReviewDraft.manualOnly(song: song, settings: .load())
+                TVScrapeTagEditor(draft: preview) { updated in
+                    draft = updated
+                    notice = nil
+                }
+            }
+        }
         .alert("lyrics_sources_discard_title", isPresented: $showsDiscard) {
             Button("lyrics_editor_keep_editing", role: .cancel) { pendingDiscard = nil }
             Button("lyrics_sources_discard", role: .destructive) {
@@ -140,6 +153,7 @@ struct TVSongMatchView: View {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let song, !text.isEmpty, !isSaving else { return }
         searchTask?.cancel()
+        draft = nil
         let settings = ScraperSettings.load()
         // 单曲匹配是用户点名要的：数源时不看刮削规则里的「跳过」，和手机端入口一致。
         let fullCount = settings.userRequestedSourceCount(for: .all)
@@ -198,6 +212,58 @@ struct TVSongMatchView: View {
                 } else { notice = String(localized: "scrape_song_failed") }
             } catch { notice = error.localizedDescription }
         }
+    }
+}
+
+private struct TVScrapeTagEditor: View {
+    let draft: ScrapeReviewDraft
+    let apply: (ScrapeReviewDraft) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var edits: ScrapeManualMetadataForm
+
+    init(draft: ScrapeReviewDraft, apply: @escaping (ScrapeReviewDraft) -> Void) {
+        self.draft = draft
+        self.apply = apply
+        _edits = State(initialValue: ScrapeManualMetadataForm(draft: draft))
+    }
+
+    var body: some View {
+        ZStack {
+            TVColor.bg.ignoresSafeArea()
+            VStack(spacing: 28) {
+                HStack(spacing: 20) {
+                    Text("tag_editor_menu").tvFont(.sectionTitle)
+                    Spacer()
+                    TVPillButton(title: String(localized: "cancel"), systemImage: "xmark") { dismiss() }
+                    TVPillButton(title: String(localized: "done"), systemImage: "checkmark", style: .solid) {
+                        var updated = draft
+                        updated.applyManualEdits(from: edits)
+                        apply(updated)
+                        dismiss()
+                    }.disabled(!edits.isValid || !edits.hasFormChanges)
+                }.focusSection()
+                ScrollView {
+                    VStack(spacing: 22) {
+                        ForEach(edits.editableFields, id: \.self) { field in
+                            HStack {
+                                Text(field.label).tvFont(.body)
+                                    .frame(width: 280, alignment: .leading)
+                                TVTextFieldBox {
+                                    TextField(field.label, text: Binding(
+                                        get: { edits.text(for: field) },
+                                        set: { edits.setText($0, for: field) }
+                                    ))
+                                        .accessibilityIdentifier("scrape.edit." + field.rawValue)
+                                }
+                            }
+                            if let error = edits.validationError(for: field) {
+                                Text(error.message).tvFont(.body).foregroundStyle(.red)
+                            }
+                        }
+                    }.padding(24)
+                }
+            }.frame(width: 1100).padding(.vertical, 64).foregroundStyle(TVColor.text)
+        }.onExitCommand { dismiss() }
     }
 }
 

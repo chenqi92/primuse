@@ -259,7 +259,7 @@ extension ScrapeField {
         case .artist: "artist_label"
         case .album: "album_label"
         case .albumArtist: "album_metadata_album_artist"
-        case .year: "year"
+        case .year: "library_release_date_title"
         case .track: "tag_editor_track"
         case .disc: "tag_editor_disc"
         case .genre: "genre"
@@ -275,7 +275,7 @@ extension ScrapeField {
         case .artist: String(localized: "artist_label")
         case .album: String(localized: "album_label")
         case .albumArtist: String(localized: "album_metadata_album_artist")
-        case .year: String(localized: "year")
+        case .year: String(localized: "library_release_date_title")
         case .track: String(localized: "tag_editor_track")
         case .disc: String(localized: "tag_editor_disc")
         case .genre: String(localized: "genre")

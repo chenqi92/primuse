@@ -323,6 +323,7 @@ enum BatchTagEditService {
         base.sourceAlbumArtistNames = before.sourceAlbumArtistNames
         base.genre = before.genre
         base.year = before.year
+        base.releaseDateTag = before.releaseDateTag
         base.trackNumber = before.trackNumber
         base.discNumber = before.discNumber
         return base
@@ -555,7 +556,9 @@ enum BatchTagEditService {
             case .genre:
                 updated.genre = value
             case .year:
-                updated.year = value.flatMap { Int($0) }
+                let date = value.flatMap { ArtistReleaseDate(text: $0) }
+                updated.year = date?.year ?? value.flatMap(Int.init)
+                updated.releaseDateTag = date?.detailTag
             case .trackNumber:
                 updated.trackNumber = value.flatMap { Int($0) }
             case .discNumber:
@@ -657,7 +660,7 @@ final class PendingTagConflictStore {
                 trackNumber: song.trackNumber,
                 discNumber: song.discNumber,
                 coverData: nil,
-                albumArtist: song.albumArtistName
+                albumArtist: song.albumArtistName, releaseDateTag: song.releaseDateTag
             ),
             fields: fields
         )
@@ -685,7 +688,10 @@ private extension Song {
             albumArtistName = value
         case .album: albumTitle = value
         case .genre: genre = value
-        case .year: year = value.flatMap { Int($0) }
+        case .year:
+            let date = value.flatMap { ArtistReleaseDate(text: $0) }
+            year = date?.year ?? value.flatMap(Int.init)
+            releaseDateTag = date?.detailTag
         case .trackNumber: trackNumber = value.flatMap { Int($0) }
         case .discNumber: discNumber = value.flatMap { Int($0) }
         case .cover: break

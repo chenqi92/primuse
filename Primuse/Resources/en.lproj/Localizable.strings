@@ -4694,6 +4694,16 @@
 "server_auto_refresh" = "Refresh Automatically";
 "server_auto_refresh_description" = "When Primuse opens, comes back to the foreground or you refresh, it checks the server's library and syncs the local catalog only when server content has changed. It does not start a server scan.";
 "source_auto_refresh_description" = "When enabled, incrementally scan selected folders on launch or return to the foreground, using the selected interval. Local folders also update when files change.";
+"source_auto_download_new_songs" = "Auto-download new songs";
+"source_auto_download_destination" = "Save to";
+"source_auto_download_destination_this_device" = "This device";
+"scrape_review_edit_metadata" = "Edit song details";
+"scrape_manual_title_required" = "Enter a song title";
+"scrape_manual_date_invalid" = "Enter a valid date, such as 2024-02-29";
+"scrape_manual_number_invalid" = "Enter a whole number";
+"scrape_manual_number_range_format" = "Enter a number from %1$lld to %2$lld";
+"scrape_badge_manual" = "Custom";
+"source_auto_download_destination_unavailable" = "Temporarily unavailable";
 "source_auto_refresh_interval" = "Refresh Interval";
 "server_scan_on_launch" = "Request Quick Server Scan on Launch";
 "server_scan_on_launch_description" = "Ask the server to check for library changes when Primuse launches. Requires administrator privileges. If the server doesn’t support this or you lack permission, Primuse only checks the scan status.";

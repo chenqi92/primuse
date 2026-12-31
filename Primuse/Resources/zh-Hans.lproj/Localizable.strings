@@ -5017,6 +5017,16 @@
 "server_auto_refresh" = "自动刷新";
 "server_auto_refresh_description" = "打开 App、回到前台或手动刷新时检查服务端的资料库状态，仅在服务端内容变化时同步本地目录，不会发起服务端扫描。";
 "source_auto_refresh_description" = "开启后，在启动或回到前台时按所选间隔增量扫描已选目录。本地目录也会在文件变化时更新。";
+"source_auto_download_new_songs" = "自动下载新歌";
+"source_auto_download_destination" = "保存到";
+"source_auto_download_destination_this_device" = "本机";
+"scrape_review_edit_metadata" = "编辑歌曲信息";
+"scrape_manual_title_required" = "请输入歌曲名称";
+"scrape_manual_date_invalid" = "请输入有效日期，如 2024、2024-02 或 2024-02-29";
+"scrape_manual_number_invalid" = "请输入整数";
+"scrape_manual_number_range_format" = "请输入 %1$lld 到 %2$lld 之间的数字";
+"scrape_badge_manual" = "自定义";
+"source_auto_download_destination_unavailable" = "暂时不可用";
 "source_auto_refresh_interval" = "刷新间隔";
 "server_scan_on_launch" = "启动时请求服务端快速扫描";
 "server_scan_on_launch_description" = "启动时请求服务器检查曲库变化。需要管理员权限。服务器不支持或权限不足时，只检查扫描状态。";

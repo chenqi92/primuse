@@ -1,6 +1,18 @@
 import Foundation
 import PrimuseKit
 
+extension ArtistReleaseDate {
+    static func fromScraper(_ item: [String: Any]) -> Self? {
+        for key in ["releaseDate", "year"] {
+            if let raw = item[key] as? String, let value = Self(text: String(raw.prefix { $0 != "T" && $0 != " " })) {
+                return value
+            }
+            if let number = item[key] as? NSNumber, let value = Self(tag: number.intValue) { return value }
+        }
+        return nil
+    }
+}
+
 struct ScraperSearchItem: Sendable {
     let externalId: String
     let source: MusicScraperType
@@ -8,6 +20,7 @@ struct ScraperSearchItem: Sendable {
     var artist: String?
     var album: String?
     var year: Int?
+    var releaseDateTag: Int?
     var durationMs: Int?
     var coverUrl: String?
     var trackNumber: Int?
@@ -34,6 +47,7 @@ struct ScraperDetail: Sendable {
     var albumArtist: String?
     var album: String?
     var year: Int?
+    var releaseDateTag: Int?
     var trackNumber: Int?
     var discNumber: Int?
     var durationMs: Int?
@@ -63,7 +77,7 @@ extension ScrapedMetadataMergePolicy.Candidate {
             artist: detail.artist,
             albumArtist: detail.albumArtist,
             album: detail.album,
-            year: detail.year,
+            year: detail.year, releaseDateTag: detail.releaseDateTag,
             genres: detail.genres,
             trackNumber: detail.trackNumber,
             discNumber: detail.discNumber
@@ -160,6 +174,7 @@ struct ScraperAlbum: Identifiable, Sendable {
     let title: String
     var artist: String?
     var year: Int?
+    var releaseDateTag: Int?
     var trackCount: Int?
     var edition: String?
 

@@ -8,6 +8,7 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
     /// 「当前」歌词怎么取。iPhone、Mac 传进来按播放时的顺序读（缓存、歌旁边的歌词文件、内嵌），不走在线兜底；
     /// 不传时只读缓存和资料库里的歌词文本。
     var loadsOriginalLyrics: (@MainActor () async -> [LyricLine])? = nil
+    var onEditMetadata: (() -> Void)? = nil
     @State private var originalLyrics: ScrapeReviewLyrics?
     @State private var fullLyrics: ScrapeReviewLyrics?
     /// 补拉记录跟着这次搜索走，换了搜索词就重来。
@@ -51,7 +52,7 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
                     busyNote: busyNote(for:), images: images,
                     onSelectCandidate: { draft.applyCandidate($0.id) },
                     onSelectOption: { draft.select($0, for: $1) },
-                    showLyrics: { fullLyrics = $0 }, originalCover: originalCover
+                    showLyrics: { fullLyrics = $0 }, onEditMetadata: onEditMetadata, originalCover: originalCover
                 )
             } else {
                 fieldPickers(currentContext)
@@ -97,21 +98,30 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
 
     private func fieldPickers(_ currentContext: ScrapeReviewContext) -> some View {
         VStack(alignment: .leading, spacing: fieldSpacing) {
+            #if os(tvOS)
             ForEach(draft.fields, id: \.self) { field in
-                #if os(tvOS)
                 ScrapeReviewFieldRow(field: field, options: draft.choices(for: field), selected: selection(for: field),
                     originalText: field.text(in: draft.original.scrapeFields), originalLyrics: originalLyrics,
                     currentContext: currentContext, busyNote: busyNote(for: field),
                     images: images, showLyrics: { fullLyrics = $0 }, originalCover: originalCover)
-                #else
-                ScrapeReviewFieldPicker(field: field, options: draft.choices(for: field), selected: selection(for: field),
-                    originalText: field.text(in: draft.original.scrapeFields), originalLyrics: originalLyrics,
-                    currentContext: currentContext, busyNote: busyNote(for: field),
-                    images: images, showLyrics: { fullLyrics = $0 }, originalCover: originalCover)
-                #endif
             }
+            #else
+            if draft.fields.contains(.cover) { fieldPicker(.cover, currentContext) }
+            if let onEditMetadata { ScrapeReviewFieldMetadataHeader(hasManualEdits: !draft.activeManualFields.isEmpty, action: onEditMetadata) }
+            ForEach(draft.fields.filter { ScrapeField.tags.contains($0) }, id: \.self) { fieldPicker($0, currentContext) }
+            if draft.fields.contains(.lyrics) { fieldPicker(.lyrics, currentContext) }
+            #endif
         }
     }
+
+    #if !os(tvOS)
+    private func fieldPicker(_ field: ScrapeField, _ currentContext: ScrapeReviewContext) -> some View {
+        ScrapeReviewFieldPicker(field: field, options: draft.choices(for: field), selected: selection(for: field),
+            originalText: field.text(in: draft.original.scrapeFields), originalLyrics: originalLyrics,
+            currentContext: currentContext, busyNote: busyNote(for: field),
+            images: images, showLyrics: { fullLyrics = $0 }, originalCover: originalCover)
+    }
+    #endif
 
     private func selection(for field: ScrapeField) -> Binding<String?> {
         Binding(get: { draft.selected[field] }, set: { id in
@@ -452,6 +462,7 @@ struct ScrapeSourceBadge: View {
     enum Kind: Equatable {
         case current
         case local
+        case manual
         case source(String)
     }
 
@@ -461,7 +472,7 @@ struct ScrapeSourceBadge: View {
 
     init(option: ScrapeReviewOption?) {
         if let option {
-            kind = option.source.map(Kind.source) ?? .local
+            kind = option.isManual ? .manual : (option.source.map(Kind.source) ?? .local)
         } else {
             kind = .current
         }
@@ -484,6 +495,7 @@ struct ScrapeSourceBadge: View {
         switch kind {
         case .current: String(localized: "scrape_badge_current")
         case .local: String(localized: "cat_local")
+        case .manual: String(localized: "scrape_badge_manual")
         case .source(let name): name
         }
     }
@@ -492,6 +504,7 @@ struct ScrapeSourceBadge: View {
         switch kind {
         case .current: Color(white: 0.48)
         case .local: Color(red: 0.2, green: 0.55, blue: 0.62)
+        case .manual: Color(red: 0.78, green: 0.42, blue: 0.14)
         case .source(let name): ScrapeSourcePalette.color(for: name)
         }
     }
@@ -819,35 +832,6 @@ private struct ScrapeReviewCoverFlow<OriginalCover: View>: View {
     }
 }
 
-/// 卡片中心离滚动视图中线多远（右边为正）。`bounds(of:)` 给的是换算到这张卡本地坐标的
-/// 滚动视图范围，原点已经在 contentMargins 以内，直接拿卡片中点去减。
-private func scrapeReviewOffsetFromCenter(_ geometry: GeometryProxy) -> CGFloat {
-    guard let bounds = geometry.bounds(of: .scrollView(axis: .horizontal)) else { return 0 }
-    return geometry.size.width / 2 - bounds.midX
-}
-
-/// 离中间越远：越小、朝中间转开、远处淡出。只缩放和转，不挪位置，点到的就是看到的那张。
-/// 写成文件内的自由函数 —— `visualEffect` 的闭包不继承视图的 MainActor 隔离。
-private func scrapeCoverFlowEffect(
-    _ content: EmptyVisualEffect,
-    offsetFromCenter: CGFloat,
-    step: CGFloat,
-    reduceMotion: Bool
-) -> some VisualEffect {
-    let position: CGFloat = step > 0 ? offsetFromCenter / step : 0
-    let distance: CGFloat = min(abs(position), 4)
-    let near: CGFloat = min(distance, 1)
-    let far: CGFloat = max(0, min(distance - 1, 1))
-    let scale: CGFloat = 1 - 0.22 * near - 0.1 * far
-    let turn: CGFloat = max(-1, min(1, position))
-    let degrees: Double = reduceMotion ? 0 : Double(turn) * -46
-    let opacity: Double = distance <= 2 ? 1 : max(0, Double(3 - distance))
-    return content
-        .scaleEffect(scale)
-        .rotation3DEffect(.degrees(degrees), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-        .opacity(opacity)
-}
-
 /// 标题、艺术家、专辑这类文字字段：一排横铺的选项，点哪个选哪个，选中的描边打勾。
 /// 每张卡一样宽、一样高：来源角标在卡片里面的第一行，值最多两行、副标题一行，放不下的在卡片里面用省略号收住。
 private struct ScrapeReviewTextStrip: View {
@@ -969,7 +953,7 @@ private struct ScrapeReviewTextStrip: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: text))
         .accessibilityHint(Text(verbatim: subtitle ?? ""))
-        .accessibilityValue(Text(verbatim: option == nil ? String(localized: "scrape_review_keep") : (option?.source ?? String(localized: "cat_local"))))
+        .accessibilityValue(Text(verbatim: option.map { $0.isManual ? String(localized: "scrape_badge_manual") : ($0.source ?? String(localized: "cat_local")) } ?? String(localized: "scrape_review_keep")))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("scrape.review." + field.rawValue + ".option")
     }
@@ -1084,15 +1068,5 @@ private struct ScrapeReviewLyricsCarousel: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isCentered ? .isSelected : [])
     }
-}
-
-/// 歌词卡片离开正中时稍微缩小、变淡，滑动时有轮转的感觉。
-private func scrapeLyricsCarouselEffect(
-    _ content: EmptyVisualEffect,
-    offsetFromCenter: CGFloat,
-    step: CGFloat
-) -> some VisualEffect {
-    let distance: CGFloat = step > 0 ? min(abs(offsetFromCenter) / step, 1) : 0
-    return content.scaleEffect(1 - 0.06 * distance).opacity(1 - 0.35 * Double(distance))
 }
 #endif

@@ -43,6 +43,7 @@ final class ServerCatalogAutoRefreshCoordinator {
     private var optedInSourceIDs: Set<String>
     private var fileRefreshIntervalHours: [String: Int]
     @ObservationIgnored var automaticRefreshPreferencesDidChangeHandler: (() -> Void)?
+    @ObservationIgnored var sourceAutoDownload: SourceNewSongAutoDownloadCoordinator?
     private var serverScanOnLaunchSourceIDs: Set<String>
     /// 和上面两个开关一样按源、只存在本机：它们在来源卡片的同一块里，删源时一起清掉。
     /// 删除证词（`SourceSyncState`）本来就是每台设备各记各的。
@@ -131,6 +132,7 @@ extension ServerCatalogAutoRefreshCoordinator {
             scanService.cancelQueuedAutomaticRefresh(for: sourceID)
         }
         persistState()
+        sourceAutoDownload?.automaticRefreshPreferenceChanged(enabled: enabled, for: sourceID)
         automaticRefreshPreferencesDidChangeHandler?()
         guard enabled, let source = sourcesStore.source(id: sourceID) else { return }
         Task { @MainActor [weak self] in
@@ -221,6 +223,7 @@ extension ServerCatalogAutoRefreshCoordinator {
     func setApplicationActive(_ active: Bool) {
         guard active != applicationIsActive else { return }
         applicationIsActive = active
+        sourceAutoDownload?.setApplicationActive(active)
         guard active else {
             foregroundExitCount += 1
             return
@@ -274,6 +277,7 @@ extension ServerCatalogAutoRefreshCoordinator {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
             self.didRunColdLaunch = true
+            self.sourceAutoDownload?.start()
             self.observeAudiobookshelfUpdates()
             for source in self.sourcesStore.sources where self.isCheckable(source) {
                 await self.checkSource(source, trigger: .launch, retryCount: 0)
@@ -337,6 +341,7 @@ extension ServerCatalogAutoRefreshCoordinator {
         completion: SourceScanLifecycleCompletion
     ) {
         guard completion == .committedSnapshot || completion == .committedNoChanges else { return }
+        sourceAutoDownload?.sourceScanSucceeded(sourceID: sourceID, completion: completion)
         reportUserRequestedRefresh(sourceID: sourceID)
         guard let pending = pendingMarkers.removeValue(forKey: sourceID) else { return }
         guard let currentSource = sourcesStore.source(id: sourceID) else { return }
@@ -377,6 +382,7 @@ extension ServerCatalogAutoRefreshCoordinator {
         lastFileRefreshAttemptAt.removeValue(forKey: sourceID)
         userRequestedRefreshes.removeValue(forKey: sourceID)
         retryTasks.removeValue(forKey: sourceID)?.cancel()
+        sourceAutoDownload?.sourceWasDeleted(sourceID)
         persistState()
     }
 
@@ -747,13 +753,6 @@ extension ServerCatalogAutoRefreshCoordinator {
         }
     }
 
-    /// 只有用户重新登录才能解决的失败: `SourceError.authenticationFailed`, 以及各家
-    /// 服务端自己的认证类错误(群晖的两步验证、密码过期、账号停用等)。
-    static func requiresReauthentication(_ error: Error) -> Bool {
-        if let sourceError = error as? SourceError, case .authenticationFailed = sourceError { return true }
-        return AutomaticOfflineFailureClassifier.classify(error) == .authentication
-    }
-
     func automaticWorkIsAllowed(
         requiresNetwork: Bool = true,
         continuingScanInBackground: Bool = false,
@@ -784,17 +783,6 @@ extension ServerCatalogAutoRefreshCoordinator {
             requiresNetwork: requiresNetwork,
             continuingScanInBackground: continuingScanInBackground
         )
-    }
-
-    static var hasSeriousThermalPressure: Bool {
-        switch ProcessInfo.processInfo.thermalState {
-        case .nominal, .fair:
-            false
-        case .serious, .critical:
-            true
-        @unknown default:
-            true
-        }
     }
 
     private func remainingDelay(
@@ -930,24 +918,6 @@ extension ServerCatalogAutoRefreshCoordinator {
         decoder.dateDecodingStrategy = .iso8601
         return (try? decoder.decode(PersistedState.self, from: data)) ?? PersistedState()
     }
-
-    /// Includes the connector's catalogue field revision, so a source last
-    /// checked before its connector kept a new field reads as changed once.
-    /// 不含线路: 换一条线路(手点卡片上的线路、地址刷新)连的还是同一份曲库, 不该当成换了源整库重扫。
-    private static func identityFingerprint(for source: MusicSource, includingRoutes: Bool = false) -> String {
-        ServerCatalogAutoRefreshPolicy.identityFingerprint(
-            scope: includingRoutes ? MusicSourceSecurityRevision.scopedFingerprint(for: source)
-                : MusicSourceSecurityRevision.credentialScopedFingerprint(for: source),
-            type: source.type
-        )
-    }
-
-    static func availableDiskBytes() -> Int64 {
-        let path = FileManager.default.primuseDirectoryURL(for: .applicationSupportDirectory).path
-        guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: path),
-              let value = attributes[.systemFreeSize] as? NSNumber else { return 0 }
-        return value.int64Value
-    }
 }
 
 @MainActor
@@ -967,6 +937,7 @@ final class AppServices {
     let themeService: ThemeService
     let scanService: ScanService
     let serverCatalogAutoRefresh: ServerCatalogAutoRefreshCoordinator
+    let sourceNewSongAutoDownload: SourceNewSongAutoDownloadCoordinator
     let plexServerLinks: PlexServerLinkRefresher
     let serverMirrorRefresh: ServerMirrorRefreshCoordinator
     let tingReaderProgressSync: ServerSpokenWordProgressSyncCoordinator
@@ -1640,6 +1611,9 @@ final class AppServices {
         }
         self.scanService = scanService
         self.serverCatalogAutoRefresh = serverCatalogAutoRefresh
+        self.sourceNewSongAutoDownload = serverCatalogAutoRefresh.makeSourceNewSongAutoDownloadCoordinator(
+            library: library, sourcesStore: store, sourceManager: manager, player: player
+        )
         self.plexServerLinks = PlexServerLinkRefresher(sourcesStore: store, sourceManager: manager)
         self.serverMirrorRefresh = serverMirrorRefresh
         self.alwaysDownload = alwaysDownload
@@ -2304,6 +2278,7 @@ final class AppServices {
                 let previousSources = note.userInfo?["previousSources"] as? [String: MusicSource] ?? [:]
                 MainActor.assumeIsolated {
                     self.reconcileDisabledSourceIDs()
+                    self.sourceNewSongAutoDownload.sourcesDidChange()
                     // 先把只换了线路的源的评分改绑到新指纹，再恢复发送；顺序反了，
                     // 待发送的评分会被当成换了账号丢掉。
                     for (sourceID, previous) in previousSources {

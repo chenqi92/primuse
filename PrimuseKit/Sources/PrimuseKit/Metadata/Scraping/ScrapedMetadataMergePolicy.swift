@@ -12,6 +12,7 @@ public enum ScrapedMetadataMergePolicy {
         public var albumTitle: String?
         public var albumArtist: String?
         public var year: Int?
+        public var releaseDateTag: Int?
         public var genre: String?
         public var trackNumber: Int?
         public var discNumber: Int?
@@ -23,6 +24,7 @@ public enum ScrapedMetadataMergePolicy {
             albumTitle: String? = nil,
             albumArtist: String? = nil,
             year: Int? = nil,
+            releaseDateTag: Int? = nil,
             genre: String? = nil,
             trackNumber: Int? = nil,
             discNumber: Int? = nil
@@ -33,6 +35,7 @@ public enum ScrapedMetadataMergePolicy {
             self.albumTitle = albumTitle
             self.albumArtist = albumArtist
             self.year = year
+            self.releaseDateTag = releaseDateTag
             self.genre = genre
             self.trackNumber = trackNumber
             self.discNumber = discNumber
@@ -46,6 +49,7 @@ public enum ScrapedMetadataMergePolicy {
         public var albumArtist: String?
         public var album: String?
         public var year: Int?
+        public var releaseDateTag: Int?
         public var genres: [String]?
         public var trackNumber: Int?
         public var discNumber: Int?
@@ -56,6 +60,7 @@ public enum ScrapedMetadataMergePolicy {
             albumArtist: String? = nil,
             album: String? = nil,
             year: Int? = nil,
+            releaseDateTag: Int? = nil,
             genres: [String]? = nil,
             trackNumber: Int? = nil,
             discNumber: Int? = nil
@@ -65,6 +70,7 @@ public enum ScrapedMetadataMergePolicy {
             self.albumArtist = albumArtist
             self.album = album
             self.year = year
+            self.releaseDateTag = releaseDateTag
             self.genres = genres
             self.trackNumber = trackNumber
             self.discNumber = discNumber
@@ -119,6 +125,9 @@ public enum ScrapedMetadataMergePolicy {
             scraped: candidate.year,
             overwrite: overwrite
         )
+        if result.year != fields.year || (overwrite && candidate.releaseDateTag != nil && candidate.year == result.year) {
+            result.releaseDateTag = candidate.releaseDateTag
+        }
         result.genre = ScrapeMetadataApplicationPolicy.resolvedText(
             original: result.genre,
             scraped: candidate.genres.flatMap { GenreTagValues.joined(Array($0.prefix(3))) },
@@ -154,7 +163,7 @@ public enum ScrapeTagField: String, CaseIterable, Hashable, Sendable {
         case .album:
             original.albumTitle != proposed.albumTitle
                 || (proposed.albumArtist != proposed.artist && original.albumArtist != proposed.albumArtist)
-        case .year: original.year != proposed.year
+        case .year: original.year != proposed.year || original.releaseDateTag != proposed.releaseDateTag
         case .genre: original.genre != proposed.genre
         case .track: original.trackNumber != proposed.trackNumber
         case .disc: original.discNumber != proposed.discNumber
@@ -192,7 +201,7 @@ public extension ScrapedMetadataMergePolicy.Fields {
             result.albumTitle = proposed.albumTitle
             if proposed.albumArtist != proposed.artist { result.albumArtist = proposed.albumArtist }
         }
-        if fields.contains(.year) { result.year = proposed.year }
+        if fields.contains(.year) { result.year = proposed.year; result.releaseDateTag = proposed.releaseDateTag }
         if fields.contains(.genre) { result.genre = proposed.genre }
         if fields.contains(.track) { result.trackNumber = proposed.trackNumber }
         if fields.contains(.disc) { result.discNumber = proposed.discNumber }
@@ -209,7 +218,7 @@ public extension Song {
             sourceArtistNames: sourceArtistNames,
             albumTitle: albumTitle,
             albumArtist: albumArtistName,
-            year: year,
+            year: year, releaseDateTag: releaseDateTag,
             genre: genre,
             trackNumber: trackNumber,
             discNumber: discNumber
@@ -224,6 +233,7 @@ public extension Song {
         if albumArtistName != fields.albumArtist { sourceAlbumArtistNames = nil }
         albumArtistName = fields.albumArtist
         year = fields.year
+        releaseDateTag = fields.releaseDateTag
         genre = fields.genre
         trackNumber = fields.trackNumber
         discNumber = fields.discNumber

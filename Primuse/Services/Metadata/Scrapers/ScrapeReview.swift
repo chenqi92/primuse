@@ -44,28 +44,30 @@ struct ScrapeReviewContext: Sendable, Equatable {
     var artist: String?
     var album: String?
     var year: Int?
+    var releaseDateTag: Int?
     var durationMs: Int?
 
-    init(title: String? = nil, artist: String? = nil, album: String? = nil, year: Int? = nil, durationMs: Int? = nil) {
+    init(title: String? = nil, artist: String? = nil, album: String? = nil, year: Int? = nil, releaseDateTag: Int? = nil, durationMs: Int? = nil) {
         self.title = title
         self.artist = artist
         self.album = album
         self.year = year
+        self.releaseDateTag = releaseDateTag
         self.durationMs = durationMs
     }
 
     init(_ item: ScraperSearchItem) {
-        self.init(title: item.title, artist: item.artist, album: item.album, year: item.year, durationMs: item.durationMs)
+        self.init(title: item.title, artist: item.artist, album: item.album, year: item.year, releaseDateTag: item.releaseDateTag, durationMs: item.durationMs)
     }
 
     init(_ detail: ScraperDetail) {
-        self.init(title: detail.title, artist: detail.artist, album: detail.album, year: detail.year, durationMs: detail.durationMs)
+        self.init(title: detail.title, artist: detail.artist, album: detail.album, year: detail.year, releaseDateTag: detail.releaseDateTag, durationMs: detail.durationMs)
     }
 
     /// 资料库里这首歌现在的样子，「当前」那一项用。
     init(song: Song) {
         let milliseconds: Int? = song.duration > 0 ? Int(exactly: (song.duration * 1000).rounded()) : nil
-        self.init(title: song.title, artist: song.artistName, album: song.albumTitle, year: song.year, durationMs: milliseconds)
+        self.init(title: song.title, artist: song.artistName, album: song.albumTitle, year: song.year, releaseDateTag: song.releaseDateTag, durationMs: milliseconds)
     }
 
     var isEmpty: Bool { subtitle(for: nil) == nil }
@@ -80,7 +82,7 @@ struct ScrapeReviewContext: Sendable, Equatable {
         if field != .title { append(title) }
         if field != .artist && field != .albumArtist { append(artist) }
         if field != .album { append(album) }
-        if field != .year, let year, year > 0 { parts.append(String(year)) }
+        if field != .year, let year, year > 0, let date = ArtistReleaseDate.text(year: year, detailTag: releaseDateTag) { parts.append(date) }
         if let durationMs, durationMs > 0 {
             let seconds = durationMs / 1000
             parts.append(String(format: "%d:%02d", seconds / 60, seconds % 60))
@@ -110,6 +112,7 @@ struct ScrapeReviewOption: Identifiable, Sendable {
     var value: Value
     var context: ScrapeReviewContext? = nil
     var candidate: ScrapeReviewCandidate? = nil
+    var isManual: Bool = false
 }
 
 /// 结果页这次搜索用的刮削器和设置。选中一条还没拉过详情的候选、或改选了别的歌名歌手时，
@@ -143,7 +146,7 @@ struct ScrapeReviewCandidateItem: Identifiable, Sendable {
 
     var metadataSubtitle: String? {
         let item = candidate.item
-        return ScrapeReviewContext(artist: item.artist, album: item.album, year: item.year).subtitle(for: .title)
+        return ScrapeReviewContext(artist: item.artist, album: item.album, year: item.year, releaseDateTag: item.releaseDateTag).subtitle(for: .title)
     }
 
     mutating func record(_ option: ScrapeReviewOption, for field: ScrapeField) {
@@ -286,6 +289,23 @@ struct ScrapeReviewCatalog: Sendable {
 
 extension ScrapeField {
     static let reviewOrder: [Self] = [.cover, .title, .artist, .album, .albumArtist, .year, .track, .disc, .genre, .lyrics]
+    static let manualMetadataOrder: [Self] = [.title, .artist, .album, .albumArtist, .genre, .year, .track, .disc]
+
+    var isNumericMetadata: Bool {
+        switch self {
+        case .year, .track, .disc: true
+        default: false
+        }
+    }
+
+    var numericBounds: ClosedRange<Int>? {
+        switch self {
+        case .year: 1000...2999
+        case .track: 1...9999
+        case .disc: 1...999
+        default: nil
+        }
+    }
 
     func text(in tags: ScrapedMetadataMergePolicy.Fields) -> String? {
         switch self {
@@ -293,7 +313,7 @@ extension ScrapeField {
         case .artist: tags.artist
         case .album: tags.albumTitle
         case .albumArtist: tags.albumArtist
-        case .year: tags.year.map(String.init)
+        case .year: ArtistReleaseDate.text(year: tags.year, detailTag: tags.releaseDateTag)
         case .track: tags.trackNumber.map(String.init)
         case .disc: tags.discNumber.map(String.init)
         case .genre: tags.genre
@@ -309,7 +329,10 @@ extension ScrapeField {
             tags.artist = value
         case .album: tags.albumTitle = value
         case .albumArtist: tags.albumArtist = value
-        case .year: tags.year = Int(value)
+        case .year:
+            guard let date = ArtistReleaseDate(text: value) else { return }
+            tags.year = date.year
+            tags.releaseDateTag = date.detailTag
         case .track: tags.trackNumber = Int(value)
         case .disc: tags.discNumber = Int(value)
         case .genre: tags.genre = value
@@ -320,9 +343,151 @@ extension ScrapeField {
 
 extension ScraperDetail {
     var reviewTags: ScrapedMetadataMergePolicy.Fields {
-        .init(title: title, artist: artist, albumTitle: album, albumArtist: albumArtist, year: year,
+        .init(title: title, artist: artist, albumTitle: album, albumArtist: albumArtist, year: year, releaseDateTag: releaseDateTag,
               genre: genres.flatMap { GenreTagValues.joined(Array($0.prefix(3))) },
               trackNumber: trackNumber, discNumber: discNumber)
+    }
+}
+
+enum ScrapeManualMetadataValidationError: Equatable, Sendable {
+    case emptyTitle
+    case invalidInteger
+    case invalidReleaseDate
+    case outOfRange(ClosedRange<Int>)
+
+    var message: String {
+        switch self {
+        case .emptyTitle:
+            return String(localized: "scrape_manual_title_required")
+        case .invalidReleaseDate:
+            return String(localized: "scrape_manual_date_invalid")
+        case .invalidInteger:
+            return String(localized: "scrape_manual_number_invalid")
+        case .outOfRange(let bounds):
+            return String(format: String(localized: "scrape_manual_number_range_format"), bounds.lowerBound, bounds.upperBound)
+        }
+    }
+}
+
+/// 单曲刮削预览中的手动元数据编辑表单草稿。只修改表单输入，确认后由 `ScrapeReviewDraft.applyManualEdits` 回写到预览草稿，取消直接丢弃。
+struct ScrapeManualMetadataForm: Equatable, Sendable {
+    let editableFields: [ScrapeField]
+    let baselineValues: [ScrapeField: String]
+    let originalValues: [ScrapeField: String]
+    var inputs: [ScrapeField: String]
+
+    init(draft: ScrapeReviewDraft) {
+        let fields = draft.editableMetadataFields
+        editableFields = fields
+        var baseline: [ScrapeField: String] = [:]
+        var original: [ScrapeField: String] = [:]
+        var current: [ScrapeField: String] = [:]
+        for field in fields {
+            let originalText = field.text(in: draft.original.scrapeFields) ?? ""
+            let effectiveText = draft.effectiveText(for: field) ?? ""
+            original[field] = originalText
+            baseline[field] = effectiveText
+            current[field] = effectiveText
+        }
+        baselineValues = baseline
+        originalValues = original
+        inputs = current
+    }
+
+    var textFields: [ScrapeField] { editableFields.filter { !$0.isNumericMetadata } }
+    var numericFields: [ScrapeField] { editableFields.filter(\.isNumericMetadata) }
+
+    func text(for field: ScrapeField) -> String { inputs[field] ?? "" }
+
+    mutating func setText(_ value: String, for field: ScrapeField) {
+        guard editableFields.contains(field) else { return }
+        inputs[field] = value
+    }
+
+    mutating func resetToOriginal() {
+        for field in editableFields {
+            inputs[field] = originalValues[field] ?? ""
+        }
+    }
+
+    func validationError(for field: ScrapeField) -> ScrapeManualMetadataValidationError? {
+        guard editableFields.contains(field) else { return nil }
+        if field.isNumericMetadata, inputs[field] == baselineValues[field] { return nil }
+        return Self.parse(inputs[field] ?? "", for: field).error
+    }
+
+    var validationErrors: [ScrapeField: ScrapeManualMetadataValidationError] {
+        var result: [ScrapeField: ScrapeManualMetadataValidationError] = [:]
+        for field in editableFields {
+            if let error = validationError(for: field) { result[field] = error }
+        }
+        return result
+    }
+
+    var isValid: Bool { validationErrors.isEmpty }
+
+    var hasFormChanges: Bool {
+        editableFields.contains { isFieldModified($0) }
+    }
+
+    var canResetToOriginal: Bool {
+        editableFields.contains { field in
+            let current = Self.parse(inputs[field] ?? "", for: field)
+            let original = Self.parse(originalValues[field] ?? "", for: field)
+            return current.error != nil || current.value != original.value
+        }
+    }
+
+    func isFieldModified(_ field: ScrapeField) -> Bool {
+        guard editableFields.contains(field), inputs[field] != baselineValues[field] else { return false }
+        let current = resolvedValue(for: inputs[field] ?? "", field: field)
+        let baseline = resolvedValue(for: baselineValues[field] ?? "", field: field)
+        return current.error != nil || current.value != baseline.value
+    }
+
+    func resolvedValue(for raw: String, field: ScrapeField) -> (value: String?, error: ScrapeManualMetadataValidationError?) {
+        let parsed = Self.parse(raw, for: field)
+        guard parsed.error == nil else { return parsed }
+        if let value = parsed.value { return (value, nil) }
+        return (Self.parse(originalValues[field] ?? "", for: field).value, nil)
+    }
+
+    static func normalizedDigits(_ text: String) -> String {
+        var output = String()
+        output.reserveCapacity(text.count)
+        for scalar in text.unicodeScalars {
+            if (0xFF10...0xFF19).contains(scalar.value),
+               let ascii = UnicodeScalar(scalar.value - 0xFF10 + 0x30) {
+                output.unicodeScalars.append(ascii)
+            } else {
+                output.unicodeScalars.append(scalar)
+            }
+        }
+        return output
+    }
+
+    static func parse(_ raw: String, for field: ScrapeField) -> (value: String?, error: ScrapeManualMetadataValidationError?) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if field == .title {
+            return trimmed.isEmpty ? (nil, .emptyTitle) : (trimmed, nil)
+        }
+        guard !trimmed.isEmpty else { return (nil, nil) }
+        guard let bounds = field.numericBounds else {
+            return (trimmed, nil)
+        }
+        let normalized = normalizedDigits(trimmed)
+        if field == .year {
+            guard let date = ArtistReleaseDate(text: normalized) else { return (nil, .invalidReleaseDate) }
+            guard bounds.contains(date.year) else { return (nil, .outOfRange(bounds)) }
+            return (date.text, nil)
+        }
+        guard normalized.unicodeScalars.allSatisfy({ (0x30...0x39).contains($0.value) }) else {
+            return (nil, .invalidInteger)
+        }
+        guard let number = Int(normalized), bounds.contains(number) else {
+            return (nil, .outOfRange(bounds))
+        }
+        return (String(number), nil)
     }
 }
 
@@ -336,6 +501,8 @@ struct ScrapeReviewDraft: Sendable {
     private(set) var activeCandidateID: String?
     private var candidateFields = Set<ScrapeField>()
     private var manualOverrides = Set<ScrapeField>()
+    private(set) var manualValues: [ScrapeField: String] = [:]
+    private(set) var protectedManualFields = Set<ScrapeField>()
     private let requested: Set<ScrapeField>
     /// 刮削规则允许预选的字段，默认勾选只在这些字段里出。
     private let preselectable: Set<ScrapeField>
@@ -354,13 +521,92 @@ struct ScrapeReviewDraft: Sendable {
         initial = picks
     }
 
+    static func manualOnly(song: Song, settings: ScraperSettings, parts: ScrapeParts = .all) -> ScrapeReviewDraft {
+        let effectiveParts = parts.union(.metadata)
+        let request = settings.reviewFields(for: song, parts: effectiveParts)
+        let defaults = settings.reviewDefaults(for: song, parts: effectiveParts)
+        return ScrapeReviewDraft(song: song, catalog: ScrapeReviewCatalog(), request: request, defaults: defaults)
+    }
+
+    static func manualOptionID(for field: ScrapeField) -> String {
+        "primuse.manual." + field.rawValue
+    }
+
+    func isManualOptionID(_ id: String?, for field: ScrapeField) -> Bool {
+        id == Self.manualOptionID(for: field)
+    }
+
+    func manualOption(for field: ScrapeField) -> ScrapeReviewOption? {
+        guard ScrapeField.tags.contains(field), let value = manualValues[field] else { return nil }
+        return ScrapeReviewOption(id: Self.manualOptionID(for: field), source: nil, value: .text(value), isManual: true)
+    }
+
+    var editableMetadataFields: [ScrapeField] {
+        ScrapeField.manualMetadataOrder.filter { field in
+            !(original.isCueTrack && ScraperSettings.cueAlbumIdentityFields.contains(field))
+        }
+    }
+
+    var activeManualFields: Set<ScrapeField> {
+        Set(manualValues.keys.filter { selected[$0] == Self.manualOptionID(for: $0) })
+    }
+
+    var hasManualEdits: Bool {
+        !manualValues.isEmpty || !protectedManualFields.isEmpty
+    }
+
+    func effectiveText(for field: ScrapeField) -> String? {
+        if case .text(let value) = choice(for: field)?.value { return value }
+        return field.text(in: original.scrapeFields)
+    }
+
+    /// 把表单里校验通过的手动修改合进当前预览草稿；不影响封面、歌词和其他未改动字段，也不触发持久化。
+    @discardableResult
+    mutating func applyManualEdits(from form: ScrapeManualMetadataForm) -> Bool {
+        guard form.isValid else { return false }
+        let allowed = Set(editableMetadataFields)
+        var changedAny = false
+        for field in form.editableFields where allowed.contains(field) {
+            let baseline = form.resolvedValue(for: form.baselineValues[field] ?? "", field: field).value
+            let submitted = form.resolvedValue(for: form.inputs[field] ?? "", field: field).value
+            guard submitted != baseline else { continue }
+            changedAny = true
+            let originalValue = ScrapeManualMetadataForm.parse(field.text(in: original.scrapeFields) ?? "", for: field).value
+            if let value = submitted, value != originalValue {
+                manualValues[field] = value
+                selected[field] = Self.manualOptionID(for: field)
+            } else {
+                manualValues.removeValue(forKey: field)
+                selected[field] = nil
+            }
+            protectedManualFields.insert(field)
+            if activeCandidateID != nil { manualOverrides.insert(field) }
+        }
+        if changedAny { recomputeFields() }
+        return changedAny
+    }
+
+    private mutating func recomputeFields() {
+        fields = ScrapeField.reviewOrder.filter { field in
+            if original.isCueTrack, ScraperSettings.cueAlbumIdentityFields.contains(field) { return false }
+            let hasCatalogOptions = requested.contains(field) && catalog.options[field]?.isEmpty == false
+            return hasCatalogOptions || manualValues[field] != nil
+        }
+    }
+
+    /// 推荐项只给出了同一日期的年份或月份时，保留本地更精确的日期。仍允许手动选回较短的值。
+    private static func suggestedChange(_ value: String, for field: ScrapeField, song: Song) -> String? {
+        let current = field.text(in: song.scrapeFields)
+        if current == value || (field == .year && current?.hasPrefix(value + "-") == true) { return nil }
+        return value
+    }
+
     /// 默认勾选推荐的那一项：规则允许预选、选项里有它、和这首歌现在的不一样（CUE 分轨不预选封面）。
     private static func defaultPick(for field: ScrapeField, song: Song, catalog: ScrapeReviewCatalog,
                                     preselectable: Set<ScrapeField>) -> String? {
         guard preselectable.contains(field), !(field == .cover && song.isCueTrack),
-              let id = catalog.recommended[field], catalog.options[field]?.contains(where: { $0.id == id }) == true,
-              field.text(in: song.scrapeFields) != id else { return nil }
-        return id
+              let id = catalog.recommended[field], catalog.options[field]?.contains(where: { $0.id == id }) == true else { return nil }
+        return suggestedChange(id, for: field, song: song)
     }
 
     /// 边搜边显示：并进同一次搜索后来、更全的一份（最后一份就是搜完的结果）。选项只加不删，推荐跟着新的一份；
@@ -368,9 +614,10 @@ struct ScrapeReviewDraft: Sendable {
     mutating func absorb(_ snapshot: ScrapeReviewCatalog) {
         guard let session = snapshot.session, catalog.session?.id == session.id else { return }
         catalog.absorb(snapshot)
-        fields = ScrapeField.reviewOrder.filter { requested.contains($0) && catalog.options[$0]?.isEmpty == false }
+        recomputeFields()
         if let id = activeCandidateID { applyAvailableFields(id, limitingTo: Set(fields)) }
-        for field in fields where !isEdited(field) && !candidateFields.contains(field) && !manualOverrides.contains(field) {
+        for field in fields where !isEdited(field) && !candidateFields.contains(field)
+            && !manualOverrides.contains(field) && !protectedManualFields.contains(field) {
             let pick = Self.defaultPick(for: field, song: original, catalog: catalog, preselectable: preselectable)
             selected[field] = pick
             initial[field] = pick
@@ -385,21 +632,41 @@ struct ScrapeReviewDraft: Sendable {
 
     func choice(for field: ScrapeField) -> ScrapeReviewOption? {
         guard let id = selected[field] else { return nil }
+        if let manual = manualOption(for: field), manual.id == id { return manual }
         return catalog.options[field]?.first { $0.id == id }
     }
 
     func choices(for field: ScrapeField) -> [ScrapeReviewOption] {
-        var values = (catalog.options[field] ?? []).filter { $0.id != field.text(in: original.scrapeFields) }
+        let originalText = field.text(in: original.scrapeFields)
+        // 切换到与自填值同名的平台候选后，保留实际选中的那一项。
+        let manual = manualOption(for: field).flatMap { option -> ScrapeReviewOption? in
+            if case .text(let text) = option.value, selected[field] == text { return nil }
+            return option
+        }
+        var values = (catalog.options[field] ?? []).filter { option in
+            guard option.id != originalText else { return false }
+            if let manual, case .text(let manualText) = manual.value,
+               case .text(let optionText) = option.value, optionText == manualText {
+                return false
+            }
+            return true
+        }
         if let index = values.firstIndex(where: { $0.id == catalog.recommended[field] }), index != 0 {
             let best = values.remove(at: index)
             values.insert(best, at: 0)
         }
+        if let manual { values.insert(manual, at: 0) }
         return values
     }
 
     mutating func select(_ id: String?, for field: ScrapeField) {
         guard fields.contains(field), id == nil || choices(for: field).contains(where: { $0.id == id }) else { return }
         selected[field] = id
+        if isManualOptionID(id, for: field) {
+            protectedManualFields.insert(field)
+        } else if id != nil {
+            protectedManualFields.remove(field)
+        }
         if activeCandidateID != nil { manualOverrides.insert(field) }
     }
 
@@ -422,10 +689,10 @@ struct ScrapeReviewDraft: Sendable {
 
     private mutating func applyAvailableFields(_ id: String, limitingTo supplied: Set<ScrapeField>) {
         guard let item = candidateItem(id: id) else { return }
-        for field in fields where supplied.contains(field) && !manualOverrides.contains(field) {
+        for field in fields where supplied.contains(field) && !manualOverrides.contains(field) && !protectedManualFields.contains(field) {
             guard let value = item.optionIDs[field] else { continue }
             if field == .cover, original.isCueTrack, selected[.cover] == nil { continue }
-            selected[field] = field.text(in: original.scrapeFields) == value ? nil : value
+            selected[field] = Self.suggestedChange(value, for: field, song: original)
             candidateFields.insert(field)
         }
     }
@@ -435,7 +702,7 @@ struct ScrapeReviewDraft: Sendable {
             var selectedValue = false
             for (field, value) in item.optionIDs where requested.contains(field) {
                 if field == .cover, original.isCueTrack, selected[.cover] == nil { continue }
-                let expected = field.text(in: original.scrapeFields) == value ? nil : value
+                let expected = Self.suggestedChange(value, for: field, song: original)
                 guard selected[field] == expected else { return false }
                 if expected != nil { selectedValue = true }
             }
@@ -450,6 +717,9 @@ struct ScrapeReviewDraft: Sendable {
 
     func defaultOption(for field: ScrapeField, preferringCandidate id: String?) -> ScrapeReviewOption? {
         let available = choices(for: field)
+        if let manual = manualOption(for: field), available.contains(where: { $0.id == manual.id }) {
+            return manual
+        }
         if let id, let optionID = candidateItem(id: id)?.optionIDs[field],
            let match = available.first(where: { $0.id == optionID }) { return match }
         return available.first
@@ -462,7 +732,7 @@ struct ScrapeReviewDraft: Sendable {
     mutating func merge(_ more: ScrapeReviewCatalog, from session: ScrapeReviewSession) {
         guard catalog.session?.id == session.id else { return }
         catalog.merge(more)
-        fields = ScrapeField.reviewOrder.filter { requested.contains($0) && catalog.options[$0]?.isEmpty == false }
+        recomputeFields()
         if let id = activeCandidateID, let item = more.candidates[id] {
             applyAvailableFields(id, limitingTo: Set(item.optionIDs.keys))
         }

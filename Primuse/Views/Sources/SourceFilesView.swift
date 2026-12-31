@@ -493,8 +493,7 @@ struct SourceFolderPage: View {
                             }
                         }
                         if AppServices.shared.serverCatalogAutoRefresh.supportsAutomaticRefresh(current) {
-                            SourceAutoRefreshPicker(sourceID: current.id)
-                                .pickerStyle(.menu)
+                            SourceAutoRefreshMenuItems(source: current)
                         }
                     }
                     Section {

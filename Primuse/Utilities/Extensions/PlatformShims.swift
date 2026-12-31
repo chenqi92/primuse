@@ -97,7 +97,7 @@ extension EnvironmentValues {
 /// Mirror of UIKit's `UIKeyboardType` cases. The few cases the project
 /// actually uses (`.URL`, `.numberPad`) are enumerated here; expand if a
 /// new keyboard type starts being referenced from shared code.
-enum UIKeyboardType { case `default`, URL, numberPad, decimalPad, emailAddress, phonePad }
+enum UIKeyboardType { case `default`, URL, numberPad, decimalPad, numbersAndPunctuation, emailAddress, phonePad }
 
 extension View {
     func navigationBarTitleDisplayMode(_ mode: NavigationBarItem.TitleDisplayMode) -> some View { self }

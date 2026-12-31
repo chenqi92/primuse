@@ -94,6 +94,7 @@ struct EmbeddedMetadataEdits: Sendable, Equatable {
     struct Tags: Sendable, Equatable {
         let title: String; let artist: String?; let albumTitle: String?; let genre: String?
         let year: Int?; let trackNumber: Int?; let discNumber: Int?; var albumArtist: String? = nil
+        var releaseDateTag: Int? = nil
     }
     struct ExtendedTagEdits: Sendable, Equatable {
         enum Value<T: Sendable & Equatable>: Sendable, Equatable { case keep; case set(T?) }
@@ -124,6 +125,7 @@ struct EmbeddedMetadataVerification: Sendable, Equatable {
     let year: Int?; let trackNumber: Int?; let discNumber: Int?; let coverData: Data?
     var albumArtist: String? = nil; var comment: String? = nil; var mood: String? = nil
     var language: String? = nil; var composer: String? = nil; var bpm: Int? = nil
+    var releaseDateTag: Int? = nil
 }
 
 enum EmbeddedMetadataWriterError: LocalizedError {
@@ -154,7 +156,8 @@ enum EmbeddedMetadataWriter {
         return verification(
             from: try AudioFile(readingPropertiesAndMetadataFrom: fileURL).metadata,
             extended: ext,
-            hasExtendedParse: raw != nil
+            hasExtendedParse: raw != nil,
+            id3: fileURL.pathExtension.lowercased() == "mp3" ? raw.flatMap(ID3TextMetadataParser.parse) : nil
         )
     }
 
@@ -266,13 +269,12 @@ enum EmbeddedMetadataWriter {
             if edits.writes(.albumArtist) { metadata.albumArtist = tags.albumArtist }
             if edits.writes(.album) { metadata.albumTitle = tags.albumTitle }
             if edits.writes(.genre) { metadata.genre = tags.genre }
-            // SFBAudioEngine validates MP3 TDRC values through
-            // NSISO8601DateFormatter and silently drops a year-only string.
-            // A full ISO-8601 value preserves the editor's year in ID3; FLAC and
-            // MP4 accept the intended year-only representation directly.
             if edits.writes(.year) {
-                metadata.releaseDate = tags.year.map { year in
-                    fileExtension == "mp3" ? String(format: "%04d-01-01T00:00:00Z", year) : String(year)
+                // ID3 先让标签库生成可写的容器，恢复原版本后再按用户输入的精度写入日期帧。
+                if fileExtension == "mp3" {
+                    metadata.releaseDate = tags.year.map { String(format: "%04d-01-01T00:00:00Z", $0) }
+                } else {
+                    metadata.releaseDate = ArtistReleaseDate.text(year: tags.year, detailTag: tags.releaseDateTag)
                 }
             }
             if edits.writes(.trackNumber) { metadata.trackNumber = tags.trackNumber }
@@ -407,7 +409,12 @@ enum EmbeddedMetadataWriter {
             if effectiveExtended.hasChanges {
                 restored = try applyingExtendedEdits(effectiveExtended, originalSnapshot: original, to: restored, fileExtension: fileExtension) ?? restored
             }
-            return try EmbeddedTagPreservation.restoring(from: source, in: restored, format: format, changing: fields)
+            restored = try EmbeddedTagPreservation.restoring(from: source, in: restored, format: format, changing: fields)
+            if format == .mp3, fields.contains(.year), let tags = edits.tags,
+               let date = ArtistReleaseDate(tag: tags.releaseDateTag ?? tags.year) {
+                return try EmbeddedTagPreservation.settingID3Date(date, in: restored)
+            }
+            return restored
         }
         try trailing.restore(at: fileURL, format: format, changing: changing, values: edits.trailingTagValues(extended: effectiveExtended))
 
@@ -415,14 +422,17 @@ enum EmbeddedMetadataWriter {
         let verifiedFile = try AudioFile(readingPropertiesAndMetadataFrom: fileURL)
         let savedBytes = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         let parsedExtended = EmbeddedTagMetadataParser.parse(head: savedBytes, fileExtension: fileExtension)
-        let verified = verification(from: verifiedFile.metadata, extended: parsedExtended, hasExtendedParse: true)
+        let verified = verification(from: verifiedFile.metadata, extended: parsedExtended, hasExtendedParse: true,
+                                    id3: format == .mp3 ? ID3TextMetadataParser.parse(savedBytes) : nil)
         if let tags = edits.tags {
             if edits.writes(.title) { try require(verified.title == tags.title, field: "title") }
             if edits.writes(.artist) { try require(normalized(verified.artist) == normalized(tags.artist), field: "artist") }
             if edits.writes(.albumArtist) { try require(normalized(verified.albumArtist) == normalized(tags.albumArtist), field: "album artist") }
             if edits.writes(.album) { try require(normalized(verified.albumTitle) == normalized(tags.albumTitle), field: "album") }
             if edits.writes(.genre) { try require(normalized(verified.genre) == normalized(tags.genre), field: "genre") }
-            if edits.writes(.year) { try require(verified.year == tags.year, field: "year") }
+            if edits.writes(.year) {
+                try require(verified.year == tags.year && verified.releaseDateTag == tags.releaseDateTag, field: "year")
+            }
             if edits.writes(.trackNumber) { try require(verified.trackNumber == tags.trackNumber, field: "track number") }
             if edits.writes(.discNumber) { try require(verified.discNumber == tags.discNumber, field: "disc number") }
         }
@@ -645,19 +655,21 @@ enum EmbeddedMetadataWriter {
     }
 
     static func verification(
-        from metadata: AudioMetadata, extended: EmbeddedTagMetadata? = nil, hasExtendedParse: Bool = false
+        from metadata: AudioMetadata, extended: EmbeddedTagMetadata? = nil, hasExtendedParse: Bool = false,
+        id3: ID3TextMetadata? = nil
     ) -> EmbeddedMetadataVerification {
         let cover = metadata.attachedPictures(ofType: .frontCover).first?.imageData ?? metadata.attachedPictures.first?.imageData
         return EmbeddedMetadataVerification(
             title: normalized(metadata.title), artist: normalized(metadata.artist),
             albumTitle: normalized(metadata.albumTitle), genre: normalized(metadata.genre),
-            year: metadata.releaseDate.flatMap { Int(String($0.prefix(4))) },
+            year: id3?.year ?? metadata.releaseDate.flatMap { Int(String($0.prefix(4))) },
             trackNumber: metadata.trackNumber, discNumber: metadata.discNumber, coverData: cover,
             albumArtist: normalized(metadata.albumArtist),
             comment: hasExtendedParse ? extended?.comment : (extended?.comment ?? normalized(metadata.comment)),
             mood: extended?.mood, language: extended?.language,
             composer: hasExtendedParse ? extended?.composer : (extended?.composer ?? normalized(metadata.composer)),
-            bpm: hasExtendedParse ? extended?.bpm : (extended?.bpm ?? metadata.bpm.flatMap { $0 > 0 ? $0 : nil })
+            bpm: hasExtendedParse ? extended?.bpm : (extended?.bpm ?? metadata.bpm.flatMap { $0 > 0 ? $0 : nil }),
+            releaseDateTag: id3 == nil ? ArtistReleaseDate.detailTag(from: metadata.releaseDate) : id3?.releaseDateTag
         )
     }
 

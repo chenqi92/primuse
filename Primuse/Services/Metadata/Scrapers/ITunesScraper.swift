@@ -70,7 +70,7 @@ actor ITunesScraper: AlbumMusicScraper {
             guard let trackId = track.trackId else { return nil }
             return ScraperSearchItem(
                 externalId: "\(countryByTrack[String(trackId)] ?? firstCountry):\(trackId)", source: .itunes, title: track.trackName ?? "",
-                artist: track.artistName, album: track.collectionName, year: track.releaseYear,
+                artist: track.artistName, album: track.collectionName, year: track.releaseYear, releaseDateTag: ArtistReleaseDate.detailTag(from: track.releaseDate),
                 durationMs: track.trackTimeMillis, coverUrl: track.coverURL(size: 300),
                 trackNumber: track.trackNumber, genres: track.primaryGenreName.map { [$0] },
                 artistAliases: track.artistId.flatMap { aliasesByArtist[$0] }.map { $0.sorted() } ?? []
@@ -109,7 +109,7 @@ actor ITunesScraper: AlbumMusicScraper {
             artist: track.artistName,
             albumArtist: track.artistName,
             album: track.collectionName,
-            year: track.releaseYear,
+            year: track.releaseYear, releaseDateTag: ArtistReleaseDate.detailTag(from: track.releaseDate),
             trackNumber: track.trackNumber,
             discNumber: track.discNumber,
             durationMs: track.trackTimeMillis,
@@ -147,7 +147,7 @@ actor ITunesScraper: AlbumMusicScraper {
         return try JSONDecoder().decode(ITunesSearchResult.self, from: data).results.compactMap { album in
             guard let id = album.collectionId, let title = album.collectionName else { return nil }
             return ScraperAlbum(externalID: String(id), source: .itunes, title: title,
-                                artist: album.artistName, year: album.releaseYear, trackCount: album.trackCount)
+                                artist: album.artistName, year: album.releaseYear, releaseDateTag: ArtistReleaseDate.detailTag(from: album.releaseDate), trackCount: album.trackCount)
         }
     }
 
@@ -166,7 +166,7 @@ actor ITunesScraper: AlbumMusicScraper {
             return ScraperDetail(externalId: String(id), source: .itunes, title: title,
                                  artist: track.artistName, albumArtist: album?.artistName,
                                  album: album?.collectionName ?? track.collectionName,
-                                 year: album?.releaseYear ?? track.releaseYear,
+                                 year: album?.releaseYear ?? track.releaseYear, releaseDateTag: ArtistReleaseDate.detailTag(from: album?.releaseDate ?? track.releaseDate),
                                  trackNumber: track.trackNumber, discNumber: track.discNumber,
                                  durationMs: track.trackTimeMillis,
                                  genres: track.primaryGenreName.map { [$0] }, coverUrl: track.coverURL(size: 600))

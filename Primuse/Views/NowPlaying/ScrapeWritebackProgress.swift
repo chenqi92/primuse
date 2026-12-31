@@ -415,7 +415,7 @@ extension ScrapeWritebackCenter {
         if original.title != updated.title { changes.append(String(localized: "title_changed")) }
         if original.artistName != updated.artistName { changes.append(String(localized: "artist_changed")) }
         if original.albumTitle != updated.albumTitle { changes.append(String(localized: "album_changed")) }
-        let otherChanged = original.year != updated.year
+        let otherChanged = original.year != updated.year || original.releaseDateTag != updated.releaseDateTag
             || original.genre != updated.genre
             || original.trackNumber != updated.trackNumber
             || original.discNumber != updated.discNumber

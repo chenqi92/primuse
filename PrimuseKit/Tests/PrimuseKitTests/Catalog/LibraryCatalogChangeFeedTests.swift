@@ -18,6 +18,32 @@ struct LibraryCatalogChangeFeedTests {
         }
     }
 
+    @Test("New music uses insert order, ignores unrelated sources and edits, and stops across imports")
+    func newlyInsertedMusic() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        try catalog.apply(upserts: [Self.song("existing"), Self.song("renamed")])
+        try Self.markImported(catalog)
+        let start = try #require(try catalog.sourceInsertWatermark())
+        var other = Self.song("other")
+        other.sourceID = "other"
+        var backdated = Self.song("backdated")
+        backdated.dateAdded = Date(timeIntervalSince1970: 10)
+        try catalog.apply(upserts: [Self.song("existing", title: "Edit"), backdated, other, Self.song("new")],
+                          renaming: ["renamed": "moved"])
+        let page = try #require(try catalog.newlyInsertedMusicIDs(sourceID: "src", after: start, limit: 1))
+        #expect(page.hasMore)
+        #expect(page.songIDs == ["backdated"])
+        let next = try #require(try catalog.newlyInsertedMusicIDs(sourceID: "src", after: page.nextWatermark, limit: 1))
+        #expect(!next.hasMore)
+        #expect(next.songIDs == ["new"])
+        try catalog.apply(upserts: [], deletingIDs: ["new"])
+        let empty = try #require(try catalog.newlyInsertedMusicIDs(sourceID: "src", after: next.nextWatermark, limit: 1))
+        #expect(empty.songIDs.isEmpty)
+        try Self.markImported(catalog, revision: "8")
+        #expect(try catalog.newlyInsertedMusicIDs(sourceID: "src", after: start, limit: 5) == nil)
+    }
+
     @Test("Changes after a cursor come back once each, in order, with deletions and renames")
     func changesSinceCursor() throws {
         let temporary = try TemporaryCatalog()

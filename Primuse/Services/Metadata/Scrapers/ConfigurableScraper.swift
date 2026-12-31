@@ -10,7 +10,6 @@ import PrimuseKit
 actor ConfigurableScraper: MusicScraper {
     let type: MusicScraperType
     let config: ScraperConfig
-
     private let sessionManager: ScraperSessionManager
     private let allowExpensiveNetwork: Bool
     private let requestPool: ScraperRequestPool
@@ -120,9 +119,10 @@ actor ConfigurableScraper: MusicScraper {
         return items.compactMap { item in
             guard let id = item["id"] as? String ?? (item["id"] as? NSNumber)?.stringValue,
                   !id.isEmpty, let title = item["title"] as? String, !title.isEmpty else { return nil }
+            let date = ArtistReleaseDate.fromScraper(item)
             return ScraperSearchItem(externalId: id, source: type, title: title,
                 artist: item["artist"] as? String, album: item["album"] as? String,
-                year: (item["year"] as? NSNumber)?.intValue,
+                year: date?.year, releaseDateTag: date?.detailTag,
                 durationMs: (item["durationMs"] as? NSNumber)?.intValue,
                 coverUrl: item["coverUrl"] as? String,
                 trackNumber: (item["trackNumber"] as? NSNumber)?.intValue,
@@ -139,7 +139,7 @@ actor ConfigurableScraper: MusicScraper {
         let parsed = try parse(endpoint: endpoint, data: data, externalId: externalId)
 
         guard let dict = parsed as? [String: Any] else { return nil }
-
+        let date = ArtistReleaseDate.fromScraper(dict)
         return ScraperDetail(
             externalId: externalId,
             source: type,
@@ -147,7 +147,7 @@ actor ConfigurableScraper: MusicScraper {
             artist: dict["artist"] as? String,
             albumArtist: dict["albumArtist"] as? String,
             album: dict["album"] as? String,
-            year: dict["year"] as? Int ?? (dict["year"] as? NSNumber)?.intValue,
+            year: date?.year, releaseDateTag: date?.detailTag,
             trackNumber: dict["trackNumber"] as? Int ?? (dict["trackNumber"] as? NSNumber)?.intValue,
             discNumber: dict["discNumber"] as? Int ?? (dict["discNumber"] as? NSNumber)?.intValue,
             durationMs: dict["durationMs"] as? Int ?? (dict["durationMs"] as? NSNumber)?.intValue,

@@ -80,7 +80,7 @@ actor MetadataService {
 
         var scrapeFields: ScrapedMetadataMergePolicy.Fields {
             .init(title: title, artist: artist, sourceArtistNames: sourceArtistNames,
-                  albumTitle: albumTitle, albumArtist: albumArtist, year: year, genre: genre,
+                  albumTitle: albumTitle, albumArtist: albumArtist, year: year, releaseDateTag: contentMetadata?.releaseDateTag, genre: genre,
                   trackNumber: trackNumber, discNumber: discNumber)
         }
     }
@@ -411,7 +411,7 @@ actor MetadataService {
     func fillMissingOnline(seed: Song, title: String, request: ScrapeFieldRequest,
                            settings: ScraperSettings, collectingReview: Bool = false) async -> SongMetadata {
         var result = SongMetadata(
-            title: title, artist: seed.artistName, sourceArtistNames: seed.sourceArtistNames,
+            contentMetadata: seed.contentMetadata, title: title, artist: seed.artistName, sourceArtistNames: seed.sourceArtistNames,
             albumTitle: seed.albumTitle, albumArtist: seed.albumArtistName,
             trackNumber: seed.trackNumber, discNumber: seed.discNumber,
             year: seed.year, genre: seed.genre, duration: seed.duration,
@@ -543,6 +543,11 @@ actor MetadataService {
             result.albumTitle = merged.albumTitle
             result.albumArtist = merged.albumArtist
             result.year = merged.year
+            if result.contentMetadata?.releaseDateTag != merged.releaseDateTag {
+                var content = result.contentMetadata ?? SongContentMetadata()
+                content.releaseDateTag = merged.releaseDateTag
+                result.contentMetadata = content.hasValues ? content : nil
+            }
             result.genre = merged.genre
             result.trackNumber = merged.trackNumber
             result.discNumber = merged.discNumber

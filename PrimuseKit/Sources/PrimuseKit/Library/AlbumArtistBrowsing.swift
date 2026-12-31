@@ -334,6 +334,39 @@ public struct ArtistReleaseDate: Equatable, Comparable, Sendable {
         self.day = day
     }
 
+    /// 发行日是日历日期，保留来源实际给出的精度，不经过本地时区转换。
+    public init?(text: String) {
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (4...10).contains(input.utf8.count) else { return nil }
+        let parts = input.split(omittingEmptySubsequences: false) { $0 == "-" || $0 == "/" || $0 == "." }
+        guard parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }) else { return nil }
+        if parts.count == 1 {
+            guard [4, 6, 8].contains(input.count), input.count == 4 || input.first != "0" else { return nil }
+            self.init(tag: Int(input))
+        } else {
+            guard parts.count <= 3, parts[0].count == 4, parts.dropFirst().allSatisfy({ $0.count <= 2 }),
+                  let year = Int(parts[0]), let month = Int(parts[1]) else { return nil }
+            self.init(year: year, month: month, day: parts.count == 3 ? Int(parts[2]) : nil)
+        }
+    }
+
+    /// 只有精确到月或日时才额外保存标签。年仍由歌曲的四位年份列负责。
+    public var detailTag: Int? {
+        guard let month else { return nil }
+        return day.map { year * 10_000 + month * 100 + $0 } ?? year * 100 + month
+    }
+
+    public static func detailTag(from metadata: String?) -> Int? {
+        guard let metadata else { return nil }
+        let text = metadata.prefix { $0 != "T" && $0 != " " }
+        return Self(text: String(text))?.detailTag
+    }
+
+    public static func text(year: Int?, detailTag: Int?) -> String? {
+        if let date = Self(tag: detailTag), date.year == year { return date.text }
+        return Self(tag: year)?.text ?? year.map(String.init)
+    }
+
     /// 兼容年份字段里完整保留下来的 YYYYMM 或 YYYYMMDD。只用来展示，不改原来的标签。
     public init?(tag: Int?) {
         guard let tag else { return nil }

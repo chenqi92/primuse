@@ -129,7 +129,7 @@ struct TagEditorView: View {
         _artist = State(initialValue: song.artistName ?? "")
         _album = State(initialValue: song.albumTitle ?? "")
         _genre = State(initialValue: song.genre ?? "")
-        _yearText = State(initialValue: song.year.map(String.init) ?? "")
+        _yearText = State(initialValue: song.releaseDateText ?? "")
         _trackText = State(initialValue: song.trackNumber.map(String.init) ?? "")
         _discText = State(initialValue: song.discNumber.map(String.init) ?? "")
         _composer = State(initialValue: song.composer ?? "")
@@ -733,10 +733,11 @@ struct TagEditorView: View {
             }
 
             VStack(alignment: .leading, spacing: 7) {
-                fieldLabel("tag_editor_year")
-                editableField(text: $yearText, placeholder: "tag_editor_year", keyboard: .numberPad)
+                fieldLabel("library_release_date_title")
+                editableField(text: $yearText, placeholder: "YYYY-MM-DD", keyboard: .numbersAndPunctuation)
+                releaseDateError
             }
-            .frame(width: 108)
+            .frame(width: 152)
         }
     }
 
@@ -828,7 +829,7 @@ struct TagEditorView: View {
             VStack(alignment: .leading, spacing: 7) {
                 fieldLabel("tag_editor_mood")
                 editableField(text: $mood, placeholder: "tag_editor_mood")
-                CustomTagChips(text: $mood, aiSong: { .init(id: song.id, title: title, artist: artist, album: album, genre: genre, year: Int(yearText), language: language, existingMood: mood, fileName: song.filePath) }) { GenreTagValues.names(in: initialSong.mood) }
+                CustomTagChips(text: $mood, aiSong: { .init(id: song.id, title: title, artist: artist, album: album, genre: genre, year: ArtistReleaseDate(text: yearText)?.year, language: language, existingMood: mood, fileName: song.filePath) }) { GenreTagValues.names(in: initialSong.mood) }
             }
             VStack(alignment: .leading, spacing: 7) {
                 fieldLabel("tag_editor_language")
@@ -913,7 +914,7 @@ struct TagEditorView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.red)
-            .disabled(!hasChanges || isSaving || isLoadingCover)
+            .disabled(dateError != nil || !hasChanges || isSaving || isLoadingCover)
             // 挂在触发按钮上，弹框从按钮长出来而不是贴在整页边缘。
             .confirmationDialog(
                 String(localized: "tag_editor_reset_confirm"),
@@ -1142,7 +1143,8 @@ struct TagEditorView: View {
                     macReadOnlyField(String(localized: "tag_editor_field_audio_spec"), value: macAudioSpec)
                     macField(String(localized: "tag_editor_genre"), text: $genre, original: initialSong.genre ?? "")
                     genreChipRow
-                    macField(String(localized: "tag_editor_year"), text: $yearText, original: initialSong.year.map(String.init) ?? "")
+                    macField(String(localized: "library_release_date_title"), text: $yearText, original: initialSong.releaseDateText ?? "")
+                    releaseDateError
 
                     HStack(spacing: 10) {
                         macField(String(localized: "tag_editor_track"), text: $trackText, original: initialSong.trackNumber.map(String.init) ?? "")
@@ -1150,7 +1152,7 @@ struct TagEditorView: View {
                     }
                     macField(String(localized: "tag_editor_bpm"), text: $bpmText, original: initialSong.bpm.map(String.init) ?? "")
                     macField(String(localized: "tag_editor_mood"), text: $mood, original: initialSong.mood ?? "")
-                    CustomTagChips(text: $mood, aiSong: { .init(id: song.id, title: title, artist: artist, album: album, genre: genre, year: Int(yearText), language: language, existingMood: mood, fileName: song.filePath) }) { GenreTagValues.names(in: initialSong.mood) }
+                    CustomTagChips(text: $mood, aiSong: { .init(id: song.id, title: title, artist: artist, album: album, genre: genre, year: ArtistReleaseDate(text: yearText)?.year, language: language, existingMood: mood, fileName: song.filePath) }) { GenreTagValues.names(in: initialSong.mood) }
                     macField(String(localized: "tag_editor_language"), text: $language, original: initialSong.language ?? "")
                     macField(String(localized: "tag_editor_comment"), text: $comment, original: initialSong.comment ?? "")
 
@@ -1207,7 +1209,7 @@ struct TagEditorView: View {
                         .background(PMColor.glassBtn, in: .rect(cornerRadius: 5))
                 }
                 .buttonStyle(.plain)
-                .disabled(!hasChanges || lyricsLoading || isSaving || isLoadingCover)
+                .disabled(dateError != nil || !hasChanges || lyricsLoading || isSaving || isLoadingCover)
 
                 Button {
                     cancelEditing()
@@ -1737,21 +1739,11 @@ struct TagEditorView: View {
         ])
     }
 
-    static func metadataEdits(for song: Song, fileName: String, fields: [(TagCleanupField, String)]) -> [TagCleanupProposal] {
-        let original = BatchTagEditService.cleanupSong(song)
-        return fields.compactMap { field, text in
-            let old = original.value(of: field)
-            let entered = trimmedOrNil(text)
-            guard entered != trimmedOrNil(old ?? "") else { return nil }
-            let value: String?
-            switch field {
-            case .title: value = entered ?? trimmedOrNil(fileName) ?? old
-            case .year, .trackNumber, .discNumber: value = entered.flatMap(Int.init).map(String.init)
-            default: value = entered
-            }
-            guard value != old else { return nil }
-            return TagCleanupProposal(songID: song.id, field: field, oldValue: old, newValue: value, reason: .assistant)
-        }
+    private var dateError: ScrapeManualMetadataValidationError? {
+        yearText == (initialSong.releaseDateText ?? "") ? nil : ScrapeManualMetadataForm.parse(yearText, for: .year).error
+    }
+    @ViewBuilder private var releaseDateError: some View {
+        if let dateError { Text(dateError.message).font(.caption).foregroundStyle(.red) }
     }
 
     private var parsedBPM: Int? {
@@ -1830,7 +1822,7 @@ struct TagEditorView: View {
     }
 
     private var canSubmitChanges: Bool {
-        guard initialSong.id == song.id, hasChanges, !isLoadingCover, !isSaving else { return false }
+        guard initialSong.id == song.id, dateError == nil, hasChanges, !isLoadingCover, !isSaving else { return false }
         guard hasDefaultLyricsChanges else { return true }
         let content = LyricsWriteback.normalized(lyricsText)
         if content.isEmpty {
@@ -2405,7 +2397,7 @@ struct TagEditorView: View {
     private func resetFromOriginal() {
         initialSong = song; title = song.title; fileNameStem = (fileNameDisplay as NSString).deletingPathExtension
         artist = song.artistName ?? ""; album = song.albumTitle ?? ""; genre = song.genre ?? ""
-        yearText = song.year.map(String.init) ?? ""; trackText = song.trackNumber.map(String.init) ?? ""
+        yearText = song.releaseDateText ?? ""; trackText = song.trackNumber.map(String.init) ?? ""
         discText = song.discNumber.map(String.init) ?? ""; composer = song.composer ?? ""
         bpmText = song.bpm.map(String.init) ?? ""; mood = song.mood ?? ""
         language = song.language ?? ""; comment = song.comment ?? ""
@@ -2420,7 +2412,7 @@ struct TagEditorView: View {
         initialSong = song; coverSlots = []; visibleCoverIndex = 0; coverImportID = UUID(); isLoadingCover = false
         title = song.title; fileNameStem = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
         canRenameFile = false; artist = song.artistName ?? ""; album = song.albumTitle ?? ""; genre = song.genre ?? ""
-        yearText = song.year.map(String.init) ?? ""; trackText = song.trackNumber.map(String.init) ?? ""
+        yearText = song.releaseDateText ?? ""; trackText = song.trackNumber.map(String.init) ?? ""
         discText = song.discNumber.map(String.init) ?? ""; composer = song.composer ?? ""
         bpmText = song.bpm.map(String.init) ?? ""; mood = song.mood ?? ""
         language = song.language ?? ""; comment = song.comment ?? ""
@@ -2440,11 +2432,6 @@ struct TagEditorView: View {
         cachedSiblingNames.removeAll(keepingCapacity: true)
         cachedArtistChips.removeAll(keepingCapacity: true)
         cachedGenreChips.removeAll(keepingCapacity: true)
-    }
-
-    private static func trimmedOrNil(_ s: String) -> String? {
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? nil : t
     }
 
     // MARK: - 文字编码修正

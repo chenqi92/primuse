@@ -4830,6 +4830,16 @@
 "server_auto_refresh" = "Otomatik yenile";
 "server_auto_refresh_description" = "Primuse açıldığında, ön plana döndüğünde veya yenilediğinizde sunucunun kitaplığını denetler ve yerel kataloğu yalnızca sunucudaki içerik değiştiyse eşzamanlar. Sunucuda tarama başlatmaz.";
 "source_auto_refresh_description" = "Etkinleştirildiğinde, seçili klasörler uygulama başlatıldığında veya ön plana döndüğünde seçilen aralıkla artımlı olarak taranır. Yerel klasörler dosyalar değiştiğinde de güncellenir.";
+"source_auto_download_new_songs" = "Yeni parçaları otomatik indir";
+"source_auto_download_destination" = "Kayıt yeri";
+"source_auto_download_destination_this_device" = "Bu aygıt";
+"scrape_review_edit_metadata" = "Parça bilgilerini düzenle";
+"scrape_manual_title_required" = "Parça adını girin";
+"scrape_manual_date_invalid" = "Geçerli bir tarih girin, örneğin 2024-02-29";
+"scrape_manual_number_invalid" = "Tam sayı girin";
+"scrape_manual_number_range_format" = "%1$lld ile %2$lld arasında bir sayı girin";
+"scrape_badge_manual" = "Özel";
+"source_auto_download_destination_unavailable" = "Geçici olarak kullanılamıyor";
 "source_auto_refresh_interval" = "Yenileme aralığı";
 "server_scan_on_launch" = "Açılışta sunucuda hızlı tarama iste";
 "server_scan_on_launch_description" = "Primuse açıldığında sunucudan arşivdeki değişiklikleri kontrol etmesini ister. Bunun için yönetici izni gerekir. Sunucu bu özelliği desteklemiyorsa veya izniniz yoksa Primuse yalnızca tarama durumunu kontrol eder.";

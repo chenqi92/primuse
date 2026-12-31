@@ -13,6 +13,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
     public var trackNumber: Int?
     public var discNumber: Int?
     public var year: Int?
+    public var releaseDateTag: Int?
     public var genre: String?
     public var lyrics: String?
     public var lyricsLanguageCode: String?
@@ -41,7 +42,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
     public init(
         title: String? = nil, artist: String? = nil, artists: [String]? = nil,
         albumTitle: String? = nil, releaseType: String? = nil, albumArtist: String? = nil,
-        trackNumber: Int? = nil, discNumber: Int? = nil, year: Int? = nil, genre: String? = nil,
+        trackNumber: Int? = nil, discNumber: Int? = nil, year: Int? = nil, releaseDateTag: Int? = nil, genre: String? = nil,
         lyrics: String? = nil, lyricsLanguageCode: String? = nil,
         translatedLyrics: String? = nil, translatedLyricsLanguageCode: String? = nil,
         languageTaggedLyrics: [String: String] = [:], languageTaggedTranslations: [String: String] = [:],
@@ -54,6 +55,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
         self.title = title; self.artist = artist; self.artists = artists
         self.albumTitle = albumTitle; self.releaseType = releaseType; self.albumArtist = albumArtist
         self.trackNumber = trackNumber; self.discNumber = discNumber; self.year = year; self.genre = genre
+        self.releaseDateTag = releaseDateTag
         self.lyrics = lyrics; self.lyricsLanguageCode = lyricsLanguageCode
         self.translatedLyrics = translatedLyrics; self.translatedLyricsLanguageCode = translatedLyricsLanguageCode
         self.languageTaggedLyrics = languageTaggedLyrics
@@ -85,6 +87,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
         trackNumber = trackNumber ?? fallback.trackNumber
         discNumber = discNumber ?? fallback.discNumber
         year = year ?? fallback.year
+        if year == fallback.year { releaseDateTag = releaseDateTag ?? fallback.releaseDateTag }
         genre = genre ?? fallback.genre
         comment = comment ?? fallback.comment
         mood = mood ?? fallback.mood

@@ -4830,6 +4830,16 @@
 "server_auto_refresh" = "Actualizar automáticamente";
 "server_auto_refresh_description" = "Al abrirse, al volver a primer plano o al actualizar, Primuse consulta la biblioteca del servidor y sincroniza el catálogo local solo si el contenido del servidor cambió. No inicia un análisis en el servidor.";
 "source_auto_refresh_description" = "Al activarlo, analiza incrementalmente las carpetas seleccionadas al iniciar o volver al primer plano, según el intervalo elegido. Las carpetas locales también se actualizan cuando cambian los archivos.";
+"source_auto_download_new_songs" = "Descargar canciones nuevas automáticamente";
+"source_auto_download_destination" = "Guardar en";
+"source_auto_download_destination_this_device" = "Este dispositivo";
+"scrape_review_edit_metadata" = "Editar datos de la canción";
+"scrape_manual_title_required" = "Escribe el título de la canción";
+"scrape_manual_date_invalid" = "Ingresa una fecha válida, como 2024-02-29";
+"scrape_manual_number_invalid" = "Escribe un número entero";
+"scrape_manual_number_range_format" = "Escribe un número entre %1$lld y %2$lld";
+"scrape_badge_manual" = "Personalizado";
+"source_auto_download_destination_unavailable" = "No disponible temporalmente";
 "source_auto_refresh_interval" = "Intervalo de actualización";
 "server_scan_on_launch" = "Solicitar análisis rápido del servidor al iniciar";
 "server_scan_on_launch_description" = "Al iniciar, Primuse le pide al servidor que busque cambios en la biblioteca. Se requieren permisos de administrador. Si el servidor no admite la solicitud o no tienes permisos, Primuse solo consulta el estado del análisis.";

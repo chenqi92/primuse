@@ -112,7 +112,7 @@ actor MusicBrainzScraper: AlbumMusicScraper {
                 title: rec.title ?? "",
                 artist: rec.primaryArtistName,
                 album: rec.releases?.first?.title,
-                year: rec.releaseYear,
+                year: rec.releaseYear, releaseDateTag: ArtistReleaseDate.detailTag(from: rec.releases?.first?.date),
                 durationMs: rec.length,
                 genres: rec.tags?.compactMap(\.name), artistAliases: aliases
             ))
@@ -145,7 +145,7 @@ actor MusicBrainzScraper: AlbumMusicScraper {
             title: rec.title ?? "",
             artist: rec.primaryArtistName,
             album: rec.releases?.first?.title,
-            year: rec.releaseYear,
+            year: rec.releaseYear, releaseDateTag: ArtistReleaseDate.detailTag(from: rec.releases?.first?.date),
             genres: rec.tags?.compactMap(\.name),
             artistAliases: aliasesByRecording[rec.id] ?? []
         )
@@ -191,7 +191,7 @@ actor MusicBrainzScraper: AlbumMusicScraper {
         let data = try await throttledRequest(url: components.url!)
         return try JSONDecoder().decode(AlbumSearchResponse.self, from: data).releases.map { release in
             ScraperAlbum(externalID: release.id, source: .musicBrainz, title: release.title,
-                         artist: release.artist, year: release.year,
+                         artist: release.artist, year: release.year, releaseDateTag: ArtistReleaseDate.detailTag(from: release.date),
                          trackCount: release.trackCount ?? release.media?.compactMap(\.trackCount).reduce(0, +),
                          edition: [release.country, release.disambiguation].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
         }
@@ -208,7 +208,7 @@ actor MusicBrainzScraper: AlbumMusicScraper {
             (medium.tracks ?? []).map { track in
                 ScraperDetail(externalId: track.id, source: .musicBrainz, title: track.title,
                               artist: Self.creditName(track.artistCredit) ?? track.recording?.primaryArtistName ?? album.artist,
-                              albumArtist: album.artist, album: album.title, year: album.year,
+                              albumArtist: album.artist, album: album.title, year: album.year, releaseDateTag: ArtistReleaseDate.detailTag(from: album.date),
                               trackNumber: track.position, discNumber: medium.position,
                               durationMs: track.length ?? track.recording?.length)
             }

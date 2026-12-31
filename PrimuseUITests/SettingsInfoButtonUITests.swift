@@ -65,6 +65,52 @@ final class SettingsInfoButtonUITests: XCTestCase {
         }
     }
 
+    func testCustomScrapeEditCanBeDiscardedThenPreviewedAndSaved() {
+        continueAfterFailure = false
+        let app = settingsApp("scraping.fieldRules")
+        app.launchEnvironment.removeValue(forKey: "PRIMUSE_OPEN_SETTINGS")
+        app.launchEnvironment["PRIMUSE_VISUAL_EVIDENCE"] = "scrapeFieldReview"
+        app.launchEnvironment["PRIMUSE_SCRAPE_FIXTURE_AUTO_OPEN"] = "1"
+        app.launchArguments += ["-singleSongScrapeParts", "7", "-scrapeReviewCandidateList", "NO"]
+        addTeardownBlock { @MainActor in
+            app.terminate()
+            let normal = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
+            normal.launch()
+            let home = normal.tabBars.buttons.element(boundBy: 0)
+            if home.waitForExistence(timeout: 12) { home.tap() }
+            XCTAssertTrue(normal.buttons["home.spaceFilter.music"].waitForExistence(timeout: 20))
+        }
+        app.launch()
+        let edit = app.buttons["scrape.review.editMetadata"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 35))
+        attach(app, "scrape-review")
+        let album = app.textFields["scrape.manual.field.album"]
+        for discard in [true, false] {
+            edit.tap()
+            XCTAssertTrue(album.waitForExistence(timeout: 8))
+            XCTAssertEqual(album.value as? String, "Studio Edition")
+            album.tap()
+            album.typeText(discard ? " Discard" : " Live")
+            if !discard {
+                attach(app, "scrape-custom")
+                let date = app.textFields["scrape.manual.field.year"]
+                date.tap()
+                date.typeText("2024-02-29")
+            }
+            app.buttons[discard ? "scrape.manual.cancel" : "scrape.manual.apply"].tap()
+            XCTAssertTrue(edit.waitForExistence(timeout: 8))
+        }
+        edit.tap()
+        XCTAssertTrue(album.waitForExistence(timeout: 8))
+        XCTAssertEqual(album.value as? String, "Studio Edition Live")
+        XCTAssertEqual(app.textFields["scrape.manual.field.year"].value as? String, "2024-02-29")
+        attach(app, "scrape-release-date")
+        app.buttons["scrape.manual.cancel"].tap()
+        app.buttons["scrape.review.save"].tap()
+        XCTAssertTrue(app.buttons["scrape.fixture.open"].waitForExistence(timeout: 12))
+        XCTAssertEqual(app.staticTexts["scrape.fixture.saved"].label, "Studio Edition Live")
+    }
+
     func testCandidateListPreservesSelectionAcrossLayoutsAndSavesAlbum() {
         continueAfterFailure = false
         let app = settingsApp("scraping.fieldRules")

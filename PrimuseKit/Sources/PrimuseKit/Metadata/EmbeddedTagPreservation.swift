@@ -105,7 +105,7 @@ extension EmbeddedTagPreservation {
         case "TPE2", "TP2": return .albumArtist
         case "TALB", "TAL": return .album
         case "TCON", "TCO": return .genre
-        case "TDRC", "TYER", "TDAT", "TIME", "TYE", "TDA", "TIM": return .year
+        case "TDRC", "TYER", "TDAT", "TRDA", "TRD", "TIME", "TYE", "TDA", "TIM": return .year
         case "TRCK", "TRK": return .trackNumber
         case "TPOS", "TPA": return .discNumber
         case "COMM", "COM": return isToolComment(item.payload) ? nil : .comment
@@ -150,6 +150,29 @@ extension EmbeddedTagPreservation {
         case 2: return String(data: bytes, encoding: .utf16BigEndian)
         default: return String(data: bytes, encoding: .utf8) ?? String(data: bytes, encoding: .isoLatin1)
         }
+    }
+
+    /// 标签库只接受完整时间戳。按原有 ID3 版本写回实际精度，避免把年份变成元旦。
+    public static func settingID3Date(_ date: ArtistReleaseDate, in data: Data) throws -> Data {
+        let source = try OrderedTagContainer.items(in: data, format: .mp3)
+        guard data.count >= 10 else { throw Failure.invalidEntry }
+        let version = Int(data[3])
+        func frame(_ name: String, _ value: String) -> Item {
+            Item(ordinal: 0, key: name, payload: Data([0]) + Data(value.utf8), majorVersion: version)
+        }
+        var frames: [Item]
+        if version == 4 {
+            frames = [frame("TDRC", date.text)]
+        } else {
+            frames = [frame(version == 3 ? "TYER" : "TYE", String(date.year))]
+            if let month = date.month, let day = date.day {
+                frames.append(frame(version == 3 ? "TDAT" : "TDA", String(format: "%02d%02d", day, month)))
+            } else if date.month != nil {
+                frames.append(frame(version == 3 ? "TRDA" : "TRD", date.text))
+            }
+        }
+        let updated = merged(source, with: frames, changing: .year, fieldOf: id3Field)
+        return try OrderedTagContainer.replacingID3Tag(in: data, header: data.prefix(6), frames: updated)
     }
 
     private static func restoringID3(_ original: Data, in saved: Data, changing fields: EmbeddedTagFields) throws -> Data {

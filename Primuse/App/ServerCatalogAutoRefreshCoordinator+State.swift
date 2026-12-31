@@ -161,4 +161,40 @@ extension ServerCatalogAutoRefreshCoordinator {
         /// 走查开始前取的专辑指纹; 走查成功提交后记进标记。
         var albumDigest: SubsonicAlbumCatalogDigest? = nil
     }
+
+    /// 只有用户重新登录才能解决的失败: `SourceError.authenticationFailed`, 以及各家
+    /// 服务端自己的认证类错误(群晖的两步验证、密码过期、账号停用等)。
+    static func requiresReauthentication(_ error: Error) -> Bool {
+        if let sourceError = error as? SourceError, case .authenticationFailed = sourceError { return true }
+        return AutomaticOfflineFailureClassifier.classify(error) == .authentication
+    }
+
+    static var hasSeriousThermalPressure: Bool {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal, .fair:
+            false
+        case .serious, .critical:
+            true
+        @unknown default:
+            true
+        }
+    }
+
+    /// Includes the connector's catalogue field revision, so a source last
+    /// checked before its connector kept a new field reads as changed once.
+    /// 不含线路: 换一条线路(手点卡片上的线路、地址刷新)连的还是同一份曲库, 不该当成换了源整库重扫。
+    static func identityFingerprint(for source: MusicSource, includingRoutes: Bool = false) -> String {
+        ServerCatalogAutoRefreshPolicy.identityFingerprint(
+            scope: includingRoutes ? MusicSourceSecurityRevision.scopedFingerprint(for: source)
+                : MusicSourceSecurityRevision.credentialScopedFingerprint(for: source),
+            type: source.type
+        )
+    }
+
+    static func availableDiskBytes() -> Int64 {
+        let path = FileManager.default.primuseDirectoryURL(for: .applicationSupportDirectory).path
+        guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: path),
+              let value = attributes[.systemFreeSize] as? NSNumber else { return 0 }
+        return value.int64Value
+    }
 }

@@ -145,6 +145,7 @@ struct MacSourceAutoRefreshControl: View {
                     }
                     .pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
                 }
+                MacSourceAutoDownloadControl(source: source)
             }
         }
         .padding(10)

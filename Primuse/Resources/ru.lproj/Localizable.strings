@@ -4830,6 +4830,16 @@
 "server_auto_refresh" = "Обновлять автоматически";
 "server_auto_refresh_description" = "При запуске, возвращении на передний план или ручном обновлении Primuse проверяет медиатеку сервера и синхронизирует локальный каталог, только если содержимое на сервере изменилось. Сканирование на сервере не запускается.";
 "source_auto_refresh_description" = "При включении выбранные папки сканируются инкрементально при запуске или возврате в приложение с выбранным интервалом. Локальные папки также обновляются при изменении файлов.";
+"source_auto_download_new_songs" = "Автозагрузка новых песен";
+"source_auto_download_destination" = "Место сохранения";
+"source_auto_download_destination_this_device" = "Это устройство";
+"scrape_review_edit_metadata" = "Изменить данные песни";
+"scrape_manual_title_required" = "Введите название песни";
+"scrape_manual_date_invalid" = "Введите допустимую дату, например 2024-02-29";
+"scrape_manual_number_invalid" = "Введите целое число";
+"scrape_manual_number_range_format" = "Введите число от %1$lld до %2$lld";
+"scrape_badge_manual" = "Своё значение";
+"source_auto_download_destination_unavailable" = "Временно недоступен";
 "source_auto_refresh_interval" = "Интервал обновления";
 "server_scan_on_launch" = "Запрашивать быстрое сканирование на сервере при запуске";
 "server_scan_on_launch_description" = "При запуске Primuse просит сервер проверить, изменилась ли медиатека. Для этого нужны права администратора. Если сервер не поддерживает эту функцию или у вас нет прав, Primuse проверяет только состояние сканирования.";

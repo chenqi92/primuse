@@ -4830,6 +4830,16 @@
 "server_auto_refresh" = "تحديث تلقائي";
 "server_auto_refresh_description" = "عند فتح Primuse أو عودته إلى الواجهة أو عند التحديث يدويًا، يتحقق من مكتبة الخادم ويزامن الفهرس المحلي فقط عند تغيّر محتوى الخادم. لا يبدأ فحصًا على الخادم.";
 "source_auto_refresh_description" = "عند التفعيل، يتم فحص المجلدات المحددة بشكل تزايدي عند التشغيل أو العودة إلى الواجهة، وفق الفاصل المحدد. يتم تحديث المجلدات المحلية أيضًا عند تغير الملفات.";
+"source_auto_download_new_songs" = "تنزيل الأغاني الجديدة تلقائيًا";
+"source_auto_download_destination" = "حفظ في";
+"source_auto_download_destination_this_device" = "هذا الجهاز";
+"scrape_review_edit_metadata" = "تعديل معلومات الأغنية";
+"scrape_manual_title_required" = "أدخل عنوان الأغنية";
+"scrape_manual_date_invalid" = "أدخل تاريخًا صالحًا مثل 2024-02-29";
+"scrape_manual_number_invalid" = "أدخل عددًا صحيحًا";
+"scrape_manual_number_range_format" = "أدخل عددًا بين %1$lld و%2$lld";
+"scrape_badge_manual" = "مخصص";
+"source_auto_download_destination_unavailable" = "غير متاح مؤقتا";
 "source_auto_refresh_interval" = "فاصل التحديث";
 "server_scan_on_launch" = "طلب فحص سريع على الخادم عند التشغيل";
 "server_scan_on_launch_description" = "عند التشغيل، يطلب Primuse من الخادم التحقق من التغييرات في المكتبة. يتطلب ذلك صلاحيات المسؤول. إذا لم يدعم الخادم الطلب أو لم تتوفر الصلاحيات، يكتفي Primuse بالتحقق من حالة الفحص.";
