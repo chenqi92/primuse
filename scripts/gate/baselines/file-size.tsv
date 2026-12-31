@@ -64,7 +64,7 @@ Primuse/Views/Components/BatchSelection/SongBatchActionBar.swift	1022
 Primuse/Views/Components/CachedArtworkView.swift	2765
 Primuse/Views/Components/MediaDetailActionBar.swift	1628
 Primuse/Views/Components/MinimalShell.swift	1253
-Primuse/Views/Components/SongRowView.swift	2639
+Primuse/Views/Components/SongRowView.swift	2626
 Primuse/Views/Components/StoredCoverArtView.swift	2257
 Primuse/Views/ContentView.swift	3542
 Primuse/Views/Home/HomeFoldersSection.swift	2278

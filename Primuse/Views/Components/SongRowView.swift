@@ -174,11 +174,14 @@ struct SongRowView: View {
         }
         // 菜单修饰符跨选择态常驻，iPhone 选择中只把内容清空（空菜单不弹出）：
         // 按开关拆掉修饰符会替换承载菜单的子树，正是 77906e03 修过的崩溃形态。
-        .songRowContextMenu(isEnabled: actionRequest == nil && !actionsOnly) {
+        .songRowContextMenu(isEnabled: actionRequest == nil && !actionsOnly, showsPreview: listAppearance == .list) {
             // Mac 上右键点在多选中选中的行上:菜单作用于全部选中的歌。
             SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
                 if !hidesContextMenuDuringSelection { stableActionMenu(.songRowContextMenu) }
             }
+        } preview: {
+            SongRowMenuPreview(song: song, artistName: library.artistDisplayName(for: song),
+                               containerWidth: songRowContainerWidth, library: library, sourceManager: sourceManager)
         }
         .menuOrder(.fixed)
         #if os(macOS)
@@ -2267,22 +2270,6 @@ private struct SongRowColumnsContainerModifier: ViewModifier {
             allowsAlbum: allowsAlbum && SongRowPreferences.shared.showsAlbumName
         )
         #endif
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func songRowContextMenu<MenuItems: View>(isEnabled: Bool, @ViewBuilder menuItems: () -> MenuItems) -> some View {
-        if isEnabled {
-            contextMenu {
-                menuItems()
-                #if os(macOS)
-                    .labelStyle(.titleAndIcon)
-                #endif
-            }
-        } else {
-            self
-        }
     }
 }
 

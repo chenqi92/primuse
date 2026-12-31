@@ -90,6 +90,38 @@ final class SongLocationUITests: XCTestCase {
         assertDecorativeAppearance("artwork")
     }
 
+    /// 列表行长按浮起来的是不透明的卡片(行自己没有底色,叠在别的行上字会糊在一起);选择模式里长按什么也不弹。
+    func testLongPressOnAPlaylistRowLiftsAnOpaqueCardAndStaysQuietWhileSelecting() {
+        let app = launch("playlist", target: "missing")
+        defer { app.terminate() }
+        dismissStoredSourceAuthenticationAlerts(in: app)
+        func row(_ index: Int) -> XCUIElement {
+            app.scrollViews.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", "Track 000\(index)")).firstMatch
+        }
+        XCTAssertTrue(row(0).waitForExistence(timeout: 30))
+        // 往上推一段:按中间的行,上下都有别的行,菜单也要把它挪开。
+        app.scrollViews.firstMatch.swipeUp(velocity: .slow)
+        let visible = (0...9).filter { row($0).exists && row($0).frame.minY > app.frame.height * 0.2 && row($0).frame.maxY < app.frame.height * 0.8 }
+        guard visible.count >= 3, let target = visible.last, let other = visible.first else {
+            return XCTFail("Not enough rows in the middle of the screen")
+        }
+        row(target).press(forDuration: 1)
+        let select = app.buttons["选择"].firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: 5))
+        attach(app, "playlist-long-press")
+        select.tap()
+        XCTAssertTrue(app.buttons["取消"].firstMatch.waitForExistence(timeout: 5))
+        row(other).press(forDuration: 1.2)
+        XCTAssertFalse(select.waitForExistence(timeout: 2), "No menu while selecting")
+        attach(app, "playlist-long-press-while-selecting")
+        XCTAssertEqual(app.state, .runningForeground)
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["取消"].firstMatch.waitForNonExistence(timeout: 5))
+        row(target).press(forDuration: 1)
+        XCTAssertTrue(select.waitForExistence(timeout: 5), "The menu is back after leaving selection")
+    }
+
     func testTimelineCardsLocateDistantSongAndOpenLongPressActions() {
         assertDecorativeAppearance("timeline")
     }
