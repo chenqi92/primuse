@@ -9251,6 +9251,7 @@
 "duo_era_vintage" = "Vintage Suitcase Player";
 "duo_era_studio" = "Direct-Drive Turntable";
 "duo_era_modern" = "Modern Acrylic Turntable";
+"immersive_vinyl_prefer_disc_face" = "Prefer Disc Artwork";
 "immersive_vinyl_stereo" = "3D Turntable Stage";
 
 "ai_song_tagging_title" = "AI Custom Tags";

@@ -36,13 +36,14 @@ struct VinylPressingAndTurntableTests {
         #expect(VinylRenderPolicy.coverSide(width: 100, height: 300, fullFace: false) == 100)
     }
 
-    @Test("同一张自带盘面图的专辑从自动切换到手选材质时保留歌曲标签")
-    func explicitFinishesKeepSongArtwork() {
-        let choices = VinylPressingStyle.sharedStyles.filter(\.acceptsDiscFace)
-        #expect(choices == [.automatic, .pictureDisc])
-        for style in [VinylPressingStyle.splatter, .translucentCrystal, .classicBlack] {
-            #expect(!VinylPressingStyle(storedValue: style.rawValue).acceptsDiscFace)
-        }
+    @Test("黑胶默认忽略盘面文件，开启后只有自动配胶和全盘画胶使用盘面图")
+    func vinylDiscArtworkIsOptIn() {
+        let styles = VinylPressingStyle.allCases
+        #expect(styles.allSatisfy { !$0.usesDiscFace() })
+        #expect(styles.filter { $0.usesDiscFace(preferred: true) } == [.automatic, .pictureDisc])
+        #expect(styles.allSatisfy { !$0.usesDiscFace(preferred: false) })
+        #expect(!VinylPressingStyle.automaticPool.contains(.pictureDisc))
+        #expect(VinylPressingStyle.pictureDisc.resolved(seed: "album") == .pictureDisc)
     }
 
     @Test("Ordinary turntable inherits the legacy selection only until it gets its own selection")

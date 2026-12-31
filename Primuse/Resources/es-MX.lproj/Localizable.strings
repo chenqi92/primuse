@@ -9388,6 +9388,7 @@
 "duo_era_vintage" = "Tocadiscos de maleta";
 "duo_era_studio" = "Tracción directa";
 "duo_era_modern" = "Acrílico moderno";
+"immersive_vinyl_prefer_disc_face" = "Preferir imagen del disco";
 "immersive_vinyl_stereo" = "Escenario 3D";
 
 "ai_song_tagging_title" = "Etiquetas personalizadas con IA";

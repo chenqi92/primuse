@@ -9388,6 +9388,7 @@
 "duo_era_vintage" = "เครื่องเล่นกระเป๋าวินเทจ";
 "duo_era_studio" = "ไดเรกต์ไดรฟ์โลหะ";
 "duo_era_modern" = "อะคริลิกลอยตัวสมัยใหม่";
+"immersive_vinyl_prefer_disc_face" = "ใช้ภาพหน้าดิสก์ก่อน";
 "immersive_vinyl_stereo" = "เวทีแผ่นเสียง 3 มิติ";
 
 "ai_song_tagging_title" = "แท็กกำหนดเองด้วย AI";

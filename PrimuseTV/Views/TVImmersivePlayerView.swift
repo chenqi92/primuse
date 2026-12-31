@@ -174,9 +174,9 @@ struct TVImmersivePlayerView: View {
     @State private var showsQueue = false
     @State private var showsDiscPosition = false
     @State private var hasResolvedArtwork = true
-    /// 黑胶唱机的盘面图(专辑文件夹里的 disc / cd 图),在黑胶与光盘效果下查找。
     @AppStorage(ImmersiveDiscStyle.storageKey) private var discStyle = ImmersiveDiscStyle.vinyl
     @State private var discPosition = ImmersiveDiscPosition()
+    private var vinyl = ImmersiveVinylPreferences()
     @State private var discFace: ImmersiveDiscFace?
     @State var gallerySongs: [TVSong] = []
     @State var galleryLoadTask: Task<Void, Never>?
@@ -674,7 +674,7 @@ struct TVImmersivePlayerView: View {
     // MARK: - 画面
 
     private var discFaceSongID: String? {
-        guard presentationEffect.scene == .vinylDeck else { return nil }
+        guard presentationEffect.scene == .vinylDeck, vinyl.usesDiscFace(for: discStyle) else { return nil }
         let songID = store.nowPlaying.songID
         return songID.isEmpty ? nil : songID
     }

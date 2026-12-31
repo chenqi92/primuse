@@ -147,6 +147,7 @@ private struct VinylMetalRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ view: VinylMetalHostView, context: Context) {
+        context.coordinator.labelRotation = context.environment.immersiveVinylRotation
         context.coordinator.apply(
             modeIndex: modeIndex, seedPhase: seedPhase,
             colorA: colorA, colorB: colorB, wantsSpin: wantsSpin, spinPeriod: spinPeriod,
@@ -233,6 +234,7 @@ private struct VinylMetalRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ view: VinylMetalHostView, context: Context) {
+        context.coordinator.labelRotation = context.environment.immersiveVinylRotation
         context.coordinator.apply(
             modeIndex: modeIndex, seedPhase: seedPhase,
             colorA: colorA, colorB: colorB, wantsSpin: wantsSpin, spinPeriod: spinPeriod,
@@ -428,6 +430,7 @@ final class VinylMetalCoordinator {
     private var extractedSecondary: SIMD3<Float>?
 
     private var rotationRadians: Double = 0
+    fileprivate weak var labelRotation: ImmersiveVinylRotation?
     private var fluidTime: Double = 0
     private var waveBass: Float = 0
     private var usesTurntableTint: Bool { modeIndex >= VinylPressingStyle.moonPearl.metalShaderIndex }
@@ -781,6 +784,7 @@ final class VinylMetalCoordinator {
         if spinVelocity > 0.001 {
             rotationRadians = (rotationRadians + dt * omega * spinVelocity)
                 .truncatingRemainder(dividingBy: .pi * 200.0)
+            labelRotation?.radians = rotationRadians
             fluidTime += dt * (0.30 + 0.42 * spinVelocity)
         } else if (modeIndex == 5 && sloshResidue > 0.008) || (!usesTurntableTint && sensor.isMotionAwake) {
             spinVelocity = 0

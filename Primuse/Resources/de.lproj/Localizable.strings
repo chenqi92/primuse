@@ -9482,6 +9482,7 @@
 "duo_era_vintage" = "Retro-Kofferplattenspieler";
 "duo_era_studio" = "Direktantrieb-Plattenspieler";
 "duo_era_modern" = "Moderner Acryl-Plattenspieler";
+"immersive_vinyl_prefer_disc_face" = "Disc-Bild bevorzugen";
 "immersive_vinyl_stereo" = "3D-Plattenspielerbühne";
 
 "ai_song_tagging_title" = "KI-Eigene Tags";

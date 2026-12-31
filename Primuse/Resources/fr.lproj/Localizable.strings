@@ -9482,6 +9482,7 @@
 "duo_era_vintage" = "Électrophone valise";
 "duo_era_studio" = "Platine à entraînement direct";
 "duo_era_modern" = "Platine acrylique moderne";
+"immersive_vinyl_prefer_disc_face" = "Privilégier l’image du disque";
 "immersive_vinyl_stereo" = "Scène vinyle 3D";
 
 "ai_song_tagging_title" = "Tags personnalisés IA";

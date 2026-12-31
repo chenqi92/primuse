@@ -63,6 +63,7 @@ struct MacImmersivePlayerView: View {
     @State private var hasResolvedArtwork = true
     @AppStorage(ImmersiveDiscStyle.storageKey) private var discStyle = ImmersiveDiscStyle.vinyl
     @State private var discPosition = ImmersiveDiscPosition()
+    private var vinyl = ImmersiveVinylPreferences()
     @State private var discFace: ImmersiveDiscFace?
     @State private var gallerySongs: [Song] = [] // crash-pattern: allow library-array-property bounded up to 14 sampled gallery songs for immersive backdrop
     @State private var flowNeighbors = AlbumFlowNeighbors()
@@ -169,9 +170,8 @@ struct MacImmersivePlayerView: View {
         )
     }
 
-    /// 黑胶唱机的盘面图(专辑文件夹里的 disc / cd 图),在黑胶与光盘效果下查找。
     private var discFaceSongID: String? {
-        guard presentationEffect.scene == .vinylDeck else { return nil }
+        guard presentationEffect.scene == .vinylDeck, vinyl.usesDiscFace(for: discStyle) else { return nil }
         return player.currentSong?.id
     }
 

@@ -9388,6 +9388,7 @@
 "duo_era_vintage" = "Винтажный чемоданчик";
 "duo_era_studio" = "Прямой привод";
 "duo_era_modern" = "Современный акрил";
+"immersive_vinyl_prefer_disc_face" = "Предпочитать рисунок диска";
 "immersive_vinyl_stereo" = "Объёмная сцена 3D";
 
 "ai_song_tagging_title" = "Пользовательские теги ИИ";

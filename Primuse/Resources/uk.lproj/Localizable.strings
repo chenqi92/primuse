@@ -9388,6 +9388,7 @@
 "duo_era_vintage" = "Вінтажна валізка";
 "duo_era_studio" = "Прямий привід";
 "duo_era_modern" = "Сучасний акрил";
+"immersive_vinyl_prefer_disc_face" = "Віддавати перевагу зображенню диска";
 "immersive_vinyl_stereo" = "Об’ємна сцена 3D";
 
 "ai_song_tagging_title" = "Власні теги ШІ";

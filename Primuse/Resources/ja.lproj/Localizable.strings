@@ -9483,6 +9483,7 @@
 "duo_era_vintage" = "レトロポータブル";
 "duo_era_studio" = "ダイレクトドライブ";
 "duo_era_modern" = "モダンアクリル";
+"immersive_vinyl_prefer_disc_face" = "ディスク画像を優先";
 "immersive_vinyl_stereo" = "立体ターンテーブル";
 
 "ai_song_tagging_title" = "AIカスタムタグ";

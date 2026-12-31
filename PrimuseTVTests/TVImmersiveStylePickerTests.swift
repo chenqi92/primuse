@@ -16,6 +16,7 @@ final class TVImmersiveStylePickerTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: ImmersiveVinylStereoPreferences.stereoStorageKey)
         defaults.set(false, forKey: VinylPressingStyle.turntableCoverRotatesKey)
+        defaults.set(VinylPressingStyle.pictureDisc.rawValue, forKey: VinylPressingStyle.storageKey)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
@@ -35,14 +36,19 @@ final class TVImmersiveStylePickerTests: XCTestCase {
                                         isPlaying: true, progress: 0.2, songID: "a")
         let deck = ImmersiveStereoTurntableView(track: track, palette: .fallback, diameter: 500,
                                                discStyle: .vinyl, discFace: face, isSpinning: true,
-                                               reduceMotion: false) { _ in Color.black }
+                                               reduceMotion: false) { _ in Color.white }
         window.rootViewController = UIHostingController(rootView: deck.defaultAppStorage(defaults))
         window.makeKeyAndVisible()
-        // 在左侧音槽上取样。白色横条随盘转时会离开这块区域，关闭开关后应回到原位。
+        // 盘面图横条在圆标外。先验证同曲默认忽略，再打开盘面图，最后关闭并回到封面。
         let sample = CGRect(x: window.bounds.midX - 184, y: window.bounds.midY - 6, width: 28, height: 12)
-        for _ in 0..<30 where brightPixelCount(in: window, rect: sample) < 250 {
+        let outsideStripe = sample.offsetBy(dx: 0, dy: -46)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertGreaterThan(brightPixelCount(in: window, rect: outsideStripe), 250)
+        defaults.set(true, forKey: VinylPressingStyle.prefersDiscFaceKey)
+        for _ in 0..<30 where brightPixelCount(in: window, rect: outsideStripe) > 80 {
             try await Task.sleep(for: .milliseconds(100))
         }
+        XCTAssertLessThan(brightPixelCount(in: window, rect: outsideStripe), 80)
         XCTAssertGreaterThan(brightPixelCount(in: window, rect: sample), 250)
         try await Task.sleep(for: .milliseconds(800))
         XCTAssertGreaterThan(brightPixelCount(in: window, rect: sample), 250)
@@ -52,6 +58,15 @@ final class TVImmersiveStylePickerTests: XCTestCase {
         defaults.set(false, forKey: VinylPressingStyle.turntableCoverRotatesKey)
         try await Task.sleep(for: .milliseconds(350))
         XCTAssertGreaterThan(brightPixelCount(in: window, rect: sample), 250)
+        defaults.set(false, forKey: VinylPressingStyle.prefersDiscFaceKey)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertGreaterThan(brightPixelCount(in: window, rect: outsideStripe), 250)
+
+        defaults.set(VinylPressingStyle.classicBlack.rawValue, forKey: VinylPressingStyle.storageKey)
+        defaults.set(true, forKey: VinylPressingStyle.prefersDiscFaceKey)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertLessThan(brightPixelCount(in: window, rect: sample), 80)
+        XCTAssertGreaterThan(brightPixelCount(in: window, rect: sample.offsetBy(dx: 100, dy: 0)), 250)
     }
 
     #if targetEnvironment(simulator)
@@ -86,13 +101,14 @@ final class TVImmersiveStylePickerTests: XCTestCase {
         marker.font = .boldSystemFont(ofSize: 88)
         marker.textColor = .white
         marker.backgroundColor = .systemIndigo
+        var platter: ImmersiveVinylRotation?
         func content(_ style: ImmersiveDiscStyle, playing: Bool = true, reduceMotion: Bool = false) -> some View {
             let track = ImmersiveStageTrack(title: "A", artist: "B", album: "C", format: "FLAC",
                                             isPlaying: playing, progress: 0.2, songID: "a")
             return HStack {
                 ImmersiveStereoTurntableView(track: track, palette: .fallback, diameter: 500, discStyle: style,
                                               isSpinning: playing, reduceMotion: reduceMotion) { _ in
-                    ArtworkMarker(view: marker)
+                    ArtworkMarker(view: marker) { platter = $0 }
                 }
                 TVImmersiveDiscPanel(discStyle: .constant(style), discPosition: .init(defaults: defaults)) {}
             }
@@ -105,45 +121,74 @@ final class TVImmersiveStylePickerTests: XCTestCase {
             let right = layer.convert(CGPoint(x: 100, y: 0), to: nil)
             return atan2(right.y - origin.y, right.x - origin.x)
         }
+        func assertAligned(file: StaticString = #filePath, line: UInt = #line) throws {
+            let angle = try XCTUnwrap(platter).radians
+            let delta = try labelAngle() - angle
+            XCTAssertEqual(atan2(sin(delta), cos(delta)), 0, accuracy: 0.035, file: file, line: line)
+        }
 
         let host = UIHostingController(rootView: content(.vinyl))
         window.rootViewController = host
         window.makeKeyAndVisible()
         try await Task.sleep(for: .milliseconds(650))
-        let toggle = try XCTUnwrap(rotationSwitch(in: window))
+        let discToggleID = "immersiveVinylPrefersDiscFaceToggle"
+        XCTAssertNil(panelSwitch(in: window, id: discToggleID))
+        let toggle = try XCTUnwrap(panelSwitch(in: window))
         XCTAssertEqual(toggle.accessibilityLabel, String(localized: "vinyl_cover_rotates"))
         XCTAssertEqual(toggle.accessibilityValue, PMString("ext.tv.sources.status.enabled"))
         let initial = try labelAngle()
+        try assertAligned()
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertGreaterThan(try labelAngle() - initial, 0.04)
+        try assertAligned()
         XCTAssertTrue(toggle.accessibilityActivate())
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
         XCTAssertEqual(try labelAngle(), 0, accuracy: 0.001)
         try await Task.sleep(for: .milliseconds(850))
         XCTAssertEqual(try labelAngle(), 0, accuracy: 0.001)
+        XCTAssertGreaterThan(try XCTUnwrap(platter).radians, initial + 0.15)
 
+        defaults.set(VinylPressingStyle.automatic.rawValue, forKey: VinylPressingStyle.storageKey)
+        try await Task.sleep(for: .milliseconds(350))
+        let preferDisc = try XCTUnwrap(panelSwitch(in: window, id: discToggleID))
+        XCTAssertEqual(preferDisc.accessibilityValue, PMString("ext.tv.sources.status.disabled"))
+        XCTAssertTrue(preferDisc.accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(defaults.bool(forKey: VinylPressingStyle.prefersDiscFaceKey))
         host.rootView = content(.compactDisc)
         try await Task.sleep(for: .milliseconds(450))
-        XCTAssertNil(rotationSwitch(in: window))
+        XCTAssertNil(panelSwitch(in: window))
+        XCTAssertNil(panelSwitch(in: window, id: discToggleID))
+        defaults.set(VinylPressingStyle.pictureDisc.rawValue, forKey: VinylPressingStyle.storageKey)
         host.rootView = content(.vinyl)
         try await Task.sleep(for: .milliseconds(450))
-        let reopened = try XCTUnwrap(rotationSwitch(in: window))
+        XCTAssertEqual(panelSwitch(in: window, id: discToggleID)?.accessibilityValue, PMString("ext.tv.sources.status.enabled"))
+        let reopened = try XCTUnwrap(panelSwitch(in: window))
         XCTAssertEqual(reopened.accessibilityValue, PMString("ext.tv.sources.status.disabled"))
         XCTAssertEqual(try labelAngle(), 0, accuracy: 0.001)
         XCTAssertTrue(reopened.accessibilityActivate())
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(defaults.object(forKey: key) as? Bool, true)
         XCTAssertGreaterThan(try labelAngle(), 0.04)
+        try assertAligned()
+        defaults.set(VinylPressingStyle.classicBlack.rawValue, forKey: VinylPressingStyle.storageKey)
+        try await Task.sleep(for: .milliseconds(350))
+        try assertAligned()
+        let beforePause = try labelAngle()
         host.rootView = content(.vinyl, playing: false)
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(for: .milliseconds(200))
+        try assertAligned()
+        try await Task.sleep(for: .seconds(TurntableChoreographyPolicy.spinDownDuration))
         let paused = try labelAngle()
-        XCTAssertGreaterThan(paused, 0.04)
+        XCTAssertGreaterThan(paused, beforePause + 0.02)
+        try assertAligned()
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertEqual(try labelAngle(), paused, accuracy: 0.001)
         host.rootView = content(.vinyl)
         try await Task.sleep(for: .milliseconds(450))
         XCTAssertGreaterThan(try labelAngle() - paused, 0.04)
+        try assertAligned()
         host.rootView = content(.vinyl, reduceMotion: true)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(try labelAngle(), 0, accuracy: 0.001)
@@ -154,7 +199,7 @@ final class TVImmersiveStylePickerTests: XCTestCase {
         let tilted = try labelAngle()
         try await Task.sleep(for: .milliseconds(600))
         XCTAssertGreaterThan(try labelAngle() - tilted, 0.05)
-        XCTAssertTrue(try XCTUnwrap(rotationSwitch(in: window)).accessibilityActivate())
+        XCTAssertTrue(try XCTUnwrap(panelSwitch(in: window)).accessibilityActivate())
         try await Task.sleep(for: .milliseconds(400))
         let fixed = try labelAngle()
         try await Task.sleep(for: .milliseconds(600))
@@ -165,16 +210,19 @@ final class TVImmersiveStylePickerTests: XCTestCase {
 
     private struct ArtworkMarker: UIViewRepresentable {
         let view: UIView
+        let onRotation: @MainActor (ImmersiveVinylRotation?) -> Void
         func makeUIView(context: Context) -> UIView { view }
-        func updateUIView(_ uiView: UIView, context: Context) {}
+        func updateUIView(_ uiView: UIView, context: Context) {
+            onRotation(context.environment.immersiveVinylRotation)
+        }
     }
 
-    private func rotationSwitch(in root: NSObject) -> NSObject? {
+    private func panelSwitch(in root: NSObject, id: String = "playerTurntableCoverRotatesToggle") -> NSObject? {
         var visited = Set<ObjectIdentifier>()
         func find(_ node: NSObject) -> NSObject? {
             guard visited.insert(ObjectIdentifier(node)).inserted else { return nil }
             if node.responds(to: NSSelectorFromString("accessibilityIdentifier")),
-               node.value(forKey: "accessibilityIdentifier") as? String == "playerTurntableCoverRotatesToggle" {
+               node.value(forKey: "accessibilityIdentifier") as? String == id {
                 return node
             }
             let count = node.accessibilityElementCount()

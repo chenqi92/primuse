@@ -10,13 +10,27 @@ enum ImmersiveVinylStereoPreferences {
     static let stereoEnabledByDefault = true
 }
 
+@MainActor
+struct ImmersiveVinylPreferences: DynamicProperty {
+    @AppStorage(VinylPressingStyle.storageKey) private var rawValue = VinylPressingStyle.defaultValue.rawValue
+    @AppStorage(VinylPressingStyle.prefersDiscFaceKey) var prefersDiscFace = VinylPressingStyle.prefersDiscFaceByDefault
+
+    var pressing: VinylPressingStyle {
+        get { VinylPressingStyle(storedValue: rawValue) }
+        nonmutating set { rawValue = newValue.rawValue }
+    }
+
+    func usesDiscFace(for style: ImmersiveDiscStyle) -> Bool {
+        style == .compactDisc || pressing.usesDiscFace(preferred: prefersDiscFace)
+    }
+}
+
 struct ImmersiveDiscMenu: View {
     @Binding var style: ImmersiveDiscStyle
     var position: ImmersiveDiscPosition
     @AppStorage(ImmersiveVinylStereoPreferences.stereoStorageKey)
     private var stereoEnabled = ImmersiveVinylStereoPreferences.stereoEnabledByDefault
-    @AppStorage(VinylPressingStyle.storageKey)
-    private var pressingRawValue = VinylPressingStyle.defaultValue.rawValue
+    private var vinyl = ImmersiveVinylPreferences()
 
     var body: some View {
         Picker("immersive_disc_style", selection: $style) {
@@ -33,17 +47,23 @@ struct ImmersiveDiscMenu: View {
             Menu {
                 VinylPressingMenuPicker(
                     selection: Binding(
-                        get: { VinylPressingStyle(storedValue: pressingRawValue) },
-                        set: { pressingRawValue = $0.rawValue }
+                        get: { vinyl.pressing },
+                        set: { vinyl.pressing = $0 }
                     ),
                     titleKey: "vinyl_pressing_title"
                 )
                 .pickerStyle(.inline)
             } label: {
                 Label(
-                    LocalizedStringKey(VinylPressingStyle(storedValue: pressingRawValue).titleKey),
+                    LocalizedStringKey(vinyl.pressing.titleKey),
                     systemImage: "swatchpalette"
                 )
+            }
+            if vinyl.pressing.supportsDiscFace {
+                Toggle(isOn: vinyl.$prefersDiscFace) {
+                    Label("immersive_vinyl_prefer_disc_face", systemImage: "opticaldisc")
+                }
+                .accessibilityIdentifier("immersiveVinylPrefersDiscFaceToggle")
             }
         }
 
@@ -56,6 +76,7 @@ struct ImmersiveDiscMenu: View {
 extension EnvironmentValues {
     /// 只在沉浸唱盘内指定节拍，普通播放页的唱盘保留原来的刷新策略。
     @Entry var immersiveVinylFramesPerSecond: Int? = nil
+    @Entry var immersiveVinylRotation: ImmersiveVinylRotation? = nil
 }
 
 struct ImmersiveDiscFace {
@@ -69,51 +90,34 @@ struct ImmersiveDiscFace {
         cacheKey = "disc-face|" + assetID
     }
 
-    func matching(_ track: String, style: VinylPressingStyle = .automatic) -> Self? {
-        songID == track && style.acceptsDiscFace ? self : nil
+    func matching(_ track: String) -> Self? {
+        songID == track ? self : nil
     }
 }
 
-#if os(tvOS)
-/// 电视端的动态封面独立于 Metal 盘面。立体唱台沿用舞台时钟，平面只刷新圆标。
-private struct TVVinylLabelRotation: ViewModifier {
-    let enabled: Bool
-    let spinning: Bool
-    let period: TimeInterval
-    let stageDate: Date?
+/// 由 Metal 转盘的显示回调发布角度，圆标跟随同一段启停惯性。
+@MainActor @Observable
+final class ImmersiveVinylRotation {
+    var radians: Double = 0
+}
 
-    @Environment(\.immersiveVinylFramesPerSecond) private var fps
-    @State private var restingAngle: Double = 0
-    @State private var startedAt: Date?
-
-    private func angle(at date: Date) -> Angle {
-        guard enabled else { return .zero }
-        let elapsed = startedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0
-        return .degrees(restingAngle + elapsed.truncatingRemainder(dividingBy: period) * 360 / period)
-    }
+/// 平面和立体唱台切换时会短暂共存，各自的封面只读自己的转盘。
+private struct VinylRotationScope: ViewModifier {
+    @State private var rotation = ImmersiveVinylRotation()
 
     func body(content: Content) -> some View {
-        let running = enabled && spinning
-        Group {
-            if let stageDate {
-                content.rotationEffect(angle(at: stageDate))
-            } else {
-                TimelineView(.animation(minimumInterval: 1 / Double(fps ?? 60), paused: !running)) { frame in
-                    content.rotationEffect(angle(at: frame.date))
-                }
-            }
-        }
-        .onChange(of: running, initial: true) { _, active in
-            let now = Date.now
-            restingAngle = angle(at: now).degrees.truncatingRemainder(dividingBy: 360)
-            startedAt = active ? now : nil
-        }
-        .onChange(of: enabled) { _, enabled in
-            if !enabled { restingAngle = 0 }
-        }
+        content.environment(\.immersiveVinylRotation, rotation)
     }
 }
-#endif
+
+private struct VinylLabelRotation: ViewModifier {
+    let enabled: Bool
+    @Environment(\.immersiveVinylRotation) private var rotation
+
+    func body(content: Content) -> some View {
+        content.rotationEffect(.radians(enabled ? (rotation?.radians ?? 0) : 0))
+    }
+}
 
 /// 盘面常驻，切歌退场使用轻量快照，避免重建 Metal 图层。
 struct ImmersiveStereoTurntableView<Artwork: View>: View {
@@ -142,8 +146,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
 
     @AppStorage(ImmersiveVinylStereoPreferences.stereoStorageKey)
     private var stereoEnabled = ImmersiveVinylStereoPreferences.stereoEnabledByDefault
-    @AppStorage(VinylPressingStyle.storageKey)
-    private var pressingRawValue = VinylPressingStyle.defaultValue.rawValue
+    private var vinyl = ImmersiveVinylPreferences()
 
     @State private var displayedSeed = ""
     @State private var displayedPalette = ImmersiveArtworkPalette.fallback
@@ -245,10 +248,6 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
         return trackIdentity
     }
 
-    private var pressingStyle: VinylPressingStyle {
-        VinylPressingStyle(storedValue: pressingRawValue)
-    }
-
     private struct Platter: Equatable {
         let track: String
         let style: VinylPressingStyle
@@ -261,7 +260,8 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
     }
 
     private var platter: Platter {
-        if let face = discFace?.matching(trackIdentity, style: pressingStyle) {
+        let pressingStyle = vinyl.pressing
+        if vinyl.usesDiscFace(for: .vinyl), let face = discFace?.matching(trackIdentity) {
             return Platter(track: trackIdentity, style: .pictureDisc, key: face.cacheKey, image: face.image)
         }
         #if !os(tvOS)
@@ -383,7 +383,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                             .zIndex(1)
                     }
 
-                    activeMetalDiscLayer(current, diameter: vinylDiameter, stageDate: context.date)
+                    activeMetalDiscLayer(current, diameter: vinylDiameter, specBox: stageMotion.specularBox)
                         .position(x: platterCenter.x + pose.parallaxX * 0.16, y: platterCenter.y - diameter * 0.006)
                         .zIndex(2)
 
@@ -518,7 +518,7 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                     .zIndex(0)
             }
 
-            activeMetalDiscLayer(platter, diameter: vinylDiameter, stageDate: nil)
+            activeMetalDiscLayer(platter, diameter: vinylDiameter, specBox: nil)
                 .position(platterCenter)
                 .zIndex(1)
 
@@ -606,28 +606,37 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
 
     private func activeMetalDiscLayer(
         _ current: Platter, diameter: CGFloat,
-        stageDate: Date?
+        specBox: VinylSpecularShiftBox?
     ) -> some View {
         let seed = currentSeed
+        #if os(tvOS)
+        // 电视的盘面图和动态封面共用一层，避免换图时移除封面再等 Metal 上传。
+        let labelSide = diameter * (current.style == .pictureDisc ? 0.947 : 0.352)
+        let texture: CGImage? = nil
+        #else
         let labelSide = diameter * 0.352
+        let texture = current.image
+        #endif
         let activeStyle = current.style
         let priority: VinylMetalStagePriority = diameter < 220 ? .settingsPreview : .immersiveModal
-        let specBox: VinylSpecularShiftBox? = stageDate != nil ? stageMotion.specularBox : nil
 
         return ZStack {
-            if current.image == nil {
-                artwork(labelSide)
-                    .id(current.track)
-                    .frame(width: labelSide, height: labelSide)
-                    .clipShape(Circle())
+            if texture == nil {
+                Group {
                     #if os(tvOS)
-                    .modifier(TVVinylLabelRotation(
-                        enabled: rotatesCover && !reduceMotion,
-                        spinning: isSpinning && !isArmLiftedForSwitch,
-                        period: activeStyle.turntableSpinPeriod,
-                        stageDate: stageDate
-                    ))
+                    if let face = current.image {
+                        Image(decorative: face, scale: 1).resizable().scaledToFill()
+                    } else {
+                        artwork(labelSide)
+                    }
+                    #else
+                    artwork(labelSide)
                     #endif
+                }
+                .id(current.track)
+                .frame(width: labelSide, height: labelSide)
+                .clipShape(Circle())
+                .modifier(VinylLabelRotation(enabled: rotatesCover && !reduceMotion))
             }
 
             VinylMetalDiscView(
@@ -643,13 +652,14 @@ struct ImmersiveStereoTurntableView<Artwork: View>: View {
                 },
                 specularShiftDegrees: 0,
                 specularShiftBox: specBox,
-                coverImage: current.image,
-                coverCacheKey: current.key,
+                coverImage: texture,
+                coverCacheKey: texture == nil ? "" : current.key,
                 rotatesCover: rotatesCover,
                 reduceMotion: reduceMotion,
                 stagePriority: priority
             )
         }
+        .modifier(VinylRotationScope())
         .modifier(StereoStageDiscSwapMotion(
             progress: incomingProgress,
             direction: activeSwapDirection,

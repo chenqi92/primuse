@@ -9482,6 +9482,7 @@
 "duo_era_vintage" = "빈티지 케이스 턴테이블";
 "duo_era_studio" = "다이렉트 드라이브";
 "duo_era_modern" = "모던 아크릴 턴테이블";
+"immersive_vinyl_prefer_disc_face" = "디스크 이미지 우선 사용";
 "immersive_vinyl_stereo" = "입체 턴테이블 무대";
 
 "ai_song_tagging_title" = "AI 사용자 태그";

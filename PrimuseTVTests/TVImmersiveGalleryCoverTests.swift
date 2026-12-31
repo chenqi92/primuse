@@ -7,18 +7,14 @@ import XCTest
 /// 沉浸播放页的封面画廊从曲库里挑哪些封面,曲库答不了时怎么办。
 @MainActor
 final class TVImmersiveGalleryCoverTests: XCTestCase {
-    func testSongChangeRejectsLateDiscAndManualFinishKeepsCenterCover() throws {
+    func testSongChangeRejectsLateDisc() throws {
         let context = try XCTUnwrap(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
                                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         let image = try XCTUnwrap(context.makeImage())
         let first = ImmersiveDiscFace(songID: "a", image: image, assetID: "album/disc1")
         let next = ImmersiveDiscFace(songID: "b", image: image, assetID: "album/disc2")
         XCTAssertNil(first.matching("b"))
-        XCTAssertNil(first.matching("b", style: .pictureDisc))
-        XCTAssertNil(next.matching("b", style: .splatter))
-        XCTAssertNil(next.matching("b", style: .translucentCrystal))
         XCTAssertTrue(next.matching("b")?.image === image)
-        XCTAssertTrue(next.matching("b", style: .pictureDisc)?.image === image)
         XCTAssertNotEqual(first.cacheKey, next.cacheKey)
         XCTAssertNotEqual(next.cacheKey, "b")
     }

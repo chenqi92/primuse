@@ -9388,6 +9388,7 @@
 "duo_era_vintage" = "Gramofon walizkowy";
 "duo_era_studio" = "Napęd bezpośredni";
 "duo_era_modern" = "Nowoczesny akryl";
+"immersive_vinyl_prefer_disc_face" = "Preferuj grafikę płyty";
 "immersive_vinyl_stereo" = "Scena 3D gramofonu";
 
 "ai_song_tagging_title" = "Własne tagi AI";

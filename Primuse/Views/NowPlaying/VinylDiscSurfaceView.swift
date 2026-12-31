@@ -473,7 +473,7 @@ struct VinylUniforms: Sendable {
 
 extension VinylMetalSharedAssets {
     #if os(tvOS)
-    nonisolated static let turntableShader = ""
+    nonisolated static let turntableShader = "#define PRIMUSE_LAYERED_ARTWORK"
     #endif
     nonisolated static let shaderSource = #"""
     #include <metal_stdlib>
@@ -488,14 +488,8 @@ extension VinylMetalSharedAssets {
         float4 liquidAxes;   // x=poolDir.x, y=poolDir.y, z=tangentDir.x, w=tangentDir.y
         float4 liquidWave;   // x=amp1, y=amp2, z=wallCrestAmp, w=amp3
         float4 liquidPhases; // x=phase1, y=phase2, z=phase3, w=bubbleDriftPhase
-        float4 drop0;        // x=centerX, y=centerY, z=radSq, w=tintBias
-        float4 drop1;
-        float4 drop2;
-        float4 drop3;
-        float4 drop4;
-        float4 drop5;
-        float4 drop6;
-        float4 drop7;
+        float4 drop0, drop1, drop2, drop3;
+        float4 drop4, drop5, drop6, drop7;
     };
 
     struct QuadVarying {
@@ -684,6 +678,9 @@ extension VinylMetalSharedAssets {
         float2 dirP = p / max(r, 0.0001);
 
         bool isPicture = (mode == 6) && hasCover;
+        #ifdef PRIMUSE_LAYERED_ARTWORK
+        isPicture = mode == 6;
+        #endif
         float labelR = isPicture ? 1.0 : (mode >= 10 ? 0.34 : (mode >= 7 ? 0.50 : 0.368));
 
         // 中心圆标区快速通道：跳过整套音槽三角函数与 `atan2`，节省 ~14% 片元开销
@@ -777,7 +774,7 @@ extension VinylMetalSharedAssets {
 
         if (isPicture) {
             float2 labelUV = 0.5 + pCover * 0.5;
-            bodyColor = coverTex.sample(smp, labelUV, bias(-0.35f)).rgb;
+            bodyColor = hasCover ? coverTex.sample(smp, labelUV, bias(-0.35f)).rgb : float3(0.0);
             bodyAlpha = 0.985;
         } else if (mode == 1) {
             float shifted = fmod(rotAngle + seedPhase, 6.2831853);
@@ -988,6 +985,11 @@ extension VinylMetalSharedAssets {
         float spindleRim = 1.0 / (1.0 + spd * spd);
         bodyColor = mix(bodyColor, float3(0.82, 0.84, 0.88), spindleRim * 0.68);
 
+        if (isPicture && !hasCover) {
+            // 动态封面在下层，这里仅合成音槽高光、轴心和边缘。
+            float alpha = saturate(max(max(bodyColor.r, bodyColor.g), bodyColor.b) + 0.05 - grooveRelief * 0.04);
+            return float4(saturate(bodyColor), alpha) * discMask;
+        }
         float fgAlpha = saturate(bodyAlpha) * discMask;
         float bgShadow = (r > 0.5) ? softDropShadow * (1.0 - fgAlpha) : 0.0;
         float outAlpha = saturate(fgAlpha + bgShadow);

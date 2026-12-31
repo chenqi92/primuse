@@ -86,7 +86,7 @@ enum OfflineSettingsCatalog {
     ]
 
     private static let playerKeys: Set<String> = [
-        "immersiveDiscStyle",
+        "immersiveDiscStyle", VinylPressingStyle.prefersDiscFaceKey,
         "lyricsInterludeAlwaysVisible",
         "motionArtworkServiceSource",
         "playerAirPlayBluetoothGlyph",

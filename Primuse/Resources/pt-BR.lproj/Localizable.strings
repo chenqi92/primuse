@@ -9388,6 +9388,7 @@
 "duo_era_vintage" = "Vitrola maleta retrô";
 "duo_era_studio" = "Toca-discos direto";
 "duo_era_modern" = "Toca-discos acrílico";
+"immersive_vinyl_prefer_disc_face" = "Preferir imagem do disco";
 "immersive_vinyl_stereo" = "Palco 3D";
 
 "ai_song_tagging_title" = "Tags personalizadas com IA";

@@ -53,6 +53,8 @@ public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
     case classicBlack
 
     public static let storageKey = "playerVinylPressingStyle"
+    public static let prefersDiscFaceKey = "immersiveVinylPrefersDiscFace"
+    public static let prefersDiscFaceByDefault = false
     public static let turntableStorageKey = "playerTurntablePressingStyle"
     public static let turntableCoverRotatesKey = "playerTurntableCoverRotates"
     public static let turntableCoverRotatesByDefault = true
@@ -75,8 +77,12 @@ public enum VinylPressingStyle: String, CaseIterable, Identifiable, Sendable {
         .liquidCore
     ]
 
-    /// 专辑自带的盘面只参与自动配胶与全盘画胶，手选材质的中圆仍用歌曲封面。
-    public var acceptsDiscFace: Bool { self == .automatic || self == .pictureDisc }
+    /// 手选具体材质时保留音槽和中央封面，不能用专辑目录里的盘面图覆盖。
+    public var supportsDiscFace: Bool { self == .automatic || self == .pictureDisc }
+
+    public func usesDiscFace(preferred: Bool = Self.prefersDiscFaceByDefault) -> Bool {
+        preferred && supportsDiscFace
+    }
 
     public var id: String { rawValue }
 

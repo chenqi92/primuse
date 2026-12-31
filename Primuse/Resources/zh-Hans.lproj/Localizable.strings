@@ -9575,6 +9575,7 @@
 "duo_era_vintage" = "复古箱式唱机";
 "duo_era_studio" = "经典金属直驱";
 "duo_era_modern" = "现代悬浮唱机";
+"immersive_vinyl_prefer_disc_face" = "优先使用 Disc 盘面图";
 "immersive_vinyl_stereo" = "立体唱台";
 
 "ai_song_tagging_title" = "AI 自定义标签";

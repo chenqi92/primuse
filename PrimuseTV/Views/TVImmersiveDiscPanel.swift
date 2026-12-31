@@ -10,25 +10,17 @@ struct TVImmersiveDiscPanel: View {
     private var stereoEnabled = ImmersiveVinylStereoPreferences.stereoEnabledByDefault
     @AppStorage(VinylPressingStyle.turntableCoverRotatesKey)
     private var rotatesCover = VinylPressingStyle.turntableCoverRotatesByDefault
-    @AppStorage(VinylPressingStyle.storageKey)
-    private var pressingRawValue = VinylPressingStyle.defaultValue.rawValue
+    private var vinyl = ImmersiveVinylPreferences()
     @FocusState private var focusedDiscAdjustment: DiscAdjustment?
 
     private enum DiscAdjustment: Hashable {
-        case vinyl, compactDisc, stereo, coverRotation, pressingCycle, left, right, up, down, reset, done
-    }
-
-    private var currentPressing: VinylPressingStyle {
-        VinylPressingStyle(storedValue: pressingRawValue)
+        case vinyl, compactDisc, stereo, coverRotation, pressingCycle, discFace, left, right, up, down, reset, done
     }
 
     private func advancePressing() {
         let all = VinylPressingStyle.sharedStyles
-        guard let idx = all.firstIndex(of: currentPressing) else {
-            pressingRawValue = VinylPressingStyle.defaultValue.rawValue
-            return
-        }
-        pressingRawValue = all[(idx + 1) % all.count].rawValue
+        guard let idx = all.firstIndex(of: vinyl.pressing) else { return }
+        vinyl.pressing = all[(idx + 1) % all.count]
     }
 
     var body: some View {
@@ -58,9 +50,19 @@ struct TVImmersiveDiscPanel: View {
                     .accessibilityValue(Text(rotatesCover
                         ? PMString("ext.tv.sources.status.enabled")
                         : PMString("ext.tv.sources.status.disabled")))
-                    discAdjustmentButton(.pressingCycle, title: LocalizedStringKey(currentPressing.titleKey),
-                                         symbol: currentPressing.symbolName) {
+                    discAdjustmentButton(.pressingCycle, title: LocalizedStringKey(vinyl.pressing.titleKey),
+                                         symbol: vinyl.pressing.symbolName) {
                         advancePressing()
+                    }
+                    if vinyl.pressing.supportsDiscFace {
+                        discAdjustmentButton(.discFace, title: "immersive_vinyl_prefer_disc_face",
+                                             symbol: vinyl.prefersDiscFace ? "checkmark.circle.fill" : "circle") {
+                            vinyl.prefersDiscFace.toggle()
+                        }
+                        .accessibilityIdentifier("immersiveVinylPrefersDiscFaceToggle")
+                        .accessibilityValue(Text(vinyl.prefersDiscFace
+                            ? PMString("ext.tv.sources.status.enabled")
+                            : PMString("ext.tv.sources.status.disabled")))
                     }
                 }
                 Text("immersive_disc_position").font(.headline).foregroundStyle(.white).padding(.top, 6)
