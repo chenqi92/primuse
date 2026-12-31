@@ -334,18 +334,6 @@ extension NowPlayingMoreMenuItems {
                 }
             }
         }
-        #if os(iOS)
-        if !snapshot.isSpokenWord && snapshot.hasSong {
-            Section {
-                Button {
-                    NotificationCenter.default.post(name: .primuseOpenNowPlayingCarouselSettings, object: nil)
-                } label: {
-                    Label(String(localized: "player_carousel_title"), systemImage: "rectangle.3.group")
-                }
-                .accessibilityIdentifier("nowPlaying.menu.carouselSettings")
-            }
-        }
-        #endif
     }
 
     @ViewBuilder
@@ -354,7 +342,7 @@ extension NowPlayingMoreMenuItems {
         case .lyrics, .queue, .orientation:
             if snapshot.fallbackActions.contains(item) { fallbackItem(item) }
         #if os(iOS)
-        case .miniPlayerLyrics, .floatingLyrics:
+        case .miniPlayerLyrics, .miniPlayerArtistInGaps, .floatingLyrics:
             FloatingLyricsMenuItems(item: item)
         #endif
         case .fullScreenEffect:
@@ -454,6 +442,17 @@ extension NowPlayingMoreMenuItems {
                 )
                 SongSpeedPitchMenuItem(availability: snapshot.pitchAvailability, onShowUnavailableNotice: onShowPitchNotice)
             }
+        #if os(iOS)
+        case .carousel:
+            if snapshot.hasSong, !snapshot.isSpokenWord, !snapshot.isPodcastEpisode, snapshot.shows(.carousel) {
+                Button {
+                    NotificationCenter.default.post(name: .primuseOpenNowPlayingCarouselSettings, object: nil)
+                } label: {
+                    Label(String(localized: "player_carousel_title"), systemImage: "rectangle.3.group")
+                }
+                .accessibilityIdentifier("nowPlaying.menu.carouselSettings")
+            }
+        #endif
         default:
             EmptyView()
         }

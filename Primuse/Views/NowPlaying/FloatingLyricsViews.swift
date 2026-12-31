@@ -28,19 +28,29 @@ struct FloatingLyricsRootModifier: ViewModifier {
 
 struct MiniPlayerLyricsToggles: View {
     let inMenu: Bool
+    var includesLyrics = true
+    var includesArtistInGaps = true
     @AppStorage(PlayerAppearancePreferences.miniPlayerLyricsKey) private var enabled = false
     @AppStorage(PlayerAppearancePreferences.miniPlayerArtistInGapsKey) private var showsArtistInGaps = false
 
     private struct Shown: Equatable {
+        let showsLyrics: Bool
         let enabled: Bool
+        let showsArtistRow: Bool
         let showsArtistInGaps: Bool
     }
 
     var body: some View {
         if inMenu {
-            StableMenuContent(Shown(enabled: enabled, showsArtistInGaps: showsArtistInGaps)) { shown in
-                lyricsToggle
-                if shown.enabled { artistInGapsToggle }
+            let showsArtistRow = includesArtistInGaps && enabled
+            StableMenuContent(Shown(
+                showsLyrics: includesLyrics,
+                enabled: includesLyrics ? enabled : false,
+                showsArtistRow: showsArtistRow,
+                showsArtistInGaps: showsArtistRow ? showsArtistInGaps : false
+            )) { shown in
+                if shown.showsLyrics { lyricsToggle }
+                if shown.showsArtistRow { artistInGapsToggle }
             }
         } else {
             lyricsToggle.settingsAnchor("player.miniPlayerLyrics")
@@ -74,6 +84,7 @@ struct FloatingLyricsMenuItems: View {
 
     private struct Shown: Equatable {
         let miniPlayerLyrics: Bool
+        let miniPlayerArtistInGaps: Bool
         let floatingLyrics: Bool
     }
 
@@ -81,6 +92,7 @@ struct FloatingLyricsMenuItems: View {
         let isMusic = player.hasCurrentSong && !player.currentItemIsSpokenWord && !player.isLiveRadio
         return Shown(
             miniPlayerLyrics: isMusic && shows(.miniPlayerLyrics),
+            miniPlayerArtistInGaps: isMusic && shows(.miniPlayerArtistInGaps),
             floatingLyrics: isMusic && shows(.floatingLyrics) && LyricsPictureInPicture.isSupported
                 && !player.isMusicVideoPlaybackActive
         )
@@ -88,8 +100,12 @@ struct FloatingLyricsMenuItems: View {
 
     var body: some View {
         StableMenuContent(shown) { shown in
-            if shown.miniPlayerLyrics {
-                MiniPlayerLyricsToggles(inMenu: true)
+            if shown.miniPlayerLyrics || shown.miniPlayerArtistInGaps {
+                MiniPlayerLyricsToggles(
+                    inMenu: true,
+                    includesLyrics: shown.miniPlayerLyrics,
+                    includesArtistInGaps: shown.miniPlayerArtistInGaps
+                )
             }
             if shown.floatingLyrics {
                 Button { LyricsPictureInPicture.shared.showsPreview = true } label: {

@@ -583,6 +583,182 @@ final class NowPlayingMenuItemsEditorTests: XCTestCase {
         XCTAssertTrue(restored.settingMenuItem(.musicHaptics, visible: true).showsMenuItem(.musicHaptics))
     }
 
+    func testMiniPlayerArtistInGapsAndCarouselAreConfigurableInMusicPlaybackGroup() {
+        let audiobookItems = SpokenWordMenuItemsEditor.audiobookGroups.flatMap(\.1)
+        let podcastItems = SpokenWordMenuItemsEditor.podcastGroups.flatMap(\.1)
+        let specs: [(NowPlayingMenuItem, String, String)] = [
+            (.miniPlayerArtistInGaps, "person", "mini_player_show_artist_in_gaps"),
+            (.carousel, "rectangle.3.group", "player_carousel_title"),
+        ]
+        for (item, symbol, key) in specs {
+            let groups = NowPlayingMenuItemsEditor.groups.filter { $0.1.contains(item) }
+            XCTAssertEqual(groups.count, 1)
+            XCTAssertEqual(groups.first?.0, NowPlayingMenuGroup.playback.titleKey)
+            XCTAssertFalse(audiobookItems.contains(item))
+            XCTAssertFalse(podcastItems.contains(item))
+            XCTAssertTrue(item.isOfferedInEditor)
+            XCTAssertEqual(item.editorSymbol, symbol)
+            XCTAssertEqual(item.editorTitleKey, LocalizedStringKey(key))
+            let localized = String(localized: String.LocalizationValue(key))
+            XCTAssertNotEqual(localized, key)
+            XCTAssertFalse(localized.isEmpty)
+        }
+    }
+
+    func testHidingMiniPlayerArtistInGapsAndCarouselRemovesTheirMenuRows() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MenuToggleHide-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        tempDirectory = directory
+
+        let suite = "MenuToggleHide-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: PlayerAppearancePreferences.miniPlayerLyricsKey)
+
+        let settings = PlaybackSettingsStore(defaults: defaults)
+        settings.lockScreenLyricsEnabled = false
+        let player = AudioPlayerService(
+            playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in }
+        )
+        player.currentSong = Self.playing
+        defer { player.currentSong = nil }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let host = UIHostingController(rootView: AnyView(EmptyView()))
+        window.rootViewController = host
+        window.isHidden = false
+        addTeardownBlock { @MainActor in
+            window.rootViewController = nil
+            AccessibilityTreeForTests.tearDown(window)
+        }
+
+        func render(_ view: some View) async throws {
+            host.rootView = AnyView(view.environment(player).defaultAppStorage(defaults))
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            try await settle()
+        }
+
+        func hasIdentifier(_ identifier: String) -> Bool {
+            AccessibilityTreeForTests.first(in: window) {
+                AccessibilityTreeForTests.identifier(of: $0) == identifier
+            } != nil
+        }
+
+        // 默认配置下，迷你歌词开启时菜单中同时出现「迷你歌词」和「间奏显示歌手」。
+        try await render(VStack { FloatingLyricsMenuItems() })
+        XCTAssertTrue(hasIdentifier("miniPlayerLyricsToggle"))
+        XCTAssertTrue(hasIdentifier("miniPlayerArtistInGapsToggle"))
+
+        // 自定义播放组顺序时按单项渲染，两项互不重复。
+        try await render(VStack { FloatingLyricsMenuItems(item: .miniPlayerLyrics) })
+        XCTAssertTrue(hasIdentifier("miniPlayerLyricsToggle"))
+        XCTAssertFalse(hasIdentifier("miniPlayerArtistInGapsToggle"))
+
+        try await render(VStack { FloatingLyricsMenuItems(item: .miniPlayerArtistInGaps) })
+        XCTAssertFalse(hasIdentifier("miniPlayerLyricsToggle"))
+        XCTAssertTrue(hasIdentifier("miniPlayerArtistInGapsToggle"))
+
+        // 关闭「间奏显示歌手」菜单项后，菜单里只保留「迷你歌词」，设置页两项仍保持完整。
+        let hiddenArtist = NowPlayingControlLayout.default.settingMenuItem(.miniPlayerArtistInGaps, visible: false)
+        defaults.set(hiddenArtist.encoded(), forKey: NowPlayingControlLayout.musicStorageKey)
+        try await render(VStack { FloatingLyricsMenuItems() })
+        XCTAssertTrue(hasIdentifier("miniPlayerLyricsToggle"))
+        XCTAssertFalse(hasIdentifier("miniPlayerArtistInGapsToggle"))
+
+        try await render(VStack { FloatingLyricsMenuItems(item: .miniPlayerArtistInGaps) })
+        XCTAssertFalse(hasIdentifier("miniPlayerLyricsToggle"))
+        XCTAssertFalse(hasIdentifier("miniPlayerArtistInGapsToggle"))
+
+        try await render(Form { MiniPlayerLyricsToggles(inMenu: false) })
+        XCTAssertTrue(hasIdentifier("miniPlayerLyricsToggle"))
+        XCTAssertTrue(hasIdentifier("miniPlayerArtistInGapsToggle"))
+
+        // 「转轮切换」受 NowPlayingMoreMenuSnapshot.shows(.carousel) 控制。
+        func makeMenuItems(hidden: Set<NowPlayingMenuItem>) -> NowPlayingMoreMenuItems {
+            let snapshot = NowPlayingMoreMenuSnapshot(
+                hiddenMenuItems: hidden, lyricsOnly: false, song: .init(id: Self.playing.id),
+                isSpokenWord: false, isPodcastEpisode: false,
+                canOpenPodcastEpisode: false, canOpenPodcastShow: false,
+                showsPodcastMarkPlayed: false, showsPodcastDownload: false,
+                spokenWordVideoShown: nil, transcriptGeneration: nil,
+                canImportTranscripts: false, textExportFormats: [],
+                podcastShareURL: nil, canOpenBook: false, hasChapterList: false,
+                hasSong: true, isScrapingCurrentSong: false,
+                canReloadLyricsFromSource: false, isReloadingLyricsFromSource: false,
+                isAppleMusicMode: false, appleMusicCatalogURL: nil,
+                offersTextPreferences: false, showsLyricsWeight: false,
+                showsFullScreenAction: false, canOpenAlbum: false, canOpenArtist: false,
+                canShare: false, showsAddToPlaylist: false, showsCastAction: false,
+                showsSleepTimer: false, showsRepeatChapter: false, isRepeatingChapter: false,
+                offersPlaybackRateControls: false, castingRendererName: nil,
+                isSleepTimerActive: false, sleepTimerSummary: nil,
+                lyricsFontScale: 1.0, lyricsTranslationFontScale: 0.0,
+                showsCompanionFontSize: false, transcriptOffsetItemKey: nil,
+                transcriptOffsetItemDelay: 0, lyricsTimingDelay: nil,
+                canChangePlaybackRate: false, showsEqualizer: false, showsAudioEffects: false,
+                equalizerBypassTitle: nil, playbackRate: 1.0, isSpeedOnlyForThisSong: false,
+                pitchSemitones: 0, pitchAvailability: .notOffered,
+                isLyricsTranslationEnabled: false, lyricsTranslationMode: .system,
+                offersSmartLyricsTranslation: false, offersBaiduLyricsTranslation: false,
+                lyricsHaveBundledTranslations: false, showsBundledLyricsTranslations: false,
+                fallbackActions: [], spokenFallbackActions: [],
+                isLandscape: false, isShowingLyrics: false, isShuffleEnabled: false,
+                shufflePreference: .uniform, repeatBehavior: .off, offersEachTrackStops: false,
+                showsContinueMedley: false, canStartMedley: false, canStartKaraoke: false,
+                medleyPlayQueueTitle: "", colorScheme: .light, colorSchemeContrast: .standard,
+                columnOverflow: .init(), barToolColumnSide: nil, isBarToolColumnOn: false,
+                isCurrentLiked: false, isSavingLibrarySong: false,
+                showsPlaybackRange: false, showsClipExport: false, showsScrape: false,
+                showsSongRadio: false, isStartingSongRadio: false, showsSimilarSongs: false,
+                showsComments: false, showsTagEditor: false, showsLyricsEditor: false,
+                showsSongInfo: false, showsLyricsMotion: false, fullscreenEffectIsNative: false,
+                immersiveShowsArtwork: nil, menuOrder: .default
+            )
+            return NowPlayingMoreMenuItems(
+                snapshot: snapshot,
+                barToolColumn: .constant(false),
+                lyricsFontScale: .constant(1.0),
+                lyricsTranslationFontScale: .constant(0.0),
+                playbackRate: .constant(1.0),
+                pitchSemitones: .constant(0),
+                equalizer: player.equalizerService,
+                onEnterFullScreen: {}, onAddToPlaylist: {}, onScrape: {},
+                onReloadLyricsFromSource: {}, onStartSongRadio: {}, onShowSimilarSongs: {},
+                onShowComments: {}, onEditTags: {}, onEditLyrics: {}, onShowSongInfo: {},
+                onOpenAlbum: {}, onOpenArtist: {}, onOpenBook: {}, onOpenPodcastShow: {},
+                onMarkPodcastPlayed: {}, onSetShowsSpokenWordVideo: { _ in },
+                onGenerateTranscript: {}, onImportTranscripts: {}, onExportText: { _ in },
+                onShowChapterList: {}, onOpenInAppleMusic: {}, onShare: {},
+                onShowCastPicker: {}, onToggleLike: {}, onToggleLyrics: {}, onOpenQueue: {},
+                onAddBookmark: {}, onOpenUpNext: {}, onToggleDislike: {},
+                playbackRangeSong: { nil }, onEditPlaybackRange: { _ in },
+                onSaveTransition: {}, onSetShuffleLink: { _, _ in },
+                onShowEffectPicker: {}, onAdjustLyricsTiming: {}, onLockControls: {},
+                onToggleOrientation: {}, onSelectLyricsTranslation: { _ in },
+                onSetBundledLyricsTranslationsShown: { _ in }, onToggleImmersiveArtwork: {},
+                onShowSleepTimer: {}, onToggleRepeatChapter: {}, onOpenAudioPanel: { _ in },
+                onShowEqualizerBypassNotice: {}, onShowPitchNotice: { _, _ in },
+                onToggleShuffle: {}, onSelectShufflePreference: { _ in },
+                onSelectRepeatBehavior: { _ in }, onStartMedley: {},
+                onContinueMedleySongInFull: {}, onStartKaraoke: {},
+                singAlongDock: SingAlongDockPresentation(),
+                onRemoveCueTrack: {}, onDelete: {}
+            )
+        }
+
+        let onlyCarouselVisible = Set(NowPlayingMenuItem.allCases).subtracting([.carousel])
+        try await render(VStack { makeMenuItems(hidden: onlyCarouselVisible).menuGroupSection(.playback) })
+        XCTAssertTrue(hasIdentifier("nowPlaying.menu.carouselSettings"))
+
+        try await render(VStack { makeMenuItems(hidden: Set(NowPlayingMenuItem.allCases)).menuGroupSection(.playback) })
+        XCTAssertFalse(hasIdentifier("nowPlaying.menu.carouselSettings"))
+    }
+
     func testDuoTitleGroupOnlyReservesSpaceForVisibleButtonTargets() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("TitleGroup-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

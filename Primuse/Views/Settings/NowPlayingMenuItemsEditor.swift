@@ -244,6 +244,7 @@ extension NowPlayingMenuItem {
         case .pitch: PlaybackPitchText.symbol
         case .lyricsWeight: "bold"
         case .miniPlayerLyrics: "captions.bubble"
+        case .miniPlayerArtistInGaps: "person"
         case .floatingLyrics: "pip"
         case .lyricsMotion: "text.line.first.and.arrowtriangle.forward"
         case .sleepTimer: "moon.zzz"
@@ -271,6 +272,7 @@ extension NowPlayingMenuItem {
         case .comments: "bubble.left.and.text.bubble.right"
         case .songRadio: "dot.radiowaves.left.and.right"
         case .savedTransition: SavedTransitionEditor.symbol
+        case .carousel: "rectangle.3.group"
         }
     }
 
@@ -328,6 +330,7 @@ extension NowPlayingMenuItem {
         case .pitch: "karaoke_key"
         case .lyricsWeight: "lyrics_weight"
         case .miniPlayerLyrics: "mini_player_show_lyrics"
+        case .miniPlayerArtistInGaps: "mini_player_show_artist_in_gaps"
         case .floatingLyrics: "lyrics_pip_title"
         case .lyricsMotion: "immersive_lyrics_motion_title"
         case .sleepTimer: "sleep_timer"
@@ -355,6 +358,7 @@ extension NowPlayingMenuItem {
         case .comments: "comments_view_action"
         case .songRadio: "start_song_radio"
         case .savedTransition: "saved_transition_menu"
+        case .carousel: "player_carousel_title"
         }
     }
 }

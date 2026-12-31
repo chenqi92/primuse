@@ -598,4 +598,30 @@ import Testing
         #expect(decoded == hidden)
         #expect(decoded.showingAllMenuItems().showsMenuItem(.savedTransition))
     }
+
+    @Test func miniPlayerArtistInGapsAndCarouselCanBeHiddenIndependently() {
+        #expect(NowPlayingMenuItem.miniPlayerArtistInGaps.rawValue == "miniPlayerArtistInGaps")
+        #expect(NowPlayingMenuItem.carousel.rawValue == "carousel")
+        #expect(Layout.default.showsMenuItem(.miniPlayerArtistInGaps))
+        #expect(Layout.default.showsMenuItem(.carousel))
+
+        let hidden = Layout.default
+            .settingMenuItem(.miniPlayerArtistInGaps, visible: false)
+            .settingMenuItem(.carousel, visible: false)
+        #expect(!hidden.showsMenuItem(.miniPlayerArtistInGaps))
+        #expect(!hidden.showsMenuItem(.carousel))
+        #expect(hidden.showsMenuItem(.miniPlayerLyrics))
+        #expect(hidden.hiddenMenuItems == [.miniPlayerArtistInGaps, .carousel])
+
+        let decoded = Layout.decode(hidden.encoded())
+        #expect(decoded == hidden)
+        #expect(!decoded.showsMenuItem(.miniPlayerArtistInGaps))
+        #expect(!decoded.showsMenuItem(.carousel))
+        #expect(decoded.showsMenuItem(.miniPlayerLyrics))
+
+        let restoredCarousel = decoded.settingMenuItem(.carousel, visible: true)
+        #expect(restoredCarousel.showsMenuItem(.carousel))
+        #expect(!restoredCarousel.showsMenuItem(.miniPlayerArtistInGaps))
+        #expect(decoded.showingAllMenuItems().isDefault)
+    }
 }

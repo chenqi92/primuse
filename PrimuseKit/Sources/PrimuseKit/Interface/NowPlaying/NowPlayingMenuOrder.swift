@@ -30,13 +30,14 @@ public enum NowPlayingMenuGroup: String, CaseIterable, Identifiable, Hashable, S
 
     /// 默认布局把这些快捷操作放在四组前面。调整播放组后，按编辑器里的位置一起排列。
     private static let playbackShortcuts: [NowPlayingMenuItem] = [
-        .miniPlayerLyrics, .floatingLyrics, .fullScreenEffect, .lockControls, .lyrics, .queue, .orientation,
+        .miniPlayerLyrics, .miniPlayerArtistInGaps, .floatingLyrics, .fullScreenEffect, .lockControls, .lyrics, .queue, .orientation,
     ]
     fileprivate static let playbackSections: [[NowPlayingMenuItem]] = [
         [.cast],
         [.lyricsWeight],
         [.lyricsFontSize, .lyricsFont, .lyricsScrollMotion, .translationFontSize, .lyricsTiming, .lyricsTranslation],
         [.lyricsMotion, .sleepTimer, .equalizer, .audioEffects, .mixWithOthers, .musicHaptics, .playbackRate, .pitch],
+        [.carousel],
     ]
 }
 

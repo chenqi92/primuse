@@ -47,7 +47,9 @@ import Testing
         #expect(items.prefix(effects).last == .equalizer)
         #expect(initial.keepsPlaybackShortcutsAtTop)
         #expect(!initial.playbackSections.joined().contains(.miniPlayerLyrics))
+        #expect(!initial.playbackSections.joined().contains(.miniPlayerArtistInGaps))
         #expect(initial.playbackSections.joined().contains(.audioEffects))
+        #expect(initial.playbackSections.last == [.carousel])
 
         // 不支持音乐触感的设备也能把音效拖到所有歌词选项前面。
         let shown = items.filter { $0 != .musicHaptics && $0 != .orientation }
@@ -141,5 +143,37 @@ import Testing
         #expect(json["menuGroupOrder"] as? [String] == ["song", "modes", "go", "playback", "future"])
         let items = try #require(json["menuItemOrder"] as? [String: [String]])
         #expect(items["go"] == ["laterItem", "goToArtist", "showInLibrary"])
+    }
+
+    @Test func miniPlayerArtistInGapsAndCarouselUpgradeOlderOrderAndMoveIndependently() throws {
+        let previous = NowPlayingMenuGroup.playback.defaultItems.filter {
+            $0 != .miniPlayerArtistInGaps && $0 != .carousel
+        }
+        let custom = [.pitch, .miniPlayerLyrics] + previous.filter { $0 != .pitch && $0 != .miniPlayerLyrics }
+        let data = try JSONEncoder().encode(["menuItemOrder": ["playback": custom.map(\.rawValue)]])
+        let layout = Layout.decode(String(decoding: data, as: UTF8.self))
+        let rows = Array(layout.menuOrder.playbackSections.joined())
+        #expect(!layout.menuOrder.keepsPlaybackShortcutsAtTop)
+        #expect(Array(rows.prefix(4)) == [.pitch, .carousel, .miniPlayerLyrics, .miniPlayerArtistInGaps])
+        #expect(rows.filter { $0 != .miniPlayerArtistInGaps && $0 != .carousel } == custom)
+        #expect(layout.showsMenuItem(.miniPlayerArtistInGaps))
+        #expect(layout.showsMenuItem(.carousel))
+
+        let carouselIndex = try #require(rows.firstIndex(of: .carousel))
+        let moved = layout.movingMenuItems(in: .playback, displayed: rows, fromOffsets: [carouselIndex], toOffset: 0)
+        let hidden = moved
+            .settingMenuItem(.miniPlayerArtistInGaps, visible: false)
+            .settingMenuItem(.carousel, visible: false)
+        let restored = Layout.decode(hidden.encoded())
+        #expect(restored.menuOrder.items(in: .playback).first == .carousel)
+        #expect(!restored.showsMenuItem(.miniPlayerArtistInGaps))
+        #expect(!restored.showsMenuItem(.carousel))
+        #expect(restored.showsMenuItem(.miniPlayerLyrics))
+
+        let reset = restored.resettingMenuOrder()
+        #expect(reset.menuOrder.keepsPlaybackShortcutsAtTop)
+        #expect(reset.menuOrder.playbackSections.last == [.carousel])
+        #expect(!reset.showsMenuItem(.miniPlayerArtistInGaps))
+        #expect(!reset.showsMenuItem(.carousel))
     }
 }

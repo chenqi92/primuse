@@ -240,6 +240,10 @@ public enum NowPlayingMenuItem: String, CaseIterable, Codable, Hashable, Identif
     case songRadio
     /// 「保存到下一首的过渡」(#519)。
     case savedTransition
+    /// 迷你歌词开启时，「更多」与迷你条长按菜单里的「间奏显示歌手」开关。
+    case miniPlayerArtistInGaps
+    /// 音乐播放页「更多」菜单里的「转轮切换」设置快捷入口。
+    case carousel
 
     public var id: String { rawValue }
 
