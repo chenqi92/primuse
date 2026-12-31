@@ -1493,9 +1493,8 @@ public enum EmbeddedTagMetadataParser {
         var tag = data.subdata(in: 10..<tagEnd)
         if (data[5] & 0x80) != 0 { tag = ID3TextMetadataParser.removingUnsynchronization(from: tag) }
         var cursor = ID3TextMetadataParser.extendedHeaderLength(in: tag, version: version, flags: data[5])
-        var emptyDescComment: String?
-        var namedDescComment: String?
-        var moods: [String] = [], languages: [String] = [], composers: [String] = []
+        var emptyDescComment: String?, namedDescComment: String?
+        var moods: [String] = [], languages: [String] = [], composers: [String] = [], lyricists: [String] = []
         var bpm: Int?
         var customValues: [String: [String]] = [:]
 
@@ -1538,14 +1537,14 @@ public enum EmbeddedTagMetadataParser {
             case "TMOO": appendID3Values(payload, to: &moods)
             case "TLAN", "TLA": appendID3Values(payload, to: &languages)
             case "TCOM", "TCM": appendID3Values(payload, to: &composers)
-            case "TBPM", "TBP":
-                if bpm == nil { bpm = decodeID3Values(payload).first.flatMap(parsedBPM) }
+            case "TEXT", "TXT": appendID3Values(payload, to: &lyricists)
+            case "TBPM", "TBP": if bpm == nil { bpm = decodeID3Values(payload).first.flatMap(parsedBPM) }
             case "TXXX", "TXX":
                 guard payload.count >= 2, payload[0] <= 3,
                       let pair = splitID3DescribedText(Data(payload.dropFirst()), encoding: payload[0]),
                       !isIgnoredCommentDescriptor(pair.desc) else { continue }
                 let key = normalizedKey(pair.desc)
-                if ["MOOD", "LANGUAGE", "COMPOSER", "BPM", "TEMPO", "COMMENT", "DESCRIPTION", "FEATURING", "PERSONNEL"].contains(key)
+                if ["MOOD", "LANGUAGE", "COMPOSER", "LYRICIST", "BPM", "TEMPO", "COMMENT", "DESCRIPTION", "FEATURING", "PERSONNEL"].contains(key)
                     || AlbumVersionPolicy.tagKeys.contains(key) {
                     customValues[key, default: []].append(contentsOf: pair.values)
                 }
@@ -1557,8 +1556,8 @@ public enum EmbeddedTagMetadataParser {
             comment: emptyDescComment ?? namedDescComment ?? custom.comment,
             mood: moods.isEmpty ? custom.mood : moods.joined(separator: "; "),
             language: languages.isEmpty ? custom.language : languages.joined(separator: "; "),
-            composer: composers.isEmpty ? custom.composer : composers.joined(separator: "; "),
-            bpm: bpm ?? custom.bpm, albumVersion: custom.albumVersion
+            composer: SongCreditsPolicy.joinedTagValues(composers) ?? custom.composer,
+            lyricist: SongCreditsPolicy.joinedTagValues(lyricists) ?? custom.lyricist, bpm: bpm ?? custom.bpm, albumVersion: custom.albumVersion
         )
         result.artistCredits = custom.artistCredits
         return result.isEmpty ? nil : result
@@ -1656,7 +1655,8 @@ public enum EmbeddedTagMetadataParser {
             comment: firstComment("COMMENT", "DESCRIPTION", "WM/DESCRIPTION", "ICMT"),
             mood: all("MOOD", "MOODS", "WM/MOOD")?.joined(separator: "; "),
             language: all("LANGUAGE", "TLAN", "WM/LANGUAGE", "ILNG")?.joined(separator: "; "),
-            composer: all("COMPOSER", "TCOM", "WM/COMPOSER", "IMUS")?.joined(separator: "; "),
+            composer: all("COMPOSER", "TCOM", "WM/COMPOSER", "IMUS").flatMap(SongCreditsPolicy.joinedTagValues),
+            lyricist: all("LYRICIST", "WM/WRITER").flatMap(SongCreditsPolicy.joinedTagValues),
             bpm: first("BPM", "TEMPO", "TBPM", "WM/BEATSPERMINUTE").flatMap(parsedBPM),
             albumVersion: AlbumVersionPolicy.value(inUppercasedTags: values)
         )

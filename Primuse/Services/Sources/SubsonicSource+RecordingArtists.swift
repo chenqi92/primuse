@@ -10,6 +10,20 @@ extension SubsonicChild {
         let name = SubsonicSource.cleaned(artist, unknown: "[Unknown Artist]")
         return TrackArtistCredit(sourceArtistID: artistId, name: name).map { [$0] } ?? []
     }
+
+    func contentMetadata(
+        releaseType: String?,
+        albumVersion: String?,
+        artistCredits: [TrackArtistCredit]
+    ) -> SongContentMetadata? {
+        let credits = songwritingCredits
+        let authors = credits.composer == nil && credits.lyricist == nil ? nil
+            : SongContentMetadata(composer: credits.composer, lyricist: credits.lyricist)
+        return SongContentMetadata.filling(
+            releaseType: releaseType, albumVersion: albumVersion,
+            artistCredits: artistCredits.isEmpty ? nil : artistCredits, into: authors
+        )
+    }
 }
 
 extension SubsonicSource {

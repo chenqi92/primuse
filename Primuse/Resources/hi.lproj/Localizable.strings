@@ -3868,6 +3868,7 @@
 "song_details_waiting_source" = "नेटवर्क या स्रोत की प्रतीक्षा की जा रही है";
 "song_details_waiting_source_message" = "स्रोत अभी पढ़ा नहीं जा सकता। नेटवर्क, साइन-इन स्थिति और क्या फ़ाइल अभी भी मौजूद है, इसकी जाँच करें, फिर पुनः प्रयास करें।";
 "song_info" = "गाने की जानकारी";
+"song_info_lyricist" = "गीतकार";
 "song_sort_progress_cancelled" = "छँटाई रद्द कर दी गई";
 "song_sort_progress_complete_format" = "%@ द्वारा क्रमबद्ध";
 "song_sort_progress_format" = "%@ के अनुसार क्रमबद्ध…";

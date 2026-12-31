@@ -72,6 +72,7 @@
 "full_screen_short" = "全画面";
 "scrape_song" = "メタデータを取得";
 "song_info" = "曲の情報";
+"song_info_lyricist" = "作詞者";
 "delete_song" = "曲を削除";
 "queue" = "キュー";
 

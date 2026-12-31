@@ -3868,6 +3868,7 @@
 "song_details_waiting_source" = "Esperando red o fuente";
 "song_details_waiting_source_message" = "La fuente no se puede leer en este momento. Verifique la red, el estado de inicio de sesión y si el archivo aún existe, luego vuelva a intentarlo.";
 "song_info" = "Información de la canción";
+"song_info_lyricist" = "Letrista";
 "song_sort_progress_cancelled" = "Clasificación cancelada";
 "song_sort_progress_complete_format" = "Ordenado por %@";
 "song_sort_progress_format" = "Ordenando por %@…";

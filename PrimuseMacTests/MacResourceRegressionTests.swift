@@ -1647,7 +1647,7 @@ final class MacSourceControlAccessibilityTests: XCTestCase {
     }
 }
 
-private struct MacAuditAXNode: @unchecked Sendable {
+struct MacAuditAXNode: @unchecked Sendable {
     var identifier: String = ""
     var label: String?
     var title: String?
@@ -1718,7 +1718,7 @@ private func queryAXNodesForWindow(pid: pid_t, targetTitle: String, includeValue
 }
 
 @MainActor
-private func hostMacAuditView<V: View>(
+func hostMacAuditView<V: View>(
     _ view: V,
     size: NSSize = NSSize(width: 900, height: 680),
     settleRunLoop: Bool = true
@@ -1743,7 +1743,7 @@ private func hostMacAuditView<V: View>(
 }
 
 @MainActor
-private func macAuditAccessibilityDescendants(of root: NSObject) -> [MacAuditAXNode] {
+func macAuditAccessibilityDescendants(of root: NSObject) -> [MacAuditAXNode] {
     let targetTitle = (root as? NSView)?.window?.title ?? (root as? NSWindow)?.title ?? ""
     return queryAXNodesForWindow(pid: getpid(), targetTitle: targetTitle)
 }

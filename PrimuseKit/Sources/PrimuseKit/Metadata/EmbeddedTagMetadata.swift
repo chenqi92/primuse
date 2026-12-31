@@ -32,6 +32,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
     public var mood: String?
     public var language: String?
     public var composer: String?
+    public var lyricist: String?
     public var bpm: Int?
     /// 专辑版本(`AlbumVersionPolicy.tagKeys`)。
     public var albumVersion: String?
@@ -48,7 +49,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
         replayGainTrackGain: Double? = nil, replayGainTrackPeak: Double? = nil,
         replayGainAlbumGain: Double? = nil, replayGainAlbumPeak: Double? = nil,
         comment: String? = nil, mood: String? = nil, language: String? = nil,
-        composer: String? = nil, bpm: Int? = nil, albumVersion: String? = nil
+        composer: String? = nil, lyricist: String? = nil, bpm: Int? = nil, albumVersion: String? = nil
     ) {
         self.title = title; self.artist = artist; self.artists = artists
         self.albumTitle = albumTitle; self.releaseType = releaseType; self.albumArtist = albumArtist
@@ -61,7 +62,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
         self.replayGainTrackGain = replayGainTrackGain; self.replayGainTrackPeak = replayGainTrackPeak
         self.replayGainAlbumGain = replayGainAlbumGain; self.replayGainAlbumPeak = replayGainAlbumPeak
         self.comment = comment; self.mood = mood; self.language = language
-        self.composer = composer; self.bpm = bpm; self.albumVersion = albumVersion
+        self.composer = composer; self.lyricist = lyricist; self.bpm = bpm; self.albumVersion = albumVersion
     }
 
     public var isEmpty: Bool {
@@ -71,7 +72,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
             && languageTaggedLyrics.isEmpty && languageTaggedTranslations.isEmpty && lyricFields.isEmpty
             && coverArtData == nil && replayGainTrackGain == nil && replayGainTrackPeak == nil
             && replayGainAlbumGain == nil && replayGainAlbumPeak == nil
-            && comment == nil && mood == nil && language == nil && composer == nil && bpm == nil && albumVersion == nil && artistCredits.isEmpty
+            && comment == nil && mood == nil && language == nil && composer == nil && lyricist == nil && bpm == nil && albumVersion == nil && artistCredits.isEmpty
     }
 
     mutating func fillMissing(from fallback: EmbeddedTagMetadata) {
@@ -89,6 +90,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
         mood = mood ?? fallback.mood
         language = language ?? fallback.language
         composer = composer ?? fallback.composer
+        lyricist = lyricist ?? fallback.lyricist
         bpm = bpm ?? fallback.bpm
         albumVersion = albumVersion ?? fallback.albumVersion
         for credit in fallback.artistCredits where !artistCredits.contains(credit) { artistCredits.append(credit) }

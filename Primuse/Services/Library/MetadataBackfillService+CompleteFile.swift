@@ -39,12 +39,14 @@ extension MetadataBackfillService {
 
     nonisolated static func applyExtendedTags(head: Data, tail: Data?, ext: String, to metadata: inout MetadataService.SongMetadata) {
         guard let parsed = EmbeddedTagMetadataParser.parse(head: head, tail: tail, fileExtension: ext),
-              parsed.comment != nil || parsed.mood != nil || parsed.language != nil || parsed.composer != nil || parsed.bpm != nil else { return }
+              parsed.comment != nil || parsed.mood != nil || parsed.language != nil
+              || parsed.composer != nil || parsed.lyricist != nil || parsed.bpm != nil else { return }
         var content = metadata.contentMetadata ?? SongContentMetadata()
         content.comment = content.comment ?? parsed.comment
         content.mood = content.mood ?? parsed.mood
         content.language = content.language ?? parsed.language
         content.composer = content.composer ?? parsed.composer
+        content.lyricist = content.lyricist ?? parsed.lyricist
         content.bpm = content.bpm ?? parsed.bpm
         metadata.contentMetadata = content
         metadata.hasEmbeddedDescriptiveMetadata = true

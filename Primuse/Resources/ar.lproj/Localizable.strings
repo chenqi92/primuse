@@ -3868,6 +3868,7 @@
 "song_details_waiting_source" = "في انتظار الشبكة أو المصدر";
 "song_details_waiting_source_message" = "لا يمكن قراءة المصدر الآن. تحقق من الشبكة وحالة تسجيل الدخول وما إذا كان الملف لا يزال موجودًا، ثم أعد المحاولة.";
 "song_info" = "معلومات الأغنية";
+"song_info_lyricist" = "كاتب الكلمات";
 "song_sort_progress_cancelled" = "تم إلغاء الفرز";
 "song_sort_progress_complete_format" = "الترتيب حسب %@";
 "song_sort_progress_format" = "الترتيب حسب %@…";

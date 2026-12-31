@@ -909,6 +909,7 @@
 "sleep_at_track_end" = "播完本首后停止";
 "minutes" = "分钟";
 "song_info" = "歌曲信息";
+"song_info_lyricist" = "作词";
 "share" = "分享";
 "title_label" = "标题";
 "artist_label" = "艺术家";

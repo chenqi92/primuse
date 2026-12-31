@@ -491,6 +491,7 @@ targets:
       - path: PrimuseTests/SubsonicFavoriteWritebackTests.swift
       - path: PrimuseTests/SubsonicPlaylistCreateTests.swift
       - path: PrimuseTests/SubsonicCatalogEnrichmentTests.swift
+      - path: PrimuseTests/SongwritingTagReadTests.swift
       - path: PrimuseTests/NonNASWiFiAnd115RegressionTests.swift
       - path: PrimuseTests/RemoteMediaHTTPErrorTests.swift
       - path: PrimuseTests/PlexSignInQuotaTests.swift
@@ -1520,6 +1521,7 @@ targets:
     type: bundle.unit-test
     platform: tvOS
     sources:
+      - path: PrimuseTests/SongwritingTagReadTests.swift
       - path: PrimuseTests/AppleIntelligenceProviderTests.swift
       - path: PrimuseTests/SpokenChapterGeneratorTests.swift
       - path: PrimuseTests/ScrobbleRequestTests.swift

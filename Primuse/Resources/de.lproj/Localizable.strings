@@ -71,6 +71,7 @@
 "full_screen_short" = "Vollbild";
 "scrape_song" = "Metadaten abrufen";
 "song_info" = "Titelinformationen";
+"song_info_lyricist" = "Textdichter";
 "delete_song" = "Titel löschen";
 "queue" = "Warteschlange";
 

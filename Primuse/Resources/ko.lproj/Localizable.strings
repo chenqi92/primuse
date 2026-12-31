@@ -71,6 +71,7 @@
 "full_screen_short" = "전체 화면";
 "scrape_song" = "메타데이터 가져오기";
 "song_info" = "곡 정보";
+"song_info_lyricist" = "작사가";
 "delete_song" = "곡 삭제";
 "queue" = "대기열";
 

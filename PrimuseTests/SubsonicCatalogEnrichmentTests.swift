@@ -312,6 +312,84 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         await fallbackSource.disconnect()
     }
 
+    func testSubsonicChildCreditsPreferDisplayComposerFallbackToContributorsAndIsolateFromArtists() async throws {
+        let (connector, session) = makeSource(host: "credits.invalid", store: nil)
+        defer { session.invalidateAndCancel() }
+
+        let payload = #"""
+        [
+          {
+            "id": "track-official",
+            "title": "Harbor Signal",
+            "artist": "Lead Vocalist",
+            "displayArtist": "Lead Vocalist",
+            "artists": [{"id": "a-1", "name": "Lead Vocalist"}],
+            "suffix": "flac",
+            "displayComposer": "Artist 3, Artist 4",
+            "contributors": [
+              {"role": "composer", "artist": {"id": "123", "name": "Artist 3"}},
+              {"role": "lyricist", "artist": {"id": "5", "name": "Artist 5"}}
+            ]
+          },
+          {
+            "id": "track-fallback",
+            "title": "Quiet Pier",
+            "artist": "Lead Vocalist",
+            "suffix": "opus",
+            "displayComposer": "   ",
+            "contributors": [
+              {"role": "composer", "artist": {"id": "123", "name": "Artist 3"}},
+              {"role": "composer", "artist": {"id": "124", "name": "Artist 4"}},
+              {"role": "lyricist", "artist": {"id": "5", "name": "Artist 5"}},
+              {"role": "lyricist", "artist": {"id": "6", "name": "Artist 6"}}
+            ]
+          },
+          {
+            "id": "track-malformed",
+            "title": "Resilient Track",
+            "artist": "Lead Vocalist",
+            "suffix": "mp3",
+            "displayComposer": 404,
+            "contributors": [
+              null,
+              "broken",
+              {"role": "composer", "artist": {"id": "bad", "name": 99}},
+              {"role": "lyricist", "artist": {"id": "5", "name": "Artist 5"}}
+            ]
+          }
+        ]
+        """#
+        let children = try JSONDecoder().decode([SubsonicChild].self, from: Data(payload.utf8))
+        XCTAssertEqual(children.count, 3)
+
+        let official = await connector.buildSong(from: children[0])
+        XCTAssertEqual(official.composer, "Artist 3, Artist 4")
+        XCTAssertEqual(official.lyricist, "Artist 5")
+        XCTAssertEqual(official.artistName, "Lead Vocalist")
+        XCTAssertEqual(official.sourceArtistNames, ["Lead Vocalist"])
+        XCTAssertEqual(official.contentMetadata?.artistCredits?.map(\.name), ["Lead Vocalist"])
+
+        let fallback = await connector.buildSong(from: children[1])
+        XCTAssertEqual(fallback.composer, "Artist 3, Artist 4")
+        XCTAssertEqual(fallback.lyricist, "Artist 5, Artist 6")
+        XCTAssertEqual(fallback.artistName, "Lead Vocalist")
+
+        let malformed = await connector.buildSong(from: children[2])
+        XCTAssertNil(malformed.composer)
+        XCTAssertEqual(malformed.lyricist, "Artist 5")
+        XCTAssertEqual(malformed.artistName, "Lead Vocalist")
+
+        let rows = SongInfoSheet.creditRows(for: fallback)
+        XCTAssertEqual(rows.map(\.id), ["lyricist", "composer"])
+        XCTAssertEqual(rows.map(\.value), ["Artist 5, Artist 6", "Artist 3, Artist 4"])
+        XCTAssertEqual(SongInfoSheet.creditRows(for: malformed).map(\.id), ["lyricist"])
+
+        var emptyCreditsSong = malformed
+        emptyCreditsSong.lyricist = "  ; , /  "
+        emptyCreditsSong.composer = "   "
+        XCTAssertTrue(SongInfoSheet.creditRows(for: emptyCreditsSong).isEmpty)
+    }
+
     private func makeSource(host: String, store: SubsonicAlbumCatalogStore?, excluded: Set<String> = []) -> (SubsonicSource, URLSession) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [CatalogEnrichmentURLProtocol.self]

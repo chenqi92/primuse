@@ -379,6 +379,7 @@ enum FileMetadataReader {
                     applyFLACFallback(to: &metadata, data: tags, fileExtension: fileExtension)
                 } else if let tag = try? await id3LyricsBeyondHead(signaturePrefix, fileSize: Int64(clamping: size), fetch: fetch) {
                     applyID3Fallback(to: &metadata, data: tag)
+                    metadata.mergeID3ContentTags(from: tag)
                 } else if fileExtension != "flac", let chunks = try? await EmbeddedTagMetadataParser.waveMetadataFile(
                     head: signaturePrefix, fileSize: Int64(clamping: size), fetch: fetch
                 ) {
@@ -650,16 +651,15 @@ enum FileMetadataReader {
         }
     }
 
-    /// Rebuild a readable ID3 prefix from lyric-bearing frames beyond a large APIC. Its audio probe retains the MPEG clock for SYLT.
+    /// Rebuild a readable ID3 prefix from lyrics and credits beyond a large APIC. Its audio probe retains the MPEG clock for SYLT.
     static func id3LyricsBeyondHead(_ head: Data, fileSize: Int64,
                                     fetch: @escaping (Int64, Int64) async throws -> Data) async throws -> Data? {
         guard let end = EmbeddedTagMetadataParser.id3TagByteCount(in: head), end > head.count, fileSize >= end,
               head[5] == 0, (2...4).contains(head[3]) else { return nil }
         let ranges = TagRanges(head: head, fileSize: fileSize, fetch: fetch)
         let version = head[3]
-        let headerSize = version == 2 ? 6 : 10
-        let nameSize = version == 2 ? 3 : 4
-        let names: Set<String> = ["ULT", "SLT", "TXX", "COM", "GEO", "USLT", "SYLT", "TXXX", "COMM", "GEOB", "PRIV"]
+        let (headerSize, nameSize) = version == 2 ? (6, 3) : (10, 4)
+        let names: Set<String> = ["ULT", "SLT", "TXX", "COM", "GEO", "TCM", "TXT", "USLT", "SYLT", "TXXX", "COMM", "GEOB", "PRIV", "TCOM", "TEXT"]
         var body = Data()
         var offset = 10
         while offset <= end - headerSize {

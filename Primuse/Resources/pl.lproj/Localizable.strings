@@ -3868,6 +3868,7 @@
 "song_details_waiting_source" = "Oczekiwanie na sieć lub źródło";
 "song_details_waiting_source_message" = "Nie można teraz odczytać źródła. Sprawdź sieć, stan logowania i czy plik nadal istnieje, a następnie spróbuj ponownie.";
 "song_info" = "Informacje o utworze";
+"song_info_lyricist" = "Autor tekstu";
 "song_sort_progress_cancelled" = "Sortowanie anulowane";
 "song_sort_progress_complete_format" = "Posortowane według %@";
 "song_sort_progress_format" = "Sortowanie według %@…";

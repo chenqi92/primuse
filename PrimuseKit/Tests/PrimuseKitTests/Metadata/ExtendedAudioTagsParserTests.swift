@@ -123,12 +123,64 @@ struct ExtendedAudioTagsParserTests {
             "DESCRIPTION=Opus liner notes",
             "BPM=174 BPM",
             "COMPOSER=Mira Sol",
+            "lyricist=Lin Qing",
+            "LYRICIST=  ",
+            "Lyricist=lin qing",
+            "LYRICIST=Chen Mo",
         ])
         let opus = makeSingleSegmentOggPage(Data("OpusTags".utf8) + opusVorbis)
         let opusParsed = EmbeddedTagMetadataParser.parse(head: opus, fileExtension: "opus")
         #expect(opusParsed?.comment == "Opus liner notes")
         #expect(opusParsed?.composer == "Mira Sol")
+        #expect(opusParsed?.lyricist == "Lin Qing; Chen Mo")
         #expect(opusParsed?.bpm == 174)
+    }
+
+    @Test("FLAC LYRICIST and MP3 ID3 TEXT parse multi-person lyricists separately from lyrics while keeping composer")
+    func parsesFlacLyricistAndID3TextFrames() {
+        let flacBlock = vorbisCommentPayload([
+            "COMPOSER=Artist 3",
+            "composer=Artist 4",
+            "LYRICIST= Artist 5 ",
+            "lyricist=artist 5",
+            "LYRICIST=Artist 6",
+            "LYRICIST=   ",
+            "LYRICS=Verse one line",
+        ])
+        let flacParsed = EmbeddedTagMetadataParser.parse(head: makeFLAC(vorbisPayload: flacBlock), fileExtension: "flac")
+        #expect(flacParsed?.composer == "Artist 3; Artist 4")
+        #expect(flacParsed?.lyricist == "Artist 5; Artist 6")
+        #expect(flacParsed?.lyrics == "Verse one line")
+
+        let id3v24 = makeID3Tag(version: 4, frames: [
+            id3Text(version: 4, id: "TCOM", text: "Artist 3\0Artist 4\0artist 3"),
+            id3Text(version: 4, id: "TEXT", text: "Artist 5\0 \0Artist 6\0ARTIST 5"),
+            id3USLT(version: 4, language: "eng", description: "", text: "Sung lyric line"),
+        ])
+        let mp3v24 = EmbeddedTagMetadataParser.parse(head: id3v24 + Data([0xFF, 0xFB, 0x90, 0x64]), fileExtension: "mp3")
+        #expect(mp3v24?.composer == "Artist 3; Artist 4")
+        #expect(mp3v24?.lyricist == "Artist 5; Artist 6")
+        #expect(mp3v24?.lyrics == "Sung lyric line")
+
+        let lyricsOnlyID3 = makeID3Tag(version: 4, frames: [
+            id3USLT(version: 4, language: "eng", description: "", text: "Only lyrics here"),
+        ])
+        let lyricsOnlyParsed = EmbeddedTagMetadataParser.parse(head: lyricsOnlyID3, fileExtension: "mp3")
+        #expect(lyricsOnlyParsed?.lyrics == "Only lyrics here")
+        #expect(lyricsOnlyParsed?.lyricist == nil)
+
+        let id3v23 = makeID3Tag(version: 3, frames: [
+            id3Text(version: 3, id: "TCOM", text: "Sun/Moon"),
+            id3Text(version: 3, id: "TEXT", text: "Vale, Kieran"),
+        ])
+        let mp3v23 = EmbeddedTagMetadataParser.parse(head: id3v23, fileExtension: "mp3")
+        #expect(mp3v23?.composer == "Sun/Moon")
+        #expect(mp3v23?.lyricist == "Vale, Kieran")
+
+        let id3TxxxFallback = makeID3Tag(version: 4, frames: [
+            id3TXXX(version: 4, description: "LYRICIST", text: "Artist 7"),
+        ])
+        #expect(EmbeddedTagMetadataParser.parse(head: id3TxxxFallback, fileExtension: "mp3")?.lyricist == "Artist 7")
     }
 
     @Test("MP4 ilst parses ©cmt, ©wrt, 16-bit tmpo and case-insensitive freeform MOOD / LANGUAGE in head and tail")
@@ -213,6 +265,12 @@ struct ExtendedAudioTagsParserTests {
                 + Data([0, 0, 0xFF, 0xFE]) + (text.data(using: .utf16LittleEndian) ?? Data())
         }
         return id3Frame(version: version, id: "COMM", payload: payload)
+    }
+
+    private func id3USLT(version: UInt8, language: String, description: String, text: String) -> Data {
+        let lang = Data(language.prefix(3).utf8)
+        let payload = Data([0x03]) + lang + Data(description.utf8) + Data([0]) + Data(text.utf8)
+        return id3Frame(version: version, id: "USLT", payload: payload)
     }
 
     private func id3Frame(version: UInt8, id: String, payload: Data) -> Data {

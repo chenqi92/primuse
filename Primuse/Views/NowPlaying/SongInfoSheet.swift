@@ -28,6 +28,31 @@ struct SongInfoSheet: View {
         let storedRow: Song?
     }
 
+    struct CreditRow: Identifiable, Equatable {
+        let id: String
+        let label: String
+        let value: String
+    }
+
+    static func creditRows(for song: Song) -> [CreditRow] {
+        var rows: [CreditRow] = []
+        if let lyricist = song.displayLyricist {
+            rows.append(CreditRow(
+                id: "lyricist",
+                label: String(localized: "song_info_lyricist"),
+                value: lyricist
+            ))
+        }
+        if let composer = song.displayComposer {
+            rows.append(CreditRow(
+                id: "composer",
+                label: String(localized: "tag_editor_composer"),
+                value: composer
+            ))
+        }
+        return rows
+    }
+
     /// 这一页照哪一份显示。刚存下的先顶上;曲库里的那一行后来又变了(后台刮到的、别处改的),就照曲库的来。
     static func shownSong(opened: Song, stored: Song?, edit: SavedEdit?) -> Song {
         if let edit, edit.song.id == opened.id, edit.storedRow == stored { return edit.song }
@@ -141,6 +166,11 @@ struct SongInfoSheet: View {
                     infoRow(String(localized: "album_metadata_album_artist"), name, multiline: true)
                         .textSelection(.enabled)
                         .accessibilityIdentifier("songInfo.row.albumArtist")
+                }
+                ForEach(Self.creditRows(for: current)) { row in
+                    infoRow(row.label, row.value, multiline: true)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("songInfo.row.\(row.id)")
                 }
                 if let genre = current.genre { infoRow(String(localized: "genre_label"), genre) }
                 if let year = current.year { infoRow(String(localized: "year_label"), "\(year)") }
@@ -432,6 +462,9 @@ struct SongInfoSheet: View {
         if let album = current.albumDisplayTitle { rows.append(.init(id: "album", label: String(localized: "album_label"), value: album, monospace: false)) }
         if let name = current.displayAlbumArtistName(configuration: library.artistNameConfiguration) {
             rows.append(.init(id: "albumArtist", label: String(localized: "album_metadata_album_artist"), value: name, monospace: false))
+        }
+        for row in Self.creditRows(for: current) {
+            rows.append(.init(id: row.id, label: row.label, value: row.value, monospace: false))
         }
         if let genre = current.genre { rows.append(.init(id: "genre", label: String(localized: "genre_label"), value: genre, monospace: false)) }
         if let year = current.year { rows.append(.init(id: "year", label: String(localized: "year_label"), value: "\(year)", monospace: false)) }

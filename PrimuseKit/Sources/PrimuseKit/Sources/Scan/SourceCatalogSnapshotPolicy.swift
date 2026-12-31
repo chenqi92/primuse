@@ -427,6 +427,7 @@ public enum ServerSongCatalogMergePolicy {
 
     private static func mergedRecordingMetadata(existing: Song, incoming: Song) -> SongContentMetadata? {
         var merged = SongContentMetadata.merging(previous: existing.contentMetadata, incoming: incoming.contentMetadata)
+        if existing.userMetadataEditedAt != nil { merged?.composer = existing.composer }
         guard let prior = existing.contentMetadata?.artistCredits, prior.contains(where: { $0.sourceArtistID == nil }),
               let metadata = incoming.contentMetadata, !metadata.isFileInspectionComplete,
               let linked = metadata.artistCredits, !linked.isEmpty,

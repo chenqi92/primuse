@@ -894,6 +894,7 @@
 "sleep_at_track_end" = "Stop after current track";
 "minutes" = "min";
 "song_info" = "Song Info";
+"song_info_lyricist" = "Lyricist";
 "share" = "Share";
 "title_label" = "Title";
 "artist_label" = "Artist";

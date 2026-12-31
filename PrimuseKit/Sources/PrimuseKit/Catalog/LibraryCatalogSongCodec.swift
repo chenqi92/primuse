@@ -240,6 +240,7 @@ enum LibraryCatalogSongCodec {
             mood: value.mood,
             language: value.language,
             composer: value.composer,
+            lyricist: value.lyricist,
             bpm: value.bpm,
             albumVersion: value.albumVersion,
             artistCredits: value.artistCredits
@@ -580,6 +581,7 @@ enum LibraryCatalogSongCodec {
             value.mood = aux.mood
             value.language = aux.language
             value.composer = aux.composer
+            value.lyricist = aux.lyricist
             value.bpm = aux.bpm
             value.albumVersion = aux.albumVersion
             value.artistCredits = aux.artistCredits
@@ -779,6 +781,7 @@ public struct SongAuxiliaryTags: Codable, Hashable, Sendable {
     public var mood: String?
     public var language: String?
     public var composer: String?
+    public var lyricist: String?
     public var bpm: Int?
     /// 专辑版本(`AlbumVersionPolicy`)。专辑级的值,和别的少用标签一起装在这个盒子里,不另占少用字段盒的位置。
     public var albumVersion: String?
@@ -790,6 +793,7 @@ public struct SongAuxiliaryTags: Codable, Hashable, Sendable {
         mood: String? = nil,
         language: String? = nil,
         composer: String? = nil,
+        lyricist: String? = nil,
         bpm: Int? = nil,
         albumVersion: String? = nil,
         artistCredits: [TrackArtistCredit]? = nil
@@ -799,13 +803,14 @@ public struct SongAuxiliaryTags: Codable, Hashable, Sendable {
         self.mood = Self.clean(mood)
         self.language = Self.clean(language)
         self.composer = Self.clean(composer)
+        self.lyricist = Self.clean(lyricist)
         self.bpm = bpm.flatMap { $0 > 0 ? $0 : nil }
         self.albumVersion = AlbumVersionPolicy.normalized(albumVersion)
         self.artistCredits = artistCredits?.isEmpty == false ? artistCredits : nil
     }
 
     public var hasTagValues: Bool {
-        comment != nil || mood != nil || language != nil || composer != nil || bpm != nil || albumVersion != nil || artistCredits != nil
+        comment != nil || mood != nil || language != nil || composer != nil || lyricist != nil || bpm != nil || albumVersion != nil || artistCredits != nil
     }
     public var isEmpty: Bool { embeddedMediaTracks == nil && !hasTagValues }
 
@@ -846,6 +851,7 @@ extension SongContentMetadata {
              embeddedMediaTracks: embeddedMediaTracks ?? fallback?.embeddedMediaTracks,
              comment: comment ?? fallback?.comment, mood: mood ?? fallback?.mood,
              language: language ?? fallback?.language, composer: composer ?? fallback?.composer,
+             lyricist: lyricist ?? fallback?.lyricist,
              bpm: bpm ?? fallback?.bpm, albumVersion: albumVersion ?? fallback?.albumVersion,
              artistCredits: artistCredits ?? fallback?.artistCredits)
     }
@@ -859,6 +865,7 @@ extension SongContentMetadata {
             complete.mood = incoming.mood ?? previous?.mood
             complete.language = incoming.language ?? previous?.language
             complete.composer = incoming.composer ?? previous?.composer
+            complete.lyricist = incoming.lyricist ?? previous?.lyricist
             complete.bpm = incoming.bpm ?? previous?.bpm
             complete.artistCredits = incoming.artistCredits ?? previous?.artistCredits
             return complete

@@ -3868,6 +3868,7 @@
 "song_details_waiting_source" = "กำลังรอเครือข่ายหรือแหล่งที่มา";
 "song_details_waiting_source_message" = "ไม่สามารถอ่านแหล่งที่มาได้ในขณะนี้ ตรวจสอบเครือข่าย สถานะการลงชื่อเข้าใช้ และไฟล์ยังคงอยู่หรือไม่ จากนั้นลองอีกครั้ง";
 "song_info" = "ข้อมูลเพลง";
+"song_info_lyricist" = "ผู้แต่งคำร้อง";
 "song_sort_progress_cancelled" = "การเรียงลำดับถูกยกเลิก";
 "song_sort_progress_complete_format" = "จัดเรียงตาม %@";
 "song_sort_progress_format" = "จัดเรียงตาม %@...";

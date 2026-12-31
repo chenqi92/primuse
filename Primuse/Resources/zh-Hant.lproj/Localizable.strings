@@ -878,6 +878,7 @@
 "sleep_at_track_end" = "播完本首後停止";
 "minutes" = "分鐘";
 "song_info" = "歌曲資訊";
+"song_info_lyricist" = "作詞";
 "share" = "分享";
 "title_label" = "標題";
 "artist_label" = "演出者";

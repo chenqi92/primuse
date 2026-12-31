@@ -2561,8 +2561,8 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             ),
             serverDateAdded: added,
             serverAlbumDateAdded: albumCreated,
-            contentMetadata: SongContentMetadata.filling(releaseType: releaseType, albumVersion: albumVersion,
-                artistCredits: sourceCredits.isEmpty ? nil : sourceCredits, into: nil),
+            contentMetadata: child.contentMetadata(releaseType: releaseType, albumVersion: albumVersion,
+                artistCredits: sourceCredits),
             serverCatalogAlbum: (child.albumId ?? album?.id).map { ServerCatalogAlbumReference(id: $0, taggedArtist: taggedAlbumArtist) },
             isExternal: child.isExternal,
             serverFilePath: child.path,
@@ -3566,9 +3566,8 @@ struct SubsonicChild: Decodable, Sendable {
     let played: String?
     let userRating: Int?
     // OpenSubsonic 扩展
-    let samplingRate: Int?
-    let bitDepth: Int?
-    let channelCount: Int?
+    let samplingRate, bitDepth, channelCount: Int?
+    let songwritingCredits: OpenSubsonicSongCredits
     let replayGain: SubsonicReplayGain?
 
     enum CodingKeys: String, CodingKey {
@@ -3612,6 +3611,7 @@ struct SubsonicChild: Decodable, Sendable {
         samplingRate = SubsonicFlexibleValue.optionalInt(c, forKey: .samplingRate)
         bitDepth = SubsonicFlexibleValue.optionalInt(c, forKey: .bitDepth)
         channelCount = SubsonicFlexibleValue.optionalInt(c, forKey: .channelCount)
+        songwritingCredits = try OpenSubsonicSongCredits(from: decoder)
         replayGain = try c.decodeIfPresent(SubsonicReplayGain.self, forKey: .replayGain)
     }
 }

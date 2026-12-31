@@ -64,6 +64,7 @@ public extension SongContentMetadata {
         }
         if song.isCueTrack {
             result?.artistCredits = song.contentMetadata?.artistCredits
+            result?.lyricist = song.contentMetadata?.lyricist
             if song.contentMetadata == nil, result == Self() { return nil }
         } else if let incomingCredits = incoming?.artistCredits,
                   let identities = song.contentMetadata?.artistCredits?.filter({ $0.sourceArtistID != nil }), !identities.isEmpty {

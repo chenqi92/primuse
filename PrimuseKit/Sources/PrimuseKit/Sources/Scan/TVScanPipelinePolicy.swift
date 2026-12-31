@@ -219,6 +219,7 @@ public enum TVScanPipelinePolicy {
             result.filePath = candidate.filePath
             result.sourceID = candidate.sourceID
             result.contentMetadata = SongContentMetadata.merging(previous: existing.contentMetadata, incoming: candidate.contentMetadata)
+            if existing.userMetadataEditedAt != nil { result.composer = existing.composer }
             if !candidate.isStreamDescriptor {
                 result.fileFormat = candidate.fileFormat
                 result.fileSize = candidate.fileSize

@@ -71,6 +71,7 @@
 "full_screen_short" = "Plein écran";
 "scrape_song" = "Récupérer les métadonnées";
 "song_info" = "Informations du morceau";
+"song_info_lyricist" = "Parolier";
 "delete_song" = "Supprimer le morceau";
 "queue" = "File d'attente";
 

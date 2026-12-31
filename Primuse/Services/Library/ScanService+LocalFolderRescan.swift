@@ -110,6 +110,7 @@ extension ScanService {
                    ) {
                     song.comment = song.comment ?? parsed.comment; song.mood = song.mood ?? parsed.mood
                     song.language = song.language ?? parsed.language; song.composer = song.composer ?? parsed.composer
+                    song.lyricist = song.lyricist ?? parsed.lyricist
                     song.bpm = song.bpm ?? parsed.bpm
                 }
                 let old = priorScopedIDs.contains(song.id) ? existingCatalog.startSong(song.id) : nil
