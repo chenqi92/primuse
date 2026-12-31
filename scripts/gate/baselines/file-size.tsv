@@ -93,7 +93,7 @@ Primuse/Views/Mac/MacImmersivePlayerView.swift	2312
 Primuse/Views/Mac/MacMiniPlayerView.swift	1059
 Primuse/Views/Mac/MacNowPlayingView.swift	2703
 Primuse/Views/Mac/MacSettingsView.swift	9337
-Primuse/Views/Mac/MacSourcesView.swift	1318
+Primuse/Views/Mac/MacSourcesView.swift	1317
 Primuse/Views/Mac/PlayerMoreMenu.swift	2041
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2224
 Primuse/Views/NowPlaying/ImmersiveKineticShaderSource.swift	1378
@@ -130,7 +130,7 @@ Primuse/Views/Sources/CloudDriveConnectionView.swift	1143
 Primuse/Views/Sources/ConnectionFlowView.swift	1728
 Primuse/Views/Sources/SourceFilesView.swift	1120
 Primuse/Views/Sources/SourceMetadataStatusView.swift	1481
-Primuse/Views/Sources/SourcesView.swift	2258
+Primuse/Views/Sources/SourcesView.swift	2222
 Primuse/Views/Sources/WiFiTransferSendView.swift	1024
 PrimuseKit/Sources/PrimuseKit/AI/AIIntelligenceModels.swift	1789
 PrimuseKit/Sources/PrimuseKit/AI/AIRemoteProviderConfiguration.swift	1419

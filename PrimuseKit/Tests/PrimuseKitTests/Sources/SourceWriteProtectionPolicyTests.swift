@@ -58,7 +58,7 @@ struct SourceWriteProtectionPolicyTests {
             .synology, .qnap, .webdav, .openList, .smb, .ftp, .sftp, .nfs, .s3,
             .baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox, .drime,
             .infiniCloud, .pan115, .pan123, .pcloud,
-            .jellyfin, .emby, .plex, .fnMusic, .audiobookshelf, .subsonic, .airsonic, .synologyAudioStation,
+            .jellyfin, .emby, .plex, .fnMusic, .audiobookshelf, .subsonic, .navidrome, .airsonic, .synologyAudioStation,
         ]
         for type in offered {
             #expect(Policy.supportsReadOnlyMode(for: type), "Expected read-only mode toggle for \(type.rawValue)")
@@ -66,11 +66,24 @@ struct SourceWriteProtectionPolicyTests {
 
         let omitted: [MusicSourceType] = [
             .local, .appleMusicLibrary, .appleMusic, .upnp, .daoliyu, .songloft,
-            .tingReader, .guangya, .navidrome, .gonic, .zspace, .ugreen, .fnos,
+            .tingReader, .guangya, .gonic, .zspace, .ugreen, .fnos,
         ]
         for type in omitted {
             #expect(!Policy.supportsReadOnlyMode(for: type), "Did not expect read-only mode toggle for \(type.rawValue)")
         }
+    }
+
+    @Test("New servers can protect future linked storage even with iCloud sync hidden")
+    func linkedStorageReadOnlyMode() {
+        for type in LinkedStoragePathMapper.supportedServerTypes {
+            let showsReadOnly = Policy.supportsReadOnlyMode(for: type)
+            #expect(showsReadOnly)
+            #expect(SourceFormAdvancedSectionPolicy.isVisible(
+                for: type, usesVendorRemoteAccess: false, showsICloudSync: false, showsReadOnly: showsReadOnly
+            ))
+        }
+        #expect(Policy.effectiveWritebackCapability(sourceType: .navidrome, isReadOnly: false, format: .flac) == .localOnly)
+        #expect(!Policy.allowsFileDeletion(sourceType: .navidrome, isReadOnly: false))
     }
 
     @Test("Read-only protection blocks embedded, sidecar, and deletion capabilities")

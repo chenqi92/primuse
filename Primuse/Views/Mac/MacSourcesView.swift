@@ -454,7 +454,7 @@ struct MacSourcesView: View {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
 
-            MacSourceDownloadProgress(sourceID: source.id, flow: downloads)
+            MacSourceDownloadProgress(source: source, flow: downloads)
 
             if !source.type.isServerLibrary {
                 macLocalRemovalsButton(source)
@@ -775,7 +775,6 @@ struct MacSourcesView: View {
                 pill("settings_title", systemImage: "slider.horizontal.3") { editingSource = source }
             }
 
-            MacSourceDownloadPill(source: source, flow: downloads)
             // 移除音乐源 —— 之前只藏在右键菜单里, 用户找不到; 这里给个显式入口。
             pill("delete", systemImage: "trash", tint: PMColor.bad) { sourceToDelete = source }
         } toggle: {

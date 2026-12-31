@@ -92,44 +92,58 @@ private extension SourceOfflineDownloadEntry {
     }
 }
 
-/// 卡片底部的「下载」胶囊。下载中只剩一个停止图标,挨着它自己的进度条放,不会被当成「停止扫描」。
-struct SourceOfflineDownloadCapsule: View {
-    let sourceID: String
-    let entry: SourceOfflineDownloadEntry
-    let action: () -> Void
+/// 卡片只展示当前任务，停止操作紧挨下载进度，避免和暂停扫描混淆。
+struct SourceCardDownloadActivity: View {
+    let source: MusicSource
+    let flow: SourceOfflineDownloadFlow
+
+    @Environment(MusicLibrary.self) private var library
+    @Environment(SourceManager.self) private var sourceManager
+    @Environment(SourcesStore.self) private var sourcesStore
 
     var body: some View {
-        if entry != .hidden {
-            Button(action: action) { label }
-                .buttonStyle(.plain)
-                .disabled(entry == .downloading(canStop: false))
-                .opacity(entry.needsExplanation ? 0.55 : 1)
-                .layoutPriority(1)
-                .accessibilityLabel(Text(accessibilityTitle))
-                .accessibilityHint(entry.isDownloading ? Text("source_cache_stop_hint") : Text(verbatim: ""))
-                .accessibilityIdentifier("sources.card.download.\(sourceID)")
+        let entry = flow.entry(for: source, library: library, sourceManager: sourceManager)
+        switch entry {
+        case .preparing, .downloading:
+            HStack(spacing: 10) {
+                if entry.isDownloading {
+                    SourceOfflineDownloadProgress(sourceID: source.id, flow: flow)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text("source_diag_waiting")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                stopButton(entry)
+                    .disabled(entry == .downloading(canStop: false))
+                    .accessibilityIdentifier("sources.card.download.\(source.id)")
+            }
+        case .hidden, .available, .offlineMode, .blockedByAnotherSource:
+            EmptyView()
         }
     }
 
-    private var label: SourceCardCapsuleLabel {
-        switch entry {
-        case .downloading:
-            SourceCardCapsuleLabel(title: nil, systemImage: "stop.circle", prominence: .neutral)
-        case .preparing:
-            SourceCardCapsuleLabel(title: Text("cancel"), systemImage: "xmark", prominence: .neutral, isLoading: true)
-        case .hidden, .available, .offlineMode, .blockedByAnotherSource:
+    private func stopButton(_ entry: SourceOfflineDownloadEntry) -> some View {
+        let action = {
+            flow.tap(entry, source: source, services: SourceOfflineDownloadFlow.Services(
+                library: library, sourceManager: sourceManager, sourcesStore: sourcesStore
+            ))
+        }
+        let title: LocalizedStringKey = entry.isDownloading ? "source_cache_stop_action" : "cancel"
+        #if os(macOS)
+        return MacPillButton(title: title, systemImage: "stop.circle", isLoading: !entry.isDownloading, action: action)
+        #else
+        return Button(action: action) {
             SourceCardCapsuleLabel(
-                title: Text("source_cache_all_short"), systemImage: "arrow.down.circle", prominence: .neutral
+                title: entry.isDownloading ? nil : Text(title),
+                systemImage: "stop.circle", prominence: .neutral, isLoading: !entry.isDownloading
             )
         }
-    }
-
-    private var accessibilityTitle: LocalizedStringKey {
-        switch entry {
-        case .downloading: "source_cache_stop_action"
-        case .preparing: "cancel"
-        case .hidden, .available, .offlineMode, .blockedByAnotherSource: "source_cache_all_confirm"
-        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+        .accessibilityHint(entry.isDownloading ? Text("source_cache_stop_hint") : Text(verbatim: ""))
+        #endif
     }
 }
 
@@ -234,54 +248,15 @@ private struct SourceOfflineDownloadRowContent: View {
 }
 
 #if os(macOS)
-/// Mac 来源卡片上的下载按钮。自己去读要用的状态,扫描和下载的进度不牵动整张卡片。
-struct MacSourceDownloadPill: View {
+struct MacSourceDownloadProgress: View {
     let source: MusicSource
     let flow: SourceOfflineDownloadFlow
 
-    @Environment(MusicLibrary.self) private var library
-    @Environment(SourceManager.self) private var sourceManager
-    @Environment(SourcesStore.self) private var sourcesStore
-
-    var body: some View {
-        let entry = flow.entry(for: source, library: library, sourceManager: sourceManager)
-        if entry != .hidden {
-            pill(entry)
-                .disabled(entry == .downloading(canStop: false))
-                .opacity(entry.needsExplanation ? 0.55 : 1)
-                .help(Text(LocalizedStringKey(entry.isDownloading ? "source_cache_stop_hint" : "source_cache_all_confirm")))
-                .accessibilityIdentifier("sources.card.download.\(source.id)")
-        }
-    }
-
-    private func pill(_ entry: SourceOfflineDownloadEntry) -> MacPillButton {
-        let action = {
-            flow.tap(entry, source: source, services: SourceOfflineDownloadFlow.Services(
-                library: library, sourceManager: sourceManager, sourcesStore: sourcesStore
-            ))
-        }
-        return switch entry {
-        case .downloading:
-            MacPillButton(title: "source_cache_stop_action", systemImage: "stop.circle", action: action)
-        case .preparing:
-            MacPillButton(title: "cancel", systemImage: "xmark", isLoading: true, action: action)
-        case .hidden, .available, .offlineMode, .blockedByAnotherSource:
-            MacPillButton(title: "source_cache_all_short", systemImage: "arrow.down.circle", action: action)
-        }
-    }
-}
-
-/// Mac 来源卡片上的下载进度,没在下载时不占地方。
-struct MacSourceDownloadProgress: View {
-    let sourceID: String
-    let flow: SourceOfflineDownloadFlow
-
     @Environment(SourceManager.self) private var sourceManager
 
     var body: some View {
-        if flow.isDownloading(sourceID: sourceID, sourceManager: sourceManager) {
-            SourceOfflineDownloadProgress(sourceID: sourceID, flow: flow)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        if flow.hasActivity(sourceID: source.id, sourceManager: sourceManager) {
+            SourceCardDownloadActivity(source: source, flow: flow)
                 .padding(10)
                 .background(PMColor.bgDeep.opacity(0.5), in: .rect(cornerRadius: 9))
         }

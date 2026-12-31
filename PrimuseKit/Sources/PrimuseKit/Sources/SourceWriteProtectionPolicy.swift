@@ -3,25 +3,20 @@ import Foundation
 /// Per-source write-protection policy ("Read-Only Mode") and bounded automatic
 /// retry rules for refused metadata writebacks.
 ///
-/// When `MusicSource.isReadOnly` is enabled, Primuse must never issue remote
-/// mutations against that source: no embedded tag/cover/lyrics/comment rewrites,
-/// no sidecar cover/lyrics/NFO uploads, no media-server metadata writes, and no
-/// remote file or folder deletions, renames, or moves. Edits stay in Primuse.
+/// Read-only mode protects media files and metadata, including writes through
+/// linked storage. Likes, ratings, listening history and playlists still sync.
 public enum SourceWriteProtectionPolicy {
     /// Maximum number of automatic background retries after an initial write
     /// permission refusal before converging cleanly to local-only.
     public static let maxAutomaticRefusedRetries = 1
 
-    /// Whether this source has user-enabled read-only protection and blocks all
-    /// remote mutations.
+    /// Whether this source blocks file and metadata changes.
     public static func isBlocked(_ source: MusicSource?) -> Bool {
         source?.isReadOnly == true
     }
 
-    /// Whether source settings should expose the per-source "Read-Only Mode"
-    /// switch. Shown for writable remote sources (cloud drives, WebDAV/OpenList,
-    /// NAS, SMB/FTP/SFTP/NFS/S3, and writable media servers); omitted for local
-    /// and inherently read-only sources.
+    /// Offer protection before a user links storage, even when the server
+    /// has no native metadata write API.
     public static func supportsReadOnlyMode(for sourceType: MusicSourceType) -> Bool {
         guard sourceType != .local,
               sourceType != .appleMusicLibrary,
@@ -33,6 +28,7 @@ public enum SourceWriteProtectionPolicy {
             || sourceType.supportsFileDeletion
             || AudioMetadataWritebackPolicy.embeddedSourceTypes.contains(sourceType)
             || AudioMetadataWritebackPolicy.serverAPISourceTypes.contains(sourceType)
+            || LinkedStoragePathMapper.supportedServerTypes.contains(sourceType)
     }
 
     /// Effective tag metadata writeback capability for a source, forcing

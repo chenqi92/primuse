@@ -844,9 +844,7 @@ struct SourcesContentView: View {
         // 卡片主体刻意不读 `scanStates`, 也不读整库引用 —— 这两样在扫描期间每秒
         // 都在变, 读一下就意味着整张卡片(连同长按菜单和滑动操作)跟着重建。真正
         // 跟着动的几小块各自向下订阅, 整源歌曲清单等到按下去那一刻再取。
-        // 下载入口读的几样只在开始、停下或换离线模式时才变。
         let hasPlayableSongs = SourceCachePlayableSources.shared.hasPlayableSongs(source.id, library: library)
-        let download = downloads.entry(for: source, library: library, sourceManager: sourceManager)
 
         // 卡片:点进去是什么和现在走的线路、几个数字、一行状态,底下是自动刷新和主按钮。
         // 其余(目录、读取标签、本机移除、隐藏歌单)都在点进去的那一页。
@@ -884,7 +882,7 @@ struct SourcesContentView: View {
             }
             ServerIdentityNoticeView(sourceID: source.id)
 
-            sourceCardFooter(source, dirs: dirs, download: download)
+            sourceCardFooter(source, dirs: dirs)
         }
         .padding(.vertical, 8)
         .id(source.id)
@@ -969,14 +967,11 @@ struct SourcesContentView: View {
         return appleMusicLibrary.syncHistory.previousCompletedAt
     }
 
-    /// 底部:一行能完整放下状态与胶囊时并排;离线提示或长间隔胶囊放不下、大字号或有进度条时自动换两行,避免压扁状态文字或撑宽卡片。
-    @ViewBuilder
-    private func sourceCardFooter(_ source: MusicSource, dirs: [String], download: SourceOfflineDownloadEntry) -> some View {
+    private func sourceCardFooter(_ source: MusicSource, dirs: [String]) -> some View {
         SourceScanStateReader(sourceID: source.id) { scanning in
-            if download.isDownloading {
-                downloadingSourceCardFooter(source, dirs: dirs, scanning: scanning, download: download)
-            } else if sourceStatusNeedsFullWidth(source, scanning: scanning) {
-                stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, download: download, sharesStatusRow: false)
+            let active = downloads.hasActivity(sourceID: source.id, sourceManager: sourceManager)
+            if active || sourceStatusNeedsFullWidth(source, scanning: scanning) {
+                stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, showsDownloadActivity: active)
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 8) {
@@ -985,62 +980,31 @@ struct SourcesContentView: View {
                             .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: 4)
                         HStack(spacing: 8) {
-                            sourceDownloadCapsule(source, download: download)
                             sourceCardActions(source, dirs: dirs, scanning: scanning)
                         }
                         .fixedSize(horizontal: true, vertical: false)
                     }
-                    stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, download: download, sharesStatusRow: true)
+                    stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, showsDownloadActivity: false)
                 }
             }
         }
     }
 
-    /// 两行放不下三颗胶囊(窄屏、长间隔、德语俄语):「下载」跟状态一行。状态要占满整行时它自己一行。
     private func stackedSourceCardFooter(
-        _ source: MusicSource, dirs: [String], scanning: ScanService.ScanState?,
-        download: SourceOfflineDownloadEntry, sharesStatusRow: Bool
+        _ source: MusicSource, dirs: [String], scanning: ScanService.ScanState?, showsDownloadActivity: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
+            if showsDownloadActivity {
+                SourceCardDownloadActivity(source: source, flow: downloads)
+            }
+            if !showsDownloadActivity || sourceStatusOutranksSummary(source, scanning: scanning) {
                 sourceCardStatus(source, dirs: dirs, scanning: scanning)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if sharesStatusRow { sourceDownloadCapsule(source, download: download) }
-            }
-            if !sharesStatusRow, download != .hidden {
-                sourceDownloadCapsule(source, download: download)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 sourceCardActions(source, dirs: dirs, scanning: scanning)
             }
-        }
-    }
-
-    /// 下载中:进度一直在,停止挨着它。扫描、离线、连不上这些状态排在下面,不盖住进度,也不会让停止看着像在停扫描。
-    private func downloadingSourceCardFooter(
-        _ source: MusicSource, dirs: [String], scanning: ScanService.ScanState?, download: SourceOfflineDownloadEntry
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                SourceOfflineDownloadProgress(sourceID: source.id, flow: downloads)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                sourceDownloadCapsule(source, download: download)
-            }
-            if sourceStatusOutranksSummary(source, scanning: scanning) {
-                sourceCardStatus(source, dirs: dirs, scanning: scanning)
-            }
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                sourceCardActions(source, dirs: dirs, scanning: scanning)
-            }
-        }
-    }
-
-    private func sourceDownloadCapsule(_ source: MusicSource, download: SourceOfflineDownloadEntry) -> some View {
-        SourceOfflineDownloadCapsule(sourceID: source.id, entry: download) {
-            downloads.tap(download, source: source, services: downloadServices)
         }
     }
 

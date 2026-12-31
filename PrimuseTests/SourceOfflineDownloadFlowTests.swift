@@ -558,14 +558,15 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
         }
     }
 
-    /// 窄屏和辅助功能大字号下,「下载」和旁边两颗胶囊都完整地留在屏幕里,互不压着。
-    func testTheDownloadCapsuleFitsOnTheCard() async throws {
+    func testCardOnlyShowsDownloadControlsWhileActive() async throws {
         let setup = try await setup("flow-capsule")
         // 选过目录的源才有「自动刷新」和「扫描」。
         var source = setup.source
         source.extraConfig = MusicSource.encodeScannedDirectories(["/Music"], into: nil, type: source.type)
         setup.services.sourcesStore.upsert(source)
         let downloadID = "sources.card.download.\(source.id)"
+        let progressID = "sources.download.progress.\(source.id)"
+        let ownerID = SourceManager.rootFolderBatchOwnerID(sourceID: source.id)
         let services = AppServices.shared
         for size in [DynamicTypeSize.large, .accessibility1] {
             // 窗口留得够高,卡片不用滚动就画得出来。
@@ -583,12 +584,14 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
                 let frames = { () -> [CGRect] in
                     [
-                        self.element(downloadID, in: window)?.accessibilityFrame,
                         self.frame(labelled: "server_auto_refresh", in: window),
                         self.frame(labelled: "source_incremental_scan", in: window),
                     ].compactMap { $0 }.filter { !$0.isEmpty }
                 }
-                try await waitUntil("\(size): the three capsules are shown") { frames().count == 3 }
+                try await waitUntil("\(size): refresh and scan are shown") { frames().count == 2 }
+                XCTAssertEqual(setup.entry(), .available)
+                XCTAssertNil(element(downloadID, in: window))
+                XCTAssertNil(element(progressID, in: window))
                 let shown = frames()
                 for (index, frame) in shown.enumerated() {
                     XCTAssertGreaterThanOrEqual(frame.minX, 0, "\(size): \(shown)")
@@ -597,6 +600,17 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
                         // 紧挨着的两颗取整后可能差出不到一个点。
                         XCTAssertFalse(frame.insetBy(dx: 1, dy: 1).intersects(other), "\(size): \(shown)")
                     }
+                }
+                setup.manager.downloadForOffline(songs: setup.songs, ownerID: ownerID)
+                defer { setup.manager.stopWholeSourceDownload(sourceID: source.id) }
+                try await waitUntil("\(size): progress and stop are shown") {
+                    element(progressID, in: window) != nil && element(downloadID, in: window) != nil
+                }
+                let stop = try XCTUnwrap(element(downloadID, in: window))
+                XCTAssertEqual(stop.accessibilityLabel, String(localized: "source_cache_stop_action"))
+                setup.manager.stopWholeSourceDownload(sourceID: source.id)
+                try await waitUntil("\(size): the card returns to idle") {
+                    element(downloadID, in: window) == nil && element(progressID, in: window) == nil
                 }
             }
         }

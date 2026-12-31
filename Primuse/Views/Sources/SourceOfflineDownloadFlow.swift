@@ -92,8 +92,8 @@ extension SourceOfflineDownloadFlow {
     }
 
     /// 刚确认、还没登记上的那一下也算。
-    func isDownloading(sourceID: String, sourceManager: SourceManager) -> Bool {
-        run?.sourceID == sourceID || sourceManager.isDownloadingWholeSource(sourceID)
+    func hasActivity(sourceID: String, sourceManager: SourceManager) -> Bool {
+        preparingSourceID == sourceID || run?.sourceID == sourceID || sourceManager.isDownloadingWholeSource(sourceID)
     }
 
     /// 点了入口。`entry` 是点的那一刻界面上画着的样子。
