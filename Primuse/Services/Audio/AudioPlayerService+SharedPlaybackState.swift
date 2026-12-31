@@ -504,13 +504,16 @@ extension AudioPlayerService {
             widgetLyricsPublisher = MacWidgetLyricsPublisher(
                 state: { [weak self] in
                     guard let self else { return nil }
+                    let sampledAt = Date()
+                    let sample = self.widgetClockSample(at: sampledAt, includesProgress: true)
                     return .init(
                         song: self.isLiveRadio ? nil : self.currentSong,
                         artist: self.nowPlayingItemText.subtitle ?? "",
-                        position: self.currentTime,
-                        isPlaying: self.isPlaybackActuallyActive,
+                        position: sample.position,
+                        isPlaying: sample.playing,
                         title: self.nowPlayingItemText.title,
-                        playbackRate: self.widgetPlaybackClockRate
+                        playbackRate: sample.rate,
+                        sampledAt: sampledAt
                     )
                 },
                 load: { song in
@@ -519,12 +522,14 @@ extension AudioPlayerService {
             )
         }
         widgetLyricsPublisher?.refresh()
+        let macSampledAt = Date()
+        let macSample = widgetClockSample(at: macSampledAt, includesProgress: true)
         let request = MacWidgetPlaybackPublishRequest(
             currentSong: currentSong,
             artistDisplayName: displayedArtistName(for: currentSong),
-            isPlaying: isPlaybackActuallyActive,
-            sampledAt: Date(),
-            currentTime: currentTime,
+            isPlaying: macSample.playing,
+            sampledAt: macSampledAt,
+            currentTime: macSample.position,
             duration: duration,
             queueSongIDs: [],
             playbackKind: playbackKind,
@@ -535,7 +540,7 @@ extension AudioPlayerService {
             listeningSpace: currentSong.map { listeningSpace(of: $0) },
             sequence: MacWidgetPlaybackPublisher.nextSequence(),
             names: spokenWordNames,
-            playbackRate: widgetPlaybackClockRate
+            playbackRate: macSample.rate
         )
         let lyricsPublisher = widgetLyricsPublisher
         Task { await MacWidgetPlaybackPublisher.shared.enqueue(request, lyricsPublisher: lyricsPublisher) }
@@ -828,7 +833,12 @@ extension AudioPlayerService {
             state.radioStationID ?? "",
             state.repeatMode?.rawValue ?? RepeatMode.off.rawValue,
             state.isLiked == true ? "1" : "0",
-            String(state.currentTime.rounded().finiteInt()),
+            WidgetLyricsPresentationPolicy.clockSignature(
+                position: state.currentTime,
+                sampledAt: state.updatedAt,
+                rate: state.effectivePlaybackRate,
+                isPlaying: state.isPlaying
+            ),
             String(state.duration.rounded().finiteInt()),
             String((state.effectivePlaybackRate * 1000).rounded().finiteInt()),
             Self.spokenWordSignature(state.spokenWord)

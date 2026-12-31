@@ -12,6 +12,7 @@ final class MacWidgetLyricsPublisher {
         var isPlaying: Bool
         var title: String?
         var playbackRate: Double = 1
+        var sampledAt: Date = Date()
     }
 
     private struct Identity: Equatable {
@@ -143,7 +144,8 @@ final class MacWidgetLyricsPublisher {
                 playbackPosition: latest.position,
                 playbackRate: latestRate,
                 isPlaying: latest.isPlaying,
-                writingDirection: LyricWritingDirectionPolicy.resolve(in: lines)
+                writingDirection: LyricWritingDirectionPolicy.resolve(in: lines),
+                updatedAt: latest.sampledAt
             )
             self.lastPublishedSnapshot = snapshot
             self.publish(snapshot)

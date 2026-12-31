@@ -163,10 +163,11 @@ struct WidgetPlaybackTimingPolicyTests {
         let timeline = WidgetLyricsPresentationPolicy.timeline(
             for: alignedLyrics, from: t1, maximumFutureEntries: 12
         )
-        // Line 2 (t=10s media) occurs at t1 + 5s wall-clock at 2.0×.
+        // Line 2 (t=10s media) occurs at t1 + 5s wall-clock at 2.0×, shifted ahead by timelineDeliveryLead.
+        let lead = WidgetLyricsPresentationPolicy.timelineDeliveryLead
         #expect(timeline.entries.count == 3)
-        #expect(abs(timeline.entries[1].date.timeIntervalSince(t1) - 5.0) < 0.001)
-        #expect(abs(timeline.entries[2].date.timeIntervalSince(t1) - 10.0) < 0.001)
+        #expect(abs(timeline.entries[1].date.timeIntervalSince(t1) - (5.0 - lead)) < 0.001)
+        #expect(abs(timeline.entries[2].date.timeIntervalSince(t1) - (10.0 - lead)) < 0.001)
 
         // Newer LyricsSnapshot with 1.5× updates older PlaybackState (1.0×).
         let olderPlayback = PlaybackState(

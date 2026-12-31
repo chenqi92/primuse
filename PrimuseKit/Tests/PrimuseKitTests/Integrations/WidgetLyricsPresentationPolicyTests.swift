@@ -135,8 +135,11 @@ struct WidgetLyricsPresentationPolicyTests {
                                       coverImageName: nil, lines: verses, anchorIndex: 0,
                                       playbackPosition: 0, playbackRate: 2, isPlaying: true, updatedAt: start)
         let timeline = WidgetLyricsPresentationPolicy.timeline(for: snapshot, from: start)
+        let lead = WidgetLyricsPresentationPolicy.timelineDeliveryLead
         #expect(timeline.entries.map(\.index) == [-1] + Array(verses.indices))
-        #expect(timeline.entries.map(\.date) == (0...40).map { start.addingTimeInterval(Double($0) * 2) })
+        #expect(timeline.entries.map(\.date) == [start] + (1...40).map {
+            start.addingTimeInterval(Double($0) * 2 - lead)
+        })
         #expect(timeline.nextReloadDate == nil)
 
         let seekTime = start.addingTimeInterval(12)
@@ -150,7 +153,7 @@ struct WidgetLyricsPresentationPolicyTests {
         snapshot.playbackRate = 0.5
         let resumed = WidgetLyricsPresentationPolicy.timeline(for: snapshot, from: seekTime, maximumFutureEntries: 96)
         #expect(resumed.entries.prefix(2).map(\.index) == [21, 22])
-        #expect(try #require(resumed.entries.dropFirst().first).date == seekTime.addingTimeInterval(6))
+        #expect(try #require(resumed.entries.dropFirst().first).date == seekTime.addingTimeInterval(6 - lead))
     }
 
     @Test func longLyricsHaveAnOverlappingContinuationAndNoDuplicateTimestamps() throws {
@@ -190,10 +193,16 @@ struct WidgetLyricsPresentationPolicyTests {
                                       coverImageName: nil, lines: cues, anchorIndex: 0,
                                       playbackPosition: 4, playbackRate: 2, isPlaying: true, updatedAt: start)
         let batch = WidgetLyricsPresentationPolicy.timeline(for: snapshot, from: start.addingTimeInterval(1))
+        let expectedTransition = 2.95 - WidgetLyricsPresentationPolicy.timelineDeliveryLead
         #expect(batch.entries.map(\.index) == [0, 1, 3])
-        #expect(abs(batch.entries[1].date.timeIntervalSince(start) - 2.95) < 0.001)
+        #expect(abs(batch.entries[1].date.timeIntervalSince(start) - expectedTransition) < 0.001)
         let late = WidgetLyricsPresentationPolicy.timeline(for: snapshot, from: start.addingTimeInterval(3))
         #expect(late.entries.map(\.index) == [1, 3])
+
+        let pausedBeforeCue = PlaybackState(currentSongID: "boats", isPlaying: false, currentTime: 9.8,
+                                            duration: 20, updatedAt: start.addingTimeInterval(11))
+        let pausedAligned = try #require(WidgetLyricsPresentationPolicy.snapshotAlignedWithPlayback(snapshot, playback: pausedBeforeCue))
+        #expect(WidgetLyricsPresentationPolicy.timeline(for: pausedAligned, from: start.addingTimeInterval(30)).entries.map(\.index) == [0])
 
         let paused = PlaybackState(currentSongID: "boats", isPlaying: false, currentTime: 9.95,
                                    duration: 20, updatedAt: start.addingTimeInterval(12))
@@ -220,6 +229,36 @@ struct WidgetLyricsPresentationPolicyTests {
         #expect(!playing.needsRealignment(at: tick, actualPosition: 13.5))
         #expect(playing.needsRealignment(at: tick, actualPosition: 1))
         #expect(playing.needsRealignment(at: tick, actualPosition: 30))
+
+        var normalSpeed = snapshot
+        normalSpeed.playbackPosition = 0
+        normalSpeed.playbackRate = 1
+        let startupClock = WidgetLyricsPresentationPolicy.Clock(normalSpeed)
+        #expect(!startupClock.needsRealignment(at: start.addingTimeInterval(1), actualPosition: 0.8))
+        #expect(startupClock.needsRealignment(at: start.addingTimeInterval(1), actualPosition: 0.45))
+
+        let sigAtStart = WidgetLyricsPresentationPolicy.clockSignature(position: 0, sampledAt: start, rate: 1, isPlaying: true)
+        let sigSteadyAdvance = WidgetLyricsPresentationPolicy.clockSignature(
+            position: 12,
+            sampledAt: start.addingTimeInterval(12),
+            rate: 1,
+            isPlaying: true
+        )
+        let sigSeekBackToZero = WidgetLyricsPresentationPolicy.clockSignature(
+            position: 0,
+            sampledAt: start.addingTimeInterval(12),
+            rate: 1,
+            isPlaying: true
+        )
+        let sigStartupBufferStall = WidgetLyricsPresentationPolicy.clockSignature(
+            position: 0.05,
+            sampledAt: start.addingTimeInterval(0.65),
+            rate: 1,
+            isPlaying: true
+        )
+        #expect(sigAtStart == sigSteadyAdvance)
+        #expect(sigAtStart != sigSeekBackToZero)
+        #expect(sigAtStart != sigStartupBufferStall)
     }
 
     @Test func publicationCoversOrdinarySongsAndRefillsLongTextBeforeExhaustion() {
@@ -264,7 +303,7 @@ struct WidgetLyricsPresentationPolicyTests {
         var snapshot = LyricsSnapshot(songID: "lake", title: "暮色", artist: "松林",
                                       coverImageName: nil, lines: cues, anchorIndex: 0,
                                       playbackPosition: 0, playbackRate: 0.5, isPlaying: true, updatedAt: origin)
-        let timeline = Policy.timeline(for: snapshot, from: origin, maximumFutureEntries: 2)
+        let timeline = Policy.timeline(for: snapshot, from: origin, maximumFutureEntries: 2, deliveryLead: 0)
         #expect(timeline.entries.map(\.index) == [-1, 1, 3])
         #expect(timeline.nextReloadDate == nil)
         snapshot.playbackPosition = nil

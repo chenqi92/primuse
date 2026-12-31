@@ -237,7 +237,8 @@ struct LyricsWidgetView: View {
                         .frame(height: 1)
                         .accessibilityHidden(true)
                     AdaptiveWidgetLyricsView(lines: snap.lines, anchorIndex: snap.anchorIndex,
-                                             preferredDirection: snap.writingDirection, typography: .standaloneLarge)
+                                             preferredDirection: snap.writingDirection, typography: .standaloneLarge,
+                                             songID: snap.songID)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
                 }
@@ -255,7 +256,8 @@ struct LyricsWidgetView: View {
                                     .foregroundStyle(.secondary).lineLimit(1)
                             }
                             AdaptiveWidgetLyricsView(lines: snap.lines, anchorIndex: snap.anchorIndex,
-                                                     preferredDirection: snap.writingDirection, typography: .standalone)
+                                                     preferredDirection: snap.writingDirection, typography: .standalone,
+                                                     songID: snap.songID)
                         }
                         .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 14)
                         .frame(width: geometry.size.width - coverWidth, height: geometry.size.height)
@@ -283,11 +285,11 @@ struct WidgetLyricHandoff<Key: Hashable>: ViewModifier {
         ZStack {
             content.id(key)
                 .transition(reduceMotion ? .identity : .asymmetric(
-                    insertion: .opacity.combined(with: .offset(y: 5)),
-                    removal: .opacity.combined(with: .offset(y: -5))
+                    insertion: .opacity.combined(with: .offset(y: 6)),
+                    removal: .opacity.combined(with: .offset(y: -6))
                 ))
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: key)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: key)
         .clipped()
     }
 }
@@ -306,7 +308,9 @@ struct AdaptiveWidgetLyricsView: View {
     let anchorIndex: Int
     let preferredDirection: LyricWritingDirection?
     let typography: WidgetLyricsTypography
+    var songID: String? = nil
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .headline) private var largeCurrentSize: CGFloat = 17.5
     @ScaledMetric(relativeTo: .subheadline) private var largeAdjacentSize: CGFloat = 13.5
     @ScaledMetric(relativeTo: .headline) private var standaloneCurrentSize: CGFloat = 18
@@ -318,12 +322,14 @@ struct AdaptiveWidgetLyricsView: View {
         lines: [WidgetLyricLine],
         anchorIndex: Int,
         preferredDirection: LyricWritingDirection?,
-        typography: WidgetLyricsTypography
+        typography: WidgetLyricsTypography,
+        songID: String? = nil
     ) {
         self.lines = lines
         self.anchorIndex = anchorIndex
         self.preferredDirection = preferredDirection
         self.typography = typography
+        self.songID = songID
     }
 
     var body: some View {
@@ -382,11 +388,13 @@ struct AdaptiveWidgetLyricsView: View {
                     }
                 }
             }
+            .id(songID ?? "")
             .frame(
                 width: geometry.size.width,
                 height: geometry.size.height
             )
-            .modifier(WidgetLyricHandoff(key: anchorIndex))
+            .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: anchorIndex)
+            .clipped()
             .modifier(WidgetLyricsDirectionModifier(direction: writingDirection))
         }
     }
@@ -477,6 +485,10 @@ struct AdaptiveWidgetLyricsView: View {
                     .padding(.vertical, isCurrent && typography == .standaloneLarge ? 1.5 : 0)
                     .frame(maxWidth: .infinity)
                     .layoutPriority(isCurrent ? 2 : 1)
+                    .transition(reduceMotion ? .identity : .asymmetric(
+                        insertion: .opacity.combined(with: .offset(y: 10)),
+                        removal: .opacity.combined(with: .offset(y: -10))
+                    ))
             }
         }
         .frame(maxWidth: .infinity)

@@ -717,7 +717,7 @@ private struct NowPlayingLyricsPreview: View {
                     lines: snapshot.lines,
                     anchorIndex: snapshot.anchorIndex,
                     preferredDirection: snapshot.writingDirection,
-                    typography: .compact
+                    typography: .compact, songID: snapshot.songID
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {

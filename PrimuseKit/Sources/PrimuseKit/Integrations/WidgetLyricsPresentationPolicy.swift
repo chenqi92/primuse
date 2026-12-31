@@ -28,6 +28,14 @@ public enum WidgetLyricsPresentationPolicy {
 
     public static let timelineCapacity = 96
 
+    /// Wall-clock lead compensating for WidgetKit's host commit latency and
+    /// entry-transition animation so the highlighted row settles on the vocal cue.
+    public static let timelineDeliveryLead: TimeInterval = 0.35
+
+    /// Maximum tolerated drift (scaled by speed above 1×) before the player
+    /// republishes a realigned lyric snapshot after startup or buffering stalls.
+    public static let playbackDriftTolerance: TimeInterval = 0.45
+
     public static func handoffLookahead(for lines: [LyricLine]) -> TimeInterval {
         lines.contains(where: \.containsWordLevelContent) ? 0.10 : 0.25
     }
@@ -58,16 +66,40 @@ public enum WidgetLyricsPresentationPolicy {
             rate = snapshot.isPlaying ? WidgetPlaybackTimingPolicy.normalizedRate(snapshot.playbackRate) : 0
         }
 
-        func projectedPosition(at date: Date) -> TimeInterval {
-            let projected = position + max(0, date.timeIntervalSince(origin)) * rate
+        func projectedPosition(at date: Date, lead: TimeInterval = 0) -> TimeInterval {
+            let safeLead = lead.isFinite ? max(0, lead) : 0
+            let elapsed = max(0, date.timeIntervalSinceReferenceDate - origin.timeIntervalSinceReferenceDate) + safeLead
+            let projected = position + elapsed * rate
             return projected.isFinite ? projected : position
         }
 
         public func needsRealignment(at date: Date, actualPosition: TimeInterval) -> Bool {
-            // Allow two half-second engine samples of jitter during playback.
-            let tolerance = rate == 0 ? 0.25 : max(1, rate)
+            // Allow one half-second engine tick of sampling jitter scaled by speed,
+            // while catching sub-second startup or buffering drift.
+            let tolerance = rate == 0 ? 0.25 : WidgetLyricsPresentationPolicy.playbackDriftTolerance * max(1, rate)
             return abs(actualPosition - projectedPosition(at: date)) > tolerance
         }
+    }
+
+    /// Identifies the active playback trajectory rather than a static position
+    /// bucket so seeking back to an earlier timestamp or recovering from a
+    /// startup buffer stall is never dropped as a duplicate snapshot.
+    public static func clockSignature(
+        position: TimeInterval,
+        sampledAt: Date?,
+        rate: Double,
+        isPlaying: Bool
+    ) -> String {
+        let safePosition = position.isFinite ? max(0, position) : 0
+        guard isPlaying, let sampledAt else {
+            return "p:\((safePosition * 2).rounded().finiteInt())"
+        }
+        let safeRate = WidgetPlaybackTimingPolicy.normalizedRate(rate)
+        let origin = sampledAt.timeIntervalSinceReferenceDate - safePosition / safeRate
+        guard origin.isFinite else {
+            return "p:\((safePosition * 2).rounded().finiteInt())"
+        }
+        return "o:\((origin * 2).rounded().finiteInt())"
     }
 
     /// The text window may span several timelines. The app refreshes before the
@@ -112,22 +144,27 @@ public enum WidgetLyricsPresentationPolicy {
     public static func timeline(
         for snapshot: LyricsSnapshot,
         from now: Date,
-        maximumFutureEntries: Int = timelineCapacity
+        maximumFutureEntries: Int = timelineCapacity,
+        deliveryLead: TimeInterval = timelineDeliveryLead
     ) -> (entries: [(date: Date, index: Int)], nextReloadDate: Date?) {
         let lines = snapshot.lines
         let clock = Clock(snapshot)
-        let position = clock.projectedPosition(at: now)
+        let lead = snapshot.isPlaying ? deliveryLead : 0
+        let position = clock.projectedPosition(at: now, lead: lead)
         let current = lines.first.map { $0.time <= position ? anchorIndex(for: position, in: lines) : -1 } ?? -1
         var entries = [(date: now, index: current)]
         guard snapshot.isPlaying, maximumFutureEntries > 0 else { return (entries, nil) }
 
         var lastStart = current >= 0 ? lines[current].time : -TimeInterval.infinity
+        let nowSeconds = now.timeIntervalSinceReferenceDate
         for index in (current + 1)..<lines.count {
             let start = lines[index].time
             if start.isFinite, start > position,
                start - lastStart > LyricPlaybackPositionPolicy.sameRowTolerance {
                 let date = now.addingTimeInterval((start - position) / clock.rate)
-                guard date.timeIntervalSinceReferenceDate.isFinite, date > (entries.last?.date ?? now) else { continue }
+                let dateSeconds = date.timeIntervalSinceReferenceDate
+                let previousSeconds = (entries.last?.date ?? now).timeIntervalSinceReferenceDate
+                guard dateSeconds.isFinite, dateSeconds > previousSeconds, dateSeconds > nowSeconds else { continue }
                 if entries.count > maximumFutureEntries {
                     // Keep planned entries available while WidgetKit requests the next batch.
                     return (entries, entries[max(1, (entries.count - 1) * 3 / 4)].date)
@@ -164,7 +201,7 @@ public enum WidgetLyricsPresentationPolicy {
             snapshot.playbackRate = playbackRate
         }
         guard let playbackUpdatedAt = playback.updatedAt,
-              playbackUpdatedAt > snapshot.updatedAt,
+              playbackUpdatedAt.timeIntervalSinceReferenceDate > snapshot.updatedAt.timeIntervalSinceReferenceDate,
               playback.currentTime.isFinite else {
             return snapshot
         }
@@ -194,7 +231,7 @@ public enum WidgetLyricsPresentationPolicy {
               playback.currentSongID == lyrics.songID,
               let position = lyrics.playbackPosition,
               position.isFinite,
-              lyrics.updatedAt > (playback.updatedAt ?? .distantPast) else {
+              lyrics.updatedAt.timeIntervalSinceReferenceDate > (playback.updatedAt ?? .distantPast).timeIntervalSinceReferenceDate else {
             return playback
         }
         playback.currentTime = max(0, position)

@@ -72,7 +72,14 @@ final class MacWidgetLyricsPublisherTests: XCTestCase {
     }
 
     func testTrackChangeRejectsPreviousLyricsAndUsesLatestPlaybackSample() async {
-        var state = MacWidgetLyricsPublisher.State(song: song("a"), artist: "河岸", position: 0, isPlaying: true)
+        let sampledAt = Date(timeIntervalSinceReferenceDate: 4_200)
+        var state = MacWidgetLyricsPublisher.State(
+            song: song("a"),
+            artist: "河岸",
+            position: 0,
+            isPlaying: true,
+            sampledAt: sampledAt
+        )
         let started = expectation(description: "Previous song load started")
         let oldReturned = expectation(description: "Previous song load returned")
         var resumeOld: CheckedContinuation<[LyricLine], Never>?
@@ -100,6 +107,7 @@ final class MacWidgetLyricsPublisherTests: XCTestCase {
         XCTAssertEqual(snapshots.compactMap { $0 }.map(\.songID), ["b"])
         XCTAssertEqual(snapshots.last??.playbackPosition, 12)
         XCTAssertEqual(snapshots.last??.isPlaying, false)
+        XCTAssertEqual(snapshots.last??.updatedAt, sampledAt)
     }
 
     func testPrivacyGateClearsAndReenableRepublishesWithoutTrackChange() async {

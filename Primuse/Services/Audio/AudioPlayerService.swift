@@ -1806,7 +1806,7 @@ final class AudioPlayerService {
             nowPlayingItemText.subtitle ?? "",
             resolvedCoverName ?? "",
             String(anchor),
-            String((position * 2).rounded().finiteInt()),
+            WidgetLyricsPresentationPolicy.clockSignature(position: position, sampledAt: sampledAt, rate: rate, isPlaying: isActivelyPlaying),
             String(rate),
             isActivelyPlaying ? "1" : "0",
             direction.rawValue,

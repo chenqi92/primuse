@@ -40,7 +40,23 @@ final class WaveC2IOSBackgroundMetalWidgetTests: XCTestCase {
         let timeline = WidgetLyricsPresentationPolicy.timeline(for: aligned, from: now)
         XCTAssertEqual(timeline.entries.map(\.index), [1, 2])
         let next = try XCTUnwrap(timeline.entries.last)
-        XCTAssertEqual(next.date.timeIntervalSince(anchor), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(
+            next.date.timeIntervalSince(anchor),
+            1.0 - WidgetLyricsPresentationPolicy.timelineDeliveryLead,
+            accuracy: 0.0001
+        )
+        let initialState = PlaybackState(currentSongID: "river", isPlaying: true, currentTime: 0, duration: 60, updatedAt: anchor)
+        let restartedState = PlaybackState(
+            currentSongID: "river",
+            isPlaying: true,
+            currentTime: 0,
+            duration: 60,
+            updatedAt: anchor.addingTimeInterval(15)
+        )
+        XCTAssertNotEqual(
+            AudioPlayerService.widgetTimelineSignature(for: initialState),
+            AudioPlayerService.widgetTimelineSignature(for: restartedState)
+        )
         player.isPlaying = false
         player.currentTime = 18
         let paused = player.widgetClockSample(at: player.currentTimeAnchor.addingTimeInterval(0.4), includesProgress: true)
