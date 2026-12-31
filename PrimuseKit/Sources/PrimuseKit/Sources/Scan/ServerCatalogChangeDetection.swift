@@ -149,8 +149,8 @@ public enum ServerCatalogAutoRefreshPolicy {
     /// A completed scan also starts the interval, including one resumed after
     /// relaunch. Failed probes retain their attempt time without advancing the
     /// applied catalogue marker; a check still waiting for a usable answer does
-    /// not (`ServerCatalogCheckRounds`). When `interval` is `.onAppOpen`, cold launches
-    /// check immediately while foreground returns and retries honor `checkCooldown`.
+    /// not (`ServerCatalogCheckRounds`). A cold launch can skip the cooldown only
+    /// if the last attempt was followed by a successful check or scan.
     public static func remainingCheckDelay(
         trigger: ServerCatalogRefreshTrigger,
         lastScannedAt: Date?,
@@ -160,11 +160,19 @@ public enum ServerCatalogAutoRefreshPolicy {
         now: Date = Date()
     ) -> TimeInterval {
         guard trigger.honorsCooldown else { return 0 }
-        if interval == .onAppOpen, trigger == .launch { return 0 }
+        if interval == .onAppOpen, trigger == .launch,
+           !hasUnconfirmedAttempt(lastScannedAt: lastScannedAt, lastCheckedAt: lastCheckedAt, lastAttemptAt: lastAttemptAt) {
+            return 0
+        }
         guard let baseline = [lastScannedAt, lastCheckedAt, lastAttemptAt].compactMap({ $0 }).max()
         else { return 0 }
         let spacing = interval == .onAppOpen ? checkCooldown : interval.timeInterval
         return max(0, baseline.addingTimeInterval(spacing).timeIntervalSince(now))
+    }
+
+    public static func hasUnconfirmedAttempt(lastScannedAt: Date?, lastCheckedAt: Date?, lastAttemptAt: Date?) -> Bool {
+        guard let lastAttemptAt else { return false }
+        return lastAttemptAt > max(lastScannedAt ?? .distantPast, lastCheckedAt ?? .distantPast)
     }
 
     /// Subsonic-family servers expose `getScanStatus`: one request, a scan flag,
@@ -328,10 +336,10 @@ public struct ServerCatalogCheckRounds: Sendable, Equatable {
     ) -> TimeInterval {
         guard trigger.honorsCooldown else { return 0 }
         guard followsRequestedScan || isOpen(sourceID) else {
-            if interval == .onAppOpen, pendingOpenChecks.contains(sourceID) { return 0 }
             let sameLogin = (concludedIdentities[sourceID] ?? identity) == identity
             return ServerCatalogAutoRefreshPolicy.remainingCheckDelay(
-                trigger: trigger, lastScannedAt: lastScannedAt, lastCheckedAt: lastCheckedAt,
+                trigger: pendingOpenChecks.contains(sourceID) ? .launch : trigger,
+                lastScannedAt: lastScannedAt, lastCheckedAt: lastCheckedAt,
                 lastAttemptAt: sameLogin ? concludedAt[sourceID] : nil, interval: interval, now: now
             )
         }

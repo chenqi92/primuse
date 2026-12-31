@@ -4,6 +4,26 @@ import Testing
 
 @Suite("Scan stop notices")
 struct ScanNoticePolicyTests {
+    @Test func manualInterventionSurvivesRelaunchUntilRepaired() throws {
+        var checkpoint = ScanCheckpointPreparationPolicy.preparingCheckpoint(
+            existing: nil, directories: ["/"], mode: .automatic
+        ).recordingAutomaticResumeFailure()
+        checkpoint.requiresUserAction = true
+        let data = try JSONEncoder().encode(checkpoint)
+        let restored = try JSONDecoder().decode(ScanCheckpoint.self, from: data)
+        #expect(!restored.canAutomaticallyResume(at: .distantFuture))
+        #expect(ScanCheckpoint.earliestAutomaticResumeDate(in: [restored]) == nil)
+        #expect(restored.clearingAutomaticResumeFailure().canAutomaticallyResume())
+        var paused = restored
+        paused.isPausedByUser = true
+        #expect(!paused.clearingAutomaticResumeFailure().canAutomaticallyResume(at: .distantFuture))
+        var legacy = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy.removeValue(forKey: "requiresUserAction")
+        let old = try JSONDecoder().decode(ScanCheckpoint.self, from: JSONSerialization.data(withJSONObject: legacy))
+        #expect(!old.canAutomaticallyResume())
+        #expect(old.canAutomaticallyResume(at: .distantFuture))
+    }
+
     private func kind(signIn: Bool = false, missing: Bool = false, transient: Bool = false) -> ScanStopKind {
         ScanNoticePolicy.kind(of: .init(requiresSignIn: signIn, isMissingFolder: missing, isTransient: transient))
     }

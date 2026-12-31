@@ -1094,7 +1094,6 @@ final class TVStore {
     @ObservationIgnored private var scanCommitTask: Task<Void, Error>?
     /// 服务器曲库变化检查(启动后一次、回到前台一次)。见文件末尾的扩展。
     @ObservationIgnored var serverCatalogMarkers: [String: TVServerCatalogMarker]?
-    @ObservationIgnored var serverCatalogLastProbeAt: [String: Date] = [:]
     @ObservationIgnored var pendingServerCatalogRefreshes: [String: TVServerCatalogMarker] = [:]
     @ObservationIgnored private var serverCatalogCheckTask: Task<Void, Never>?
     @ObservationIgnored private var checkingServerCatalogs = false
@@ -9331,6 +9330,10 @@ extension TVStore {
             guard let self, serverCatalogSceneIsActive, isServerCatalogCheckable(source) else { return true }
             guard !isPlaying, activeScanSourceID == nil, serverCatalogCheckTask == nil, canMutateLibrary else { return false }
             guard !checkingServerCatalogs else { return false }
+            let marker = (serverCatalogMarkers ?? TVServerCatalogMarker.load(from: defaults))[source.id]
+            if TVServerCatalogMarker.shouldDefer(source, marker: marker, changed: event != .connected, defaults: defaults) {
+                return event == .connected
+            }
             if case .changed(let ids) = event { scanner.audiobookEventHints[source.id] = ids }
             let started = Date().timeIntervalSinceReferenceDate
             await checkServerCatalogs(liveID: source.id, force: event != .connected)
@@ -9383,14 +9386,10 @@ extension TVStore {
             }
             let identity = serverCatalogIdentity(for: source)
             let marker = markers[source.id].flatMap { ServerCatalogAutoRefreshPolicy.recordedIdentityMatches($0.identityFingerprint, source: source) ? $0 : nil }
-            let lastAsked = [marker?.lastCheckedAt, serverCatalogLastProbeAt[source.id]]
-                .compactMap { $0 }
-                .max()
-            if liveID == nil, let lastAsked,
-               Date().timeIntervalSince(lastAsked) < ServerCatalogAutoRefreshPolicy.checkCooldown {
+            if liveID == nil, TVServerCatalogMarker.shouldDefer(source, marker: marker, changed: false, defaults: defaults) {
                 continue
             }
-            serverCatalogLastProbeAt[source.id] = Date()
+            TVServerCatalogMarker.recordProbe(for: source, in: defaults)
             let status: ServerCatalogScanStatus
             do {
                 status = try await serverCatalogChangeStatus(

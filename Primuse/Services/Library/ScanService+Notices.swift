@@ -205,9 +205,23 @@ extension ScanService {
         #endif
     }
 
-    /// 源改过或重新登录好了：停下的扫描又可以自己续了，照它原来的退避时间。
+    /// 凭据或配置修好后解除错误限制，保留用户自己点的暂停。
     func sourceWasRepaired(_ sourceID: String) {
-        if sceneHistory.personHandled(sourceID) { revisitUnfinishedScansWhileActive() }
+        guard sceneHistory.personHandled(sourceID) || checkpoints[sourceID]?.requiresUserAction == true else { return }
+        if let checkpoint = checkpoints[sourceID], checkpoint.requiresUserAction {
+            checkpoints[sourceID] = checkpoint.clearingAutomaticResumeFailure()
+            persistCheckpoints(force: true)
+        }
+        revisitUnfinishedScansWhileActive()
+    }
+
+    /// 自动维护服务器曲库失败后，定时续扫、切换网络和冷启动都遵守同一个最早重试时间。
+    /// 手动开始的扫描仍可在本轮短暂断网后接着读下一页。
+    private func automaticCatalogRetryInterval(_ sourceID: String) -> TimeInterval? {
+        guard !userInitiatedScanSourceIDs.contains(sourceID),
+              sceneHistory.resumeTargets?.sourceStore?.source(id: sourceID)?.type.isServerLibrary == true else { return nil }
+        let interval = automaticRefreshIntervalHandler?(sourceID) ?? .sixHours
+        return max(interval.timeInterval, ServerCatalogAutoRefreshPolicy.checkCooldown)
     }
 
     func observeCredentialRepairs() {
@@ -253,7 +267,8 @@ extension ScanService {
         var bringsForward = false
         for (sourceID, stop) in sceneHistory.temporaryStops where stop.waitsForNetwork && stop.networkPath != networkPath {
             guard scanStates[sourceID]?.canResume == true, !hasActiveOrQueuedScan(for: sourceID),
-                  var checkpoint = checkpoints[sourceID], !checkpoint.isPausedByUser else { continue }
+                  automaticCatalogRetryInterval(sourceID) == nil, var checkpoint = checkpoints[sourceID],
+                  !checkpoint.isPausedByUser, !checkpoint.requiresUserAction else { continue }
             var seen = stop
             seen.networkPath = networkPath
             sceneHistory.note(seen, of: sourceID)
@@ -485,7 +500,17 @@ extension ScanService {
             noteTemporaryStop(of: sourceID, error: error, message: message, advice: advice, in: &state)
         } else {
             if !activeFolderScans.contains(sourceID), let checkpoint = checkpoints[sourceID] {
-                checkpoints[sourceID] = checkpoint.recordingAutomaticResumeFailure()
+                var failed = checkpoint.recordingAutomaticResumeFailure()
+                // 连接预检也可能直接在这里结束，没有经过 finishScanWithFailure。
+                if let error, sceneHistory.resumeTargets?.sourceStore?.source(id: sourceID)?.type.isServerLibrary == true,
+                   Self.scanStopKind(of: error) != .interrupted {
+                    sceneHistory.scanNeedsPerson(sourceID)
+                }
+                failed.requiresUserAction = sceneHistory.needsPerson.contains(sourceID)
+                if let interval = automaticCatalogRetryInterval(sourceID) {
+                    failed.automaticResumeAfter = max(failed.automaticResumeAfter ?? .distantPast, Date().addingTimeInterval(interval))
+                }
+                checkpoints[sourceID] = failed
                 persistCheckpoints(force: true)
             }
             // 自动扫描(启动续扫、目录维护、后台唤醒)碰上连不上、限流这类过一会儿自己会好的
@@ -531,7 +556,9 @@ extension ScanService {
         if let planned = pause, let asked = (error as? HTTPResponseFailure)?.retryAfter, asked.isFinite {
             pause = max(planned, min(asked, ScanContinuationPolicy.restAfterGivingUp))
         }
-        checkpoints[sourceID] = checkpoint.recordingInterruption(pause: pause ?? ScanContinuationPolicy.restAfterGivingUp)
+        let minimum = automaticCatalogRetryInterval(sourceID) ?? 0
+        pause = pause.map { max($0, minimum) }
+        checkpoints[sourceID] = checkpoint.recordingInterruption(pause: pause ?? max(ScanContinuationPolicy.restAfterGivingUp, minimum))
         persistCheckpoints(force: true)
         sceneHistory.note(ScanTemporaryStop(
             stoppedAt: Date(), waitsForNetwork: cause == .timeout || cause == .network,

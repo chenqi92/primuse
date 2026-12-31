@@ -1399,7 +1399,7 @@ extension ScanService {
         }
         guard source.isEnabled else { return false }
         if snapshotExecutionContext != .userInitiatedForeground {
-            guard checkpoints[source.id]?.isPausedByUser != true else { return false }
+            guard mayResumeUnattended(source.id, at: Date()) else { return false }
             guard automaticRefreshIsAllowed?() ?? true else { return false }
             if !activeTasks.isEmpty {
                 if queuedAutomaticScans[source.id] == nil {
@@ -2144,9 +2144,7 @@ extension ScanService {
         let now = Date()
         for (sourceID, state) in Array(scanStates) where state.canResume && sourceIDs?.contains(sourceID) != false {
             guard activeTasks[sourceID] == nil else { continue }
-            guard checkpoints[sourceID]?.canAutomaticallyResume(at: now) ?? true else {
-                continue
-            }
+            guard mayResumeUnattended(sourceID, at: now) else { continue }
             let source = sourceStore.source(id: sourceID)
             switch ScanCheckpointSourcePolicy.disposition(
                 sourceExists: source != nil,
@@ -2161,7 +2159,7 @@ extension ScanService {
             case .resume:
                 break
             }
-            guard let source, mayResumeUnattended(sourceID, at: now) else { continue }
+            guard let source else { continue }
             // Apple Music Library 扫描会触发 ITLibrary 初始化,弹出"访问其他
             // App 数据"的 macOS Sandbox 授权对话框。它是读本地 iTunes 数据库
             // 的全量枚举,没有"接着上次扫到一半的位置"这种增量语义,checkpoint
@@ -5996,6 +5994,7 @@ extension ScanService {
         checkpoints = decoded
         restoreUserInitiatedScanIntents()
         for (sourceID, checkpoint) in decoded {
+            if checkpoint.requiresUserAction { sceneHistory.scanNeedsPerson(sourceID) }
             scanStates[sourceID] = Self.pendingScanState(checkpoint)
         }
     }

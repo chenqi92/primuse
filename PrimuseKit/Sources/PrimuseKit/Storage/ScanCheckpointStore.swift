@@ -56,11 +56,10 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
     /// catalogue. `songs` contains only the staged candidate rows and is never
     /// published to MusicLibrary until this state reaches the terminal page.
     public var subsonicCatalogState: SubsonicCatalogResumeState?
-    /// Automatic lifecycle resume failures use a durable backoff. Explicit
-    /// user scans bypass this timestamp, while background transitions avoid
-    /// retrying the same unavailable source in a tight loop.
+    /// 退避期限和需要人处理的错误随断点保存，手动扫描可以随时重试。
     public var automaticResumeFailureCount: Int
     public var automaticResumeAfter: Date?
+    public var requiresUserAction = false
     /// 用户取消后保留进度，只有再次手动扫描才恢复。
     public var isPausedByUser: Bool
     /// 没扫完的这一轮是用户自己点的。进程被系统收走、重新打开续扫时，凭它再向系统申请后台时间。
@@ -131,7 +130,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
     }
 
     public func canAutomaticallyResume(at date: Date = Date()) -> Bool {
-        !isPausedByUser && (automaticResumeAfter.map { $0.timeIntervalSinceReferenceDate <= date.timeIntervalSinceReferenceDate } ?? true)
+        !isPausedByUser && !requiresUserAction && (automaticResumeAfter.map { $0.timeIntervalSinceReferenceDate <= date.timeIntervalSinceReferenceDate } ?? true)
     }
 
     public func recordingAutomaticResumeFailure(at date: Date = Date()) -> Self {
@@ -145,10 +144,9 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
     }
 
     public func clearingAutomaticResumeFailure() -> Self {
-        guard automaticResumeFailureCount != 0 || automaticResumeAfter != nil else {
-            return self
-        }
+        guard automaticResumeFailureCount != 0 || automaticResumeAfter != nil || requiresUserAction else { return self }
         var updated = self
+        updated.requiresUserAction = false
         updated.automaticResumeFailureCount = 0
         updated.automaticResumeAfter = nil
         return updated
@@ -163,7 +161,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
     ) -> Date? where S.Element == ScanCheckpoint {
         var earliest: Date?
         for checkpoint in checkpoints {
-            guard !checkpoint.isPausedByUser,
+            guard !checkpoint.isPausedByUser, !checkpoint.requiresUserAction,
                   let resumeAfter = checkpoint.automaticResumeAfter, resumeAfter > date else { continue }
             earliest = earliest.map { min($0, resumeAfter) } ?? resumeAfter
         }
@@ -217,7 +215,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         case subsonicCatalogState
         case automaticResumeFailureCount
         case automaticResumeAfter
-        case isPausedByUser, isUserInitiated
+        case isPausedByUser, isUserInitiated, requiresUserAction
     }
 
     public init(from decoder: Decoder) throws {
@@ -273,6 +271,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
             forKey: .automaticResumeAfter
         )
         isPausedByUser = try container.decodeIfPresent(Bool.self, forKey: .isPausedByUser) ?? false
+        requiresUserAction = try container.decodeIfPresent(Bool.self, forKey: .requiresUserAction) ?? false
         isUserInitiated = try container.decodeIfPresent(Bool.self, forKey: .isUserInitiated) ?? false
     }
 }

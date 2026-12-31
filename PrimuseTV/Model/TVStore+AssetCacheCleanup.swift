@@ -61,7 +61,7 @@ extension TVStore {
             scanner.invalidateFnMusicClient(sourceID: id)
             sourceAuthenticationFailures.remove(id)
             pendingServerCatalogRefreshes.removeValue(forKey: id)
-            serverCatalogLastProbeAt.removeValue(forKey: id)
+            TVServerCatalogMarker.forgetProbe(id, in: defaults)
             if catalogDeletionHolds[id] != nil {
                 setCatalogDeletionHold(nil, for: id)
             }

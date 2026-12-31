@@ -282,11 +282,49 @@ final class FolderTopologyRebuildRegressionTests: XCTestCase {
         await fixture.scan.waitForActiveScansToComplete()
         counts = await fixture.counts()
         XCTAssertEqual(counts, ["signin": 2])
+        let saved = await fixture.scan.persistCheckpoints(force: true)?.value
+        XCTAssertEqual(saved, true)
+    }
+
+    func testFailedCatalogStaysStoppedAfterRelaunchUntilManualScanOrRepair() async throws {
+        let fixture = try await makeResumeFixture(["signin": nil], failure: .authenticationFailed)
+        fixture.resume()
+        await fixture.scan.waitForActiveScansToComplete()
+        fixture.scan.checkpoints["signin"]?.automaticResumeAfter = .distantPast
+        let saved = await fixture.scan.persistCheckpoints(force: true)?.value
+        XCTAssertEqual(saved, true)
+
+        let connector = StubAudiobookshelfConnector(sourceID: "signin", reportsDrift: false, failsScan: false)
+        let relaunched = finishingAtTeardown(ScanService(
+            fileManager: TopologyTestFileManager(root: fixture.root), connectorProvider: { _ in connector },
+            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) },
+            reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
+        ))
+        relaunched.automaticScansAllowed = { true }
+        await relaunched.whenStartupStateReady()
+        XCTAssertTrue(relaunched.scanStates["signin"]?.canResume == true)
+        XCTAssertFalse(relaunched.hasResumableScanWork)
+        let source = try XCTUnwrap(fixture.store.source(id: "signin"))
+        for context in [BaiduSnapshotExecutionContext.foregroundResume, .background] {
+            relaunched.resumePendingScans(context: context, sourceManager: fixture.manager, library: fixture.library,
+                                         sourceStore: fixture.store, scraperService: nil)
+            await relaunched.waitForActiveScansToComplete()
+        }
+        let automatic = await connector.scanInvocationCount
+        XCTAssertEqual(automatic, 0)
+        XCTAssertTrue(relaunched.scanSource(source, sourceManager: fixture.manager, library: fixture.library,
+                                            sourceStore: fixture.store, requestsContinuedProcessing: false))
+        await relaunched.waitForActiveScansToComplete()
+        let manual = await connector.scanInvocationCount
+        XCTAssertEqual(manual, 1)
+        XCTAssertNil(relaunched.checkpoints["signin"])
+        XCTAssertTrue(fixture.lastScanned("signin"))
     }
 
     // MARK: - Fixture
 
     private struct ResumeFixture {
+        let root: URL
         let connectors: [String: StubAudiobookshelfConnector]
         let scan: ScanService
         let library: MusicLibrary
@@ -332,17 +370,18 @@ final class FolderTopologyRebuildRegressionTests: XCTestCase {
         }
         try ScanCheckpointFileStore.writeSnapshot(checkpoints, to: directory.appendingPathComponent("scan-checkpoints.json"))
         let stubs = connectors
-        let scan = ScanService(
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
+        let scan = finishingAtTeardown(ScanService(
             fileManager: TopologyTestFileManager(root: root),
             connectorProvider: { source in stubs[source.id]! },
-            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) }
-        )
+            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) },
+            reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
+        ))
         scan.automaticScansAllowed = { true }
         await scan.whenStartupStateReady()
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
         let manager = SourceManager(sourcesProvider: { [] })
         scan.sceneHistory.resumeTargets = ScanResumeTargets(sourceManager: manager, library: library, sourceStore: store)
-        return ResumeFixture(connectors: stubs, scan: scan, library: library, store: store, manager: manager)
+        return ResumeFixture(root: root, connectors: stubs, scan: scan, library: library, store: store, manager: manager)
     }
 
     private struct AudiobookshelfFixture {
@@ -373,19 +412,20 @@ final class FolderTopologyRebuildRegressionTests: XCTestCase {
             reportsDrift: reportsDrift,
             failsScan: failsScan
         )
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         let store = SourcesStore(
             storageDirectoryURL: root.appendingPathComponent("sources"),
             publishesKeychainOptOuts: false
         )
         store.add(source)
-        let scan = ScanService(
+        let scan = finishingAtTeardown(ScanService(
             fileManager: TopologyTestFileManager(root: root),
             connectorProvider: { _ in connector },
             diagnosticProvider: { diagnosedSource, _ in
                 SourceDiagnosticReport(source: diagnosedSource, startedAt: Date(), checks: [])
-            }
-        )
+            },
+            reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
+        ))
         scan.automaticScansAllowed = { true }
         let manager = SourceManager(sourcesProvider: { [source] })
         return AudiobookshelfFixture(

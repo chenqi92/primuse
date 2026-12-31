@@ -1,5 +1,5 @@
 # file-size 的棘轮基线：文件	行数。超过上限的文件只许变短；由 python3 -I scripts/gate/gate.py --update-baseline 生成。
-Primuse/App/AppServices.swift	3113
+Primuse/App/AppServices.swift	3107
 Primuse/App/CarPlaySceneDelegate.swift	2773
 Primuse/App/PlayMediaIntentHandler.swift	1543
 Primuse/App/PrimuseApp.swift	3477
@@ -25,7 +25,7 @@ Primuse/Services/FullscreenPlayerEffectSettings.swift	2081
 Primuse/Services/Library/LocalImportService.swift	1194
 Primuse/Services/Library/MetadataBackfillService.swift	8473
 Primuse/Services/Library/MusicLibrary.swift	15604
-Primuse/Services/Library/ScanService.swift	6570
+Primuse/Services/Library/ScanService.swift	6569
 Primuse/Services/Library/SpokenWordStore.swift	1239
 Primuse/Services/Library/SpotlightIndexService.swift	1864
 Primuse/Services/Metadata/FileMetadataReader.swift	2870
@@ -158,7 +158,7 @@ PrimuseKit/Sources/PrimuseKit/Podcast/PodcastFeedParser.swift	1082
 PrimuseKit/Sources/PrimuseKit/Sources/Servers/SubsonicCatalogPagingPolicy.swift	1026
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordBookGroupingRules.swift	1215
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordContentPolicy.swift	1025
-PrimuseKit/Sources/PrimuseKit/Storage/ScanCheckpointStore.swift	1016
+PrimuseKit/Sources/PrimuseKit/Storage/ScanCheckpointStore.swift	1015
 PrimuseKit/Sources/PrimuseKit/Streaming/AudiobookshelfServiceClient.swift	1564
 PrimuseKit/Sources/PrimuseKit/Streaming/FTPClient.swift	1386
 PrimuseKit/Sources/PrimuseKit/Streaming/FnConnectGateway.swift	1733
@@ -188,7 +188,7 @@ PrimuseTV/Audio/TVAudioEngine.swift	2818
 PrimuseTV/Audio/TVPlaybackCoordinator.swift	3640
 PrimuseTV/Model/TVArtwork.swift	2029
 PrimuseTV/Model/TVServerFeedbackService.swift	1193
-PrimuseTV/Model/TVStore.swift	9840
+PrimuseTV/Model/TVStore.swift	9839
 PrimuseTV/Services/Protocol/TVSourceScanner.swift	3059
 PrimuseTV/Services/TVMetadataScrapeService.swift	1033
 PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1161

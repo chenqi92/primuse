@@ -37,6 +37,31 @@ enum TVSnapshotCopy {
 /// 装快照前抄电视扫过的歌,途中目录可读不可读变来变去:抄进去的一定是整份,抄不全这次就不装。
 @MainActor
 final class TVScannedSongsReadTests: XCTestCase {
+    func testCatalogProbeSurvivesRelaunchWithoutAdvancingAppliedRevision() throws {
+        let suite = "TVProbe-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = MusicSource(id: "abs", name: "Books", type: .audiobookshelf, host: "books.invalid")
+        let date = Date(timeIntervalSince1970: 1_800_000_000.8)
+        TVServerCatalogMarker.recordProbe(for: source, in: defaults, at: date)
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertTrue(TVServerCatalogMarker.load(from: reopened).isEmpty)
+        for changed in [true, false] {
+            XCTAssertTrue(TVServerCatalogMarker.shouldDefer(source, marker: nil, changed: changed,
+                                                           defaults: reopened, now: date.addingTimeInterval(30)))
+            XCTAssertFalse(TVServerCatalogMarker.shouldDefer(source, marker: nil, changed: changed,
+                                                            defaults: reopened, now: date.addingTimeInterval(900)))
+        }
+        let marker = TVServerCatalogMarker(identityFingerprint: ServerCatalogAutoRefreshPolicy.routeIndependentIdentity(for: source),
+                                           contentRevision: "applied", lastCheckedAt: date)
+        TVServerCatalogMarker.persist([source.id: marker], to: defaults)
+        let applied = TVServerCatalogMarker.load(from: reopened)[source.id]
+        XCTAssertFalse(TVServerCatalogMarker.shouldDefer(source, marker: applied, changed: true, defaults: reopened, now: date))
+        XCTAssertTrue(TVServerCatalogMarker.shouldDefer(source, marker: applied, changed: false, defaults: reopened, now: date))
+        TVServerCatalogMarker.forgetProbe(source.id, in: defaults)
+        XCTAssertFalse(TVServerCatalogMarker.shouldDefer(source, marker: nil, changed: false, defaults: reopened, now: date))
+    }
+
     private struct Television {
         let directory: URL
         let defaultsName: String

@@ -379,6 +379,21 @@ struct ServerCatalogAutoRefreshPolicyTests {
         #expect(delay(rounds, .retry, after: 13, interval: .onAppOpen) == 897)
     }
 
+    @Test func relaunchAndNetworkRecoveryCannotBypassAFailedCheck() {
+        var previous = ServerCatalogCheckRounds()
+        previous.ask(source, identity: login, at: asked)
+        previous.fail(source)
+        var reopened = ServerCatalogCheckRounds(concludedAt: previous.concludedAt)
+        reopened.requestOnOpen(source)
+        for trigger in automatic {
+            #expect(delay(reopened, trigger, after: 30, interval: .onAppOpen) == 870)
+            #expect(delay(reopened, trigger, after: 30, interval: .sixHours) == 21_570)
+            #expect(delay(reopened, trigger, after: 900, interval: .onAppOpen) == 0)
+        }
+        #expect(delay(reopened, .userRequest, after: 1) == 0)
+        #expect(delay(reopened, .launch, after: 30, interval: .onAppOpen, lastCheckedAt: asked) == 0)
+    }
+
     /// 服务器还在扫描时，五分钟后的跟进曾被所选间隔盖过，最长要等 24 小时才再问。
     @Test func aScanningServerIsAskedAgainWithoutWaitingForTheInterval() {
         var rounds = ServerCatalogCheckRounds()

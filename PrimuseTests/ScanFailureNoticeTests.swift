@@ -81,7 +81,13 @@ final class ScanFailureNoticeTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
 
-        let first = ScanService(fileManager: ScanStateRootFileManager(root: root))
+        func openScanService() -> ScanService {
+            finishingAtTeardown(ScanService(
+                fileManager: ScanStateRootFileManager(root: root),
+                reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
+            ))
+        }
+        let first = openScanService()
         for id in ["mine", "automatic"] {
             first.checkpoints[id] = ScanCheckpointPreparationPolicy.preparingCheckpoint(
                 existing: nil, directories: ["/Music"], mode: .automatic
@@ -91,14 +97,14 @@ final class ScanFailureNoticeTests: XCTestCase {
         let firstSave = await first.persistCheckpoints(force: true)?.value
         XCTAssertEqual(firstSave, true)
 
-        let relaunched = ScanService(fileManager: ScanStateRootFileManager(root: root))
+        let relaunched = openScanService()
         XCTAssertEqual(relaunched.userInitiatedScanIntents, ["mine"])
         XCTAssertEqual(relaunched.userInitiatedScanSourceIDs, ["mine"], "流量、低电量下照样续扫,扫完照样通知")
         relaunched.cancelScan(for: "mine", automaticallyResumes: false)
         let secondSave = await relaunched.persistCheckpoints(force: true)?.value
         XCTAssertEqual(secondSave, true)
 
-        let again = ScanService(fileManager: ScanStateRootFileManager(root: root))
+        let again = openScanService()
         XCTAssertEqual(Set(again.checkpoints.keys), ["mine", "automatic"], "两份进度都留着")
         XCTAssertTrue(again.userInitiatedScanIntents.isEmpty, "用户自己停掉的不再申请")
     }
@@ -193,13 +199,14 @@ final class ScanContinuationTests: XCTestCase {
             source.extraConfig = MusicSource.encodeScannedDirectories(["/Music"], into: nil, type: type)
         }
         if hasScannedBefore { source.lastScannedAt = Date(timeIntervalSince1970: 1_000) }
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
         store.add(source)
-        let scan = ScanService(
+        let scan = finishingAtTeardown(ScanService(
             fileManager: ScanStateRootFileManager(root: root), connectorProvider: { _ in connector },
-            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: checks) }
-        )
+            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: checks) },
+            reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
+        ))
         scan.sceneHistory.continuation = ScanContinuationPolicy(
             pauses: pauses, restartPauses: pauses, requestPauses: [0.01, 0.02, 0.03]
         )
@@ -644,6 +651,31 @@ final class ScanContinuationTests: XCTestCase {
             XCTAssertEqual(songs, 17)
             let asked = await server.asked.filter { $0 == 10 }.count
             XCTAssertEqual(asked, 2)
+        }
+    }
+
+    func testAutomaticServerFailureHonorsRefreshIntervalEvenAcrossNetworkChange() async throws {
+        for (type, interval, delay) in [(MusicSourceType.emby, SourceAutomaticRefreshInterval.onAppOpen, 900.0),
+                                        (.audiobookshelf, .sixHours, 21_600.0)] {
+            let check = SourceDiagnosticCheck(status: .failed, title: "Connection", message: "No answer",
+                                              error: URLError(.timedOut))
+            let fixture = try makeFixture(UnsteadyCatalogConnector(count: 17, timeouts: [:]), type: type, checks: [check])
+            defer { fixture.tearDown() }
+            fixture.scan.automaticRefreshIntervalHandler = { _ in interval }
+            let now = Date()
+            XCTAssertTrue(fixture.start(byPerson: false))
+            await fixture.scan.waitForActiveScansToComplete()
+            let id = fixture.source.id
+            let retry = try XCTUnwrap(fixture.scan.checkpoints[id]?.automaticResumeAfter)
+            XCTAssertGreaterThanOrEqual(retry.timeIntervalSince(now), delay)
+            XCTAssertFalse(fixture.scan.bringInterruptedScansForward(
+                at: now.addingTimeInterval(120), networkPath: NetworkMonitor.shared.pathGeneration &+ 1
+            ))
+            XCTAssertFalse(fixture.scan.mayResumeUnattended(id, at: retry.addingTimeInterval(-1)))
+            XCTAssertTrue(fixture.scan.mayResumeUnattended(id, at: retry))
+            XCTAssertTrue(fixture.start())
+            await fixture.scan.waitForActiveScansToComplete()
+            XCTAssertLessThan(try XCTUnwrap(fixture.scan.checkpoints[id]?.automaticResumeAfter), retry)
         }
     }
 

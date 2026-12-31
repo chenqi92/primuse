@@ -11,6 +11,26 @@ protocol CatalogRefreshNetwork: AnyObject {
 extension NetworkMonitor: CatalogRefreshNetwork {}
 
 extension ServerCatalogAutoRefreshCoordinator {
+    enum CheckOutcome: Sendable, Equatable {
+        case upToDate, refreshing, alreadyScanning, postponed, failed, checking, notChecked
+    }
+
+    /// One line of feedback for a refresh the person asked for.
+    struct Feedback: Identifiable, Equatable, Sendable {
+        enum Tone: Sendable { case success, info, warning }
+        let id = UUID()
+        let message: String
+        let tone: Tone
+    }
+
+    nonisolated func supportsAutomaticRefresh(_ source: MusicSource) -> Bool {
+        SourceAutomaticRefreshPolicy.supportsAutomaticRefresh(source.type)
+    }
+
+    nonisolated func supportsServerScanRequest(_ source: MusicSource) -> Bool {
+        ServerCatalogAutoRefreshPolicy.supportsServerScanRequest(source.type)
+    }
+
     static func feedback(for summary: ServerCatalogRefreshSummary) -> Feedback? {
         func names(_ list: [String]) -> String {
             list.formatted(.list(type: .and))
@@ -50,21 +70,6 @@ extension ServerCatalogAutoRefreshCoordinator {
             return Feedback(message: String(localized: "server_refresh_still_checking"), tone: .info)
         case .postponed:
             return Feedback(message: String(localized: "server_refresh_postponed"), tone: .info)
-        }
-    }
-
-    struct Activation {
-        private var wasBackgrounded = false
-        private(set) var isActive = false
-
-        /// 系统通知与场景回调可能各报一次激活。只有真正离开后台才算重新打开。
-        mutating func update(active: Bool, enteredBackground: Bool) -> ServerCatalogRefreshTrigger? {
-            if enteredBackground { wasBackgrounded = true }
-            let changed = active != isActive
-            isActive = active
-            guard changed, active else { return nil }
-            defer { wasBackgrounded = false }
-            return wasBackgrounded ? .launch : .foreground
         }
     }
 

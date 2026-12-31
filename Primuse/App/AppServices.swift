@@ -34,7 +34,7 @@ final class ServerCatalogAutoRefreshCoordinator {
     @ObservationIgnored private var feedbackDismissTask: Task<Void, Never>?
     @ObservationIgnored private var didScheduleColdLaunch = false
     @ObservationIgnored private var didRunColdLaunch = false
-    private var activation = Activation()
+    private(set) var applicationIsActive = false
     let network: any CatalogRefreshNetwork
     @ObservationIgnored private(set) var watchingNetwork = false
     @ObservationIgnored private var foregroundExitCount = 0
@@ -81,18 +81,6 @@ final class ServerCatalogAutoRefreshCoordinator {
 }
 
 extension ServerCatalogAutoRefreshCoordinator {
-    enum CheckOutcome: Sendable, Equatable {
-        case upToDate, refreshing, alreadyScanning, postponed, failed, checking, notChecked
-    }
-
-    /// One line of feedback for a refresh the person asked for.
-    struct Feedback: Identifiable, Equatable, Sendable {
-        enum Tone: Sendable { case success, info, warning }
-        let id = UUID()
-        let message: String
-        let tone: Tone
-    }
-
     /// A refresh the person asked for, remembered until its scan commits so
     /// the outcome can be reported. Automatic refreshes stay silent.
     private struct UserRequestedRefresh {
@@ -120,8 +108,6 @@ extension ServerCatalogAutoRefreshCoordinator {
             optedInSourceIDs: optedInSourceIDs
         )
     }
-
-    var applicationIsActive: Bool { activation.isActive }
 
     func lastCheckAfterScan(for source: MusicSource) -> Date? {
         guard isEnabled(for: source.id), let marker = markers[source.id],
@@ -170,19 +156,17 @@ extension ServerCatalogAutoRefreshCoordinator {
     }
 
     func automaticRefreshDidStart(sourceID: String) {
-        guard let source = sourcesStore.source(id: sourceID), !source.type.isServerLibrary else { return }
+        guard let source = sourcesStore.source(id: sourceID) else { return }
         retryTasks.removeValue(forKey: sourceID)?.cancel()
         deferredSourceIDs.remove(sourceID)
-        lastFileRefreshAttemptAt[sourceID] = Date()
+        if source.type.isServerLibrary {
+            // 排队后真正开扫才记这次尝试，内容标记仍等入库成功再更新。
+            guard checkRounds.isOpen(sourceID) else { return }
+            checkRounds.conclude(sourceID)
+        } else {
+            lastFileRefreshAttemptAt[sourceID] = Date()
+        }
         persistState()
-    }
-
-    nonisolated func supportsAutomaticRefresh(_ source: MusicSource) -> Bool {
-        SourceAutomaticRefreshPolicy.supportsAutomaticRefresh(source.type)
-    }
-
-    nonisolated func supportsServerScanRequest(_ source: MusicSource) -> Bool {
-        ServerCatalogAutoRefreshPolicy.supportsServerScanRequest(source.type)
     }
 
     /// Sources a pull to refresh would check. Pages only offer the gesture
@@ -234,11 +218,15 @@ extension ServerCatalogAutoRefreshCoordinator {
         )
     }
 
-    func setApplicationActive(_ active: Bool, enteredBackground: Bool = false) {
-        if !active, applicationIsActive { foregroundExitCount += 1 }
-        guard let trigger = activation.update(active: active, enteredBackground: enteredBackground) else { return }
+    func setApplicationActive(_ active: Bool) {
+        guard active != applicationIsActive else { return }
+        applicationIsActive = active
+        guard active else {
+            foregroundExitCount += 1
+            return
+        }
         if didRunColdLaunch {
-            checkAllSources(trigger: trigger)
+            checkAllSources(trigger: .foreground)
         } else {
             resumeDeferredChecks()
         }
@@ -441,7 +429,8 @@ extension ServerCatalogAutoRefreshCoordinator {
             return .alreadyScanning
         }
         if !trigger.isUserInitiated, !scanService.mayResumeUnattended(source.id, at: Date()) {
-            if let resume = scanService.checkpoints[source.id]?.automaticResumeAfter, resume > Date() {
+            if let checkpoint = scanService.checkpoints[source.id], !checkpoint.requiresUserAction, !checkpoint.isPausedByUser,
+               let resume = checkpoint.automaticResumeAfter, resume > Date() {
                 scheduleRetry(sourceID: source.id, retryCount: retryCount, minimumDelay: Int(ceil(resume.timeIntervalSinceNow)))
             }
             return .postponed
@@ -461,9 +450,14 @@ extension ServerCatalogAutoRefreshCoordinator {
         let markerMatches: (SourceMarker) -> Bool = { [identityFingerprint, legacyFingerprint].contains($0.identityFingerprint) }
         let identityChanged = markers[source.id].map { !markerMatches($0) } ?? false
         let existingMarker = markers[source.id].flatMap { markerMatches($0) ? $0 : nil }
-        if liveEvent == nil {
+        // ABS 重新连上时也会收到 connected，短时间切回前台不必重新遍历书单。
+        if liveEvent == nil || liveEvent == .connected || ServerCatalogAutoRefreshPolicy.hasUnconfirmedAttempt(
+            lastScannedAt: source.lastScannedAt, lastCheckedAt: existingMarker?.lastCheckedAt,
+            lastAttemptAt: checkRounds.concludedAt[source.id]
+        ) {
             let delay = remainingDelay(for: source, trigger: trigger, lastCheckedAt: existingMarker?.lastCheckedAt)
             if delay > 0 {
+                if liveEvent == .connected { return .upToDate }
                 scheduleRetry(sourceID: source.id, retryCount: retryCount, minimumDelay: Int(ceil(delay)))
                 return .postponed
             }
@@ -650,8 +644,8 @@ extension ServerCatalogAutoRefreshCoordinator {
                     : automaticRefreshEligibility(for: source.id, checksInterval: false)
             )
             if didStart {
-                // 探测到变化并不表示入库成功。等扫描回调提交标记，途中失败仍按本轮重试。
-                scheduleRetry(sourceID: source.id, retryCount: retryCount, minimumDelay: 300)
+                // 扫描接管后只按断点续扫，不再并行安排一次五分钟后的探测。
+                if checkRounds.isOpen(source.id) { automaticRefreshDidStart(sourceID: source.id) }
                 return .refreshing
             } else {
                 // A user-initiated scan may already own this source, another

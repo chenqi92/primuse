@@ -38,18 +38,6 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
         FakeNavidromeURLProtocol.remove(host)
     }
 
-    func testOnlyGenuineReopenBypassesRecentCheckAndDuplicateActivationIsCoalesced() {
-        var activation = ServerCatalogAutoRefreshCoordinator.Activation()
-        XCTAssertEqual(activation.update(active: true, enteredBackground: false), .foreground)
-        XCTAssertNil(activation.update(active: false, enteredBackground: false))
-        XCTAssertEqual(activation.update(active: true, enteredBackground: false), .foreground)
-        XCTAssertNil(activation.update(active: false, enteredBackground: false))
-        XCTAssertNil(activation.update(active: false, enteredBackground: true))
-        XCTAssertNil(activation.update(active: false, enteredBackground: false))
-        XCTAssertEqual(activation.update(active: true, enteredBackground: false), .launch)
-        XCTAssertNil(activation.update(active: true, enteredBackground: false))
-    }
-
     @MainActor @Observable
     fileprivate final class TestNetwork: CatalogRefreshNetwork {
         var hasDeterminedPath = true
@@ -57,7 +45,7 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
         var isOnUnmeteredNetwork = true
     }
 
-    func testReopeningInsideCooldownChecksAndImportsNewAlbum() async throws {
+    func testColdLaunchAfterNetworkRecoveryImportsOnceAndForegroundHonorsCooldown() async throws {
         let suite = "CatalogReopen-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
@@ -90,6 +78,18 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
         )
         let scraper = MusicScraperService(sourceManager: manager, checkpointDirectory: root.appendingPathComponent("scrape"))
         let network = TestNetwork()
+        let previous = ServerCatalogAutoRefreshCoordinator(
+            sourceManager: manager, scanService: scan, library: library, sourcesStore: store,
+            scraperService: scraper, player: player, defaults: defaults, network: network
+        )
+        previous.setApplicationActive(true)
+        previous.setRefreshInterval(.onAppOpen, for: sourceID)
+        previous.setEnabled(true, for: sourceID)
+        for _ in 0..<150 where previous.lastCheckAfterScan(for: configuration) == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let firstCheck = try XCTUnwrap(previous.lastCheckAfterScan(for: configuration))
+        previous.setApplicationActive(false)
         let refresh = ServerCatalogAutoRefreshCoordinator(
             sourceManager: manager, scanService: scan, library: library, sourcesStore: store,
             scraperService: scraper, player: player, defaults: defaults, network: network
@@ -103,27 +103,21 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
             commits += 1
             refresh?.sourceScanSucceeded(sourceID: id, completion: completion)
         }
-        refresh.setApplicationActive(true)
-        refresh.setRefreshInterval(.onAppOpen, for: sourceID)
-        refresh.setEnabled(true, for: sourceID)
-        refresh.startColdLaunchRefresh(after: .zero)
-        for _ in 0..<150 where refresh.lastCheckAfterScan(for: configuration) == nil {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        let firstCheck = try XCTUnwrap(refresh.lastCheckAfterScan(for: configuration))
+        scan.automaticRefreshDidStartHandler = { [weak refresh] in refresh?.automaticRefreshDidStart(sourceID: $0) }
         XCTAssertEqual(commits, 0)
         XCTAssertEqual(store.source(id: sourceID)?.lastScannedAt, configuration.lastScannedAt)
-        // 后台回来时还没有网络路径。只改曲目总数，服务器时钟还在同一秒。
-        refresh.setApplicationActive(false, enteredBackground: true)
+        refresh.setApplicationActive(true)
+        // 冷启动时网络未就绪，恢复后仍须检查。只改曲目总数，服务器时钟还在同一秒。
         network.hasDeterminedPath = false
         network.isReachable = false
         network.isOnUnmeteredNetwork = false
         server.addAlbum("C", tracks: ["c1"])
+        refresh.startColdLaunchRefresh(after: .zero)
         refresh.setApplicationActive(true)
         refresh.setApplicationActive(true)
         for _ in 0..<100 where !refresh.watchingNetwork { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(refresh.watchingNetwork)
-        XCTAssertEqual(refresh.lastCheckAfterScan(for: configuration), firstCheck)
+        XCTAssertEqual(server.statusRequests, 1)
         XCTAssertEqual(commits, 0)
         network.hasDeterminedPath = true
         network.isReachable = true
@@ -136,6 +130,16 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
         let count = await library.settledSongCount(forSourceID: sourceID)
         XCTAssertEqual(count, 4)
         XCTAssertNil(refresh.lastCheckAfterScan(for: updated))
+
+        let probes = server.statusRequests
+        refresh.setApplicationActive(false)
+        refresh.setApplicationActive(true)
+        refresh.setApplicationActive(true)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(server.statusRequests, probes)
+        let manual = await refresh.refreshNow()
+        XCTAssertEqual(manual.upToDateCount, 1)
+        XCTAssertEqual(server.statusRequests, probes + 1)
     }
 
     func testLaunchFollowsRunningScanAndPicksUpNewAlbumWithoutStartingAnotherScan() async throws {
@@ -501,6 +505,8 @@ final class FakeNavidrome: @unchecked Sendable {
     private var albumTracks: [String: [String]] = [:]
     private var tracks: [String: Track] = [:]
     private var scanCount = 1
+    private var statusRequestCount = 0
+    var statusRequests: Int { lock.withLock { statusRequestCount } }
     private var scanning = false
     var isScanning: Bool {
         get { lock.withLock { scanning } }
@@ -606,6 +612,7 @@ final class FakeNavidrome: @unchecked Sendable {
 
     func scanStatus() -> [String: Any] {
         lock.withLock {
+            statusRequestCount += 1
             let count = tracks.values.filter { !$0.missing }.count
             return ["scanStatus": ["scanning": scanning, "count": count, "lastScan": "2026-12-11T00:00:0\(scanCount % 10)Z"]]
         }
