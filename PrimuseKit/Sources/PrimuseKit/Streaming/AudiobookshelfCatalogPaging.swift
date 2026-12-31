@@ -7,6 +7,38 @@ import Foundation
 /// 播客新下载的单集也不改条目的顺序。一条可能展开成几千首(播客的每一集、书的每个文件各是一首),所以
 /// 页宽按精简清单里报的单集数 / 文件数累加来截,而不是固定条目数。
 public enum AudiobookshelfCatalogPaging {
+    /// 删除一章会让目录重新归并同书剩余章节。按书连续提交，避免每批都重算整个书架。
+    /// 分组键只决定顺序；真正允许移除的仍是走查确认过的完整歌曲 ID。
+    public struct LegacyRemovalOrder: Sendable {
+        private var rows: [(group: Int, rowid: Int32)] = []
+
+        public init() {}
+
+        public var count: Int { rows.count }
+
+        public mutating func append(rowid: Int32, replacementID: String) {
+            rows.append((replacementID.hashValue, rowid))
+        }
+
+        public mutating func sortByBook() throws {
+            try rows.sort { lhs, rhs in
+                try Task.checkCancellation()
+                return lhs.group == rhs.group ? lhs.rowid < rhs.rowid : lhs.group < rhs.group
+            }
+        }
+
+        /// 一批放得下的书不拆开。单本超过上限时也要分段前进。
+        public func batch(startingAt start: Int, limit: Int) -> [Int32] {
+            guard rows.indices.contains(start), limit > 0 else { return [] }
+            var end = start + min(limit, rows.count - start)
+            if end < rows.count, rows[end - 1].group == rows[end].group,
+               rows[start].group != rows[end].group {
+                while rows[end - 1].group == rows[end].group { end -= 1 }
+            }
+            return rows[start..<end].map(\.rowid)
+        }
+    }
+
     public struct Configuration: Sendable, Equatable {
         /// 一页大约走多少首:按精简清单报的单集数 / 文件数逐条累加,够了就停。单独一条超过它时一页一条。
         public var pageSongTarget: Int

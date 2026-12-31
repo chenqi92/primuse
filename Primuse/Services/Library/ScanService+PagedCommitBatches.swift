@@ -312,6 +312,7 @@ extension ScanService {
         let committedAt = Date()
         let retained = library.locallyRemovedSongIDs(forSourceID: sourceID)
         var deletionPlan = ServerCatalogDeletionConfirmationPolicy.Plan()
+        var folded = FoldedChapters()
         if !driftObserved {
             let absence = try await absentFromStage(
                 commit, retained: retained, admits: Self.deviceExclusionFilter(
@@ -333,13 +334,14 @@ extension ScanService {
                 authority: source.type.catalogDeletionAuthority,
                 removalMode: serverCatalogRemovalModeHandler?(sourceID) ?? .confirmFirst
             )
-            if !absence.superseded.isEmpty {
-                deletionPlan.confirmedDeletionSongIDs.formUnion(absence.superseded)
-            }
+            folded = absence.folded
         }
         if driftObserved {
             plog("↻ \(source.name): catalogue moved during the walk; committing \(commit.stageSnapshot.stagedItemCount) of \(commit.expectedCount) row(s) without removals")
         } else {
+            if !folded.ids.isEmpty {
+                plog("📚 Folding \(folded.ids.count) legacy chapters by book source=\(LogRedactionPolicy.digest(sourceID))")
+            }
             if !deletionPlan.confirmedDeletionSongIDs.isEmpty {
                 plog("🗑️ \(source.name): removing \(deletionPlan.confirmedDeletionSongIDs.count) song(s) confirmed gone from the server catalogue")
             }
@@ -353,22 +355,37 @@ extension ScanService {
         if !driftObserved {
             // 单次提交对「一次删多少」有上限(超过就退回整批 `addSongs`),因为它要把被删的行一次读进内存。这里删除本身
             // 按批读、按批删、每批等目录确认,用不着上限:设了反而会让「服务端确实删了五万首以上」的源每一轮都失败。
-            let keptRetained = retained.subtracting(confirmed)
-            let ordered = confirmed.sorted()
-            var start = 0
-            while start < ordered.count {
+            let keptRetained = retained.subtracting(confirmed).subtracting(folded.ids)
+            func removeBatch(_ ids: [String]) async throws {
                 try stillCurrent()
-                let end = min(ordered.count, start + batchSize)
                 #if DEBUG
-                Self.pagedCommitEventsForTesting?("removals \(end - start)")
+                Self.pagedCommitEventsForTesting?("removals \(ids.count)")
                 #endif
                 guard library.removingConfirmedGoneRows(
-                    Array(ordered[start..<end]), sourceID: sourceID, keptRetainedIDs: keptRetained, isFinal: false
+                    ids, sourceID: sourceID, keptRetainedIDs: keptRetained, isFinal: false
                 ) else { throw PagedBatchedCommitFailure.cannotApply }
                 try await waitForPagedBatchAcknowledged(
                     library: library, failureBaseline: failureBaseline, sourceID: sourceID, generation: generation
                 )
-                start = end
+            }
+            var position = 0
+            while position < folded.order.count {
+                try stillCurrent()
+                guard let catalog = scanCatalogLookup(library)?.catalog else { throw PagedBatchedCommitFailure.cannotApply }
+                let rowids = folded.order.batch(startingAt: position, limit: batchSize)
+                let ids = try await Self.detachedForwardingCancellation {
+                    try catalog.songIDs(atRowids: rowids).compactMap { $0 }
+                }
+                // 行号只用于安排顺序。重读发现行被替换或移除时，下一轮从当前目录重新比对。
+                guard ids.count == rowids.count, ids.allSatisfy(folded.ids.contains) else {
+                    throw PagedBatchedCommitFailure.cannotApply
+                }
+                try await removeBatch(ids)
+                position += ids.count
+            }
+            let ordered = confirmed.subtracting(folded.ids).sorted()
+            for start in stride(from: 0, to: ordered.count, by: batchSize) {
+                try await removeBatch(Array(ordered[start..<min(ordered.count, start + batchSize)]))
             }
             try stillCurrent()
             #if DEBUG
@@ -415,7 +432,7 @@ extension ScanService {
                 songs: [],
                 authoritativeSongIDs: nil,
                 pruneMissingSongs: !driftObserved,
-                forcesCatalogCommit: landedRows > 0 || !confirmed.isEmpty,
+                forcesCatalogCommit: landedRows > 0 || !confirmed.isEmpty || !folded.ids.isEmpty,
                 pagedCatalogExistingIDs: [],
                 pagedRemovalsAlreadyApplied: true,
                 expectedScopeFingerprint: commit.scopeFingerprint,
@@ -480,12 +497,17 @@ extension ScanService {
         library.refreshContentClassification()
     }
 
+    private struct FoldedChapters: Sendable {
+        var ids = Set<String>()
+        var order = AudiobookshelfCatalogPaging.LegacyRemovalOrder()
+    }
+
     /// 库里这个源有、暂存里没有的 id(含本机移除记录里的),连同库里这个源现有多少行。
     /// 按库内顺序流式读,每 5,000 个 id 问一次暂存的指纹索引:撞指纹只会让一首歌被当成「还在」,不会被错删。
     /// 任何一边读不出来都抛错,不当成「没有缺席的」。
     private func absentFromStage(
         _ commit: PagedBatchedCommit, retained: Set<String>, admits: @escaping @Sendable (Song) -> Bool
-    ) async throws -> (missing: Set<String>, superseded: Set<String>, existingCount: Int) {
+    ) async throws -> (missing: Set<String>, folded: FoldedChapters, existingCount: Int) {
         let library = commit.library
         guard let lookup = scanCatalogLookup(library), lookup.pendingWrites.answersLikeMemory else {
             throw PagedBatchedCommitFailure.cannotApply
@@ -494,13 +516,16 @@ extension ScanService {
         let stagingStore = commit.stagingStore
         let sourceID = commit.source.id
         let isAudiobookshelf = commit.source.type == .audiobookshelf
+        let onlyNeedsIdentity = isAudiobookshelf && library.deviceLocalExcludedSongIdentities.isEmpty
+        let skippedBooks = isAudiobookshelf ? Set(AudiobookshelfUnreadBooks(sourceID: sourceID).books.map(\.id)) : []
         let generation = commit.generation
         let progressThrottle = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
-        return try await Self.detachedForwardingCancellation { [weak self] () throws -> (Set<String>, Set<String>, Int) in
+        return try await Self.detachedForwardingCancellation { [weak self] () throws -> (Set<String>, FoldedChapters, Int) in
             var missing = Set<String>()
-            var superseded = Set<String>()
+            var folded = FoldedChapters()
             var libraryCount = 0
-            var chunk: [(id: String, replacementBookSongID: String?)] = []
+            var chunk: [(rowid: Int32, id: String, replacementBookSongID: String?)] = []
+            var replacements: [AudiobookshelfAPIProtocol.CatalogEntryReference: String] = [:]
             chunk.reserveCapacity(5_000)
             func flush() throws {
                 guard !chunk.isEmpty else { return }
@@ -522,39 +547,52 @@ extension ScanService {
                 for row in chunk where !present.contains(row.id) {
                     if let replacementID = row.replacementBookSongID, present.contains(replacementID) {
                         // 同一本书已由新的书籍级代表行接管，旧版展开单集行立即折叠清理，不计入缺席或批量消失。
-                        superseded.insert(row.id)
+                        folded.ids.insert(row.id)
+                        folded.order.append(rowid: row.rowid, replacementID: replacementID)
                     } else {
                         missing.insert(row.id)
                     }
                 }
                 chunk.removeAll(keepingCapacity: true)
+                replacements.removeAll(keepingCapacity: true)
             }
-            _ = try catalog.readingOneVersion { version in
-                try version.forEachScanStartEntry(sourceID: sourceID, excluding: [], admits: admits) { entry in
-                    var replacementID: String?
-                    if isAudiobookshelf, let trackRef = AudiobookshelfAPIProtocol.trackReference(from: entry.filePath) {
-                        let kind: AudiobookshelfAPIProtocol.CatalogEntryKind = switch trackRef.kind {
-                        case .file: .book
-                        case .episode: .podcast
-                        }
-                        replacementID = AudiobookshelfAPIProtocol.catalogEntrySongID(
-                            sourceID: sourceID,
-                            itemID: trackRef.itemID,
-                            kind: kind
-                        )
+            func collect(_ rowid: Int32, _ id: String, _ path: String) throws -> Bool {
+                if !skippedBooks.isEmpty, let item = AudiobookshelfAPIProtocol.itemID(fromTrackPath: path),
+                   skippedBooks.contains(item) { return true }
+                var replacementID: String?
+                if isAudiobookshelf, let track = AudiobookshelfAPIProtocol.trackReference(from: path) {
+                    let kind: AudiobookshelfAPIProtocol.CatalogEntryKind = switch track.kind {
+                    case .file: .book
+                    case .episode: .podcast
                     }
-                    chunk.append((id: entry.id, replacementBookSongID: replacementID))
-                    libraryCount += 1
-                    if chunk.count >= 5_000 { try flush() }
-                    return true
+                    let key = AudiobookshelfAPIProtocol.CatalogEntryReference(itemID: track.itemID, kind: kind)
+                    if replacements[key] == nil {
+                        replacements[key] = AudiobookshelfAPIProtocol.catalogEntrySongID(
+                            sourceID: sourceID, itemID: track.itemID, kind: kind)
+                    }
+                    replacementID = replacements[key]
+                }
+                chunk.append((rowid, id, replacementID))
+                libraryCount += 1
+                if chunk.count >= 5_000 { try flush() }
+                return true
+            }
+            if onlyNeedsIdentity {
+                try catalog.forEachSongIdentity(.source(sourceID), collect)
+            } else {
+                _ = try catalog.readingOneVersion { version in
+                    try version.forEachScanStartEntry(sourceID: sourceID, excluding: [], admits: admits) { entry in
+                        try collect(entry.rowid, entry.id, entry.filePath)
+                    }
                 }
             }
             try flush()
+            try folded.order.sortByBook()
             let retainedList = Array(retained)
             let presentRetained = try stagingStore.stagedSongIDs(sourceID: sourceID, among: retainedList)
             for id in retainedList where !presentRetained.contains(id) { missing.insert(id) }
-            let effectiveExistingCount = max(0, libraryCount - superseded.count) + retained.count
-            return (missing, superseded, effectiveExistingCount)
+            let effectiveExistingCount = max(0, libraryCount - folded.ids.count) + retained.count
+            return (missing, folded, effectiveExistingCount)
         }
     }
 

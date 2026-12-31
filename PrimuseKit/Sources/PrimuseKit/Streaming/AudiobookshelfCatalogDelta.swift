@@ -34,6 +34,13 @@ extension AudiobookshelfCatalogItem {
         guard reportedSongCount != 0 else { return [] }
         return [catalogBookEntrySong(sourceID: sourceID, libraryID: libraryID, signature: signature)]
     }
+
+    /// 精简书单足以识别没有音轨的书和上次让服务端退出的条目，不为核实它们而展开章节。
+    public func unreadBook(signature: String, previous: AudiobookshelfUnreadBooks.Book?) -> AudiobookshelfUnreadBooks.Book? {
+        guard (mediaType == .book && reportedSongCount == 0)
+                || (previous?.id == id && previous?.avoidedSignature == signature) else { return nil }
+        return .init(id: id, title: title, avoidedSignature: signature)
+    }
 }
 
 public enum AudiobookshelfDeltaError: Error {
@@ -111,6 +118,18 @@ fileprivate struct AudiobookshelfInventory: Sendable {
 
     func entry(for id: String) -> (library: AudiobookshelfLibrary, item: AudiobookshelfCatalogItem, signature: String)? {
         rowsByID[id]
+    }
+
+    func unreadBooks(avoiding: [AudiobookshelfUnreadBooks.Book]) throws -> [AudiobookshelfUnreadBooks.Book] {
+        let previous = Dictionary(avoiding.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var result: [AudiobookshelfUnreadBooks.Book] = []
+        for (id, entry) in rowsByID {
+            if let book = entry.item.unreadBook(signature: entry.signature, previous: previous[id]) {
+                guard result.count < AudiobookshelfUnreadBooks.maximumCount else { throw AudiobookshelfDeltaError.needsFullWalk }
+                result.append(book)
+            }
+        }
+        return result.sorted { $0.id < $1.id }
     }
 
     func nonEmptyBookCount() throws -> Int {
@@ -267,11 +286,12 @@ extension AudiobookshelfServiceClient {
         legacyTitle: @Sendable (Int) -> String? = { _ in nil },
         local: @Sendable (Int) -> (path: String, revision: String?)
     ) async throws -> AudiobookshelfCatalogDelta {
-        _ = avoiding
         _ = legacyTitle
         let snapshot = try await inventory(libraries: libraries, blockSize: blockSize, progress: progress)
         try snapshot.store.compare(count: localCount, local: local)
-        let changes = try snapshot.store.changes(forced: forced)
+        let unread = try snapshot.store.unreadBooks(avoiding: avoiding)
+        let skipped = Set(unread.map(\.id))
+        let changes = try snapshot.store.changes(forced: forced).filter { !skipped.contains($0.id) }
         var replacements: [AudiobookshelfCatalogDelta.Replacement] = []
         replacements.reserveCapacity(changes.count)
         for change in changes where change.isPresentOnRemote {
@@ -287,7 +307,7 @@ extension AudiobookshelfServiceClient {
             trackCount: totalBooks,
             affectedItems: affected,
             replacements: replacements,
-            unreadBooks: []
+            unreadBooks: unread
         )
     }
 }

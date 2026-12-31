@@ -6,6 +6,30 @@ import Testing
 struct AudiobookshelfCatalogPagingTests {
     typealias Paging = AudiobookshelfCatalogPaging
 
+    @Test("Interleaved chapters stay together across bounded removal batches")
+    func legacyRemovalBatches() throws {
+        var order = Paging.LegacyRemovalOrder()
+        let sizes = [4251, 993, 1200, 25, 1500, 2000]
+        for chapter in 0..<4251 {
+            for (book, size) in sizes.enumerated() where chapter < size {
+                order.append(rowid: Int32(chapter * sizes.count + book), replacementID: "entry-\(book)")
+            }
+        }
+        try order.sortByBook()
+        var seen = Set<Int32>()
+        var visits = Array(repeating: 0, count: sizes.count)
+        while seen.count < order.count {
+            let batch = order.batch(startingAt: seen.count, limit: 2000)
+            try #require(!batch.isEmpty && batch.count <= 2000)
+            try #require(seen.isDisjoint(with: batch))
+            seen.formUnion(batch)
+            for index in Set(batch.map { Int($0) % sizes.count }) { visits[index] += 1 }
+        }
+        #expect(seen.count == sizes.reduce(0, +))
+        #expect(visits == [3, 1, 1, 1, 1, 1])
+        #expect(order.batch(startingAt: seen.count, limit: 2000).isEmpty)
+    }
+
     @Test("Offsets run through the libraries back to back and skip empty ones")
     func positions() {
         let counts = [3, 0, 2]

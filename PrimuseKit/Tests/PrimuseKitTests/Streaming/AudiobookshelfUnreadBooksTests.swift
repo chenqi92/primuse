@@ -248,11 +248,11 @@ struct AudiobookshelfUnreadBooksTests {
 
     // MARK: - 增量刷新
 
-    @Test("增量刷新里一本读不出来:别的书照常更新,这一本的旧内容不动")
+    @Test("增量刷新跳过已知异常和没有音轨的书，签名变化后从书单恢复，不请求详情")
     func aRefreshSkipsTheUnreadableBook() async throws {
         let server = Server()
         server.state.withLock { $0.answers["bad"] = .status(500); $0.answers["changed"] = .status(500) }
-        let listed: [(id: String, tracks: Int)] = [("bad", 3), ("changed", 1), ("new", 1), ("same", 1)]
+        let listed: [(id: String, tracks: Int)] = [("bad", 3), ("changed", 0), ("new", 1), ("same", 1)]
         let library = AudiobookshelfLibrary(id: "lib", name: "Books", mediaType: .book)
         let client = AudiobookshelfServiceClient(
             sourceID: "src", host: "books.invalid", port: nil, useSSL: true, basePath: nil,
@@ -268,15 +268,15 @@ struct AudiobookshelfUnreadBooksTests {
                 return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             }, download: { _ in throw URLError(.unsupportedURL) })
         )
-        // 本机:「changed」有两行(服务端现在说一行),「same」与清单一致,「gone」服务端已经没有。
+        // 本机的两行「changed」不能因为书单里暂时没有音轨就被清掉。
         let block = try await client.libraryItemBlock(libraryID: "lib", blockIndex: 0, blockSize: 10)
         let same = try #require(block.rows.first { $0.id == "same" })
         let signature = same.catalogSignature(in: library)
         let local: [(path: String, revision: String?)] = [
-            ("/audiobookshelf/items/changed/file/1.mp3", "audiobookshelf:1:1000:abs2-old"),
-            ("/audiobookshelf/items/changed/file/2.mp3", "audiobookshelf:1:1000:abs2-old"),
-            ("/audiobookshelf/items/gone/file/1.mp3", "audiobookshelf:1:1000:abs2-old"),
-            ("/audiobookshelf/items/same/file/1.mp3", "audiobookshelf:1:1000:\(signature)"),
+            ("/audiobookshelf/items/changed/files/1.mp3", "audiobookshelf:1:1000:abs2-old"),
+            ("/audiobookshelf/items/changed/files/2.mp3", "audiobookshelf:1:1000:abs2-old"),
+            ("/audiobookshelf/items/gone/files/1.mp3", "audiobookshelf:1:1000:abs2-old"),
+            ("/audiobookshelf/items/same/catalog/book.m4b", "audiobookshelf-book:1:1:\(signature)"),
         ]
         // 「bad」以前让服务端退出过、书单里它没变:这一次连问都不问。
         let badRow = try #require(block.rows.first { $0.id == "bad" })
@@ -284,18 +284,19 @@ struct AudiobookshelfUnreadBooksTests {
         let careful = try await client.catalogDelta(libraries: [library], localCount: local.count, blockSize: 10, avoiding: [avoided]) { local[$0] }
         #expect(server.state.withLock { $0.asked["bad"] } == nil)
         #expect(careful.unreadBooks.first { $0.id == "bad" } == avoided)
-        #expect(careful.trackCount == 4)
+        #expect(careful.replacements.map(\.item.id) == ["new"])
+        #expect(careful.affectedItems == ["new", "gone"])
+        #expect(Set(careful.unreadBooks.map(\.id)) == ["bad", "changed"])
+        #expect(careful.trackCount == 3)
 
-        // 书单里它变了(在服务器上重新扫描过),就再问一次。
+        // 书单签名变化后恢复书籍代表行，仍不展开章节。
         let outdated = AudiobookshelfUnreadBooks.Book(id: "bad", title: "T-bad", avoidedSignature: "abs2-before")
         let delta = try await client.catalogDelta(libraries: [library], localCount: local.count, blockSize: 10, avoiding: [outdated]) { local[$0] }
-        #expect((server.state.withLock { $0.asked["bad"] } ?? 0) > 0)
-        #expect(delta.replacements.map(\.item.id) == ["new"])
-        #expect(delta.affectedItems == ["new", "gone"])
-        #expect(Set(delta.unreadBooks.map(\.id)) == ["bad", "changed"])
-        #expect(delta.unreadBooks.first { $0.id == "bad" }?.title == "T-bad")
-        // 两行旧的「changed」、一行「same」、一行新的「new」。
-        #expect(delta.trackCount == 4)
+        #expect(server.state.withLock { $0.asked.isEmpty })
+        #expect(Set(delta.replacements.map(\.item.id)) == ["new", "bad"])
+        #expect(delta.affectedItems == ["new", "bad", "gone"])
+        #expect(delta.unreadBooks.map(\.title) == ["T-changed"])
+        #expect(delta.trackCount == 3)
     }
 
     // MARK: - 记录

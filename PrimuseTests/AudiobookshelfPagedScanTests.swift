@@ -207,10 +207,49 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         await rig.library.waitForCatalogMirror()
         XCTAssertEqual(songCount(rig), 120)
 
+        #if DEBUG
+        var removals: [String] = []
+        ScanService.pagedCommitBatchSizeForTesting = 55
+        ScanService.pagedCommitEventsForTesting = { if $0.hasPrefix("removals ") { removals.append($0) } }
+        defer {
+            ScanService.pagedCommitBatchSizeForTesting = nil
+            ScanService.pagedCommitEventsForTesting = nil
+        }
+        #endif
         try await runScan(rig, mode: .deep)
         XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        #if DEBUG
+        XCTAssertEqual(removals, ["removals 40", "removals 40", "removals 40"])
+        #endif
         XCTAssertEqual(songCount(rig), 3, "120 legacy chapter rows fold immediately into 3 book entries in one scan")
+        for book in ["B1", "B2", "B3"] {
+            let id = AudiobookshelfAPIProtocol.catalogEntrySongID(sourceID: rig.source.id, itemID: book, kind: .book)
+            XCTAssertNotNil(rig.library.song(id: id))
+        }
         XCTAssertTrue(rig.scan.syncStates[rig.source.id]?.missingCatalogSongIDs.isEmpty ?? true)
+    }
+
+    func testUnreadableBookKeepsPreviousEntryUntilTracksReturn() async throws {
+        await server.addLibrary(id: "books", name: "Books", mediaType: "book", items: [
+            .init(id: "A", tracks: 3, title: "远岸"), .init(id: "B", tracks: 1),
+        ])
+        let rig = try makeRig("abs-skip")
+        let unread = AudiobookshelfUnreadBooks(sourceID: rig.source.id)
+        defer { unread.replace(with: []) }
+        try await runScan(rig, mode: .deep)
+        await server.setTracks(of: "A", to: 0)
+        await server.rename("B", to: "雨后")
+        try await runScan(rig, mode: .deep)
+        XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        XCTAssertTrue(rig.scan.scanStates[rig.source.id]?.reconciliationMessage?.contains("远岸") == true)
+        let a = AudiobookshelfAPIProtocol.catalogEntrySongID(sourceID: rig.source.id, itemID: "A", kind: .book)
+        let b = AudiobookshelfAPIProtocol.catalogEntrySongID(sourceID: rig.source.id, itemID: "B", kind: .book)
+        XCTAssertEqual(rig.library.storedSong(id: a)?.contentMetadata?.embeddedChapterCount, 3)
+        XCTAssertEqual(rig.library.storedSong(id: b)?.title, "雨后")
+        await server.setTracks(of: "A", to: 4)
+        try await runScan(rig, mode: .deep)
+        XCTAssertTrue(unread.books.isEmpty)
+        XCTAssertEqual(rig.library.storedSong(id: a)?.contentMetadata?.embeddedChapterCount, 4)
     }
 
     func testPodcastLibraryDefaultsUpgradeOldTagsAndPreserveExplicitChoices() async throws {

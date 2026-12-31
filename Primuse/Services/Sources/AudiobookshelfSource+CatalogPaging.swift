@@ -7,6 +7,7 @@ struct AudiobookshelfCatalogLayout: Sendable {
     let libraries: [AudiobookshelfLibrary]
     var itemCounts: [Int]
     let revision: String
+    var uncheckedUnreadIDs: Set<String> = []
     private var blocks: [AudiobookshelfCatalogBlockKey: [AudiobookshelfCatalogItem]] = [:]
     private var blockOrder: [AudiobookshelfCatalogBlockKey] = []
 
@@ -83,7 +84,7 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
             layout.forgetAllBlocks()
             recentItems.removeAll()
             progressReader = AudiobookshelfProgressReader()
-            unreadBooks.replace(with: [])
+            layout.uncheckedUnreadIDs = Set(unreadBooks.books.map(\.id))
         }
         let widest = min(pageSize, catalogPaging.listBlockSize)
         var libraryMoved = false
@@ -101,6 +102,7 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         }
         catalogLayout = layout
         guard let placed else {
+            if offset == 0 && !libraryMoved { unreadBooks.replace(with: []) }
             return PagedSongCatalogPage(songs: [], itemIDs: [], nextOffset: nil, withholdsRemovals: libraryMoved)
         }
         let libraryIndex = placed.position.libraryIndex
@@ -120,12 +122,34 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         if chosen.count != window.count { libraryMoved = true }
         var songs: [ConnectorScannedSong] = []
         songs.reserveCapacity(chosen.count)
+        let previous = unreadBooks.books
+        var unread = previous
         for row in chosen {
-            songs.append(contentsOf: scannedSongs(for: row, in: library, signature: row.catalogSignature(in: library)))
+            layout.uncheckedUnreadIDs.remove(row.id)
+            let signature = row.catalogSignature(in: library)
+            let known = unread.firstIndex { $0.id == row.id }
+            if let skipped = row.unreadBook(signature: signature, previous: known.map { unread[$0] }) {
+                if let known {
+                    unread[known] = skipped
+                } else if unread.count < AudiobookshelfUnreadBooks.maximumCount {
+                    unread.append(skipped)
+                } else {
+                    // 记不下所有跳过的书时，这轮没有足够证据剪枝。
+                    libraryMoved = true
+                }
+                continue
+            }
+            if let known { unread.remove(at: known) }
+            songs.append(contentsOf: scannedSongs(for: row, in: library, signature: signature))
         }
         let nextOffset = AudiobookshelfCatalogPaging.nextOffset(
             after: offset, itemCount: window.count, totalItems: AudiobookshelfCatalogPaging.totalItems(layout.itemCounts)
         )
+        if nextOffset == nil && !libraryMoved {
+            unread.removeAll { layout.uncheckedUnreadIDs.contains($0.id) }
+        }
+        catalogLayout = layout
+        if unread != previous { unreadBooks.replace(with: unread) }
         let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
         plog("📚 abs book page lib=\(library.id.prefix(8)) start=\(placed.position.localOffset) items=\(chosen.count) entries=\(songs.count) moved=\(libraryMoved) next=\(nextOffset.map(String.init) ?? "end") ms=\(elapsed)")
         return PagedSongCatalogPage(
