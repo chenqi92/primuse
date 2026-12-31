@@ -448,6 +448,8 @@ public final class BluetoothOutputGlyphs {
     private var current: Output?
     private var currentAirPods: OutputAirPods?
     private var currentAirPlay: AirPlayOutput?
+    /// 存着的隔空播放图标改过几次:没在播放时设置里那一行靠它刷新。
+    private var airPlaySelectionRevision = 0
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -504,9 +506,7 @@ extension BluetoothOutputGlyphs {
             if let existing = currentAirPlay, existing.device == device, existing.manualKey == manualKey {
                 return
             }
-            let savedSelection: EQOutputDevice.AirPlayGlyphPreference = manualKey
-                .flatMap { defaults.string(forKey: $0) }
-                .map(EQOutputDevice.AirPlayGlyphPreference.resolved) ?? .automatic
+            let savedSelection = manualKey.map { savedAirPlaySelection(key: $0, name: device.name) } ?? .automatic
             let cachedBonjour = bonjourKey
                 .flatMap { defaults.string(forKey: $0) }
                 .flatMap { EQOutputDevice.allowedAirPlayBonjourSymbols.contains($0) ? $0 : nil }
@@ -615,12 +615,46 @@ extension BluetoothOutputGlyphs {
               let manualKey = output.manualKey,
               airPlaySelection(for: device) != nil,
               output.selection != choice else { return }
-        if choice == .automatic {
-            defaults.removeObject(forKey: manualKey)
-        } else {
-            defaults.set(choice.rawValue, forKey: manualKey)
-        }
+        saveAirPlaySelection(choice, key: manualKey, device: device)
         currentAirPlay?.selection = choice
+    }
+}
+
+// MARK: - 隔空播放图标换了端口标识、没在播放时也找得到
+
+extension BluetoothOutputGlyphs {
+    private static let lastAirPlayDeviceKey = "localAirPlayGlyphLastDevice"
+
+    private static func airPlayNameKey(_ name: String) -> String {
+        hashedKey(prefix: "localAirPlayGlyphName_", uid: name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    /// 有些音箱每次连接的端口标识都不一样(App 重开后就对不上了):按标识没存过时,用同名设备上次选的。
+    private func savedAirPlaySelection(key: String, name: String) -> EQOutputDevice.AirPlayGlyphPreference {
+        .resolved(rawValue: defaults.string(forKey: key) ?? defaults.string(forKey: Self.airPlayNameKey(name)))
+    }
+
+    /// 「跟随默认」也照实记下,不然又会用回同名设备上次选的。
+    private func saveAirPlaySelection(
+        _ choice: EQOutputDevice.AirPlayGlyphPreference, key: String, device: EQOutputDevice
+    ) {
+        defaults.set(choice.rawValue, forKey: key)
+        defaults.set(choice.rawValue, forKey: Self.airPlayNameKey(device.name))
+        if let data = try? JSONEncoder().encode(device) { defaults.set(data, forKey: Self.lastAirPlayDeviceKey) }
+        airPlaySelectionRevision &+= 1
+    }
+
+    /// 上次自己选过图标的隔空播放设备。App 刚打开、还没开始播放时系统报的输出不是它,设置里靠这个仍能改。
+    public func lastAirPlaySelection() -> (device: EQOutputDevice, selection: EQOutputDevice.AirPlayGlyphPreference)? {
+        _ = airPlaySelectionRevision
+        guard currentAirPlay == nil, let data = defaults.data(forKey: Self.lastAirPlayDeviceKey),
+              let device = try? JSONDecoder().decode(EQOutputDevice.self, from: data), device.kind == .airPlay else { return nil }
+        return (device, savedAirPlaySelection(key: Self.hashedKey(prefix: "localAirPlayGlyph_", uid: device.id), name: device.name))
+    }
+
+    public func selectLastAirPlay(_ choice: EQOutputDevice.AirPlayGlyphPreference) {
+        guard let last = lastAirPlaySelection(), last.selection != choice else { return }
+        saveAirPlaySelection(choice, key: Self.hashedKey(prefix: "localAirPlayGlyph_", uid: last.device.id), device: last.device)
     }
 }
 

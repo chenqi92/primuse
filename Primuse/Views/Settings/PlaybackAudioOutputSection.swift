@@ -97,27 +97,52 @@ struct CurrentBluetoothGlyphPicker: View {
                 .id(device.id)
                 .accessibilityIdentifier("playback.currentAirPodsGlyph")
             } else if let selection = glyphs.airPlaySelection(for: device) {
-                Picker(selection: Binding(
+                airPlayPicker(
+                    device: device,
                     get: { glyphs.airPlaySelection(for: device) ?? selection },
-                    set: { choice in
-                        guard player.castingRenderer == nil else { return }
-                        EQOutputDeviceMonitor.selectAirPlayGlyph(choice, for: device)
-                    }
-                )) {
-                    ForEach(EQOutputDevice.AirPlayGlyphPreference.allCases, id: \.self) { option in
-                        if option == .automatic {
-                            Text("ai_route_follow_default").tag(option)
-                        } else {
-                            Label(LocalizedStringKey(option.titleKey), systemImage: option.previewSymbolName).tag(option)
-                        }
-                    }
-                } label: {
-                    deviceLabel(titleKey: "player_airplay_output_glyph_title", deviceName: device.eqDisplayName)
-                }
-                .id(device.id)
-                .accessibilityIdentifier("playback.currentAirPlayGlyph")
+                    set: { EQOutputDeviceMonitor.selectAirPlayGlyph($0, for: device) }
+                )
+            } else {
+                lastAirPlayPicker
             }
+        } else if player?.castingRenderer == nil {
+            lastAirPlayPicker
         }
+    }
+
+    /// App 刚打开、还没开始播放时系统报的输出不是音箱:仍列出上次选过图标的那台,免得设置看着像丢了。
+    @ViewBuilder
+    private var lastAirPlayPicker: some View {
+        if let last = glyphs.lastAirPlaySelection() {
+            airPlayPicker(
+                device: last.device,
+                get: { glyphs.lastAirPlaySelection()?.selection ?? last.selection },
+                set: { glyphs.selectLastAirPlay($0) }
+            )
+        }
+    }
+
+    private func airPlayPicker(
+        device: EQOutputDevice,
+        get: @escaping () -> EQOutputDevice.AirPlayGlyphPreference,
+        set: @escaping (EQOutputDevice.AirPlayGlyphPreference) -> Void
+    ) -> some View {
+        Picker(selection: Binding(get: get, set: { choice in
+            guard player?.castingRenderer == nil else { return }
+            set(choice)
+        })) {
+            ForEach(EQOutputDevice.AirPlayGlyphPreference.allCases, id: \.self) { option in
+                if option == .automatic {
+                    Text("ai_route_follow_default").tag(option)
+                } else {
+                    Label(LocalizedStringKey(option.titleKey), systemImage: option.previewSymbolName).tag(option)
+                }
+            }
+        } label: {
+            deviceLabel(titleKey: "player_airplay_output_glyph_title", deviceName: device.eqDisplayName)
+        }
+        .id(device.id)
+        .accessibilityIdentifier("playback.currentAirPlayGlyph")
     }
 
     private func deviceLabel(titleKey: LocalizedStringKey, deviceName: String) -> some View {

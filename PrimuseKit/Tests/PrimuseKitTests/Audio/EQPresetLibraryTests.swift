@@ -342,6 +342,41 @@ struct EQPresetLibraryTests {
         #expect(homePodRoom.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: coldStart) == "homepod.2")
     }
 
+    /// 端口标识每次连接都不同的音箱:重开后按名字找回选过的图标;没在播放时设置里也还能改。
+    @MainActor
+    @Test func anAirPlayIconSurvivesANewPortIDAndAnIdleSession() throws {
+        let suite = "AirPlayGlyphs.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = EQOutputDevice(id: "route-1", name: "AirPlay", kind: .airPlay)
+        let glyphs = BluetoothOutputGlyphs(defaults: defaults)
+        #expect(glyphs.lastAirPlaySelection() == nil, "Nothing was ever chosen")
+        glyphs.updateOutput(first, portUID: first.id)
+        glyphs.selectAirPlay(.speaker, for: first)
+
+        let reopened = BluetoothOutputGlyphs(defaults: defaults)
+        #expect(reopened.lastAirPlaySelection()?.selection == .speaker, "Before anything plays")
+        let second = EQOutputDevice(id: "route-2", name: "AirPlay", kind: .airPlay)
+        reopened.updateOutput(second, portUID: second.id)
+        #expect(reopened.airPlaySelection(for: second) == .speaker)
+        #expect(second.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: reopened) == "hifispeaker")
+        #expect(reopened.lastAirPlaySelection() == nil, "The connected device has its own row")
+
+        reopened.selectAirPlay(.automatic, for: second)
+        let third = BluetoothOutputGlyphs(defaults: defaults)
+        third.updateOutput(second, portUID: second.id)
+        #expect(third.airPlaySelection(for: second) == .automatic, "Following the default sticks")
+        third.updateOutput(nil, portUID: nil)
+        third.selectLastAirPlay(.tv)
+        #expect(third.lastAirPlaySelection()?.selection == .tv)
+        third.updateOutput(second, portUID: second.id)
+        #expect(third.airPlaySelection(for: second) == .tv)
+
+        let bedroom = EQOutputDevice(id: "route-3", name: "Bedroom", kind: .airPlay)
+        third.updateOutput(bedroom, portUID: bedroom.id)
+        #expect(third.airPlaySelection(for: bedroom) == .automatic, "Another speaker keeps its own choice")
+    }
+
     @Test func namesAreTrimmedCollapsedAndCapped() {
         #expect(EQPresetLibrary.normalizedName("  My \n  Buds  ") == "My Buds")
         #expect(EQPresetLibrary.normalizedName("   ") == nil)
