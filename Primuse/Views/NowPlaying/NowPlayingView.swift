@@ -14572,7 +14572,7 @@ struct ProgressSlider: View {
             }
         }
         #if os(iOS) || os(macOS)
-        .focusable()
+        .focusable(interactions: .progressTrack)
         .onKeyPress(phases: [.down, .repeat]) { press in
             handleKeyPress(press)
         }

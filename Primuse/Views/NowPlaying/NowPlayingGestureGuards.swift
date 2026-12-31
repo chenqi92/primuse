@@ -137,8 +137,29 @@ extension ProgressScrubSession {
         return ProgressScrubSession(
             interactionID: interactionID,
             startsAtLeadingEdge: edgeSwipeZone?.contains(globalX: startGlobalX) == true,
-            playheadAnchor: onPlayhead ? value : nil
+            playheadAnchor: onPlayhead ? value : nil,
+            seeksOnClick: seeksOnClick
         )
+    }
+
+    private static var seeksOnClick: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+}
+
+extension FocusInteractions {
+    /// 进度条怎么拿键盘焦点。Mac 上只有开了「键盘导航」才拿:用鼠标点一下就拿焦点的话,
+    /// 进度条外面会一直围着一圈粗蓝框。
+    static var progressTrack: FocusInteractions {
+        #if os(macOS)
+        .activate
+        #else
+        .automatic
+        #endif
     }
 }
 

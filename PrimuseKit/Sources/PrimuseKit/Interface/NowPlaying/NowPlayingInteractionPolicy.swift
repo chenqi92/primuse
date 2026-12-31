@@ -38,13 +38,19 @@ public struct ProgressScrubSession: Equatable, Sendable {
     private var touchDownLocation: Double?
     /// 按在播放头上起手时播放头的时间:拖动按位移从这里推,不跳到手指底下。
     private let playheadAnchor: TimeInterval?
+    /// 没拖开、原地松手也跳过去:Mac 上用鼠标点进度条。手机上手指容易碰到,点一下不跳。
+    private let seeksOnClick: Bool
 
     /// `startsAtLeadingEdge`:起手点落在播放页左边沿那一条里(`NowPlayingInteractionPolicy.startsAtLeadingEdge`)。
     /// 那一下是侧滑收起、手指刚好擦过进度条,整下都不预览、不跳(当成「不是横着拖」)。
     /// `playheadAnchor`:起手按在播放头上(`NowPlayingInteractionPolicy.startsOnPlayhead`)时它的时间。
     /// 歌刚开始时播放头就在左边沿那一条里,按着它拖是有意拖进度,不再拦下。
-    public init(interactionID: String?, startsAtLeadingEdge: Bool = false, playheadAnchor: TimeInterval? = nil) {
+    public init(
+        interactionID: String?, startsAtLeadingEdge: Bool = false, playheadAnchor: TimeInterval? = nil,
+        seeksOnClick: Bool = false
+    ) {
         self.interactionID = interactionID
+        self.seeksOnClick = seeksOnClick
         self.playheadAnchor = playheadAnchor?.isFinite == true ? playheadAnchor : nil
         if startsAtLeadingEdge, self.playheadAnchor == nil { intent = .vertical }
     }
@@ -85,6 +91,9 @@ public struct ProgressScrubSession: Equatable, Sendable {
             horizontalTranslation: horizontalTranslation,
             verticalTranslation: verticalTranslation
         )
+        if seeksOnClick, finalIntent == .undecided, interactionID == currentInteractionID {
+            return NowPlayingInteractionPolicy.scrubValue(location: location, trackWidth: trackWidth, duration: duration)
+        }
         guard NowPlayingInteractionPolicy.shouldCommitScrub(
             intent: finalIntent,
             startedInteractionID: interactionID,

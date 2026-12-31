@@ -247,6 +247,26 @@ struct NowPlayingInteractionPolicyTests {
             location: 80, trackWidth: 100, duration: 200) == nil)
     }
 
+    /// Mac:鼠标点进度条就跳到那里,点在播放头旁边也按点的位置算;手机上点一下仍然不跳。
+    @Test func aMouseClickSeeksWhereAFingerTapDoesNot() {
+        func click(_ session: ProgressScrubSession, at location: Double, dx: Double = 0, dy: Double = 0,
+                   track: String? = "song-a") -> TimeInterval? {
+            var session = session
+            session.update(horizontalTranslation: dx, verticalTranslation: dy,
+                           location: location, trackWidth: 100, duration: 200)
+            #expect(session.preview == nil, "Nothing moves until the button is released")
+            return session.committedValue(currentInteractionID: track, horizontalTranslation: dx, verticalTranslation: dy,
+                                          location: location, trackWidth: 100, duration: 200)
+        }
+        let mouse = ProgressScrubSession(interactionID: "song-a", seeksOnClick: true)
+        #expect(click(mouse, at: 65) == 130)
+        #expect(click(mouse, at: 63, dx: 3, dy: 2) == 126, "A slightly shaky click is still a click")
+        #expect(click(ProgressScrubSession(interactionID: "song-a", playheadAnchor: 100, seeksOnClick: true), at: 60) == 120)
+        #expect(click(mouse, at: 65, track: "song-b") == nil, "The track changed under the pointer")
+        #expect(click(mouse, at: 65, dy: 30) == nil, "Dragged away from the bar")
+        #expect(click(ProgressScrubSession(interactionID: "song-a"), at: 65) == nil)
+    }
+
     @Test func persistentScrubSessionRejectsAReplacementTrack() {
         var session = ProgressScrubSession(interactionID: "song-a")
         session.update(
