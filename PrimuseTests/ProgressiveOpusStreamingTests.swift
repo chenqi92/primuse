@@ -483,7 +483,7 @@ final class ProgressiveOpusStreamingTests: XCTestCase {
     }
 }
 
-private final class ProgressiveOpusHTTPServer: @unchecked Sendable {
+final class ProgressiveOpusHTTPServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "ProgressiveOpusHTTPServer")
     private let lock = NSLock()

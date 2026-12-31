@@ -761,7 +761,7 @@ extension AudioPlayerService {
                 plog("⚠️ Seek: streaming song not cached yet, leaving playback unchanged")
                 return
             case .restartCurrentSong:
-                plog("🔄 Recovery: streaming song has no seekable cache; materializing before same-position resume")
+                plog("🔄 Recovery: streaming song has no seekable cache; checking active download")
             }
         }
         // Timer invalidation alone does not cancel a MainActor task that the
@@ -1054,51 +1054,42 @@ extension AudioPlayerService {
                     audioEngine.resetPlayerVolume()
                 }
 
-                // Use the same decoder that was used for initial playback.
-                // For streaming, require the cached local file — can't seek in remote streams.
-                let seekURL: URL
+                let physicalSeekTime = max(0, (song.cueStartTime ?? 0) + targetTime)
+                var seekURL = url
                 var seekDecoderKind = activeDecoderKind
+                var retainedProgressiveStream: AudioBufferStream?
                 if activeDecoderKind == .streaming {
-                    var cached = completedFullDownloadURL(for: song)
-                    if cached == nil, !activeTranscodePlan.isTranscode, isRecovery, !isColdSessionRestore {
-                        cached = await materializeCachedURLForPlaybackRecovery(
-                            song,
-                            trigger: "streaming-recovery-seek"
-                        )
-                    }
-                    guard playID == id else { return }
-                    guard let cached else {
-                        if isColdSessionRestore {
-                            throw AudioDecoderError.seekUnavailable
-                        }
+                    guard let source = await resolveStreamingSeekSource(
+                        for: song, streamURL: url, outputFormat: outputFormat, playID: id,
+                        sourceStreamEpoch: sourceStreamEpoch, physicalSeekTime: physicalSeekTime,
+                        isRecovery: isRecovery, isColdSessionRestore: isColdSessionRestore
+                    ) else { return }
+                    switch source {
+                    case .completeFile(let cached, let kind):
+                        seekURL = cached
+                        seekDecoderKind = kind
+                    case .progressiveResume(let stream):
+                        retainedProgressiveStream = stream
+                    case .unavailable:
+                        if isColdSessionRestore { throw AudioDecoderError.seekUnavailable }
                         plog("⚠️ Seek: streaming song could not be materialized for same-position recovery")
-                        isLoading = false
-                        isPlaying = false
+                        isLoading = false; isPlaying = false
                         invalidateAutomaticAdvance(reason: "streaming-recovery-materialization-failed")
                         showPlaybackError(String(localized: "playback_error_connection"))
                         republishNowPlayingSurfaces()
                         return
                     }
-                    seekURL = cached
-                    if await usesFFmpegDecoder(for: song, url: cached) { seekDecoderKind = .ffmpeg }
-                    guard !Task.isCancelled, playID == id else { return }
-                } else {
-                    seekURL = url
                 }
 
                 let rawStream: AudioBufferStream
                 let onResolveLength = activeTranscodePlan.isTranscode ? nil : makeResolveLengthCallback(for: song)
                 var decoderPerformedSeek = false
                 var decoderSourceStartTime: TimeInterval = 0
-                let physicalSeekTime = max(
-                    0,
-                    (song.cueStartTime ?? 0) + targetTime
-                )
                 switch seekDecoderKind {
                 case .native, .streaming:
                     decoderPerformedSeek = true
                     decoderSourceStartTime = physicalSeekTime
-                    rawStream = nativeDecoder.decode(
+                    rawStream = retainedProgressiveStream ?? nativeDecoder.decode(
                         from: seekURL,
                         outputFormat: outputFormat,
                         dsdMode: activeDSDPlaybackMode,
@@ -1273,13 +1264,17 @@ extension AudioPlayerService {
                     } catch where seekDecoderKind == .streaming && activeTranscodePlan.isTranscode
                         && !OperationCancellationPolicy.isCancellation(error) && !SourceManager.isMissingFileError(error) {
                         guard !Task.isCancelled, playID == id else { return }
-                        seekDecoderKind = .ffmpeg
-                        let fallback = ffmpegDecoder.decode(
-                            from: seekURL, outputFormat: outputFormat, startingAt: physicalSeekTime,
-                            onResolveSourceLength: nil
-                        )
+                        if retainedProgressiveStream != nil { firstBufferWatchdog.cancel() }
+                        guard let recovered = try await fallbackStreamingSeekStream(
+                            for: song, failedSeekURL: seekURL, usedProgressiveResume: retainedProgressiveStream != nil,
+                            outputFormat: outputFormat, playID: id, sourceStreamEpoch: sourceStreamEpoch,
+                            physicalSeekTime: physicalSeekTime, seekStartedAt: seekStartedAt
+                        ) else { throw error }
+                        seekDecoderKind = recovered.decoderKind
+                        seekURL = recovered.seekURL
+                        retainedProgressiveStream = nil
                         iteratorBox = BufferIteratorBox(smartSpeedProcessed(
-                            segmented(fallback, for: song, sourceStartTime: physicalSeekTime), for: song
+                            segmented(recovered.stream, for: song, sourceStartTime: physicalSeekTime), for: song
                         ).makeAsyncIterator())
                         firstPlayableBuffer = nil
                         secondPlayableBuffer = nil

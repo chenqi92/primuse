@@ -11,10 +11,10 @@ Primuse/Services/AppleMusic/AppleMusicService.swift	1603
 Primuse/Services/Audio/AudioCacheManager.swift	3768
 Primuse/Services/Audio/AudioCacheSyncService.swift	2026
 Primuse/Services/Audio/AudioEngine.swift	2571
-Primuse/Services/Audio/AudioPlayerService+Casting.swift	2787
+Primuse/Services/Audio/AudioPlayerService+Casting.swift	2782
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1161
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1785
-Primuse/Services/Audio/AudioPlayerService.swift	9207
+Primuse/Services/Audio/AudioPlayerService.swift	9205
 Primuse/Services/Audio/CloudPlaybackSource.swift	3074
 Primuse/Services/Audio/KaraokeSession.swift	1288
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1431

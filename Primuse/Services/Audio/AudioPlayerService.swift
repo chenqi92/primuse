@@ -864,7 +864,7 @@ final class AudioPlayerService {
     /// userInfo: (songID, snippet)。songID 防止匹配到错首歌 (用户快速切歌)。
     private(set) var pendingLyricsJump: (songID: String, snippet: String)?
     let assetReaderDecoder = AssetReaderDecoder()
-    private let streamingDecoder = StreamingDownloadDecoder()
+    let streamingDecoder = StreamingDownloadDecoder()
     @ObservationIgnored var activeStreamingDownloadPreparation:
         ActiveStreamingDownloadPreparation?
     @ObservationIgnored private var streamingDownloadRetirement:
@@ -2663,7 +2663,7 @@ extension AudioPlayerService {
         // mirror update and timeout has one shared generation identity.
         playID = requestID
         invalidateAutomaticAdvance(reason: "apple-music-handoff")
-        decodingTask?.cancel(); decodingTask = nil
+        decodingTask?.cancel(); decodingTask = nil; streamingDecoder.discardRetainedProgressiveTransfer()
         cancelGaplessTasks()
         cancelCrossfadeAttempt()
         audioEngine.stopPlayback()
@@ -4109,8 +4109,8 @@ extension AudioPlayerService {
         prefetchTask?.cancel()
         let shouldPlay = isPlaying || (isLoading && interruptionResumePolicy.playbackIsIntended)
         if !shouldPlay {
-            decodingTask?.cancel()
-            decodingTask = nil
+            decodingTask?.cancel(); decodingTask = nil
+            streamingDecoder.discardRetainedProgressiveTransfer()
             audioEngine.stopPlayback()
             hasPreparedLocalPlayback = false
             activeTranscodePlan = newPlan
@@ -6047,8 +6047,8 @@ extension AudioPlayerService {
             AppServices.shared.appleMusic.stopAppleMusic()
         }
         isPrimuseManagingAppleMusicQueue = false
-        decodingTask?.cancel()
-        decodingTask = nil
+        decodingTask?.cancel(); decodingTask = nil
+        streamingDecoder.discardRetainedProgressiveTransfer()
         cancelGaplessTasks()
         audioEngine.stopPlayback()
         stopTimeUpdater()
@@ -7077,13 +7077,11 @@ extension AudioPlayerService {
     }
 
     @discardableResult
-    func retireStreamingDownloadPreparation(
-        matchingID: UUID? = nil
-    ) -> String? {
+    func retireStreamingDownloadPreparation(matchingID: UUID? = nil) -> String? {
+        if matchingID == nil { streamingDecoder.discardRetainedProgressiveTransfer() }
         guard let active = activeStreamingDownloadPreparation,
               matchingID == nil || active.id == matchingID else { return nil }
-        activeStreamingDownloadPreparation = nil
-        active.control.cancel()
+        activeStreamingDownloadPreparation = nil; active.control.cancel()
 
         let retirementID = UUID()
         let preceding = streamingDownloadRetirement?.task
@@ -8876,8 +8874,8 @@ extension AudioPlayerService {
         guard hasLiveResources else { return }
         let resumeTime = currentTime
         playID = UUID()
-        decodingTask?.cancel()
-        decodingTask = nil
+        decodingTask?.cancel(); decodingTask = nil
+        streamingDecoder.discardRetainedProgressiveTransfer()
         pausedLocalPipeline = nil
         cancelGaplessTasks()
         cancelCrossfadeAttempt()
@@ -8928,8 +8926,8 @@ extension AudioPlayerService {
         playID = UUID()
         seekTask?.cancel()
         seekTask = nil
-        decodingTask?.cancel()
-        decodingTask = nil
+        decodingTask?.cancel(); decodingTask = nil
+        streamingDecoder.discardRetainedProgressiveTransfer()
         pendingLocalSeek = nil
         seekAwaitingFirstBufferPlayID = nil
         seekOutputRebuildPendingPlayID = nil

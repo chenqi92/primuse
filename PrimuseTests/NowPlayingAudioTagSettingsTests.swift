@@ -190,6 +190,227 @@ final class NowPlayingAudioTagSettingsTests: XCTestCase {
         XCTAssertEqual(server.requestCount, 0)
     }
 
+    private static func makeMinimalMP3Payload(frames: Int = 20) -> Data {
+        var frame = Data([0xFF, 0xFB, 0x90, 0x00])
+        frame.append(Data(count: 413))
+        var payload = Data()
+        payload.reserveCapacity(frame.count * frames)
+        for _ in 0..<frames { payload.append(frame) }
+        return payload
+    }
+
+    func testSpeculativeTranscodePrefetchYieldsToActiveForegroundMaterialization() async throws {
+        let mp3 = Self.makeMinimalMP3Payload()
+        let reply = Data(
+            "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: \(mp3.count)\r\nConnection: close\r\n\r\n".utf8
+        ) + mp3
+        for joinPrefetch in [false, true] {
+            let server = try ScriptedHTTPServer(script: [.hold(reply)], otherwise: .closeWithoutReply)
+            defer { server.stop() }
+            let endpoint = try await server.start()
+            let port = try XCTUnwrap(endpoint.port)
+            let (_, manager, song) = try qualityPlayer(port: UInt16(port))
+            let next = Song(id: song.id + "-next", title: "Next", duration: 24, fileFormat: .flac,
+                            filePath: "/next.flac", sourceID: song.sourceID, fileSize: 3_000_000, bitRate: 1_000)
+            let source = MusicSource(id: song.sourceID, name: "Music", type: .navidrome, host: "127.0.0.1", port: port)
+            let epoch = CloudPlaybackSource.streamEpochTicket(sourceID: song.sourceID)
+            let plan = SourceTranscodePlan.transcode(bitRateKbps: 128, format: .mp3)
+            let url = try await manager.resolveURL(for: song, transcodePlanOverride: plan)
+            defer {
+                for item in [song, next] {
+                    if let file = manager.completedAdaptiveTranscodeURL(for: item, bitRateKbps: 128, format: .mp3) {
+                        try? FileManager.default.removeItem(at: file)
+                    }
+                }
+            }
+            let prefetch = joinPrefetch ? Task { @MainActor in
+                await manager.prefetchAdaptiveTranscode(song: song, source: source, bitRateKbps: 128, format: .mp3)
+            } : nil
+            if joinPrefetch {
+                for _ in 0..<200 where server.requestCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertEqual(server.requestCount, 1)
+            }
+            let foreground = Task { @MainActor in
+                await manager.materializeAdaptiveTranscode(
+                    song: song, bitRateKbps: 128, streamURL: url, sourceStreamEpoch: epoch, cancelWithCaller: true
+                )
+            }
+            for _ in 0..<200 where server.requestCount == 0 || manager.adaptiveTranscodeMaterialization?.control.isForeground != true {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            await manager.prefetchAdaptiveTranscode(song: next, source: source, bitRateKbps: 128, format: .mp3)
+            let displaced = await manager.materializeAdaptiveTranscode(
+                song: next, bitRateKbps: 128, streamURL: url, sourceStreamEpoch: epoch, isForeground: false
+            )
+            XCTAssertNil(displaced)
+            server.releaseHeld()
+            let file = await foreground.value
+            await prefetch?.value
+            XCTAssertEqual(try Data(contentsOf: XCTUnwrap(file)), mp3)
+            XCTAssertEqual(server.requestCount, 1)
+        }
+    }
+
+    func testProgressiveAdaptiveTranscodeRecoveryResumesBeforeCompletionWithSingleRequestAndRespectsPause() async throws {
+        guard let path = ProcessInfo.processInfo.environment["PRIMUSE_AAC_MUSIC_FIXTURE"] else {
+            throw XCTSkip("Requires 24 seconds of ordinary ADTS AAC music for muted playback")
+        }
+        let music = try Data(contentsOf: URL(fileURLWithPath: path))
+        let split = max(1, (music.count * 4) / 5)
+        let server = try ProgressiveOpusHTTPServer(
+            status: 200, headers: ["Content-Type": "audio/aac"],
+            head: music.prefix(split), tail: music.dropFirst(split)
+        )
+        defer { server.stop() }
+        let endpoint = try await server.start()
+        let (player, manager, song) = try qualityPlayer(port: UInt16(try XCTUnwrap(endpoint.port)))
+        player.playbackSettings.wifiStreamQuality = .kbps128
+        player.playbackSettings.cellularStreamQuality = .kbps128
+        let savedHistory = PlayHistoryStore.shared.isRecordingSuspended
+        let savedScrobble = ScrobbleService.shared.isSuspended
+        PlayHistoryStore.shared.isRecordingSuspended = true
+        ScrobbleService.shared.isSuspended = true
+        defer {
+            player.stop()
+            PlayHistoryStore.shared.isRecordingSuspended = savedHistory
+            ScrobbleService.shared.isSuspended = savedScrobble
+        }
+        player.audioEngine.setVolume(0, persist: false)
+        let url = try await manager.resolveURL(for: song, transcodePlanOverride: .transcode(bitRateKbps: 128, format: .aac))
+        await player.play(song: song, from: url, bypassSystemMediaPlayback: true, shouldRecordPlaybackStart: false)
+
+        XCTAssertEqual(server.requestCount, 1)
+        XCTAssertEqual(player.activeDecoderKind, .streaming)
+        XCTAssertEqual(player.activeTranscodePlan, .transcode(bitRateKbps: 128, format: .aac))
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertFalse(player.isLoading)
+        XCTAssertNil(player.completedFullDownloadURL(for: song))
+
+        player.seek(to: 16.2, startPlaying: true, isRecovery: true)
+        for _ in 0..<150 where player.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertFalse(player.isLoading)
+        XCTAssertEqual(player.currentTime, 16.2, accuracy: 0.5)
+        XCTAssertFalse(player.needsPlaybackRecovery)
+        XCTAssertNil(player.lastPlaybackError)
+        XCTAssertNil(player.completedFullDownloadURL(for: song))
+        XCTAssertEqual(server.requestCount, 1)
+
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertGreaterThan(player.interpolatedTime(), 16.3)
+        XCTAssertNil(player.completedFullDownloadURL(for: song))
+        XCTAssertEqual(server.requestCount, 1)
+
+        let beforeScrub = player.interpolatedTime()
+        player.seek(to: 2)
+        XCTAssertNil(player.seekTask)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertGreaterThanOrEqual(player.interpolatedTime(), beforeScrub - 0.5)
+        XCTAssertEqual(server.requestCount, 1)
+
+        player.pause()
+        for _ in 0..<50 where player.audioEngine.isActuallyPlaying {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(player.audioEngine.isActuallyPlaying)
+        XCTAssertFalse(player.isLoading)
+
+        server.releaseTail()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(player.audioEngine.isActuallyPlaying)
+        XCTAssertEqual(server.requestCount, 1)
+
+        player.resume()
+        for _ in 0..<150 where player.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertEqual(server.requestCount, 1)
+
+        for _ in 0..<200 where player.completedFullDownloadURL(for: song) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let cached = try XCTUnwrap(player.completedFullDownloadURL(for: song))
+        XCTAssertEqual(cached, manager.adaptiveTranscodeFileURL(for: song, bitRateKbps: 128, format: .aac))
+        XCTAssertEqual(try Data(contentsOf: cached), music)
+        XCTAssertNil(manager.cachedURL(for: song))
+        XCTAssertEqual(server.requestCount, 1)
+    }
+
+    func testInterruptionAfterAACTransferFinishesBeforeDecoderDrainsDoesNotRefetch() async throws {
+        guard let path = ProcessInfo.processInfo.environment["PRIMUSE_AAC_MUSIC_FIXTURE"] else {
+            throw XCTSkip("Requires 24 seconds of ordinary ADTS AAC music for muted playback")
+        }
+        let music = try Data(contentsOf: URL(fileURLWithPath: path))
+        let split = music.count / 2
+        let server = try ProgressiveOpusHTTPServer(
+            status: 200, headers: ["Content-Type": "audio/aac"],
+            head: music.prefix(split), tail: music.dropFirst(split)
+        )
+        defer { server.stop() }
+        let endpoint = try await server.start()
+        _ = AppServices.shared
+        await Task.yield()
+        let session = AudioSessionManager.shared
+        let activation = session.onPlaybackSessionActivated
+        let exclusive = session.onExclusivePlaybackRestored
+        let began = session.onInterruptionBegan
+        let ended = session.onInterruptionEnded
+        let configuration = session.onConfigurationChange
+        let callEnded = session.onLastPhoneCallEnded
+        let history = PlayHistoryStore.shared.isRecordingSuspended
+        let scrobble = ScrobbleService.shared.isSuspended
+        PlayHistoryStore.shared.isRecordingSuspended = true
+        ScrobbleService.shared.isSuspended = true
+        defer {
+            session.onPlaybackSessionActivated = activation
+            session.onExclusivePlaybackRestored = exclusive
+            session.onInterruptionBegan = began
+            session.onInterruptionEnded = ended
+            session.onConfigurationChange = configuration
+            session.onLastPhoneCallEnded = callEnded
+            PlayHistoryStore.shared.isRecordingSuspended = history
+            ScrobbleService.shared.isSuspended = scrobble
+        }
+        let (player, manager, song) = try qualityPlayer(port: UInt16(try XCTUnwrap(endpoint.port)))
+        defer { player.stop() }
+        await Task.yield()
+        player.audioEngine.setVolume(0, persist: false)
+        let plan = SourceTranscodePlan.transcode(bitRateKbps: 128, format: .aac)
+        let url = try await manager.resolveURL(for: song, transcodePlanOverride: plan)
+        await player.play(song: song, from: url, bypassSystemMediaPlayback: true, shouldRecordPlaybackStart: false)
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertFalse(server.tailSent)
+        server.releaseTail()
+        for _ in 0..<150 where !server.tailSent || player.currentTime < 1 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(server.tailSent)
+        XCTAssertNil(player.completedFullDownloadURL(for: song))
+        player.syncPlaybackProgressFromEngine()
+        player.updateNowPlayingInfo()
+        let frozen = player.currentTime
+        XCTAssertGreaterThan(frozen, 0.5)
+        let eventTime = Date()
+        player.audioEngine.stopPlayback()
+        session.onInterruptionBegan?(eventTime)
+        XCTAssertTrue(player.interruptionResumePolicy.isAwaitingInterruptionEnd)
+        session.onInterruptionEnded?(true)
+        for _ in 0..<150 where player.isLoading || player.currentTime <= frozen + 0.25 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(player.isPlaying && player.audioEngine.isActuallyPlaying)
+        XCTAssertGreaterThan(player.currentTime, frozen + 0.25)
+        XCTAssertEqual(player.activeTranscodePlan, plan)
+        XCTAssertEqual(server.requestCount, 1)
+        XCTAssertNil(player.lastPlaybackError)
+    }
+
     func testSwitchAndInterruptedResumeSeekInTheSameAACWithoutFetchingOriginal() async throws {
         guard let path = ProcessInfo.processInfo.environment["PRIMUSE_AAC_MUSIC_FIXTURE"] else {
             throw XCTSkip("Requires 24 seconds of ordinary ADTS AAC music for muted playback")

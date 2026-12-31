@@ -196,18 +196,39 @@ extension SourceManager {
         bitRateKbps: Int,
         streamURL: URL,
         sourceStreamEpoch: UInt64,
-        cancelWithCaller: Bool = false
+        cancelWithCaller: Bool = false,
+        isForeground: Bool = true
     ) async -> URL? {
         let format = AdaptiveStreamQualityPolicy.plan(fromResolvedURL: streamURL).transcodedFormat ?? .mp3
         let destination = adaptiveTranscodeFileURL(for: song, bitRateKbps: bitRateKbps, format: format)
         let name = destination.lastPathComponent
         if FileManager.default.fileExists(atPath: destination.path) {
-            lastServedAdaptiveTranscodeName = name
+            if isForeground { lastServedAdaptiveTranscodeName = name }
             return destination
         }
         if let existing = adaptiveTranscodeMaterialization {
-            if existing.name == name, !existing.task.isCancelled {
-                return await existing.task.value
+            if existing.name == name,
+               !existing.task.isCancelled,
+               !existing.control.isCancellationRequested {
+                if isForeground { existing.control.markForeground() }
+                let joined = await withTaskCancellationHandler {
+                    await existing.task.value
+                } onCancel: {
+                    guard cancelWithCaller else { return }
+                    existing.control.cancel()
+                    existing.task.cancel()
+                }
+                if isForeground, joined != nil {
+                    lastServedAdaptiveTranscodeName = name
+                }
+                return joined
+            }
+            if !isForeground,
+               existing.control.isForeground,
+               !existing.task.isCancelled,
+               !existing.control.isCancellationRequested {
+                plog("⏩ Transcode prefetch yielded to active foreground materialization: '\(song.title)'")
+                return nil
             }
             existing.control.cancel()
             existing.task.cancel()
@@ -218,7 +239,7 @@ extension SourceManager {
             duration: song.duration
         )
         let sourceID = song.sourceID
-        let control = StreamingDownloadSessionControl()
+        let control = StreamingDownloadSessionControl(isForeground: isForeground)
         nonisolated(unsafe) var rejectedPayload = false
         let task = Task<URL?, Never> {
             do {
@@ -255,7 +276,7 @@ extension SourceManager {
         if rejectedPayload {
             noteRejectedAdaptiveTranscode(songID: song.id, format: format)
         }
-        if result != nil {
+        if result != nil, isForeground {
             lastServedAdaptiveTranscodeName = name
         }
         return result
@@ -278,6 +299,12 @@ extension SourceManager {
         format: StreamTranscodeFormat
     ) async {
         guard !isAdaptiveTranscodeRejected(songID: song.id, format: format) else { return }
+        if let existing = adaptiveTranscodeMaterialization,
+           existing.control.isForeground,
+           !existing.task.isCancelled,
+           !existing.control.isCancellationRequested {
+            return
+        }
         let destination = adaptiveTranscodeFileURL(for: song, bitRateKbps: bitRateKbps, format: format)
         guard !FileManager.default.fileExists(atPath: destination.path) else { return }
         guard !(await playbackSourceEndpointsAreUnavailable(sourceID: source.id)) else { return }
@@ -298,7 +325,8 @@ extension SourceManager {
                 song: song,
                 bitRateKbps: bitRateKbps,
                 streamURL: streamURL,
-                sourceStreamEpoch: streamEpoch
+                sourceStreamEpoch: streamEpoch,
+                isForeground: false
             )
         } catch {
             if !(error is CancellationError) {

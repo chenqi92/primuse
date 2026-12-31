@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import Foundation
 import PrimuseKit
 
@@ -186,6 +187,7 @@ final class ProgressiveDownloadState: @unchecked Sendable {
     private let isOnDemand: Bool
     private var contentType: String?
     private var expectedContentLength: Int64 = -1
+    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     init(isOnDemand: Bool = false) {
         self.isOnDemand = isOnDemand
@@ -201,19 +203,42 @@ final class ProgressiveDownloadState: @unchecked Sendable {
     }
 
     func appended(_ count: Int) {
-        lock.withLock {
+        let toResume: [CheckedContinuation<Void, Never>] = lock.withLock {
             if bytes == 0, isOnDemand, count > 0, let responseUptime {
                 firstPayload = (ProcessInfo.processInfo.systemUptime - responseUptime, Int64(count))
             }
             bytes += Int64(count)
+            return drainWaitersLocked()
         }
+        toResume.forEach { $0.resume() }
     }
 
     func finish(failure: (any Error)?) {
-        lock.withLock {
+        let toResume: [CheckedContinuation<Void, Never>] = lock.withLock {
             finished = failure == nil
             self.failure = failure
+            return drainWaitersLocked()
         }
+        toResume.forEach { $0.resume() }
+    }
+
+    // 重建音频图时旧读者与新读者会短暂重叠。每个读者单独取消等待，不会终止下载。
+    func waitForChange(after knownBytes: Int64) async throws {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let waiting = lock.withLock {
+                    guard !Task.isCancelled, bytes == knownBytes, !finished, failure == nil else { return false }
+                    waiters[id] = continuation
+                    return true
+                }
+                if !waiting { continuation.resume() }
+            }
+        } onCancel: {
+            let cancelled = lock.withLock { waiters.removeValue(forKey: id) }
+            cancelled?.resume()
+        }
+        try Task.checkCancellation()
     }
 
     func snapshot() -> Snapshot {
@@ -228,5 +253,220 @@ final class ProgressiveDownloadState: @unchecked Sendable {
                 expectedContentLength: expectedContentLength
             )
         }
+    }
+
+    private func drainWaitersLocked() -> [CheckedContinuation<Void, Never>] {
+        guard !waiters.isEmpty else { return [] }
+        let pending = Array(waiters.values)
+        waiters.removeAll(keepingCapacity: false)
+        return pending
+    }
+}
+
+struct ProgressiveTransferKey: Equatable, Sendable {
+    let sourceID: String
+    let streamEpoch: UInt64
+    let destinationPath: String
+    let fileExtension: String
+
+    init(sourceID: String, streamEpoch: UInt64, destinationURL: URL, fileExtension: String) {
+        self.sourceID = sourceID
+        self.streamEpoch = streamEpoch
+        self.destinationPath = destinationURL.standardizedFileURL.path
+        self.fileExtension = fileExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
+/// 写入任务和每个解码器都持有这份临时文件。最后一个使用者退出后才删除，
+/// 解码到结尾并通过完整性校验后才会进入可拖动的缓存。
+final class RetainedProgressiveTransfer: @unchecked Sendable {
+    let key: ProgressiveTransferKey?
+    let streamURL: URL
+    let fileURL: URL
+    let cacheFileURL: URL?
+    let fileExtension: String
+    let sourceID: String?
+    let streamEpoch: UInt64?
+    let removesDestinationOnDecodeFailure: Bool
+    let expectedDuration: TimeInterval?
+    let state: ProgressiveDownloadState
+    let downloadControl = StreamingDownloadSessionControl()
+
+    private let lock = NSLock()
+    private var invalidated = false
+    private var parserGaveUp = false
+    private var installedCacheURL: URL?
+    private var completionHandled = false
+
+    init(
+        key: ProgressiveTransferKey?,
+        streamURL: URL,
+        fileURL: URL,
+        cacheFileURL: URL?,
+        fileExtension: String,
+        sourceID: String?,
+        streamEpoch: UInt64?,
+        removesDestinationOnDecodeFailure: Bool,
+        expectedDuration: TimeInterval?,
+        isOnDemand: Bool
+    ) {
+        self.key = key
+        self.streamURL = streamURL
+        self.fileURL = fileURL
+        self.cacheFileURL = cacheFileURL
+        self.fileExtension = fileExtension
+        self.sourceID = sourceID
+        self.streamEpoch = streamEpoch
+        self.removesDestinationOnDecodeFailure = removesDestinationOnDecodeFailure
+        self.expectedDuration = expectedDuration
+        self.state = ProgressiveDownloadState(isOnDemand: isOnDemand)
+    }
+
+    deinit {
+        downloadControl.cancel()
+        if installedCacheURL == nil {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+    }
+
+    func markParserGaveUp() {
+        lock.withLock { parserGaveUp = true }
+    }
+
+    func isReusable(for expectedKey: ProgressiveTransferKey) -> Bool {
+        guard key == expectedKey else { return false }
+        let usable = lock.withLock { !invalidated && !parserGaveUp && installedCacheURL == nil }
+        guard usable else { return false }
+        let snap = state.snapshot()
+        guard snap.failure == nil, !snap.finished || snap.bytes > 0 else { return false }
+        return CloudPlaybackSource.isStreamEpochTicketCurrent(
+            sourceID: expectedKey.sourceID, ticket: expectedKey.streamEpoch
+        )
+    }
+
+    var readableURL: URL? {
+        lock.withLock { invalidated ? nil : (installedCacheURL ?? fileURL) }
+    }
+
+    func invalidate() {
+        lock.withLock { invalidated = true }
+        downloadControl.cancel()
+    }
+
+    func installCompletedCacheIfNeeded(
+        state snapshot: ProgressiveDownloadState.Snapshot,
+        declaredExtension: String
+    ) -> URL {
+        let existing: (installed: URL?, alreadyHandled: Bool) = lock.withLock {
+            if let installedCacheURL { return (installedCacheURL, true) }
+            if invalidated || completionHandled { return (nil, true) }
+            completionHandled = true
+            return (nil, false)
+        }
+        if let installed = existing.installed { return installed }
+        if existing.alreadyHandled { return fileURL }
+        let completeURL = StreamingDownloadDecoder.installCompletedDownload(
+            fileURL,
+            state: snapshot,
+            cacheFileURL: cacheFileURL,
+            declaredExtension: declaredExtension,
+            isTranscode: removesDestinationOnDecodeFailure,
+            sourceID: sourceID,
+            streamEpoch: streamEpoch
+        )
+        if let cacheFileURL,
+           completeURL.standardizedFileURL == cacheFileURL.standardizedFileURL {
+            lock.withLock { installedCacheURL = completeURL }
+        }
+        return completeURL
+    }
+
+}
+
+final class RetainedProgressiveTransferStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: RetainedProgressiveTransfer?
+
+    deinit {
+        discard()
+    }
+
+    func store(_ transfer: RetainedProgressiveTransfer) {
+        let previous: RetainedProgressiveTransfer? = lock.withLock {
+            let old = current
+            current = transfer
+            return old === transfer ? nil : old
+        }
+        previous?.invalidate()
+    }
+
+    func transfer(matching key: ProgressiveTransferKey) -> RetainedProgressiveTransfer? {
+        let candidate: RetainedProgressiveTransfer? = lock.withLock { current }
+        guard let candidate else { return nil }
+        if candidate.isReusable(for: key) { return candidate }
+        if let candidateKey = candidate.key,
+           !CloudPlaybackSource.isStreamEpochTicketCurrent(
+               sourceID: candidateKey.sourceID, ticket: candidateKey.streamEpoch
+           ) || candidate.state.snapshot().failure != nil {
+            discard(ifSameAs: candidate)
+        }
+        return nil
+    }
+
+    func discard(ifSameAs target: RetainedProgressiveTransfer? = nil) {
+        let removed: RetainedProgressiveTransfer? = lock.withLock {
+            guard let current else { return nil }
+            if let target, current !== target { return nil }
+            self.current = nil
+            return current
+        }
+        removed?.invalidate()
+    }
+}
+
+extension StreamingDownloadDecoder {
+    func reusableProgressiveTransferURL(matching key: ProgressiveTransferKey) -> URL? {
+        retainedTransfers.transfer(matching: key)?.streamURL
+    }
+
+    func discardRetainedProgressiveTransfer() {
+        retainedTransfers.discard()
+    }
+
+    func resumeProgressiveDecode(
+        matching key: ProgressiveTransferKey,
+        outputFormat: AVAudioFormat,
+        startingAt startTime: TimeInterval
+    ) -> AudioBufferStream? {
+        guard let retained = retainedTransfers.transfer(matching: key) else { return nil }
+        let store = retainedTransfers
+        let growing = AudioBufferStreamFactory.make { continuation in
+            let task = Task {
+                do {
+                    try Self.ensureCurrentStreamEpoch(
+                        sourceID: key.sourceID,
+                        streamEpoch: key.streamEpoch
+                    )
+                    try await Self.decodeGrowingFile(
+                        transfer: retained,
+                        outputFormat: outputFormat,
+                        onResolveSourceLength: nil,
+                        skipStartupHold: true,
+                        continuation: continuation
+                    )
+                    store.discard(ifSameAs: retained)
+                    continuation.finish()
+                } catch {
+                    if !(error is CancellationError) && !Task.isCancelled {
+                        store.discard(ifSameAs: retained)
+                    }
+                    continuation.finish(throwing: Task.isCancelled ? CancellationError() : error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+        return AudioSegmentStream.trim(growing, startTime: startTime, endTime: nil)
     }
 }

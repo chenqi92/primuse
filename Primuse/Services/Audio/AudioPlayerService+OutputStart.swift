@@ -170,6 +170,110 @@ extension AudioPlayerService {
         return AVAudioFormat.standardFloatPCM(sampleRate: rate, channels: base.channelCount) ?? base
     }
 
+    enum StreamingSeekSource {
+        case completeFile(URL, DecoderKind)
+        case progressiveResume(AudioBufferStream)
+        case unavailable
+    }
+
+    func progressiveTransferKey(
+        for song: Song,
+        plan: SourceTranscodePlan,
+        sourceStreamEpoch: UInt64
+    ) -> ProgressiveTransferKey? {
+        guard let bitRate = plan.transcodedBitRateKbps, let manager = sourceManager else { return nil }
+        let format = plan.transcodedFormat ?? .mp3
+        let destination = manager.adaptiveTranscodeFileURL(for: song, bitRateKbps: bitRate, format: format)
+        return ProgressiveTransferKey(
+            sourceID: song.sourceID,
+            streamEpoch: sourceStreamEpoch,
+            destinationURL: destination,
+            fileExtension: format.rawValue
+        )
+    }
+
+    func resolveStreamingSeekSource(
+        for song: Song,
+        streamURL: URL,
+        outputFormat: AVAudioFormat,
+        playID id: UUID,
+        sourceStreamEpoch: UInt64,
+        physicalSeekTime: TimeInterval,
+        isRecovery: Bool,
+        isColdSessionRestore: Bool
+    ) async -> StreamingSeekSource? {
+        var cached = completedFullDownloadURL(for: song)
+        if cached == nil, isRecovery, !isColdSessionRestore {
+            if let key = progressiveTransferKey(
+                for: song, plan: activeTranscodePlan, sourceStreamEpoch: sourceStreamEpoch
+            ), let stream = streamingDecoder.resumeProgressiveDecode(
+                matching: key, outputFormat: outputFormat, startingAt: physicalSeekTime
+            ) {
+                plog("🌊 Recovery: resuming retained progressive transcode at \(String(format: "%.2f", physicalSeekTime))s")
+                return .progressiveResume(stream)
+            }
+            if let bitRate = activeTranscodePlan.transcodedBitRateKbps, let manager = sourceManager {
+                cached = await manager.materializeAdaptiveTranscode(
+                    song: song, bitRateKbps: bitRate, streamURL: streamURL,
+                    sourceStreamEpoch: sourceStreamEpoch, cancelWithCaller: true
+                )
+            } else if !activeTranscodePlan.isTranscode {
+                cached = await materializeCachedURLForPlaybackRecovery(
+                    song, trigger: "streaming-recovery-seek"
+                )
+            }
+        }
+        guard !Task.isCancelled, playID == id else { return nil }
+        guard let cached else { return .unavailable }
+        let kind: DecoderKind = await usesFFmpegDecoder(for: song, url: cached) ? .ffmpeg : .streaming
+        guard !Task.isCancelled, playID == id else { return nil }
+        return .completeFile(cached, kind)
+    }
+
+    func fallbackStreamingSeekStream(
+        for song: Song,
+        failedSeekURL: URL,
+        usedProgressiveResume: Bool,
+        outputFormat: AVAudioFormat,
+        playID id: UUID,
+        sourceStreamEpoch: UInt64,
+        physicalSeekTime: TimeInterval,
+        seekStartedAt: TimeInterval
+    ) async throws -> (stream: AudioBufferStream, decoderKind: DecoderKind, seekURL: URL)? {
+        if usedProgressiveResume {
+            streamingDecoder.discardRetainedProgressiveTransfer()
+            if let failure = remoteReadFailure(sourceID: song.sourceID, since: seekStartedAt) {
+                throw PlaybackConnectivityFailure(failure: failure)
+            }
+            let url = try await resolvedSeekURL(
+                for: song, playID: id, sourceStreamEpoch: sourceStreamEpoch, allowDownload: true
+            )
+            guard !Task.isCancelled, playID == id else { throw CancellationError() }
+            activeTranscodePlan = AdaptiveStreamQualityPolicy.plan(fromResolvedURL: url)
+            guard let cached = completedFullDownloadURL(for: song) else {
+                throw URLError(.cannotLoadFromNetwork)
+            }
+            let useFFmpeg = await usesFFmpegDecoder(for: song, url: cached)
+            guard !Task.isCancelled, playID == id else { throw CancellationError() }
+            let stream = useFFmpeg
+                ? ffmpegDecoder.decode(
+                    from: cached, outputFormat: outputFormat,
+                    startingAt: physicalSeekTime, onResolveSourceLength: nil
+                )
+                : nativeDecoder.decode(
+                    from: cached, outputFormat: outputFormat,
+                    dsdMode: activeDSDPlaybackMode, startingAt: physicalSeekTime, onResolveSourceLength: nil
+                )
+            return (stream, useFFmpeg ? .ffmpeg : .streaming, cached)
+        }
+        guard failedSeekURL.isFileURL else { return nil }
+        let fallback = ffmpegDecoder.decode(
+            from: failedSeekURL, outputFormat: outputFormat,
+            startingAt: physicalSeekTime, onResolveSourceLength: nil
+        )
+        return (fallback, .ffmpeg, failedSeekURL)
+    }
+
     /// A progressive stream may have started playing before it has a seekable
     /// file. Rebuild against the requested representation, keeping its URL for
     /// output negotiation and the matching complete file for decoding.
@@ -177,6 +281,11 @@ extension AudioPlayerService {
         for song: Song, playID id: UUID, sourceStreamEpoch: UInt64, allowDownload: Bool
     ) async throws -> URL {
         var plan = activeTranscodePlan
+        if allowDownload,
+           let key = progressiveTransferKey(for: song, plan: plan, sourceStreamEpoch: sourceStreamEpoch),
+           let reusableURL = streamingDecoder.reusableProgressiveTransferURL(matching: key) {
+            return reusableURL
+        }
         while true {
             let url: URL
             do {
