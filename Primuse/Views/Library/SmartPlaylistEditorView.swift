@@ -355,6 +355,7 @@ struct SmartPlaylistEditorView: View {
         let replacementToken: UUID
         let librarySongs: UInt64
         let playlists: MusicLibrary.PlaylistContentVersion?
+        let ratings: Int?
         let historyVersion: UInt64?
         let artistNameConfiguration: ArtistNameConfiguration
         let includesAppleMusicLibrary: Bool
@@ -376,6 +377,7 @@ struct SmartPlaylistEditorView: View {
             replacementToken: library.songReplacementToken,
             librarySongs: SmartPlaylistPreviewRevision.librarySongs(library),
             playlists: usesPlaylists ? library.playlistContentVersion : nil,
+            ratings: rules.contains { $0.field == .rating } ? library.libraryReviewRevision : nil,
             historyVersion: usesPlayStats ? PlayHistoryStore.shared.playCountsVersion : nil,
             artistNameConfiguration: library.artistNameConfiguration,
             includesAppleMusicLibrary: AppleMusicFeatureSettings.autoAddToSmartPlaylistsEnabled

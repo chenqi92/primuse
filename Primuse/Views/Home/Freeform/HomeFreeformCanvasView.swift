@@ -558,6 +558,7 @@ struct HomeFreeformBlockSectionView: View {
             String(PlaylistHiddenState.shared.revision),
             String(PlayHistoryStore.shared.revision),
             String(LibraryFavoritesStore.shared.revision),
+            String(library.libraryReviewRevision),
             String(radioStore.stations.count),
             String(snapshot.recentSongs.count),
             String(snapshot.recentlyAddedAlbums.count),

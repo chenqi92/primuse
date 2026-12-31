@@ -56,7 +56,7 @@ extension SmartPlaylistDetailView {
     private func ruleLabel(_ rule: SmartPlaylistRule) -> String {
         let field = fieldLabel(rule.field)
         let op = opLabel(rule.op)
-        return "\(field) \(op) \(rule.value)"
+        return "\(field) \(op) \(rule.field == .rating ? SmartRatingText.summary(of: rule) : rule.value)"
     }
 
     private func fieldLabel(_ field: SmartPlaylistField) -> String {

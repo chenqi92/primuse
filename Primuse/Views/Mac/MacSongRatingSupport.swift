@@ -30,8 +30,7 @@ struct MacSongCatalogRatingSort: Equatable, Sendable {
 /// Mac 歌曲表格「评分」列的查找、星号文字与排序,不为此读整库的歌。
 enum MacSongRatingLookup {
     nonisolated static func clampedRating(_ value: Int?) -> Int? {
-        guard let value, (1...5).contains(value) else { return nil }
-        return value
+        SongRatingIndex.clamped(value)
     }
 
     nonisolated static func starText(for rating: Int?) -> String {
@@ -39,41 +38,10 @@ enum MacSongRatingLookup {
         return String(repeating: "★", count: value)
     }
 
-    /// 评分没变就一直用这一份:整页每次重绘、表格每一格都要问星级,不能每问一次就把全部评分走一遍。
-    private struct Index {
-        weak var library: MusicLibrary?
-        var revision = 0
-        var stars: [String: Int] = [:]
-        /// 服务端条目 → 绑在它上面的几条评分里的胜者。
-        var byServerTarget: [ServerSongRatingTarget: LibraryReview] = [:]
-    }
-
-    @MainActor private static var index = Index()
-
-    @MainActor
-    private static func currentIndex(of library: MusicLibrary) -> Index {
-        let revision = library.libraryReviewRevision
-        if index.library === library, index.revision == revision { return index }
-        var next = Index(library: library, revision: revision)
-        // crash-pattern: allow all-ratings-walked-in-a-view 评分的修订号变了才走一遍
-        for review in library.libraryReviewsBySubject.values where review.subject.kind == .song {
-            if !review.isDeleted, let stars = clampedRating(review.rating) {
-                next.stars[review.subject.entityID] = stars
-            }
-            if let target = review.serverRatingTarget {
-                next.byServerTarget[target] = next.byServerTarget[target].map {
-                    LibraryReviewReconciliationPolicy.winner(local: $0, remote: review)
-                } ?? review
-            }
-        }
-        index = next
-        return next
-    }
-
     /// 本机评过分的歌各几星:只有评过的,不是整库。
     @MainActor
     static func ratingsByID(in library: MusicLibrary) -> [String: Int] {
-        currentIndex(of: library).stars
+        SongRatingIndex.current(of: library).stars
     }
 
     /// 构造传给目录 `songRowList(playCounts:ascending:scope:)` 的稀疏评分键：
@@ -108,7 +76,7 @@ enum MacSongRatingLookup {
     /// 这首歌几星,和 `MusicLibrary.libraryReview(for:song:)` 说的一样,只是查表,不把全部评分逐条比一遍。
     @MainActor
     static func rating(for song: Song, in library: MusicLibrary) -> Int? {
-        let index = currentIndex(of: library)
+        let index = SongRatingIndex.current(of: library)
         guard let target = library.serverRatingTargetProvider?(song) else { return index.stars[song.id] }
         // 绑着别的条目(换过账号、线路)的评分不算这首歌现在的;还没绑过的算。
         let own = library.libraryReviewsBySubject[LibraryReviewSubject.song(song.id).storageKey]

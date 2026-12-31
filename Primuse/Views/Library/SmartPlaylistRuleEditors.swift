@@ -516,6 +516,8 @@ private struct SmartPlaylistRuleEditorRow: View {
                     .background(primuseRuleBoxBackground())
             case .favorite:
                 SmartFavoritePicker(value: $rule.value)
+            case .rating, .ratingRange:
+                SmartRatingValueControl(value: $rule.value, op: rule.op) { pickerLabel(systemImage: "star", text: $0) }
             }
         }
     }
@@ -559,6 +561,7 @@ extension SmartPlaylistField {
         case .playCount: "play.circle"
         case .lastPlayedAt: "clock.arrow.circlepath"
         case .isFavorite: LikeSymbolStyle.current.filled
+        case .rating: "star"
         case .isInPlaylist: "music.note.list"
         }
     }

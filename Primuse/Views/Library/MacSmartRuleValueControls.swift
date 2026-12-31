@@ -80,6 +80,9 @@ struct MacSmartRuleValueControl: View {
         switch SmartPlaylistRuleEditorPolicy.valueControlKind(for: rule.field, op: rule.op) {
         case .favorite:
             MacSmartFavoritePicker(value: $rule.value)
+        case .rating, .ratingRange:
+            SmartRatingValueControl(value: $rule.value, op: rule.op) { MacSmartSelectControl(title: $0, systemImage: "star") }
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .playlist:
             MacSmartPlaylistPicker(value: $rule.value)
         case .fileFormat:

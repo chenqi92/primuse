@@ -82,11 +82,11 @@ Primuse/Views/Library/LibraryView.swift	2344
 Primuse/Views/Library/LyricsEditorView.swift	3769
 Primuse/Views/Library/LyricsSourcesView.swift	1070
 Primuse/Views/Library/PlaylistDetailView.swift	2707
-Primuse/Views/Library/PlaylistListView.swift	1439
+Primuse/Views/Library/PlaylistListView.swift	1405
 Primuse/Views/Library/SongListView.swift	7028
 Primuse/Views/Library/SpokenWordLibraryView.swift	2973
 Primuse/Views/Library/TagEditorView.swift	2684
-Primuse/Views/Mac/MacContentView.swift	1427
+Primuse/Views/Mac/MacContentView.swift	1412
 Primuse/Views/Mac/MacHomeView.swift	2003
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2312
 Primuse/Views/Mac/MacMiniPlayerView.swift	1059

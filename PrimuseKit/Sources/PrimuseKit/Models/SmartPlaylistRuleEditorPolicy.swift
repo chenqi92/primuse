@@ -15,6 +15,10 @@ public enum SmartPlaylistRuleEditorPolicy {
         case source
         case date
         case favorite
+        /// 一个分数(1–5 星或未评分)。
+        case rating
+        /// 从几星到几星。
+        case ratingRange
     }
 
     public enum DateValue: Equatable, Sendable {
@@ -38,6 +42,7 @@ public enum SmartPlaylistRuleEditorPolicy {
             default: return .text
             }
         case .integer, .double:
+            if field == .rating { return op == .between ? .ratingRange : .rating }
             return op == .between ? .between : .numeric
         case .date:
             return .date
@@ -102,6 +107,9 @@ public enum SmartPlaylistRuleEditorPolicy {
             if oldKind != .numeric && oldKind != .between {
                 rule.value = ""
             }
+        case .rating, .ratingRange:
+            if oldKind != .rating && oldKind != .ratingRange { rule.value = "" }
+            rule.value = SmartPlaylistRatingPolicy.normalizedValue(rule.value, for: rule.op)
         }
     }
 
@@ -112,6 +120,10 @@ public enum SmartPlaylistRuleEditorPolicy {
         let oldOp = rule.op
         rule.op = newOp
         guard rule.field.valueKind == .integer || rule.field.valueKind == .double else { return }
+        if rule.field == .rating {
+            rule.value = SmartPlaylistRatingPolicy.normalizedValue(rule.value, for: newOp)
+            return
+        }
         if oldOp == .between && newOp != .between {
             let bounds = betweenBounds(rule.value)
             rule.value = !bounds.lower.isEmpty ? bounds.lower : bounds.upper

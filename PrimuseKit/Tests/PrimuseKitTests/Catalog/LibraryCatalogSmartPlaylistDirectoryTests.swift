@@ -328,7 +328,7 @@ struct LibraryCatalogSmartPlaylistDirectoryTests {
 
         let songs = [songA, songB, songC]
         try catalog.apply(upserts: songs)
-        let context = SmartPlaylistEvaluationContext(likedMembers: ["a", "c"])
+        let context = SmartPlaylistEvaluationContext(likedMembers: ["a", "c"], ratingBySongID: ["a": 5, "b": 2])
 
         func assertRule(_ rule: SmartPlaylistRule, expected: [String]) throws {
             let smart = SmartPlaylist(name: "Test", ruleGroups: [SmartPlaylistRuleGroup(rules: [rule])])
@@ -338,6 +338,13 @@ struct LibraryCatalogSmartPlaylistDirectoryTests {
             #expect(memoryIDs == expected)
             #expect(catalogIDs == expected)
         }
+
+        // 0. rating
+        try assertRule(.init(field: .rating, op: .between, value: "4|5"), expected: ["a"])
+        try assertRule(.init(field: .rating, op: .lessThan, value: "4"), expected: ["b"])
+        try assertRule(.init(field: .rating, op: .notEquals, value: "5"), expected: ["b", "c"])
+        try assertRule(.init(field: .rating, op: .equals, value: "0"), expected: ["c"])
+        try assertRule(.init(field: .rating, op: .equals, value: "3"), expected: [])
 
         // 1. albumArtist
         try assertRule(.init(field: .albumArtist, op: .equals, value: "various artists"), expected: ["a"])

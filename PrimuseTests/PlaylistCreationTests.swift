@@ -83,7 +83,7 @@ final class PlaylistCreationTests: XCTestCase {
             .environment(services.scanService).environment(services.appleMusic)
         try await show(root) { host in
             try await waitUntil("the list is shown") { Self.navigation(in: host)?.viewControllers.count == 1 }
-            model.showsNewPlaylist = true
+            model.request = .playlist
             try await waitUntil("asks for the name") {
                 host.presentedViewController is UIAlertController && host.presentedViewController?.transitionCoordinator == nil
             }
@@ -101,6 +101,21 @@ final class PlaylistCreationTests: XCTestCase {
 
             try await waitUntil("the new playlist is opened") { Self.navigation(in: host)?.viewControllers.count == 2 }
             XCTAssertTrue(library.playlists.contains { $0.name == "Harbour Evenings" })
+            XCTAssertNil(model.request)
+        }
+    }
+
+    func testTheRatingPageOpensFromTheSameRequestAndClearsItWhenClosed() async throws {
+        let library = try await makeLibrary()
+        let model = CreationHost.Model()
+        let root = NavigationStack { CreationHost(model: model) }.environment(library)
+        try await show(root) { host in
+            model.request = .rating
+            try await waitUntil("the rating page is shown") {
+                host.presentedViewController.map { !($0 is UIAlertController) && $0.transitionCoordinator == nil } ?? false
+            }
+            host.dismiss(animated: false)
+            try await waitUntil("the request is cleared") { host.presentedViewController == nil && model.request == nil }
         }
     }
 }
@@ -108,18 +123,12 @@ final class PlaylistCreationTests: XCTestCase {
 private struct CreationHost: View {
     @Observable
     final class Model {
-        var showsNewPlaylist = false
-        var showsSmartEditor = false
-        var showsAIEditor = false
+        var request: PlaylistCreationRequest?
     }
 
     @Bindable var model: Model
 
     var body: some View {
-        Color.clear.modifier(PlaylistCreationModifier(
-            showsNewPlaylist: $model.showsNewPlaylist,
-            showsSmartEditor: $model.showsSmartEditor,
-            showsAIEditor: $model.showsAIEditor
-        ))
+        Color.clear.modifier(PlaylistCreationModifier(request: $model.request))
     }
 }

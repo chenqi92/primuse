@@ -10,6 +10,8 @@ enum SmartPlaylistEngine {
         let librarySongs: UInt64
         /// 只有「在某个歌单里」的规则读歌单成员; 没有这种规则时为 nil, 点个喜欢不必重算。
         let playlists: MusicLibrary.PlaylistContentVersion?
+        /// 只有「评分」规则读评分; 没有这种规则时为 nil。
+        let ratings: Int?
         let artistNameConfiguration: ArtistNameConfiguration
         let history: ObjectIdentifier
         /// 只有按播放次数 / 最后播放时间筛选或排序时才读播放历史, 否则为 nil。
@@ -45,6 +47,7 @@ enum SmartPlaylistEngine {
             visibleVersion: library.visibleSongsVersion,
             librarySongs: library.songMutationGenerationForMaintenance,
             playlists: smart.readsPlaylistMembership ? library.playlistContentVersion : nil,
+            ratings: smart.readsRatings ? library.libraryReviewRevision : nil,
             artistNameConfiguration: library.artistNameConfiguration,
             history: ObjectIdentifier(history),
             historyVersion: smart.readsPlayStatistics ? history.playCountsVersion : nil,
@@ -236,6 +239,7 @@ enum SmartPlaylistEngine {
             lastPlayedBySongID: stats?.lastPlayedBySongID ?? [:],
             playlistMembersByID: playlistMembersByID,
             likedMembers: likedMembers,
+            ratingBySongID: smart.readsRatings ? SongRatingIndex.starsForCurrentAccounts(in: library) : [:],
             now: Date(),
             calendar: .current
         )
@@ -556,6 +560,7 @@ enum SmartPlaylistEngine {
     struct CatalogMatchKey: Equatable {
         let smart: SmartPlaylist
         let playlists: MusicLibrary.PlaylistContentVersion?
+        let ratings: Int?
         let artistNameConfiguration: ArtistNameConfiguration
         let history: ObjectIdentifier
         let historyVersion: UInt64?
@@ -568,6 +573,7 @@ enum SmartPlaylistEngine {
         init(inputs: MatchInputs, revisions: LibraryCatalogRevisions) {
             smart = inputs.smart
             playlists = inputs.playlists
+            ratings = inputs.ratings
             artistNameConfiguration = inputs.artistNameConfiguration
             history = inputs.history
             historyVersion = inputs.historyVersion

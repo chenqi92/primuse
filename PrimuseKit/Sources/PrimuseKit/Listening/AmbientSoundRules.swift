@@ -6,7 +6,7 @@ import Foundation
 /// 规则组、组间「全部 / 任一」、子组、排除组都和智能歌单一样(`SmartPlaylistRuleGroup`),求值也用智能歌单的
 /// `SmartPlaylistCompiledFilter`。不同的几处:
 /// - 一组规则都没有(或全都不能求值)时一首也不匹配;智能歌单那时是「全部歌曲」。
-/// - 只用歌曲自己的字段。播放次数、最后播放、喜欢、在某歌单里不在曲库目录里,而且一播一点就会改变分类;
+/// - 只用歌曲自己的字段。播放次数、最后播放、喜欢、评分、在某歌单里不在曲库目录里,而且一播一点就会改变分类;
 ///   加入日期是「最近 N 天」这种会随时间变的值;音乐源在各设备上的 id 不一样(和整源标签也重叠)。
 ///   这几种不能选,存下来的(别的版本写的、导入的)原样保留、不求值。
 /// - 求值不看本机的艺人拆分设置和界面语言(默认拆分、「未知艺人」按空名字算):同一组规则在手机、Mac、
@@ -20,7 +20,7 @@ public struct AmbientSoundRules: Codable, Equatable, Sendable {
 
     /// 不能用来归类的字段。
     public static let excludedFields: Set<SmartPlaylistField> = [
-        .playCount, .lastPlayedAt, .isFavorite, .isInPlaylist, .dateAdded, .sourceID,
+        .playCount, .lastPlayedAt, .isFavorite, .rating, .isInPlaylist, .dateAdded, .sourceID,
     ]
 
     /// 编辑器里能选的字段(顺序同智能歌单)。

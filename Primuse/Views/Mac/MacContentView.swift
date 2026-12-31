@@ -156,9 +156,6 @@ struct MacContentView: View {
     @State private var spokenWordBookRequest: String?
     @State private var didRestorePersistedRoute = false
     @State private var preferences = MacUIPreferences.shared
-    @State private var showNewPlaylist = false
-    @State private var showSmartEditor = false
-    @State private var showAIPlaylistEditor = false
     @State private var showInitialOnboarding = false
     /// 「暂无歌词」那颗刮削按钮由主窗口发起、取结果，不挂在播放页上：播放页收起时会被拆掉，
     /// 挂在它身上的任务会丢掉结果。刮削本身在 `MusicScraperService` 里跑，结果按发起时那首歌的 id
@@ -483,15 +480,12 @@ struct MacContentView: View {
                 )
             }
         }
-        .modifier(PlaylistCreationModifier(
-            showsNewPlaylist: $showNewPlaylist, showsSmartEditor: $showSmartEditor, showsAIEditor: $showAIPlaylistEditor,
-            openOnMac: { created in
-                switch created {
-                case .playlist(let playlist): selectRoute(.playlist(playlist))
-                case .smart(let smart): selectRoute(.smartPlaylist(smart))
-                }
+        .modifier(MacSidebarPlaylistCreation { created in
+            switch created {
+            case .playlist(let playlist): selectRoute(.playlist(playlist))
+            case .smart(let smart): selectRoute(.smartPlaylist(smart))
             }
-        ))
+        })
         .sheet(item: $tagEditorSong) { song in
             TagEditorView(song: song) { updated in
                 player.syncSongMetadata(updated)
@@ -537,15 +531,6 @@ struct MacContentView: View {
                 enterMusicVideoFullScreen: enterMusicVideoFullScreenAfterUserPlayback
             )
             MacCurrentSongDismissObserver { nowPlayingPresented = false }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseSidebarRequestNewPlaylist)) { _ in
-            showNewPlaylist = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseSidebarRequestNewSmartPlaylist)) { _ in
-            showSmartEditor = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseSidebarRequestNewAIPlaylist)) { _ in
-            showAIPlaylistEditor = true
         }
     }
 

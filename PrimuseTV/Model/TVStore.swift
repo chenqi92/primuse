@@ -2430,7 +2430,7 @@ extension TVStore {
     }
 
     private func rebuildSmartPlaylistCacheIfNeeded() {
-        let playlistRevision = library.playlistCollectionRevision
+        let playlistRevision = library.playlistCollectionRevision &+ library.libraryReviewRevision // 评分规则跟着打分变
         let catalogMatchRevision = library.smartPlaylistCatalogMatchRevision
         guard smartPlaylistCacheRevision != libraryContentRevision
                 || smartPlaylistHistoryRevision != playHistoryRevision

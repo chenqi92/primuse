@@ -229,7 +229,7 @@ extension CarPlayCatalogLists {
 
     /// 一张智能歌单命中的歌,照它自己的排序与条数上限(随机排序时每算一次洗一次牌),至多 5,000 首:命中的 id 在目录上
     /// 匹配(`SmartPlaylistEngine`,主线程外),歌按 id 只取前 5,000 首(`visibleSongsOffTheMain`)。规则、曲库、可见范围
-    /// 变了重算;规则读歌单成员、播放历史或相对日期的,那些变了也重算。
+    /// 变了重算;规则读歌单成员、评分、播放历史或相对日期的,那些变了也重算。
     func smartPlaylistSongs(
         _ smartID: String, in library: MusicLibrary, history: PlayHistoryStore = .shared
     ) -> [Song]? {
@@ -238,6 +238,7 @@ extension CarPlayCatalogLists {
         inputs.combine(smart)
         inputs.combine(library.disabledPlaybackSourceIDs)
         if smart?.readsPlaylistMembership == true { inputs.combine(library.playlistMembershipRevision) }
+        if smart?.readsRatings == true { inputs.combine(library.libraryReviewRevision) }
         if smart?.readsPlayStatistics == true { inputs.combine(history.playCountsVersion) }
         if smart?.usesRelativeDates == true { inputs.combine(Int(Date().timeIntervalSince1970 / 60)) }
         let smartKey = [UInt64(truncatingIfNeeded: library.visibleSongCollectionRevision),

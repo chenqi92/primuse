@@ -358,20 +358,8 @@ struct MacSidebar: View {
 
             Divider()
 
-            Button {
-                NotificationCenter.default.post(name: .primuseSidebarRequestNewPlaylist, object: nil)
-            } label: {
-                Label("new_playlist", systemImage: "music.note.list")
-            }
-            Button {
-                NotificationCenter.default.post(name: .primuseSidebarRequestNewSmartPlaylist, object: nil)
-            } label: {
-                Label("new_rule_smart_playlist", systemImage: "slider.horizontal.3")
-            }
-            Button {
-                NotificationCenter.default.post(name: .primuseSidebarRequestNewAIPlaylist, object: nil)
-            } label: {
-                Label("new_ai_smart_playlist", systemImage: "sparkles")
+            PlaylistCreationMenuItems {
+                NotificationCenter.default.post(name: .primuseSidebarRequestNewPlaylist, object: $0)
             }
         } label: {
             MacSidebarSectionAccessoryIcon(systemImage: "plus")
@@ -862,14 +850,6 @@ private struct MacSidebarPlayerTint: View {
         let contrastScale = colorSchemeContrast == .increased ? 0.5 : 1
         return (top * strength * contrastScale, bottom * strength * contrastScale)
     }
-}
-
-// MARK: - Notification
-
-extension Notification.Name {
-    static let primuseSidebarRequestNewPlaylist = Notification.Name("primuse.sidebar.newPlaylist")
-    static let primuseSidebarRequestNewSmartPlaylist = Notification.Name("primuse.sidebar.newSmartPlaylist")
-    static let primuseSidebarRequestNewAIPlaylist = Notification.Name("primuse.sidebar.newAIPlaylist")
 }
 
 /// 侧栏分区标题行右端的小图标键(歌单的「+」、音乐源的「管理」): 平时淡, 悬停时浮出一层底;

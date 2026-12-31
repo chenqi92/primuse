@@ -606,6 +606,9 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
         if !likedIDs.isEmpty {
             library.add(songIDs: likedIDs, toPlaylist: MusicLibrary.likedSongsPlaylistID)
         }
+        for song in songs where random.chance(25) {
+            library.updateLibraryReview(for: .song(song.id), rating: 1 + random.int(5), comment: "")
+        }
         // 两边都读账本:先等上面的播放写完、账本打开,不然两次读之间写入落地,次数对不上。
         _ = try await history.historyDatabase()
 
@@ -647,6 +650,9 @@ final class LibraryCatalogDualWriteTests: LibraryReleasedTwinTestCase {
                 return SmartPlaylistRule(field: field, op: random.pick([.equals, .notEquals, .greaterThan, .lessThan]), value: "days:\(random.int(60))")
             case .isFavorite:
                 return SmartPlaylistRule(field: field, op: random.pick([.equals, .notEquals]), value: random.chance(50) ? "true" : "false")
+            case .rating:
+                let op = random.pick(numberOps)
+                return SmartPlaylistRule(field: field, op: op, value: op == .between ? "2|4" : "\(random.int(6))")
             case .isInPlaylist:
                 return SmartPlaylistRule(field: field, op: random.pick([.equals, .notEquals]), value: playlist.id)
             }

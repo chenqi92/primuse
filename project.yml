@@ -1029,6 +1029,7 @@ targets:
       - path: Primuse/Services/Library/SpokenWordStore+BookPreferences.swift
       - path: Primuse/Services/Library/ServerSpokenWordProgressSyncCoordinator.swift
       - path: Primuse/Services/Library/SongPlaybackRangeStore.swift
+      - path: Primuse/Services/Library/SongRatingIndex.swift
       - path: Primuse/Services/Library/SmartPlaylistEngine.swift
       - path: Primuse/Services/Library/SmartPlaylistEngine+Catalog.swift
       # 歌单置灰条目的点亮、删源时换成同一首歌的另一份 —— MusicLibrary 直接用到。

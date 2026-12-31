@@ -19,9 +19,7 @@ struct PlaylistListView: View {
     /// 系统工具栏竖排到侧边时(iPhone Duo)非 nil:工具栏按钮带上标题,收进系统溢出菜单时看得懂。
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     @Environment(\.librarySectionRailActive) private var sectionRailActive
-    @State private var showNewPlaylist = false
-    @State private var showSmartEditor = false
-    @State private var showAIEditor = false
+    @State private var creationRequest: PlaylistCreationRequest?
     @State private var showPlaylistImport = false
     @State private var showNoScraperSourceAlert = false
     /// 歌单批量管理态。普通态和管理态用两个独立的列表 —— 在同一个 List 上
@@ -454,7 +452,7 @@ struct PlaylistListView: View {
                     descriptionKey: "no_playlists_desc",
                     systemImage: "music.note.list",
                     actionLabel: "new_playlist",
-                    action: { showNewPlaylist = true }
+                    action: { creationRequest = .playlist }
                 )
             } else if isManagingPlaylists {
                 playlistManageList
@@ -557,9 +555,7 @@ struct PlaylistListView: View {
             }
         }
         #endif
-        .modifier(PlaylistCreationModifier(
-            showsNewPlaylist: $showNewPlaylist, showsSmartEditor: $showSmartEditor, showsAIEditor: $showAIEditor
-        ))
+        .modifier(PlaylistCreationModifier(request: $creationRequest))
         .modifier(SmartPlaylistDestinationModifier(isRegistered: stackRegistersDetails || showsHiddenPlaylists))
     }
 
@@ -627,21 +623,7 @@ struct PlaylistListView: View {
 
     @ViewBuilder
     private var playlistAddItems: some View {
-        Button {
-            showNewPlaylist = true
-        } label: {
-            Label("new_playlist", systemImage: "music.note.list")
-        }
-        Button {
-            showAIEditor = true
-        } label: {
-            Label("new_ai_smart_playlist", systemImage: "sparkles")
-        }
-        Button {
-            showSmartEditor = true
-        } label: {
-            Label("new_rule_smart_playlist", systemImage: "slider.horizontal.3")
-        }
+        PlaylistCreationMenuItems { creationRequest = $0 }
         Button {
             editGroup()
         } label: {
@@ -942,9 +924,7 @@ struct PlaylistListView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(PMColor.bg.ignoresSafeArea())
-        .modifier(PlaylistCreationModifier(
-            showsNewPlaylist: $showNewPlaylist, showsSmartEditor: $showSmartEditor, showsAIEditor: $showAIEditor
-        ))
+        .modifier(PlaylistCreationModifier(request: $creationRequest))
     }
 
     /// 窄窗口保持单列；正文变宽后自动增加列数，避免列表固定在左侧而让右侧闲置。
@@ -953,7 +933,7 @@ struct PlaylistListView: View {
         [GridItem(.adaptive(minimum: 380), spacing: 12, alignment: .top)]
     }
 
-    /// 页头右侧: 查找、排序、选择、同步歌单, 最右是「新建歌单」。新建的几种(普通、AI、规则、分组、导入)
+    /// 页头右侧: 查找、排序、选择、同步歌单, 最右是「新建歌单」。新建的几种(普通、按评分、AI、规则、分组、导入)
     /// 收在这一颗品牌色键里, 和 iPhone 的「+」菜单、电台页的「添加电台」同一个排法;
     /// 以前五颗大小不一的键(其中「新建分组」还是系统按钮)摆成一排, 窄窗口里放不下。
     var macPlaylistsHeader: some View {
@@ -1018,21 +998,7 @@ struct PlaylistListView: View {
 
     private var macNewMenu: some View {
         Menu {
-            Button {
-                showNewPlaylist = true
-            } label: {
-                Label("new_playlist", systemImage: "music.note.list")
-            }
-            Button {
-                showAIEditor = true
-            } label: {
-                Label("new_ai_smart_playlist", systemImage: "sparkles")
-            }
-            Button {
-                showSmartEditor = true
-            } label: {
-                Label("new_rule_smart_playlist", systemImage: "slider.horizontal.3")
-            }
+            PlaylistCreationMenuItems { creationRequest = $0 }
             Button {
                 editGroup()
             } label: {

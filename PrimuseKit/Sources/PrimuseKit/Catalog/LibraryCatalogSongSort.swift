@@ -578,7 +578,7 @@ extension SmartPlaylistCompiledFilter {
             }
         }
         switch rule.matcher {
-        case .favoriteMembers(let expected, let members) where expected:
+        case .songMembers(let expected, let members) where expected:
             if members.isEmpty { return .contradiction }
             if members.count <= 500, !members.contains(where: { $0.utf8.contains(0) }) {
                 return .idSubset(members.sorted())
