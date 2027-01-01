@@ -226,7 +226,7 @@ final class HomeWideBandsLayoutTests: XCTestCase {
 
         func preview(_ arrangement: HomeWideArrangement, _ span: HomeWideSpan) -> StartListeningPreviewMetrics {
             let overrides = HomeWideSpanOverrides(spans: [HomeSectionKind.startListening.rawValue: span])
-            let sections = [HomeSectionKind.listeningRanking, .startListening].map { section in
+            let sections = [HomeSectionKind.recentlyAdded, .startListening].map { section in
                 HomeEditorContentSection(section: section, isFull: HomeWideArrangementPolicy.isFullSpan(
                     section, style: layout.style(for: section), overrides: .decode(overrides.encoded()), arrangement: arrangement
                 ))

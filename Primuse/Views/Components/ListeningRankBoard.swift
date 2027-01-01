@@ -482,6 +482,158 @@ struct ListeningRankRowLabel<Artwork: View>: View {
     }
 }
 
+/// 第四名起的各行。手机竖着拿一名一行往下排；宽屏上几名一列、横着翻，高度跟着旁边的领奖台。
+/// 两种排法是同一个横滑容器里的同一批行：行上挂着长按菜单，转屏、开合时不换宿主。
+struct ListeningRankRows<Content: View>: View {
+    /// 各行的身份，次序和 `content` 里一样。松手后停到一列的开头，靠每列第一名的身份找。
+    let ids: [String]
+    let inColumns: Bool
+    /// 竖着排时排前几行，其余的不占地方；nil 是全排。
+    var shown: Int?
+    /// 只有 Mac 用：往下展开时按整块的宽度分几列。
+    var fillsWidth = false
+    @ViewBuilder var content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.displayScale) private var displayScale
+    /// 排好以后一列几名。只用来找每列的第一名，不参与排版。
+    @State private var rowsPerColumn = 4
+
+    private var minimumColumnWidth: CGFloat { ListeningRankRowsLayout.minimumColumnWidth(for: typeSize) }
+
+    private var columnStarts: [String] {
+        inColumns ? stride(from: 0, to: ids.count, by: max(1, rowsPerColumn)).map { ids[$0] } : Array(ids.prefix(1))
+    }
+
+    var body: some View {
+        #if os(iOS)
+        ScrollView(.horizontal, showsIndicators: false) {
+            ListeningRankRowsLayout(
+                inColumns: inColumns, shown: shown ?? ids.count,
+                minimumColumnWidth: minimumColumnWidth, hairline: 1 / max(displayScale, 1)
+            ) {
+                // 一把尺子：和整块一样宽（横滑容器不把自己的宽度告诉里面），和一行一样高。
+                Color.clear
+                    .containerRelativeFrame(.horizontal)
+                    .onGeometryChange(for: Int.self) { ruler in
+                        let whole = ruler.bounds(of: .scrollView)?.height ?? 0
+                        return ruler.size.height > 0 ? Double(whole / ruler.size.height).rounded().finiteInt() : 0
+                    } action: { rowsPerColumn = max(1, $0) }
+                content
+            }
+        }
+        .settlesOnCards(columnStarts, spacing: HomeListeningRankColumns.spacing)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .scrollDisabled(!inColumns)
+        .clipShape(RoundedRectangle(cornerRadius: inColumns ? 16 : 0, style: .continuous))
+        #else
+        if fillsWidth {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumColumnWidth), spacing: 12)], spacing: 0) {
+                content
+            }
+        } else {
+            VStack(spacing: 0) { content }
+        }
+        #endif
+    }
+}
+
+/// `ListeningRankRows` 的排法。第一个子视图是尺子：给出整块多宽，摆成一行那么高；后面才是一行行名次。
+struct ListeningRankRowsLayout: Layout {
+    let inColumns: Bool
+    /// 竖着排时排前几行，其余的留在原处、不占高度（看不见，由外面盖住）。
+    let shown: Int
+    let minimumColumnWidth: CGFloat
+    /// 行底分隔线的粗细。一列最后一行的那条正好落在卡片底边外面，不画出来。
+    let hairline: CGFloat
+
+    /// 一列最窄多宽。特大字号下名次、次数都变宽，窄了歌名就没有地方。
+    static func minimumColumnWidth(for typeSize: DynamicTypeSize) -> CGFloat {
+        typeSize.isAccessibilitySize ? 480 : CGFloat(HomeListeningRankColumns.minimumWidth)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = subviews.first?.sizeThatFits(.unspecified).width ?? 0
+        let rows = subviews.dropFirst()
+        guard inColumns, !rows.isEmpty else {
+            return CGSize(width: width, height: rows.prefix(shown).reduce(0) { $0 + height(of: $1, width: width) })
+        }
+        let natural = tallest(rows, width: width)
+        let columns = columns(width: width, height: proposal.height, rowHeight: natural, count: rows.count)
+        let rowHeight = rowHeight(natural, filling: proposal.height.map { $0 + hairline }, columns: columns, count: rows.count)
+        return CGSize(
+            width: CGFloat(columns.contentWidth),
+            height: max(0, rowHeight * CGFloat(min(rows.count, columns.rowsPerColumn)) - hairline)
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let ruler = subviews.first else { return }
+        let width = ruler.sizeThatFits(.unspecified).width
+        let rows = subviews.dropFirst()
+        guard inColumns, !rows.isEmpty else {
+            ruler.place(at: bounds.origin, proposal: ProposedViewSize(width: nil, height: bounds.height))
+            var y = bounds.minY
+            for (index, row) in rows.enumerated() {
+                let height = height(of: row, width: width)
+                row.place(
+                    at: CGPoint(x: bounds.minX, y: index < shown ? y : bounds.minY),
+                    proposal: ProposedViewSize(width: width, height: height)
+                )
+                if index < shown { y += height }
+            }
+            return
+        }
+        let natural = tallest(rows, width: width)
+        // 高度对齐到像素后，几名一列可能正好四舍五入到另一边：多出来的那一名放不下就不算。
+        let columns = columns(
+            width: width, height: bounds.height, rowHeight: natural, count: rows.count,
+            atMost: natural > 0 ? Double((bounds.height + hairline + 1) / natural).finiteInt() : 1
+        )
+        let rowHeight = rowHeight(natural, filling: bounds.height + hairline, columns: columns, count: rows.count)
+        ruler.place(at: bounds.origin, proposal: ProposedViewSize(width: nil, height: rowHeight))
+        for (index, row) in rows.enumerated() {
+            let slot = columns.slot(index)
+            row.place(
+                at: CGPoint(
+                    x: bounds.minX + CGFloat(slot.column) * CGFloat(columns.width + HomeListeningRankColumns.spacing),
+                    y: bounds.minY + CGFloat(slot.row) * rowHeight
+                ),
+                proposal: ProposedViewSize(width: CGFloat(columns.width), height: rowHeight)
+            )
+        }
+    }
+
+    private func height(of row: LayoutSubview, width: CGFloat) -> CGFloat {
+        row.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+    }
+
+    /// 名字、次数都只有一行，行高不随宽窄变，不必先知道一列多宽。
+    private func tallest(_ rows: Subviews.SubSequence, width: CGFloat) -> CGFloat {
+        let probe = min(width, CGFloat(HomeListeningRankColumns.maximumWidth))
+        return rows.reduce(0) { max($0, height(of: $1, width: probe)) }
+    }
+
+    /// 排得满一列时，各行匀到正好和旁边的领奖台一样高；名次不够一列就是自己那么高。
+    private func rowHeight(
+        _ natural: CGFloat, filling height: CGFloat?, columns: HomeListeningRankColumns, count: Int
+    ) -> CGFloat {
+        guard let height, height.isFinite, count >= columns.rowsPerColumn else { return natural }
+        return max(natural, height / CGFloat(columns.rowsPerColumn))
+    }
+
+    private func columns(
+        width: CGFloat, height: CGFloat?, rowHeight: CGFloat, count: Int, atMost: Int = .max
+    ) -> HomeListeningRankColumns {
+        let wanted = HomeListeningRankColumns.rowsPerColumn(
+            besideHeight: height.map { Double($0) }, rowHeight: Double(rowHeight)
+        )
+        return HomeListeningRankColumns(
+            fitting: Double(width), rowCount: count, rowsPerColumn: min(wanted, atMost),
+            minimumWidth: Double(minimumColumnWidth)
+        )
+    }
+}
+
 // MARK: - 大数字货架
 
 /// 横排里的一张卡：名次是一个和封面差不多高的大数字，封面压住它半边。

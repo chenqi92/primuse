@@ -370,6 +370,51 @@ struct HomeListeningRankingTests {
         #expect(Policy.share(playCount: 3, leaderPlayCount: 0) == 0)
     }
 
+    @Test func wideBoardTurnsSidewaysInsteadOfGrowing() {
+        typealias Columns = HomeListeningRankColumns
+        // 领奖台 247 点高、一行 63 点：四名一列。矮屏的领奖台只够三名；半栏上下叠时也是三名。
+        #expect(Columns.rowsPerColumn(besideHeight: 247, rowHeight: 62.7) == 4)
+        #expect(Columns.rowsPerColumn(besideHeight: 207, rowHeight: 62.7) == 3)
+        #expect(Columns.rowsPerColumn(besideHeight: nil, rowHeight: 62.7) == 3)
+        #expect(Columns.rowsPerColumn(besideHeight: 900, rowHeight: 60) == 6)
+        #expect(Columns.rowsPerColumn(besideHeight: 247, rowHeight: 0) == 3)
+
+        // iPhone Duo 横放：一列，右边露出下一列的名次和封面。
+        let duo = Columns(fitting: 447, rowCount: 17, rowsPerColumn: 4)
+        #expect(duo.count == 5)
+        #expect(duo.width == 340)
+        #expect(447 - (duo.width + Columns.spacing) >= 90)
+        // iPad 横放：三列，后面的翻过去看。
+        let pad = Columns(fitting: 956, rowCount: 17, rowsPerColumn: 4)
+        #expect(pad.count == 5)
+        #expect(pad.width >= Columns.minimumWidth)
+        #expect(956 - 3 * (pad.width + Columns.spacing) >= Columns.peek - 0.001)
+        #expect(pad.contentWidth > 956)
+        // 半栏里不到一列那么宽也露出下一列。
+        let half = Columns(fitting: 353, rowCount: 17, rowsPerColumn: 3)
+        #expect(half.count == 6)
+        #expect(half.width == 313)
+    }
+
+    @Test func wideBoardFillsTheWidthWhenEverythingFits() {
+        typealias Columns = HomeListeningRankColumns
+        for (width, rows, count) in [(447.0, 2, 1), (447, 4, 1), (956, 8, 2), (956, 12, 3)] {
+            let columns = Columns(fitting: width, rowCount: rows, rowsPerColumn: 4)
+            #expect(columns.count == count)
+            #expect(abs(columns.contentWidth - width) < 0.001)
+        }
+        // 大字号一列要更宽，两列就放不下了。
+        let large = Columns(fitting: 900, rowCount: 8, rowsPerColumn: 4, minimumWidth: 480)
+        #expect(large.count == 2)
+        #expect(large.width == 480)
+        #expect(large.contentWidth > 900)
+        #expect(Columns(fitting: .nan, rowCount: 8, rowsPerColumn: 4).width == 0)
+        #expect(Columns(fitting: 400, rowCount: 0, rowsPerColumn: 0).count == 1)
+        let order = (0..<6).map { Columns(fitting: 900, rowCount: 6, rowsPerColumn: 4).slot($0) }
+        #expect(order.map(\.column) == [0, 0, 0, 0, 1, 1])
+        #expect(order.map(\.row) == [0, 1, 2, 3, 0, 1])
+    }
+
     @Test func rankingOffersTheBoardAndTheShelfButNoStackedShelfRows() {
         #expect(HomeSectionLayoutPolicy.supportedStyles(for: .listeningRanking) == [.list, .carousel])
         #expect(HomeSectionLayoutPolicy.defaultStyle(for: .listeningRanking) == .list)

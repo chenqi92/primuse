@@ -87,10 +87,14 @@ struct HomeWideArrangementTests {
             return HomeWideArrangementPolicy.homeSpans(of: sections, layout: layout, overrides: overrides, arrangement: arrangement)
         }
         // 收藏、最近添加都是网格,两两并排;横排的艺人占整行;后面单独一块半栏的改成整行。
-        #expect(spans([.quickAccess, .recentlyAdded, .topArtists, .listeningRanking])
-            == [.quickAccess: false, .recentlyAdded: false, .topArtists: true, .listeningRanking: true])
+        #expect(spans([.quickAccess, .recentlyAdded, .topArtists, .folders])
+            == [.quickAccess: false, .recentlyAdded: false, .topArtists: true, .folders: true])
+        // 听歌排行是横着翻的,列表样式也占整行(MSG-234);只有用户自己设成半栏才和旁边的并排。
+        #expect(spans([.folders, .listeningRanking, .quickAccess, .recentlyAdded])
+            == [.folders: true, .listeningRanking: true, .quickAccess: false, .recentlyAdded: false])
+        #expect(spans([.folders, .listeningRanking], halves: [.listeningRanking]) == [.folders: false, .listeningRanking: false])
         // 单独改过占位的照改过的。
-        #expect(spans([.topArtists, .listeningRanking], halves: [.topArtists]) == [.topArtists: false, .listeningRanking: false])
+        #expect(spans([.topArtists, .recentlyAdded], halves: [.topArtists]) == [.topArtists: false, .recentlyAdded: false])
         #expect(spans([.quickAccess, .recentlyAdded], .fullWidth) == [.quickAccess: true, .recentlyAdded: true])
         #expect(spans([.topArtists, .radio], .twoColumns) == [.topArtists: false, .radio: false])
         #expect(spans([]).isEmpty)

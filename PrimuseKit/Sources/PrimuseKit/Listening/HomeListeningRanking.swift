@@ -217,6 +217,53 @@ public enum HomeListeningRankBoardPolicy {
     }
 }
 
+/// 宽屏上第四名起怎么排：几名一列，一列列横着翻。榜单再长，整块也只有领奖台那么高
+/// （以前往下接着排，展开到二十名时右边拉得很长、左边空着，MSG-234）。
+public struct HomeListeningRankColumns: Equatable, Sendable {
+    /// 一列最窄多宽：名次、封面、次数之外，歌名还留得下十来个字。
+    public static let minimumWidth: Double = 280
+    /// 翻得动的时候一列最宽多宽。再宽歌名后面只是空着，不如让右边多露一点下一列。
+    public static let maximumWidth: Double = 340
+    public static let spacing: Double = 12
+    /// 翻得动的时候右边至少露出下一列这么多，看得出后面还有。
+    public static let peek: Double = 28
+
+    public let rowsPerColumn: Int
+    public let count: Int
+    public let width: Double
+
+    public var contentWidth: Double {
+        Double(count) * width + Double(count - 1) * Self.spacing
+    }
+
+    /// 一列几名。旁边有领奖台就和它差不多高；上下叠着（半栏放不下并排）时少排一名，整块不至于太高。
+    public static func rowsPerColumn(besideHeight: Double?, rowHeight: Double) -> Int {
+        guard let besideHeight, besideHeight.isFinite, rowHeight > 0 else { return 3 }
+        return min(6, max(3, (besideHeight / rowHeight).rounded().finiteInt()))
+    }
+
+    /// 这么宽的地方放 `rowCount` 名。全放得下就平分整宽，放不下才横着翻。
+    public init(fitting width: Double, rowCount: Int, rowsPerColumn: Int, minimumWidth: Double = Self.minimumWidth) {
+        let width = width.isFinite ? max(0, width) : 0
+        let rows = max(1, rowsPerColumn)
+        let count = max(1, (rowCount + rows - 1) / rows)
+        self.rowsPerColumn = rows
+        self.count = count
+        if count == 1 || Double(count) * (minimumWidth + Self.spacing) <= width + Self.spacing {
+            self.width = (width - Double(count - 1) * Self.spacing) / Double(count)
+        } else {
+            let room = max(0, width - Self.peek)
+            let visible = max(1, (room / (minimumWidth + Self.spacing)).rounded(.down))
+            self.width = max(0, min(max(Self.maximumWidth, minimumWidth), room / visible - Self.spacing))
+        }
+    }
+
+    /// 第 `index` 名（从 0 数）在第几列、第几行：先排满一列再排下一列。
+    public func slot(_ index: Int) -> (column: Int, row: Int) {
+        (index / rowsPerColumn, index % rowsPerColumn)
+    }
+}
+
 public enum HomeListeningRanking {
     struct GroupKey: Hashable {
         let category: HomeListeningCategory

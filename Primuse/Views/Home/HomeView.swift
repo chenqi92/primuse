@@ -3495,8 +3495,8 @@ struct HomeView: View {
             if style == .carousel {
                 return .init(.row(card: CGSize(width: 149, height: 161), artwork: 108, circular: false, rows: 1, spacing: 16, inset: 20))
             }
-            // 名次榜:分类胶囊、领奖台与第四名以后的卡片。
-            return .init(.card(height: 480))
+            // 名次榜:分类胶囊、领奖台与第四名以后的卡片。宽屏上左右排、横着翻,只有领奖台那么高。
+            return .init(.card(height: canvasTraits.grid != .narrow && contentWidth >= 600 ? 300 : 480))
         case .topArtists:
             let usesCards = homeLayout.artistStyle.isCard
             if style == .grid { return coverGrid(circular: !usesCards) }

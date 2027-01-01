@@ -14,6 +14,7 @@ struct HomeListeningRankingSection: View {
     @AppStorage(LibraryReviewPreferences.enabledKey) private var reviewsEnabled = false
     @AppStorage("primuse.home.listeningPeriod") private var period = HomeListeningPeriod.all
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var category: HomeListeningCategory = .songs
     @State private var ranks: [HomeListeningRank] = []
     @State private var mergedNotes = MergedListeningNotes()
@@ -23,6 +24,8 @@ struct HomeListeningRankingSection: View {
     @State private var rankedPeriod: HomeListeningPeriod = .all
     @State private var isLoading = true
     @State private var showsExpandedRanking = false
+    /// 横着翻过一次（转过横屏、展开过折叠屏）。之后竖着拿时，收起的名次留在原处、只是不显示。
+    @State private var hasShownColumns = false
     @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var layoutRawValue = ""
 
     private var layout: HomeSectionLayoutConfiguration {
@@ -119,20 +122,27 @@ struct HomeListeningRankingSection: View {
         isPadOrLandscape || canvas == .wide
     }
 
+    /// 第四名起分列横着翻，高度跟着领奖台，不再往下展开（MSG-234）：iPad、横屏的手机、iPhone Duo 内屏横握。
+    /// 手机竖着拿仍是一名一行、可以展开；Mac 上用鼠标翻不动横滑，照旧铺开。
+    private var usesColumns: Bool {
+        #if os(iOS)
+        Self.prefersSideBySide(isPadOrLandscape: usesSideBySideBoard, canvas: gridCanvas)
+        #else
+        false
+        #endif
+    }
+
     private var usesPadMetrics: Bool {
         sizeClass == .regular && !heightClass.isCompact
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+            ListeningRankHeaderLayout(prefersOneRow: usesColumns) {
                 heading
-                Spacer(minLength: 8)
                 periodMenu
+                categoryPicker
             }
-            .padding(.horizontal, 20)
-
-            categoryPicker
 
             if showsLoadingPlaceholder {
                 ProgressView()
@@ -316,41 +326,54 @@ struct HomeListeningRankingSection: View {
 
     // MARK: - 列表：领奖台 + 名次榜
 
-    private var visibleRanks: ArraySlice<HomeListeningRank> {
-        ranks.prefix(
-            HomeListeningRankBoardPolicy.visibleCount(
-                total: ranks.count, expandedLimit: expandedRankLimit, isExpanded: showsExpandedRanking
-            )
+    /// 竖着拿、或 Mac 上看得到几名。
+    private var listedCount: Int {
+        HomeListeningRankBoardPolicy.visibleCount(
+            total: ranks.count, expandedLimit: expandedRankLimit, isExpanded: showsExpandedRanking
         )
     }
 
-    private var offersExpansion: Bool {
-        HomeListeningRankBoardPolicy.offersExpansion(total: ranks.count, expandedLimit: expandedRankLimit)
+    /// 横着翻的时候一共几名。
+    private var columnCount: Int {
+        HomeListeningRankBoardPolicy.shelfCount(total: ranks.count, expandedLimit: expandedRankLimit)
     }
 
-    // 长榜单独占满区块，避免展开后十几行挤在领奖台右侧。
+    private var offersExpansion: Bool {
+        !usesColumns
+            && HomeListeningRankBoardPolicy.offersExpansion(total: ranks.count, expandedLimit: expandedRankLimit)
+    }
+
+    /// Mac：长榜单独占满区块，避免展开后十几行挤在领奖台右侧。
     static func expandsAcrossBoard(remainingRows: Int, expanded: Bool) -> Bool {
         expanded && remainingRows > 5
     }
 
     private var board: some View {
-        let podiumCount = min(visibleRanks.count, HomeListeningRankBoardPolicy.podiumSize)
-        let rows = Array(visibleRanks.enumerated().dropFirst(HomeListeningRankBoardPolicy.podiumSize))
-        let showsCard = !rows.isEmpty || offersExpansion
-        let fullWidth = Self.expandsAcrossBoard(remainingRows: rows.count, expanded: showsExpandedRanking)
-        // 横竖屏之间只换排布、不换子树：名次行和领奖台上都挂着长按菜单，
-        // 旋转时把菜单的宿主换掉是记录在案的崩溃形态。
+        let podium = HomeListeningRankBoardPolicy.podiumSize
+        let shownCount = usesColumns ? columnCount : listedCount
+        // 横竖屏之间只换排布、不换子树：名次行和领奖台上都挂着长按菜单，旋转时把菜单的宿主换掉是
+        // 记录在案的崩溃形态。横过屏以后，竖着收起的那几名也留着，只是不显示；没横过的手机不多建。
+        let keptCount = usesColumns || hasShownColumns ? max(shownCount, columnCount) : shownCount
+        let podiumCount = min(shownCount, podium)
+        let rows = Array(ranks.prefix(keptCount).enumerated().dropFirst(podium))
+        let shownRows = max(0, shownCount - podium)
+        let showsCard = shownRows > 0 || offersExpansion
+        let fullWidth = Self.expandsAcrossBoard(remainingRows: shownRows, expanded: offersExpansion && showsExpandedRanking)
         return ListeningRankBoardLayout(
-            prefersSideBySide: !fullWidth && Self.prefersSideBySide(isPadOrLandscape: usesSideBySideBoard, canvas: gridCanvas)
+            prefersSideBySide: !fullWidth && Self.prefersSideBySide(isPadOrLandscape: usesSideBySideBoard, canvas: gridCanvas),
+            minimumColumnWidth: usesColumns ? ListeningRankRowsLayout.minimumColumnWidth(for: typeSize) : nil
         ) {
             ListeningRankPodium(count: podiumCount) { place in
                 podiumColumn(ranks[place], place: place)
             }
-            .frame(maxWidth: usesSideBySideBoard && showsCard ? 360 : .infinity)
+            .frame(maxWidth: (usesColumns || usesSideBySideBoard) && showsCard ? 360 : .infinity)
 
             if showsCard {
-                rankCard(rows, fullWidth: fullWidth)
+                rankCard(rows, shown: shownRows, fullWidth: fullWidth)
             }
+        }
+        .onChange(of: usesColumns, initial: true) { _, inColumns in
+            if inColumns { hasShownColumns = true }
         }
     }
 
@@ -379,12 +402,18 @@ struct HomeListeningRankingSection: View {
         }
     }
 
-    private func rankCard(_ rows: [(offset: Int, element: HomeListeningRank)], fullWidth: Bool) -> some View {
+    private func rankCard(
+        _ rows: [(offset: Int, element: HomeListeningRank)], shown: Int, fullWidth: Bool
+    ) -> some View {
         VStack(spacing: 0) {
-            ListeningRankRows(fullWidth: fullWidth) {
+            ListeningRankRows(ids: rows.map(\.element.id), inColumns: usesColumns, shown: shown, fillsWidth: fullWidth) {
                 ForEach(rows, id: \.element.id) { position, rank in
+                    let isShown = position < HomeListeningRankBoardPolicy.podiumSize + shown
                     rankRow(rank, position: position)
                         .overlay(alignment: .bottom) { Divider().padding(.leading, 53) }
+                        .opacity(isShown ? 1 : 0)
+                        .allowsHitTesting(isShown)
+                        .accessibilityHidden(!isShown)
                 }
             }
 
@@ -640,20 +669,55 @@ struct HomeListeningRankingSection: View {
     }
 }
 
-struct ListeningRankRows<Content: View>: View {
-    let fullWidth: Bool
-    @ViewBuilder var content: Content
-    @Environment(\.dynamicTypeSize) private var typeSize
+/// 标题、时间范围、分类三样怎么排。宽屏上并成一行，把地方留给榜单；放不下时（手机竖着拿、半栏、大字号）
+/// 分类另起一行。子视图依次是标题、时间范围、分类。
+struct ListeningRankHeaderLayout: Layout {
+    let prefersOneRow: Bool
 
-    var body: some View {
-        if fullWidth {
-            let minimum: CGFloat = typeSize.isAccessibilitySize ? 480 : 280
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 12)], spacing: 0) {
-                content
-            }
-        } else {
-            VStack(spacing: 0) { content }
+    /// 和首页各区块左右的留白一致；分类那排自己带着这段留白，滑过去时能贴到屏幕边。
+    private static let margin: CGFloat = 20
+    private static let spacing: CGFloat = 8
+    private static let rowSpacing: CGFloat = 12
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let frames = arrange(width: proposal.width, subviews: subviews)
+        return CGSize(
+            width: frames.reduce(proposal.width ?? 0) { max($0, $1.maxX) },
+            height: frames.reduce(0) { max($0, $1.maxY) }
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, arrange(width: bounds.width, subviews: subviews)) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size)
+            )
         }
+    }
+
+    private func arrange(width proposed: CGFloat?, subviews: Subviews) -> [CGRect] {
+        guard subviews.count == 3 else { return [] }
+        let title = subviews[0].sizeThatFits(.unspecified)
+        let categories = subviews[2].sizeThatFits(.unspecified)
+        let natural = subviews[1].sizeThatFits(.unspecified)
+        let width = proposed.flatMap { $0.isFinite ? $0 : nil }
+            ?? 2 * Self.margin + title.width + Self.spacing + natural.width
+        let period = subviews[1].sizeThatFits(ProposedViewSize(
+            width: max(0, min(natural.width, width - 2 * Self.margin - title.width - Self.spacing)), height: nil
+        ))
+        let oneRow = prefersOneRow
+            && 2 * Self.margin + title.width + categories.width + period.width <= width
+        let height = max(title.height, period.height, oneRow ? categories.height : 0)
+        func centered(_ size: CGSize, x: CGFloat) -> CGRect {
+            CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height)
+        }
+        return [
+            centered(title, x: Self.margin),
+            centered(period, x: width - Self.margin - period.width),
+            oneRow
+                ? centered(categories, x: Self.margin + title.width)
+                : CGRect(x: 0, y: height + Self.rowSpacing, width: width, height: categories.height),
+        ]
     }
 }
 
@@ -695,6 +759,9 @@ private struct HomeRankedSongsView: View {
 /// 不能测完再写回状态:溢出时量到的正是被撑大的宽度。
 struct ListeningRankBoardLayout: Layout {
     let prefersSideBySide: Bool
+    /// 名次卡按领奖台的高度分列横着翻（`ListeningRankRows`）时，一列最窄多宽；nil 是照常往下排。
+    /// 分列的卡片多窄都排得下，并不并排就按放不放得下一列算。
+    var minimumColumnWidth: CGFloat?
 
     private static let rowSpacing: CGFloat = 20
     private static let columnSpacing: CGFloat = 14
@@ -741,10 +808,15 @@ struct ListeningRankBoardLayout: Layout {
                 ProposedViewSize(width: max(0, (width - Self.rowSpacing) / 2), height: nil)
             )
             let cardWidth = max(0, width - Self.rowSpacing - podiumSize.width)
-            let cardSize = card.sizeThatFits(ProposedViewSize(width: cardWidth, height: nil))
+            let cardSize = card.sizeThatFits(
+                ProposedViewSize(width: cardWidth, height: minimumColumnWidth == nil ? nil : podiumSize.height)
+            )
             return [
-                CGRect(origin: .zero, size: podiumSize),
-                CGRect(x: podiumSize.width + Self.rowSpacing, y: 0,
+                // 一边高一点时，另一边往下站，两边落在同一条底线上。
+                CGRect(x: 0, y: minimumColumnWidth == nil ? 0 : max(0, cardSize.height - podiumSize.height),
+                       width: podiumSize.width, height: podiumSize.height),
+                CGRect(x: podiumSize.width + Self.rowSpacing,
+                       y: minimumColumnWidth == nil ? 0 : max(0, podiumSize.height - cardSize.height),
                        width: cardSize.width, height: cardSize.height),
             ]
         }
@@ -768,8 +840,7 @@ struct ListeningRankBoardLayout: Layout {
         let narrowest = ProposedViewSize(width: 0, height: nil)
         let required = podium.sizeThatFits(narrowest).width
             + Self.rowSpacing
-            + card.sizeThatFits(narrowest).width
-            + Self.titleAllowance
+            + (minimumColumnWidth ?? card.sizeThatFits(narrowest).width + Self.titleAllowance)
         return required <= width
     }
 }
