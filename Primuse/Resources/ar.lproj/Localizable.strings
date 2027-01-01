@@ -2567,6 +2567,7 @@
 "new" = "جديد";
 "new_ai_smart_playlist" = "قائمة التشغيل الذكية الجديدة بالذكاء الاصطناعي";
 "new_playlist" = "قائمة تشغيل جديدة";
+"new_playlist_short" = "جديدة";
 "playlist_rename" = "إعادة تسمية";
 "playlist_rename_title" = "إعادة تسمية قائمة التشغيل";
 "new_rule_smart_playlist" = "قائمة التشغيل الذكية الجديدة القائمة على القواعد";

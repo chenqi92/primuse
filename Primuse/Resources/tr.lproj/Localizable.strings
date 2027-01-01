@@ -991,6 +991,7 @@
 "file_not_found_generic" = "Dosya mevcut değil.";
 "● Syncing…" = "● Senkronizasyon yapılıyor…";
 "new_playlist" = "Yeni Çalma Listesi";
+"new_playlist_short" = "Yeni";
 "playlist_rename" = "Yeniden Adlandır";
 "playlist_rename_title" = "Çalma Listesini Yeniden Adlandır";
 "playback" = "Oynatma";

@@ -172,8 +172,11 @@ struct BatchAddToPlaylistSheet: View {
 
     #if !os(macOS)
     private var iosBody: some View {
-        let targetPlaylists = matchingPlaylists(self.targetPlaylists)
-        let serverPlaylists = matchingPlaylists(self.serverPlaylists)
+        // 和单首那张表一样:自己的歌单与服务器上的排在一起,顺序照歌单页,来源写在副标题里(#722)。
+        let serverIDs = Set(self.serverPlaylists.map(\.id))
+        let playlists = matchingPlaylists(library.playlists.filter {
+            serverIDs.contains($0.id) || $0.allowsManualSongMembership
+        })
         let recentPlaylists = self.recentPlaylists
         let searching = LibraryFindPolicy.query(query) != nil
         return NavigationStack {
@@ -204,7 +207,7 @@ struct BatchAddToPlaylistSheet: View {
                     Text("new_playlist")
                 }
 
-                if targetPlaylists.isEmpty && serverPlaylists.isEmpty {
+                if playlists.isEmpty {
                     if searching {
                         ContentUnavailableView.search(text: query)
                     } else {
@@ -212,14 +215,14 @@ struct BatchAddToPlaylistSheet: View {
                             Label(String(localized: "no_playlists"), systemImage: "music.note.list")
                         }
                     }
-                } else if !targetPlaylists.isEmpty {
+                } else {
                     Section {
-                        ForEach(targetPlaylists) { playlist in
+                        ForEach(playlists) { playlist in
                             Button {
                                 selectedPlaylistID = playlist.id
                                 newPlaylistName = ""
                             } label: {
-                                iosPlaylistRow(playlist)
+                                iosPlaylistRow(playlist, origin: serverIDs.contains(playlist.id) ? serverSectionTitle : nil)
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier(playlist.id == MusicLibrary.likedSongsPlaylistID
@@ -228,24 +231,8 @@ struct BatchAddToPlaylistSheet: View {
                         }
                     } header: {
                         Text("playlists_title")
-                    }
-                }
-
-                if !serverPlaylists.isEmpty {
-                    Section {
-                        ForEach(serverPlaylists) { playlist in
-                            Button {
-                                selectedPlaylistID = playlist.id
-                                newPlaylistName = ""
-                            } label: {
-                                iosPlaylistRow(playlist)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    } header: {
-                        Text(verbatim: serverSectionTitle)
                     } footer: {
-                        if let sourceID = folderBatch?.sourceID ?? songs.first?.sourceID, sourcesStore?.source(id: sourceID).map({ ServerPlaylistWritebackPolicy.supportsRemoving($0.type) }) != true {
+                        if !serverIDs.isEmpty, let sourceID = folderBatch?.sourceID ?? songs.first?.sourceID, sourcesStore?.source(id: sourceID).map({ ServerPlaylistWritebackPolicy.supportsRemoving($0.type) }) != true {
                             Text("server_playlist_append_footer")
                         }
                     }
@@ -319,7 +306,7 @@ struct BatchAddToPlaylistSheet: View {
         .buttonStyle(.plain)
     }
 
-    private func iosPlaylistRow(_ playlist: Playlist) -> some View {
+    private func iosPlaylistRow(_ playlist: Playlist, origin: String?) -> some View {
         HStack(spacing: 12) {
             Image(systemName: playlist.id == MusicLibrary.likedSongsPlaylistID
                 ? LikeSymbolStyle.current.filled
@@ -332,12 +319,13 @@ struct BatchAddToPlaylistSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: playlist.name)
                     .lineLimit(1)
-                Text(verbatim: String(
+                Text(verbatim: [String(
                     format: String(localized: "carplay_playlist_song_count_format"),
                     library.songCount(forPlaylist: playlist.id)
-                ))
+                ), origin].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
 
             Spacer(minLength: 4)

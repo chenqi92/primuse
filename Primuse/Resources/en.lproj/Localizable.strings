@@ -731,6 +731,7 @@
 
 // MARK: - Playlists
 "new_playlist" = "New Playlist";
+"new_playlist_short" = "New";
 "playlist_rename" = "Rename";
 "playlist_rename_title" = "Rename Playlist";
 "manage_playlists" = "Manage Playlists";

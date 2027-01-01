@@ -126,9 +126,15 @@ struct AddToPlaylistSheet: View {
     }
 
     #if !os(macOS)
+    /// 自己的歌单和这首歌所在服务器上的歌单排在一起,顺序和歌单页一样;服务器上的在副标题里写明来源(#722)。
+    private var iosTargets: (playlists: [Playlist], serverIDs: Set<String>) {
+        let serverIDs = Set(serverPlaylists.map(\.id))
+        let all = library.playlists.filter { serverIDs.contains($0.id) || isEditablePlaylist($0.id) }
+        return (matchingPlaylists(all), serverIDs)
+    }
+
     private var iosBody: some View {
-        let editablePlaylists = matchingPlaylists(self.editablePlaylists)
-        let serverPlaylists = matchingPlaylists(self.serverPlaylists)
+        let targets = iosTargets
         return NavigationStack {
             List {
                 Section {
@@ -155,11 +161,14 @@ struct AddToPlaylistSheet: View {
                         Button {
                             showNewPlaylist = true
                         } label: {
-                            Label(String(localized: "new_playlist"), systemImage: "plus")
+                            Label("new_playlist_short", systemImage: "plus")
                                 .font(.subheadline.weight(.medium))
-                                .labelStyle(.iconOnly)
-                                .frame(width: 32, height: 32)
-                                .background(Color.accentColor.opacity(0.14), in: Circle())
+                                .labelStyle(.titleAndIcon)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text(String(localized: "new_playlist")))
@@ -182,35 +191,24 @@ struct AddToPlaylistSheet: View {
                     }
                 }
 
-                Section(String(localized: "playlists_title")) {
-                    Button {
-                        showNewPlaylist = true
-                    } label: {
-                        Label(String(localized: "new_playlist"), systemImage: "plus.circle.fill")
-                    }
-
-                    if editablePlaylists.isEmpty && serverPlaylists.isEmpty {
+                Section {
+                    if targets.playlists.isEmpty {
                         emptyTargets
                     } else {
-                        ForEach(editablePlaylists) { playlist in
-                            playlistRow(playlist: playlist)
+                        ForEach(targets.playlists) { playlist in
+                            if targets.serverIDs.contains(playlist.id) {
+                                serverPlaylistRow(playlist: playlist)
+                            } else {
+                                playlistRow(playlist: playlist)
+                            }
                         }
                     }
-                }
-
-                if !serverPlaylists.isEmpty {
-                    Section {
-                        ForEach(serverPlaylists) { playlist in
-                            serverPlaylistRow(playlist: playlist)
-                        }
-                    } header: {
-                        Text(verbatim: serverSectionTitle)
-                    } footer: {
-                        if !supportsServerRemoval { Text("server_playlist_append_footer") }
-                    }
+                } footer: {
+                    if !targets.serverIDs.isEmpty, !supportsServerRemoval { Text("server_playlist_append_footer") }
                 }
             }
             .listSectionSpacing(.compact)
+            .contentMargins(.top, 4, for: .scrollContent)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
                         prompt: Text("search_query"))
             .navigationTitle(String(localized: "add_to_playlist"))
@@ -505,8 +503,8 @@ struct AddToPlaylistSheet: View {
                 PlaylistArtworkView(playlist: playlist, size: 40, cornerRadius: 6)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playlist.name).font(.body)
-                    Text("\(library.songCount(forPlaylist: playlist.id)) \(String(localized: "songs_count"))")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text("\(library.songCount(forPlaylist: playlist.id)) \(String(localized: "songs_count")) · \(serverSectionTitle)")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
                 if appendingPlaylistID == playlist.id {

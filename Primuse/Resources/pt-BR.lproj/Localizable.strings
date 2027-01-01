@@ -2567,6 +2567,7 @@
 "new" = "Novo";
 "new_ai_smart_playlist" = "Nova lista de reprodução inteligente de IA";
 "new_playlist" = "Nova lista de reprodução";
+"new_playlist_short" = "Nova";
 "playlist_rename" = "Renomear";
 "playlist_rename_title" = "Renomear playlist";
 "new_rule_smart_playlist" = "Nova lista de reprodução inteligente baseada em regras";

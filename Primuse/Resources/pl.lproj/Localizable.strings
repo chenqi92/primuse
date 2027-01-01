@@ -2567,6 +2567,7 @@
 "new" = "Nowość";
 "new_ai_smart_playlist" = "Nowa inteligentna lista odtwarzania AI";
 "new_playlist" = "Nowa lista odtwarzania";
+"new_playlist_short" = "Nowa";
 "playlist_rename" = "Zmień nazwę";
 "playlist_rename_title" = "Zmień nazwę playlisty";
 "new_rule_smart_playlist" = "Nowa inteligentna lista odtwarzania oparta na regułach";

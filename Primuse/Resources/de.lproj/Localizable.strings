@@ -1005,6 +1005,7 @@
 "eq_enabled" = "Equalizer";
 "eq_reset" = "Zurücksetzen";
 "new_playlist" = "Neue Wiedergabeliste";
+"new_playlist_short" = "Neu";
 "playlist_rename" = "Umbenennen";
 "playlist_rename_title" = "Playlist umbenennen";
 "manage_playlists" = "Wiedergabelisten verwalten";

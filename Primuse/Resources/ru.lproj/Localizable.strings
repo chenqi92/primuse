@@ -991,6 +991,7 @@
 "file_not_found_generic" = "Файл не существует.";
 "● Syncing…" = "● Синхронизация…";
 "new_playlist" = "Новый плейлист";
+"new_playlist_short" = "Создать";
 "playlist_rename" = "Переименовать";
 "playlist_rename_title" = "Переименовать плейлист";
 "playback" = "Воспроизведение";

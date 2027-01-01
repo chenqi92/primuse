@@ -731,6 +731,7 @@
 
 // MARK: - 歌单
 "new_playlist" = "新建歌单";
+"new_playlist_short" = "新建";
 "playlist_rename" = "重命名";
 "playlist_rename_title" = "重命名歌单";
 "manage_playlists" = "管理歌单";

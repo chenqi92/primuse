@@ -1006,6 +1006,7 @@
 "eq_enabled" = "イコライザ";
 "eq_reset" = "リセット";
 "new_playlist" = "新規プレイリスト";
+"new_playlist_short" = "新規";
 "playlist_rename" = "名前を変更";
 "playlist_rename_title" = "プレイリスト名を変更";
 "manage_playlists" = "プレイリストを管理";

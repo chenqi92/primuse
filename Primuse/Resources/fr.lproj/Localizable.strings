@@ -1005,6 +1005,7 @@
 "eq_enabled" = "Égaliseur";
 "eq_reset" = "Réinitialiser";
 "new_playlist" = "Nouvelle liste de lecture";
+"new_playlist_short" = "Nouvelle";
 "playlist_rename" = "Renommer";
 "playlist_rename_title" = "Renommer la playlist";
 "manage_playlists" = "Gérer les listes de lecture";
