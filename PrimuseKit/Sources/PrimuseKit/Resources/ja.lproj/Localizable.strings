@@ -139,6 +139,7 @@
 "ext.tv.home.empty"                        = "ライブラリがありません";
 "ext.tv.home.recentlyPlayed"               = "最近再生した項目";
 "ext.tv.home.recentlyAdded"                = "最近追加した項目";
+"ext.tv.home.allSongs"                     = "すべての曲";
 "ext.tv.home.madeForYou"                   = "あなたへのおすすめ";
 "ext.tv.home.tonightsPick"                 = "今夜のおすすめ";
 "ext.tv.home.playAll"                      = "すべて再生";

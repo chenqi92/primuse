@@ -391,6 +391,7 @@ struct TVHomeSectionsSettingsView: View {
         case .genres: String(localized: "tab_genres")
         case .likedAlbums: String(localized: "library_liked_albums_title")
         case .recentlyAdded: PMString("ext.tv.home.recentlyAdded")
+        case .allSongs: PMString("ext.tv.home.allSongs")
         case .radio: PMString("ext.tv.radio.title")
         }
     }
@@ -404,6 +405,7 @@ struct TVHomeSectionsSettingsView: View {
         case .genres: "guitars"
         case .likedAlbums: LikeSymbolStyle.current.filled
         case .recentlyAdded: "clock.badge.checkmark"
+        case .allSongs: "music.note"
         case .radio: "radio.fill"
         }
     }

@@ -139,6 +139,7 @@
 "ext.tv.home.empty"                        = "Aucune bibliothèque pour l’instant";
 "ext.tv.home.recentlyPlayed"               = "Écoutés récemment";
 "ext.tv.home.recentlyAdded"                = "Ajoutés récemment";
+"ext.tv.home.allSongs"                     = "Tous les morceaux";
 "ext.tv.home.madeForYou"                   = "Pour vous";
 "ext.tv.home.tonightsPick"                 = "Sélection du soir";
 "ext.tv.home.playAll"                      = "Tout lire";

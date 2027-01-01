@@ -139,6 +139,7 @@
 "ext.tv.home.empty"                        = "아직 보관함이 없습니다";
 "ext.tv.home.recentlyPlayed"               = "최근 재생";
 "ext.tv.home.recentlyAdded"                = "최근 추가";
+"ext.tv.home.allSongs"                     = "모든 노래";
 "ext.tv.home.madeForYou"                   = "추천";
 "ext.tv.home.tonightsPick"                 = "오늘 밤 추천";
 "ext.tv.home.playAll"                      = "전체 재생";

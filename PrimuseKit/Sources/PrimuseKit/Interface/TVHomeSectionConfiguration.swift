@@ -16,6 +16,8 @@ public enum TVHomeSection: String, CaseIterable, Codable, Hashable, Sendable {
     case genres
     case likedAlbums
     case recentlyAdded
+    /// 全部歌曲:整库随机播放、按标题排在前面的若干首,和「歌曲」页的入口。默认不显示(#742)。
+    case allSongs
     /// 电台;末尾的卡片是电视端添加电台的入口。
     case radio
 }
@@ -26,10 +28,14 @@ public struct TVHomeSectionConfiguration: Equatable, Sendable {
 
     /// 主视觉的情景推荐专辑在最上面,居家场景紧跟在它下面。
     public static let defaultOrder: [TVHomeSection] = [
-        .albumPick, .homeScenes, .recommendations, .recentlyPlayed, .genres, .likedAlbums, .recentlyAdded, .radio,
+        .albumPick, .homeScenes, .recommendations, .recentlyPlayed, .genres, .likedAlbums, .recentlyAdded, .allSongs,
+        .radio,
     ]
 
-    public static let `default` = TVHomeSectionConfiguration(order: defaultOrder, hidden: [])
+    /// 要自己打开的排:新装的、以前排过首页的都一样,升级后首页不会自己多出一排。
+    public static let offByDefault: Set<TVHomeSection> = [.allSongs]
+
+    public static let `default` = TVHomeSectionConfiguration(order: defaultOrder, hidden: offByDefault)
 
     /// 全部排,按用户排的顺序(含被隐藏的)。
     public private(set) var order: [TVHomeSection]
@@ -56,7 +62,11 @@ public struct TVHomeSectionConfiguration: Equatable, Sendable {
             guard let values = stored[key] as? [Any] else { return [] }
             return values.compactMap { ($0 as? String).flatMap(TVHomeSection.init(rawValue:)) }
         }
-        return TVHomeSectionConfiguration(order: sections("order"), hidden: Set(sections("hidden")))
+        let order = sections("order")
+        // 存盘里没提到的排是这一版才有的。
+        return TVHomeSectionConfiguration(
+            order: order, hidden: Set(sections("hidden")).union(offByDefault.subtracting(order))
+        )
     }
 
     /// 默认配置编成空串:「恢复默认」之后以后版本改默认顺序也能跟上。

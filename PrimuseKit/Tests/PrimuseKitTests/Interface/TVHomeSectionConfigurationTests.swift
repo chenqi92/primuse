@@ -7,7 +7,7 @@ import Testing
         let raw = #"{"order":["radio","albumPick","recentlyPlayed","homeScenes","recommendations","likedAlbums","recentlyAdded"],"hidden":["recentlyPlayed","albumPick"]}"#
         var upgraded = TVHomeSectionConfiguration.decode(raw)
         #expect(upgraded.visibleSections == [.radio, .genres, .homeScenes, .recommendations, .likedAlbums, .recentlyAdded])
-        #expect(upgraded.hidden == [.recentlyPlayed, .albumPick])
+        #expect(upgraded.hidden == [.recentlyPlayed, .albumPick, .allSongs])
         upgraded.setShown(false, for: .genres)
         #expect(TVHomeSectionConfiguration.decode(upgraded.encoded()) == upgraded)
     }
@@ -16,7 +16,26 @@ import Testing
         #expect(TVHomeSectionConfiguration.decode("") == .default)
         #expect(TVHomeSectionConfiguration.decode("not json") == .default)
         #expect(TVHomeSectionConfiguration.default.encoded() == "")
-        #expect(TVHomeSectionConfiguration.default.visibleSections == TVHomeSectionConfiguration.defaultOrder)
+        #expect(TVHomeSectionConfiguration.default.visibleSections
+            == TVHomeSectionConfiguration.defaultOrder.filter { $0 != .allSongs })
+    }
+
+    /// #742:「全部歌曲」要自己打开。新装的、以前排过首页的都不会多出一排;打开以后记得住。
+    @Test func allSongsStaysOffUntilChosen() {
+        #expect(TVHomeSectionConfiguration.default.isDefault)
+        #expect(!TVHomeSectionConfiguration.default.isShown(.allSongs))
+        #expect(TVHomeSectionConfiguration.default.order.suffix(3) == [.recentlyAdded, .allSongs, .radio])
+
+        let raw = #"{"order":["radio","recentlyPlayed","albumPick","homeScenes","recommendations","genres","likedAlbums","recentlyAdded"],"hidden":["albumPick","homeScenes","recommendations","genres","likedAlbums","recentlyAdded"]}"#
+        var config = TVHomeSectionConfiguration.decode(raw)
+        #expect(config.visibleSections == [.radio, .recentlyPlayed])
+        config.setShown(true, for: .allSongs)
+        config.move(.allSongs, by: -99)
+        let reopened = TVHomeSectionConfiguration.decode(config.encoded())
+        #expect(reopened == config)
+        #expect(reopened.visibleSections == [.allSongs, .radio, .recentlyPlayed])
+        config.setShown(false, for: .allSongs)
+        #expect(!TVHomeSectionConfiguration.decode(config.encoded()).isShown(.allSongs))
     }
 
     @Test func albumPickLeadsAndHomeScenesFollow() {
@@ -50,7 +69,7 @@ import Testing
 
     @Test func lastShownSectionCannotBeHidden() {
         var config = TVHomeSectionConfiguration.default
-        for section in TVHomeSectionConfiguration.defaultOrder.dropLast() {
+        for section in TVHomeSectionConfiguration.default.visibleSections.dropLast() {
             let hid = config.setShown(false, for: section)
             #expect(hid)
         }

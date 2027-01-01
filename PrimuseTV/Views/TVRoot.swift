@@ -587,6 +587,7 @@ struct TVRoot: View {
                 onReturnToTabs: returnFocusToTabs,
                 openPlayer: { presentPlayer() },
                 openRadioLibrary: { navigate(to: .radio) },
+                openSongsLibrary: { libraryFilter = .songs; navigate(to: .library) },
                 onModalPresentationChanged: childModalPresentationChanged
             )
             .environment(\.tvHomeCanRotate, tab == .home && !sidebarShowsSettings
@@ -626,10 +627,7 @@ struct TVRoot: View {
                 onModalPresentationChanged: childModalPresentationChanged
             )
         case .sources:
-            TVSourcesView(
-                focusRequest: sourcesFocusRequest,
-                onModalActivityChanged: childModalActivityChanged
-            )
+            TVSourcesView(focusRequest: sourcesFocusRequest, onModalActivityChanged: childModalActivityChanged)
         case .search:
             TVSearchView(
                 openPlayer: { presentPlayer() },

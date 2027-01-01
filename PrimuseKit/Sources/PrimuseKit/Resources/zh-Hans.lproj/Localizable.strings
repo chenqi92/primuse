@@ -136,6 +136,7 @@
 "ext.tv.home.empty"                        = "还没有曲库";
 "ext.tv.home.recentlyPlayed"               = "最近播放";
 "ext.tv.home.recentlyAdded"                = "最近添加专辑";
+"ext.tv.home.allSongs"                     = "全部歌曲";
 "ext.tv.home.madeForYou"                   = "为你推荐";
 "ext.tv.home.tonightsPick"                 = "今晚听";
 "ext.tv.home.playAll"                      = "全部播放";

@@ -137,6 +137,7 @@
 "ext.tv.home.empty"                        = "No music library yet";
 "ext.tv.home.recentlyPlayed"               = "Recently Played";
 "ext.tv.home.recentlyAdded"                = "Recently Added";
+"ext.tv.home.allSongs"                     = "All Songs";
 "ext.tv.home.madeForYou"                   = "Made for You";
 "ext.tv.home.tonightsPick"                 = "Tonight's Pick";
 "ext.tv.home.playAll"                      = "Play All";

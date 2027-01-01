@@ -567,6 +567,7 @@
 "ext.tv.error.invalidContentLength" = "Удаленный файл сообщил о недопустимой длине содержимого: %@.";
 "ext.tv.sources.form.exportPath" = "Путь экспорта";
 "ext.tv.home.recentlyAdded" = "Недавно добавленные";
+"ext.tv.home.allSongs"      = "Все песни";
 "ext.tv.library.filter.smart" = "Умные плейлисты";
 "ext.tv.scan.indexed" = "Индексировано";
 "synology_connection_address" = "Адрес сервера";

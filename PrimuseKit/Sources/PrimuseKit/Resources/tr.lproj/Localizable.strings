@@ -567,6 +567,7 @@
 "ext.tv.error.invalidContentLength" = "Uzak dosya geçersiz içerik uzunluğu bildirdi: %@.";
 "ext.tv.sources.form.exportPath" = "Dışa Aktarma Yolu";
 "ext.tv.home.recentlyAdded" = "Son eklenenler";
+"ext.tv.home.allSongs"      = "Tüm Şarkılar";
 "ext.tv.library.filter.smart" = "Akıllı Çalma Listeleri";
 "ext.tv.scan.indexed" = "İndekslendi";
 "synology_connection_address" = "Sunucu Adresi";

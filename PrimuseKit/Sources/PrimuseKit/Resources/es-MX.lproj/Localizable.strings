@@ -161,6 +161,7 @@
 "ext.tv.home.madeForYou" = "Hecho para ti";
 "ext.tv.home.playAll" = "Reproducir todo";
 "ext.tv.home.recentlyAdded" = "Agregado recientemente";
+"ext.tv.home.allSongs"      = "Todas las canciones";
 "ext.tv.home.recentlyPlayed" = "Reproducido recientemente";
 "ext.tv.home.shuffle" = "Aleatorio";
 "ext.tv.home.tonightsPick" = "La elección de esta noche";

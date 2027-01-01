@@ -7,10 +7,10 @@ struct TVHomeLayoutRecoveryTests {
     @Test func missingAndInvalidKeysOnlyLoseTheirOwnChoices() {
         let visibility = Layout.decode(#"{"hidden":["radio","gone","recentlyAdded",null]}"#)
         #expect(visibility.order == Layout.defaultOrder)
-        #expect(visibility.hidden == [.radio, .recentlyAdded])
+        #expect(visibility.hidden == [.radio, .recentlyAdded, .allSongs])
         let partial = Layout.decode(#"{"order":["radio","radio",null,42,"albumPick"],"hidden":true}"#)
         #expect(partial.order.first == .radio)
-        #expect(partial.hidden.isEmpty)
+        #expect(partial.hidden == Layout.offByDefault)
         #expect(partial.order.count == Layout.defaultOrder.count)
         #expect(Layout.decode(partial.encoded()) == partial)
         #expect(Layout.decode("not json").encoded().isEmpty)

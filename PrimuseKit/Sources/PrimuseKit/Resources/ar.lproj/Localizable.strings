@@ -161,6 +161,7 @@
 "ext.tv.home.madeForYou" = "صنع لأجلك";
 "ext.tv.home.playAll" = "تشغيل الكل";
 "ext.tv.home.recentlyAdded" = "أضيف مؤخرا";
+"ext.tv.home.allSongs"      = "كل الأغاني";
 "ext.tv.home.recentlyPlayed" = "المشغّلة مؤخرًا";
 "ext.tv.home.shuffle" = "تشغيل عشوائي";
 "ext.tv.home.tonightsPick" = "اختيار الليلة";

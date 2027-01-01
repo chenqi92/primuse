@@ -12,6 +12,7 @@ final class TVHomeBrowseMemory {
     let chartsBoard = TVHomeChartsBoard()
     var topGenres: [LibraryGenre] = []
     var genreCovers: [String: [TVSong]] = [:]
+    var allSongs: TVLeadingSongs?
     var recommendationCandidateKey: String?
     // crash-pattern: allow library-array-property 首页推荐候选缓存,上界 12 首
     var recommendationCandidates: [Song] = []
@@ -29,6 +30,7 @@ final class TVHomeBrowseMemory {
     func releaseRebuildableCaches() {
         topGenres.removeAll(keepingCapacity: false)
         genreCovers.removeAll(keepingCapacity: false)
+        allSongs = nil
         recommendationCandidateKey = nil
         recommendationCandidates.removeAll(keepingCapacity: false)
         cachedDiscoveryKey = nil
@@ -87,6 +89,8 @@ struct TVHomeView: View {
     var openPlayer: () -> Void = {}
     /// 「全部电台」卡片:切到「电台」一级页。
     var openRadioLibrary: () -> Void = {}
+    /// 「全部歌曲」卡片:切到资料库的「歌曲」。
+    var openSongsLibrary: () -> Void = {}
     /// 电台的添加 / 重命名 / 删除确认弹层。只报弹层在不在,关闭后的焦点由这里和系统负责,
     /// TVRoot 不改焦点(它的关闭处理会把首页的焦点送回顶栏)。
     var onModalPresentationChanged: (Bool) -> Void = { _ in }
@@ -96,12 +100,14 @@ struct TVHomeView: View {
         onReturnToTabs: @escaping () -> Void = {},
         openPlayer: @escaping () -> Void = {},
         openRadioLibrary: @escaping () -> Void = {},
+        openSongsLibrary: @escaping () -> Void = {},
         onModalPresentationChanged: @escaping (Bool) -> Void = { _ in }
     ) {
         self.browseMemory = browseMemory
         self.onReturnToTabs = onReturnToTabs
         self.openPlayer = openPlayer
         self.openRadioLibrary = openRadioLibrary
+        self.openSongsLibrary = openSongsLibrary
         self.onModalPresentationChanged = onModalPresentationChanged
         _recommendationCandidates = State(initialValue: browseMemory.recommendationCandidates)
         _topGenres = State(initialValue: browseMemory.topGenres)
@@ -600,6 +606,14 @@ struct TVHomeView: View {
                         albumCard(album, row: "added")
                     }
                 }
+            }
+        case .allSongs:
+            if snap.hasRealLibrary {
+                TVHomeAllSongsRow(
+                    rule: homeStyle == .classic, memory: browseMemory,
+                    focusBinding: $focusedCardID, cardID: { cardID("all", $0) },
+                    openPlayer: openPlayer, openSongs: openSongsLibrary
+                )
             }
         case .radio:
             radioRow

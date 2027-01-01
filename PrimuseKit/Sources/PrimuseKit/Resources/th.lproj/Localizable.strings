@@ -161,6 +161,7 @@
 "ext.tv.home.madeForYou" = "สร้างมาเพื่อคุณ";
 "ext.tv.home.playAll" = "เล่นทั้งหมด";
 "ext.tv.home.recentlyAdded" = "เพิ่มล่าสุด";
+"ext.tv.home.allSongs"      = "เพลงทั้งหมด";
 "ext.tv.home.recentlyPlayed" = "เล่นล่าสุด";
 "ext.tv.home.shuffle" = "สุ่มเล่น";
 "ext.tv.home.tonightsPick" = "รายการเด็ดคืนนี้";

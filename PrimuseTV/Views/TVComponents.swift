@@ -615,14 +615,14 @@ struct TVSongCard: View {
     var ordinal: Int? = nil
     var width: CGFloat = 240
     var reason: String? = nil
+    var play: (() -> Void)? = nil
     var action: () -> Void = {}
 
     var body: some View {
         let album = store.albumOf(song)
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                store.play(song)
-                action()
+                if let play { play() } else { store.play(song); action() }
             } label: {
                 TVArtworkView(coverKey: album?.id ?? "", artist: album?.artist ?? song.artist,
                               album: album?.title ?? "", songID: song.id, coverRef: song.coverRef,

@@ -139,6 +139,7 @@
 "ext.tv.home.empty"                        = "Noch keine Mediathek";
 "ext.tv.home.recentlyPlayed"               = "Zuletzt gespielt";
 "ext.tv.home.recentlyAdded"                = "Zuletzt hinzugefügt";
+"ext.tv.home.allSongs"                     = "Alle Titel";
 "ext.tv.home.madeForYou"                   = "Für dich";
 "ext.tv.home.tonightsPick"                 = "Für heute Abend";
 "ext.tv.home.playAll"                      = "Alle abspielen";

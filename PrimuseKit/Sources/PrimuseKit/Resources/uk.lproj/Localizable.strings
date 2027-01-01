@@ -567,6 +567,7 @@
 "ext.tv.error.invalidContentLength" = "Віддалений файл повідомив про недійсну довжину вмісту: %@.";
 "ext.tv.sources.form.exportPath" = "Шлях експорту";
 "ext.tv.home.recentlyAdded" = "Нещодавно додані";
+"ext.tv.home.allSongs"      = "Усі пісні";
 "ext.tv.library.filter.smart" = "Розумні списки відтворення";
 "ext.tv.scan.indexed" = "Індексовано";
 "synology_connection_address" = "Адреса сервера";
