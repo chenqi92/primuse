@@ -52,6 +52,28 @@ struct LossyDecodedLyricsRepairTests {
         #expect(!LossyDecodedLyricsRepair.isDamaged("[00:01.00]晚风\u{FFFD}吹过"))
     }
 
+    @Test("An imported transcript keeps a line that has only a few broken characters")
+    func importedTranscript() throws {
+        // 语音识别写出来的字幕:几百句里有一句的一个字截断成三个替换符,另一句整句都坏了。
+        var document = (0..<40).map { "[00:\(String(format: "%02d", $0)).00]This is sentence number \($0)" }
+        document[7] = "[00:07.00]今天的市场\u{FFFD}\u{FFFD}\u{FFFD}大家都很紧张"
+        document[9] = "[00:09.00]\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD} a"
+        let lines = LyricsContentParser.parseText(document.joined(separator: "\n"))
+        #expect(LossyDecodedLyricsRepair.isDamaged(lines))
+
+        let usable = try #require(LossyDecodedLyricsRepair.usableImportedDocument(lines))
+        #expect(!LossyDecodedLyricsRepair.isDamaged(usable))
+        #expect(usable.count == lines.count - 1)
+        #expect(texts(usable).contains("今天的市场大家都很紧张"))
+        #expect(usable.first { $0.text == "今天的市场大家都很紧张" }?.timestamp == 7)
+
+        let clean = LyricsContentParser.parseText(simplifiedDocument)
+        #expect(LossyDecodedLyricsRepair.usableImportedDocument(clean) == clean)
+        // 整份都解坏了的,不拿残缺的几个字充数。
+        let garbled = try serverDecoded(simplifiedDocument, as: TextEncodingRepair.gb18030)
+        #expect(LossyDecodedLyricsRepair.usableImportedDocument(garbled) == nil)
+    }
+
     @Test("A verified reference restores the text and keeps the file's own timing")
     func restoresFromTraditionalReference() throws {
         let damaged = try serverDecoded(simplifiedDocument, as: TextEncodingRepair.gb18030)

@@ -8419,12 +8419,15 @@
 "transcript_import_skipped_header" = "จะไม่นำเข้า";
 "transcript_import_reason_no_track" = "ไม่มีบทที่ตรงกัน";
 "transcript_import_reason_unreadable" = "อ่านข้อความถอดเสียงไม่ได้";
+"transcript_import_reason_garbled" = "ข้อความส่วนใหญ่อ่านไม่ออก บันทึกไฟล์เป็น UTF-8 แล้วลองอีกครั้ง";
 "transcript_import_reason_duplicate" = "บทนี้มีไฟล์ที่เหมาะกว่าอยู่แล้ว";
 "transcript_import_replaces_edit" = "จะแทนที่ข้อความถอดเสียงที่คุณแก้ไขไว้ของบทนี้";
 "transcript_import_confirm %lld" = "นำเข้า %lld ไฟล์";
 "transcript_import_no_match" = "ไม่มีไฟล์ใดตรงกับบทของหนังสือเล่มนี้ ชื่อไฟล์ต้องเหมือนไฟล์เสียงของบท หรือมีหมายเลขบทอยู่ในชื่อ";
 "transcript_import_done %lld" = "นำเข้าข้อความถอดเสียงแล้ว %lld ไฟล์";
 "transcript_import_footer" = "ข้อความถอดเสียงที่นำเข้าถือเป็นของคุณเอง ข้อความถอดเสียงบนเซิร์ฟเวอร์จะไม่แทนที่โดยอัตโนมัติ หากต้องการใช้ฉบับจากเซิร์ฟเวอร์แทน ให้เลือก “โหลดข้อความถอดเสียงจากเซิร์ฟเวอร์อีกครั้ง” ในเมนู “เพิ่มเติม” ของเครื่องเล่น";
+"transcript_import_failed_header" = "ไม่ได้บันทึก";
+"transcript_import_failed_hint" = "บันทึกลงในอุปกรณ์นี้ไม่ได้ ตรวจสอบพื้นที่ว่างแล้วลองอีกครั้ง";
 "scrape_badge_current" = "ปัจจุบัน";
 "scrape_step_metadata" = "ข้อมูลเพลง";
 "scrape_step_source" = "เขียนกลับไปยังแหล่งเพลง";

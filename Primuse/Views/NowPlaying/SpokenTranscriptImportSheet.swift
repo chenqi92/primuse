@@ -96,6 +96,8 @@ struct SpokenTranscriptImportSheet: View {
                 Task { await commit(plan) }
             }
             .disabled(plan.rows.isEmpty)
+        case .done(let outcome) where !outcome.failed.isEmpty:
+            Button("retry") { Task { await retry(outcome) } }
         case .done:
             Button("done") { dismiss() }
                 #if os(macOS)
@@ -143,25 +145,55 @@ struct SpokenTranscriptImportSheet: View {
             ))
         }
         let skipped = result.skipped.map {
-            SpokenTranscriptImportPlan.Skipped(fileIndex: $0.fileIndex, fileName: files[$0.fileIndex].name, reason: $0.reason)
+            SpokenTranscriptImportPlan.Skipped(
+                fileIndex: $0.fileIndex, fileName: files[$0.fileIndex].name, reason: $0.reason,
+                isGarbled: files[$0.fileIndex].isGarbled
+            )
         }
         phase = .review(SpokenTranscriptImportPlan(rows: rows, skipped: skipped))
     }
 
-    private func commit(_ plan: SpokenTranscriptImportPlan) async {
+    private func commit(_ plan: SpokenTranscriptImportPlan, alreadyImported: Int = 0) async {
         phase = .importing
-        var imported = 0
-        for row in plan.rows {
-            guard await MetadataAssetStore.shared.cacheLyrics(
-                row.lines, forSongID: row.song.id, force: true, origin: .user
-            ) else {
+        let failed = await SpokenTranscriptImportWriter.save(plan.rows)
+        let outcome = SpokenTranscriptImportOutcome(
+            imported: alreadyImported + plan.rows.count - failed.count, failed: failed
+        )
+        plog("📜 imported \(outcome.imported) transcript(s) into '\(request.title)' failed=\(failed.count)")
+        phase = .done(outcome)
+    }
+
+    private func retry(_ outcome: SpokenTranscriptImportOutcome) async {
+        await commit(SpokenTranscriptImportPlan(rows: outcome.failed, skipped: []), alreadyImported: outcome.imported)
+    }
+}
+
+/// 一批文字稿写完的结果。没存成的留着,可以再试。
+struct SpokenTranscriptImportOutcome {
+    let imported: Int
+    let failed: [SpokenTranscriptImportPlan.Row]
+}
+
+enum SpokenTranscriptImportWriter {
+    /// 逐份存进 Primuse,返回没存成的。同一章的文字稿可能正在被别处写(自动读取、另一处保存),隔一下再试两次。
+    @MainActor
+    static func save(
+        _ rows: [SpokenTranscriptImportPlan.Row], store: MetadataAssetStore = .shared
+    ) async -> [SpokenTranscriptImportPlan.Row] {
+        var failed: [SpokenTranscriptImportPlan.Row] = []
+        for row in rows {
+            var saved = false
+            for attempt in 0..<3 where !saved {
+                if attempt > 0 { try? await Task.sleep(for: .milliseconds(200)) }
+                saved = await store.cacheLyrics(row.lines, forSongID: row.song.id, force: true, origin: .user)
+            }
+            guard saved else {
+                failed.append(row)
                 continue
             }
-            imported += 1
             NotificationCenter.default.post(name: .primuseLyricsDidChange, object: row.song.id)
         }
-        plog("📜 imported \(imported) transcript(s) into '\(request.title)'")
-        phase = .done(imported)
+        return failed
     }
 }
 
@@ -170,10 +202,11 @@ enum SpokenTranscriptImportPhase {
     case reading
     case review(SpokenTranscriptImportPlan)
     case importing
-    case done(Int)
+    case done(SpokenTranscriptImportOutcome)
 
+    /// 全部存成后只剩「完成」;有没存成的,留着「取消」给不想再试的人关掉。
     var hidesCancelButton: Bool {
-        if case .done = self { return true }
+        if case .done(let outcome) = self { return outcome.failed.isEmpty }
         return false
     }
 }
@@ -192,6 +225,8 @@ struct SpokenTranscriptImportPlan {
         let fileIndex: Int
         let fileName: String
         let reason: SpokenTranscriptImportMatcher.SkipReason
+        /// 读得出来,但大半是乱码。
+        var isGarbled = false
 
         var id: Int { fileIndex }
     }
@@ -220,9 +255,22 @@ private struct SpokenTranscriptImportContent: View {
             }
         case .review(let plan):
             SpokenTranscriptImportReview(plan: plan, onChoose: onChoose)
-        case .done(let count):
-            Section {
-                Text(verbatim: String(format: String(localized: "transcript_import_done %lld"), Int64(count)))
+        case .done(let outcome):
+            if outcome.imported > 0 {
+                Section {
+                    Text(verbatim: String(format: String(localized: "transcript_import_done %lld"), Int64(outcome.imported)))
+                }
+            }
+            if !outcome.failed.isEmpty {
+                Section {
+                    ForEach(outcome.failed) { row in
+                        SpokenTranscriptImportRowView(row: row)
+                    }
+                } header: {
+                    Text("transcript_import_failed_header")
+                } footer: {
+                    Text("transcript_import_failed_hint")
+                }
             }
         }
     }
@@ -325,6 +373,7 @@ private struct SpokenTranscriptImportSkippedRow: View {
 
     private var reasonKey: LocalizedStringKey {
         switch skipped.reason {
+        case .unreadable where skipped.isGarbled: "transcript_import_reason_garbled"
         case .unreadable: "transcript_import_reason_unreadable"
         case .noTrack: "transcript_import_reason_no_track"
         case .duplicate: "transcript_import_reason_duplicate"
@@ -338,6 +387,8 @@ enum SpokenTranscriptImportReader {
         let name: String
         /// 读不出能用的文字稿时为 nil。
         let lines: [LyricLine]?
+        /// 认得出一行行文字,但大半是乱码,没法用。
+        var isGarbled = false
 
         var level: LyricsTimingLevel? { lines.map(LyricsTimingLevel.init(lines:)) }
     }
@@ -354,8 +405,9 @@ enum SpokenTranscriptImportReader {
                       let text = SpokenTranscriptImportPolicy.decodeTranscriptText(data) else {
                     return LoadedFile(name: name, lines: nil)
                 }
-                let lines = LyricsContentParser.parseText(text)
-                return LoadedFile(name: name, lines: lines.isEmpty ? nil : lines)
+                let parsed = LyricsContentParser.parseText(text)
+                let lines = LossyDecodedLyricsRepair.usableImportedDocument(parsed)
+                return LoadedFile(name: name, lines: lines?.isEmpty == false ? lines : nil, isGarbled: lines == nil)
             }
         }.value
     }

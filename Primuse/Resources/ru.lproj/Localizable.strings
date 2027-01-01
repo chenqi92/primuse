@@ -8419,12 +8419,15 @@
 "transcript_import_skipped_header" = "Не будут импортированы";
 "transcript_import_reason_no_track" = "Нет подходящей главы";
 "transcript_import_reason_unreadable" = "Не удалось прочитать текст";
+"transcript_import_reason_garbled" = "Большая часть текста нечитаема. Сохраните файл в UTF-8 и попробуйте ещё раз.";
 "transcript_import_reason_duplicate" = "Для этой главы уже есть более подходящий файл";
 "transcript_import_replaces_edit" = "Заменит текст, который вы редактировали для этой главы";
 "transcript_import_confirm %lld" = "Импортировать: %lld";
 "transcript_import_no_match" = "Ни один из этих файлов не подходит к главам этой книги. Имя файла должно совпадать с аудиофайлом главы или содержать номер главы.";
 "transcript_import_done %lld" = "Импортировано текстов: %lld.";
 "transcript_import_footer" = "Импортированные тексты считаются вашими: тексты с сервера не заменяют их автоматически. Чтобы использовать серверный, выберите «Заново загрузить текст с сервера» в меню «Ещё» плеера.";
+"transcript_import_failed_header" = "Не сохранено";
+"transcript_import_failed_hint" = "Не удалось сохранить на этом устройстве. Проверьте свободное место и попробуйте ещё раз.";
 "scrape_badge_current" = "Текущее";
 "scrape_step_metadata" = "Сведения о треке";
 "scrape_step_source" = "Запись в источник";

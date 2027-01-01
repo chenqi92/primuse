@@ -117,6 +117,42 @@ public enum LossyDecodedLyricsRepair {
         return isDamaged(kept) ? nil : kept
     }
 
+    /// 用户自己挑来导入的文件。语音识别、翻译工具写字幕时常把一个字截成两半,几百句里夹着一两处坏字:
+    /// 只去掉坏字,那一句照样留着;小半句以上都坏了的整行去掉。坏行占了多数是整份文件的编码就不对,返回 nil。
+    public static func usableImportedDocument(_ lines: [LyricLine]) -> [LyricLine]? {
+        guard isDamaged(lines) else { return lines }
+        guard withoutDamagedLines(lines) != nil else { return nil }
+        return withoutDamagedLines(lines.map(strippingStrayReplacements))
+    }
+
+    /// 坏字不超过这一处文字的这么多时算零星夹着的。一个汉字截断最多留下三个替换符,短句里占比也不小。
+    private static let strayReplacementRatio = 0.4
+
+    private static func strippingStrayReplacements(_ text: String) -> String {
+        let scalars = text.unicodeScalars.filter { !$0.properties.isWhitespace }
+        let damaged = scalars.count { $0 == replacement }
+        guard damaged > 0, Double(damaged) <= Double(scalars.count) * strayReplacementRatio else { return text }
+        return removingReplacements(text)
+    }
+
+    private static func removingReplacements(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 != replacement }))
+    }
+
+    private static func strippingStrayReplacements(_ original: LyricLine) -> LyricLine {
+        var line = original
+        visitTexts(of: &line) { $0 = strippingStrayReplacements($0) }
+        // 整句认定是零星坏字,拆开的逐字也照着去掉:单独看一个字块时它可能全是坏字。
+        if line.text != original.text {
+            line.syllables = original.syllables?.compactMap { syllable in
+                var kept = syllable
+                kept.text = removingReplacements(syllable.text)
+                return kept.text.isEmpty ? nil : kept
+            }
+        }
+        return line
+    }
+
     // MARK: - 乱码的产生过程
 
     /// 候选文字的写法: 原样、转简体、转繁体。转出来和原样一样时算同时属于几种。

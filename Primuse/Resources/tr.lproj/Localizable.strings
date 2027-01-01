@@ -8419,12 +8419,15 @@
 "transcript_import_skipped_header" = "İçe aktarılmayacak";
 "transcript_import_reason_no_track" = "Eşleşen bölüm yok";
 "transcript_import_reason_unreadable" = "Metin okunamadı";
+"transcript_import_reason_garbled" = "Metnin çoğu bozuk. Dosyayı UTF-8 olarak kaydedip yeniden deneyin.";
 "transcript_import_reason_duplicate" = "Bu bölüm için daha uygun bir dosya zaten var";
 "transcript_import_replaces_edit" = "Bu bölümde düzenlediğiniz metnin yerine geçer";
 "transcript_import_confirm %lld" = "%lld dosyayı içe aktar";
 "transcript_import_no_match" = "Bu dosyaların hiçbiri bu kitabın bölümleriyle eşleşmiyor. Dosya adı, bölümün ses dosyasıyla aynı olmalı ya da bölüm numarasını içermeli.";
 "transcript_import_done %lld" = "%lld metin içe aktarıldı.";
 "transcript_import_footer" = "İçe aktarılan metinler size ait sayılır: sunucudaki metinler bunların yerine otomatik olarak geçmez. Bunun yerine sunucudakini kullanmak için oynatıcının “Daha Fazla” menüsünde “Metni sunucudan yeniden yükle”yi seçin.";
+"transcript_import_failed_header" = "Kaydedilmedi";
+"transcript_import_failed_hint" = "Bunlar bu aygıta kaydedilemedi. Boş alanı denetleyip yeniden deneyin.";
 "scrape_badge_current" = "Geçerli";
 "scrape_step_metadata" = "Şarkı bilgileri";
 "scrape_step_source" = "Müzik kaynağına yaz";

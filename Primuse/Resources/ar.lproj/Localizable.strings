@@ -8419,12 +8419,15 @@
 "transcript_import_skipped_header" = "لن تُستورد";
 "transcript_import_reason_no_track" = "لا يوجد فصل مطابق";
 "transcript_import_reason_unreadable" = "تعذّرت قراءة النص";
+"transcript_import_reason_garbled" = "معظم النص غير مقروء. احفظ الملف بترميز UTF-8 ثم حاول مرة أخرى.";
 "transcript_import_reason_duplicate" = "يوجد بالفعل ملف أنسب لهذا الفصل";
 "transcript_import_replaces_edit" = "سيحلّ محلّ نص حرّرته لهذا الفصل";
 "transcript_import_confirm %lld" = "استيراد %lld";
 "transcript_import_no_match" = "لا يطابق أيٌّ من هذه الملفات فصلًا في هذا الكتاب. يجب أن يحمل الملف اسم ملف الصوت للفصل أو أن يتضمن رقم الفصل.";
 "transcript_import_done %lld" = "تم استيراد %lld من النصوص.";
 "transcript_import_footer" = "تُعدّ النصوص المستوردة نصوصك أنت: لن تحلّ نصوص الخادم محلّها تلقائيًا. لاستخدام نص الخادم بدلًا منها، اختر «إعادة تحميل النص من الخادم» في قائمة «المزيد» في المشغّل.";
+"transcript_import_failed_header" = "لم تُحفظ";
+"transcript_import_failed_hint" = "تعذّر حفظ هذه النصوص على هذا الجهاز. تحقق من المساحة المتوفرة ثم حاول مرة أخرى.";
 "scrape_badge_current" = "الحالي";
 "scrape_step_metadata" = "معلومات الأغنية";
 "scrape_step_source" = "الكتابة إلى مصدر الموسيقى";

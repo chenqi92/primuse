@@ -8490,12 +8490,15 @@
 "transcript_import_skipped_header" = "不會匯入";
 "transcript_import_reason_no_track" = "沒有對得上的章節";
 "transcript_import_reason_unreadable" = "讀不出文字稿";
+"transcript_import_reason_garbled" = "大部分文字是亂碼。把檔案另存為 UTF-8 再試。";
 "transcript_import_reason_duplicate" = "這一章已有更合適的一份";
 "transcript_import_replaces_edit" = "會取代這一章你編輯過的文字稿";
 "transcript_import_confirm %lld" = "匯入 %lld 份";
 "transcript_import_no_match" = "這些檔案和這本書的章節一份也對不上。檔名要和章節的音訊檔同名，或者帶著章節的編號。";
 "transcript_import_done %lld" = "已匯入 %lld 份文字稿。";
 "transcript_import_footer" = "匯入的文字稿算作你自己提供的：伺服器上的文字稿不會自動取代它。想改用伺服器上的，在播放頁「更多」裡點「重新讀取伺服器文字稿」。";
+"transcript_import_failed_header" = "沒有存成";
+"transcript_import_failed_hint" = "這幾份沒能存到這台裝置上。看看剩餘空間夠不夠，再試一次。";
 "scrape_badge_current" = "目前";
 "scrape_step_metadata" = "歌曲資訊";
 "scrape_step_source" = "寫回音樂來源";

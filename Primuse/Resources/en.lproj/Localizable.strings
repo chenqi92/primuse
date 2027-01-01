@@ -8282,12 +8282,15 @@
 "transcript_import_skipped_header" = "Won’t Be Imported";
 "transcript_import_reason_no_track" = "No matching chapter";
 "transcript_import_reason_unreadable" = "Couldn’t read a transcript";
+"transcript_import_reason_garbled" = "Most of the text is garbled. Save the file as UTF-8 and try again.";
 "transcript_import_reason_duplicate" = "A better match for this chapter is already included";
 "transcript_import_replaces_edit" = "Replaces a transcript you edited for this chapter";
 "transcript_import_confirm %lld" = "Import %lld";
 "transcript_import_no_match" = "None of these files match a chapter of this book. A file needs the same name as the chapter’s audio file, or the chapter’s number in its name.";
 "transcript_import_done %lld" = "Imported %lld transcripts.";
 "transcript_import_footer" = "Imported transcripts count as your own: transcripts on the server won’t replace them automatically. To use the server’s instead, choose Reload Transcript from Server in the player’s More menu.";
+"transcript_import_failed_header" = "Not Saved";
+"transcript_import_failed_hint" = "These couldn’t be saved on this device. Check that there’s free space, then try again.";
 "scrape_badge_current" = "Current";
 "scrape_step_metadata" = "Song Info";
 "scrape_step_source" = "Write to Music Source";

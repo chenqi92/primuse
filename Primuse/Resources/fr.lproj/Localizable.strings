@@ -8513,12 +8513,15 @@
 "transcript_import_skipped_header" = "Ne seront pas importés";
 "transcript_import_reason_no_track" = "Aucun chapitre correspondant";
 "transcript_import_reason_unreadable" = "Transcription illisible";
+"transcript_import_reason_garbled" = "Le texte est en grande partie illisible. Enregistrez le fichier en UTF-8, puis réessayez.";
 "transcript_import_reason_duplicate" = "Un fichier plus adapté est déjà retenu pour ce chapitre";
 "transcript_import_replaces_edit" = "Remplace une transcription que vous avez modifiée pour ce chapitre";
 "transcript_import_confirm %lld" = "Importer %lld";
 "transcript_import_no_match" = "Aucun de ces fichiers ne correspond à un chapitre de ce livre. Un fichier doit porter le même nom que l’audio du chapitre, ou contenir le numéro du chapitre.";
 "transcript_import_done %lld" = "%lld transcriptions importées.";
 "transcript_import_footer" = "Les transcriptions importées sont considérées comme les vôtres : celles du serveur ne les remplacent pas automatiquement. Pour utiliser celle du serveur, choisissez « Recharger la transcription du serveur » dans le menu « Plus » du lecteur.";
+"transcript_import_failed_header" = "Non enregistrées";
+"transcript_import_failed_hint" = "Impossible de les enregistrer sur cet appareil. Vérifiez l’espace disponible, puis réessayez.";
 "scrape_badge_current" = "Actuel";
 "scrape_step_metadata" = "Infos du morceau";
 "scrape_step_source" = "Écrire dans la source";

@@ -8419,12 +8419,15 @@
 "transcript_import_skipped_header" = "No se importarán";
 "transcript_import_reason_no_track" = "No coincide con ningún capítulo";
 "transcript_import_reason_unreadable" = "No se pudo leer la transcripción";
+"transcript_import_reason_garbled" = "La mayor parte del texto es ilegible. Guarda el archivo como UTF-8 e inténtalo de nuevo.";
 "transcript_import_reason_duplicate" = "Ya hay un archivo más adecuado para este capítulo";
 "transcript_import_replaces_edit" = "Reemplaza una transcripción que editaste para este capítulo";
 "transcript_import_confirm %lld" = "Importar %lld";
 "transcript_import_no_match" = "Ninguno de estos archivos coincide con un capítulo de este libro. El archivo debe llamarse igual que el audio del capítulo o incluir el número del capítulo.";
 "transcript_import_done %lld" = "Se importaron %lld transcripciones.";
 "transcript_import_footer" = "Las transcripciones importadas cuentan como tuyas: las del servidor no las reemplazan automáticamente. Para usar la del servidor, elige “Volver a cargar transcripción del servidor” en el menú “Más” del reproductor.";
+"transcript_import_failed_header" = "No se guardaron";
+"transcript_import_failed_hint" = "No se pudieron guardar en este dispositivo. Revisa que haya espacio libre e inténtalo de nuevo.";
 "scrape_badge_current" = "Actual";
 "scrape_step_metadata" = "Info de la canción";
 "scrape_step_source" = "Escribir en la fuente";

@@ -8606,12 +8606,15 @@
 "transcript_import_skipped_header" = "不会导入";
 "transcript_import_reason_no_track" = "没有对得上的章节";
 "transcript_import_reason_unreadable" = "读不出文字稿";
+"transcript_import_reason_garbled" = "大部分文字是乱码。把文件另存为 UTF-8 再试。";
 "transcript_import_reason_duplicate" = "这一章已有更合适的一份";
 "transcript_import_replaces_edit" = "会替换这一章你编辑过的文字稿";
 "transcript_import_confirm %lld" = "导入 %lld 份";
 "transcript_import_no_match" = "这些文件和这本书的章节一份也对不上。文件名要和章节的音频文件同名，或者带着章节的编号。";
 "transcript_import_done %lld" = "已导入 %lld 份文字稿。";
 "transcript_import_footer" = "导入的文字稿算作你自己提供的：服务器上的文字稿不会自动替换它。想改用服务器上的，在播放页「更多」里点「重新读取服务器文字稿」。";
+"transcript_import_failed_header" = "没有存成";
+"transcript_import_failed_hint" = "这几份没能存到这台设备上。看看剩余空间够不够，再试一次。";
 "scrape_badge_current" = "当前";
 "scrape_step_metadata" = "歌曲信息";
 "scrape_step_source" = "写回音乐源";

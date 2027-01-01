@@ -8513,12 +8513,15 @@
 "transcript_import_skipped_header" = "Wird nicht importiert";
 "transcript_import_reason_no_track" = "Kein passendes Kapitel";
 "transcript_import_reason_unreadable" = "Kein lesbares Transkript";
+"transcript_import_reason_garbled" = "Der Text ist größtenteils unlesbar. Speichere die Datei als UTF-8 und versuche es erneut.";
 "transcript_import_reason_duplicate" = "Für dieses Kapitel ist schon eine passendere Datei dabei";
 "transcript_import_replaces_edit" = "Ersetzt ein Transkript, das du für dieses Kapitel bearbeitet hast";
 "transcript_import_confirm %lld" = "%lld importieren";
 "transcript_import_no_match" = "Keine dieser Dateien passt zu einem Kapitel dieses Buchs. Eine Datei braucht denselben Namen wie die Audiodatei des Kapitels oder die Kapitelnummer im Namen.";
 "transcript_import_done %lld" = "%lld Transkripte importiert.";
 "transcript_import_footer" = "Importierte Transkripte gelten als deine eigenen: Transkripte vom Server ersetzen sie nicht automatisch. Um stattdessen das vom Server zu verwenden, wähle im Player unter „Mehr“ die Option „Transkript vom Server neu laden“.";
+"transcript_import_failed_header" = "Nicht gespeichert";
+"transcript_import_failed_hint" = "Diese Dateien konnten nicht auf diesem Gerät gespeichert werden. Prüfe den freien Speicherplatz und versuche es erneut.";
 "scrape_badge_current" = "Aktuell";
 "scrape_step_metadata" = "Titelinfos";
 "scrape_step_source" = "In Musikquelle schreiben";
