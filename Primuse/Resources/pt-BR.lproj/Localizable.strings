@@ -9416,6 +9416,11 @@
 "vinyl_pressing_picture" = "Picture Disc";
 "vinyl_pressing_classic" = "Preto clássico";
 "vinyl_cover_rotates" = "Girar capa";
+"turntable_lyrics_transition" = "Transição para a letra";
+"turntable_lyrics_transition_groove" = "Sulcos em versos";
+"turntable_lyrics_transition_sleeve" = "Para a capa";
+"turntable_lyrics_transition_horizon" = "Disco de perto";
+"turntable_lyrics_transition_description" = "Sulcos em versos: os sulcos se desenrolam e viram cada linha da letra. Para a capa: o disco desliza para dentro da capa, que voa para o canto. Disco de perto: o disco cresce e continua girando atrás da letra, o que gasta mais bateria. Com Reduzir Movimento ativado, é só um esmaecimento.";
 "duo_era_evolution" = "Era da vitrola";
 "duo_era_antique" = "Gramofone clássico";
 "duo_era_vintage" = "Vitrola maleta retrô";

@@ -9510,6 +9510,11 @@
 "vinyl_pressing_picture" = "Vinyle illustré";
 "vinyl_pressing_classic" = "Noir classique";
 "vinyl_cover_rotates" = "Faire tourner la pochette";
+"turntable_lyrics_transition" = "Transition vers les paroles";
+"turntable_lyrics_transition_groove" = "Des sillons aux mots";
+"turntable_lyrics_transition_sleeve" = "Dans la pochette";
+"turntable_lyrics_transition_horizon" = "Disque en gros plan";
+"turntable_lyrics_transition_description" = "Des sillons aux mots : les sillons se déroulent et deviennent chaque ligne des paroles. Dans la pochette : le disque glisse dans sa pochette, qui s’envole dans le coin. Disque en gros plan : le disque grandit et continue de tourner derrière les paroles, ce qui consomme plus de batterie. Avec Réduire les animations, c’est un simple fondu.";
 "duo_era_evolution" = "Époque de la platine";
 "duo_era_antique" = "Gramophone à pavillon";
 "duo_era_vintage" = "Électrophone valise";

@@ -9279,6 +9279,11 @@
 "vinyl_pressing_picture" = "Picture Disc";
 "vinyl_pressing_classic" = "Classic Black";
 "vinyl_cover_rotates" = "Rotate Artwork";
+"turntable_lyrics_transition" = "Transition to Lyrics";
+"turntable_lyrics_transition_groove" = "Grooves to Lines";
+"turntable_lyrics_transition_sleeve" = "Into the Sleeve";
+"turntable_lyrics_transition_horizon" = "Record Close-Up";
+"turntable_lyrics_transition_description" = "Grooves to Lines: the grooves unroll into the lines of the lyrics. Into the Sleeve: the record slips into its sleeve, which flies to the corner. Record Close-Up: the record grows and keeps turning behind the lyrics, which uses more battery. With Reduce Motion on, it’s a simple fade.";
 "duo_era_evolution" = "Turntable Era";
 "duo_era_antique" = "Antique Horn Gramophone";
 "duo_era_vintage" = "Vintage Suitcase Player";

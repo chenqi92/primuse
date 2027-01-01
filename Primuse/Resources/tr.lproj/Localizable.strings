@@ -9416,6 +9416,11 @@
 "vinyl_pressing_picture" = "Resimli Plak";
 "vinyl_pressing_classic" = "Klasik Siyah";
 "vinyl_cover_rotates" = "Kapağı Döndür";
+"turntable_lyrics_transition" = "Şarkı sözlerine geçiş";
+"turntable_lyrics_transition_groove" = "Oluklardan satırlara";
+"turntable_lyrics_transition_sleeve" = "Kılıfına";
+"turntable_lyrics_transition_horizon" = "Plağa yakından";
+"turntable_lyrics_transition_description" = "Oluklardan satırlara: Oluklar açılıp şarkı sözlerinin satırlarına dönüşür. Kılıfına: Plak kılıfına girer, kılıf köşeye uçar. Plağa yakından: Plak büyür ve sözlerin arkasında dönmeye devam eder, bu daha çok pil kullanır. Hareketi Azalt açıkken yalnızca yumuşak geçiş yapılır.";
 "duo_era_evolution" = "Gramofon Evrimi";
 "duo_era_antique" = "Borulu Klasik Gramofon";
 "duo_era_vintage" = "Retro Çanta Pikap";

@@ -400,6 +400,7 @@ struct ProMotionTonearmRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ view: ProMotionTonearmUIView, context: Context) {
+        context.environment.immersiveVinylRotation?.arm = view
         view.apply(
             stageSize: stageSize, isPlaying: isPlaying, isSurfaceAwake: isSurfaceAwake,
             isLiftedForSwitch: isLiftedForSwitch, isLight: isLight, reduceMotion: reduceMotion,
@@ -447,6 +448,10 @@ final class ProMotionTonearmUIView: UIView {
 
     private var currentAngle: Double = 0
     private var currentLift: Double = 1
+    /// 切到歌词时抬针归位的程度,0 照常、1 停回臂架(`TurntableLyricsMotion`)。
+    var parking: Double = 0 {
+        didSet { if parking != oldValue { applyTransformPose() } }
+    }
     private var initializedPose = false
     private var lastTimestamp: CFTimeInterval?
 
@@ -625,15 +630,16 @@ final class ProMotionTonearmUIView: UIView {
 
     private func applyTransformPose() {
         let s = max(min(renderedSize.width, renderedSize.height), 1)
-        let rad = CGFloat(currentAngle * 0.72 * .pi / 180.0)
-        let scale = CGFloat(1.0 + currentLift * 0.016)
-        let drop = s * CGFloat(0.013 + currentLift * 0.022)
+        let angle = currentAngle + (-3 - currentAngle) * parking, lift = max(currentLift, parking)
+        let rad = CGFloat(angle * 0.72 * .pi / 180.0)
+        let scale = CGFloat(1.0 + lift * 0.016)
+        let drop = s * CGFloat(0.013 + lift * 0.022)
 
         armView.transform = CGAffineTransform(translationX: parallaxOffset.width, y: parallaxOffset.height)
             .rotated(by: rad)
             .scaledBy(x: scale, y: scale)
         shadowView.transform = CGAffineTransform(translationX: -drop * 0.72, y: drop).rotated(by: rad)
-        shadowView.alpha = CGFloat(0.24 - currentLift * 0.08)
+        shadowView.alpha = CGFloat(0.24 - lift * 0.08)
     }
 
     private func rebuildBitmapsAndLayout(stageSize: CGSize, isLight: Bool) {

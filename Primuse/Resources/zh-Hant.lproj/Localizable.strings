@@ -9487,6 +9487,11 @@
 "vinyl_pressing_picture" = "全盤畫膠";
 "vinyl_pressing_classic" = "經典黑膠";
 "vinyl_cover_rotates" = "封面跟隨旋轉";
+"turntable_lyrics_transition" = "切到歌詞的動畫";
+"turntable_lyrics_transition_groove" = "聲紋化詞";
+"turntable_lyrics_transition_sleeve" = "收盤入套";
+"turntable_lyrics_transition_horizon" = "推近唱片";
+"turntable_lyrics_transition_description" = "聲紋化詞：聲槽一圈圈展開，落成每一行歌詞。收盤入套：唱片滑進封套，封套飛到左上角。推近唱片：唱片放大，沉到歌詞後面繼續轉，歌詞頁會更耗電。系統開啟「減少動態效果」時只做淡入淡出。";
 "duo_era_evolution" = "留聲機形態演變";
 "duo_era_antique" = "古典號角留聲機";
 "duo_era_vintage" = "復古箱式唱機";

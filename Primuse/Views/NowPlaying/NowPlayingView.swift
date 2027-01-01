@@ -1300,6 +1300,7 @@ final class NowPlayingLyricsPresentation {
     var isSurfaceAwake = true
     /// 顶上正问着「歌词对不上」（`NowPlayingLyricsCheck`）。
     var showsCheckPrompt = false
+    @ObservationIgnored let turntable = TurntableLyricsMotion()
     var hiddenRowLimit: Int?
     // 收起时只记下原来的任务输入。休眠状态已经触发更新，快照本身不应再刷新整页。
     @ObservationIgnored fileprivate var dormantSubject: NowPlayingView.LyricTaskSubject?
@@ -1766,6 +1767,7 @@ struct NowPlayingView: View {
         get { lyricsPresentation.isVisible }
         nonmutating set {
             guard lyricsPresentation.isVisible != newValue else { return }
+            lyricsPresentation.turntable.lyricsWillChange(to: newValue)
             lyricsPresentation.isVisible = newValue
         }
     }
@@ -9570,7 +9572,9 @@ struct NowPlayingView: View {
                             isCoverPlacement: placement == .cover, isPlaying: isArtworkPlaying,
                             isSurfaceAwake: isAnimVisible && isVisualSceneActive,
                             loadsHighResolution: isPresentationSettled, isLightAppearance: appearance.isLight,
-                            tonearmInteraction: turntableTonearmInteraction
+                            tonearmInteraction: turntableTonearmInteraction, presentation: lyricsPresentation,
+                            sharesLyrics: usesPersistentPhoneLyrics && anchors[.compactLyrics] != nil, coverSlot: anchors[.cover].map { geometry[$0.bounds] },
+                            compactSlot: anchors[.compactLyrics].map { .init(rect: geometry[$0.bounds], cornerRadius: $0.cornerRadius, shadow: $0.shadow) }
                         )
                     } else {
                         #if os(iOS)
@@ -16546,11 +16550,6 @@ struct NowPlayingArtworkLyricSlot: View {
     }
 }
 
-/// 见 `LyricsScrollView.rowAnchorYs`。
-final class LyricRowAnchorYs {
-    var values: [Int: CGFloat] = [:]
-}
-
 /// 拖动歌词时横在定位线上的标尺：一根两端淡出的细线，时间和播放键收在歌词
 /// 对齐方向的另一侧，尽量不压住正在看的那句。
 struct LyricsBrowseTimeline: View {
@@ -17063,7 +17062,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             lastLyricRowTapAt = .distantPast
             lastSurfaceLongPressAt = .distantPast
             resetLyricsInteraction()
-            rowAnchorYs.values.removeAll()
+            rowAnchorYs.removeAll()
             scrollRestoreState.invalidate()
             handoffTracker.lastAdvance = -.infinity
         }
@@ -17297,7 +17296,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                         viewportHeight: geometry.containerSize.height
                     )
                 } action: { _, metrics in
-                    handoffTracker.metrics = metrics
+                    handoffTracker.metrics = metrics; rowAnchorYs.noteScroll(metrics, motion: presentation?.turntable)
                     collapseChromeIfScrolledUp(offsetY: metrics.offsetY)
                 }
                 .onScrollPhaseChange { oldPhase, newPhase, context in
@@ -17325,7 +17324,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             }
         }
         .clipped()
-        .mask(LyricsViewportFadeMask(activity: headerActivity, badgeState: lyricsInfoBadgeState, hasCompanionControls: hasCompanionTopControls))
+        .mask(LyricsViewportFadeMask(activity: headerActivity, badgeState: lyricsInfoBadgeState, hasCompanionControls: hasCompanionTopControls).modifier(TurntableLyricsWipe()))
     }
 
     private var smoothWordLyricsView: some View {
@@ -17369,7 +17368,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                         viewportHeight: geometry.containerSize.height
                     )
                 } action: { _, metrics in
-                    handoffTracker.metrics = metrics
+                    handoffTracker.metrics = metrics; rowAnchorYs.noteScroll(metrics, motion: presentation?.turntable)
                     collapseChromeIfScrolledUp(offsetY: metrics.offsetY)
                 }
                 .onScrollPhaseChange { oldPhase, newPhase, context in
@@ -17395,7 +17394,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             }
         }
         .clipped()
-        .mask(LyricsViewportFadeMask(activity: headerActivity, badgeState: lyricsInfoBadgeState, hasCompanionControls: hasCompanionTopControls))
+        .mask(LyricsViewportFadeMask(activity: headerActivity, badgeState: lyricsInfoBadgeState, hasCompanionControls: hasCompanionTopControls).modifier(TurntableLyricsWipe()))
         .simultaneousGesture(
             MagnifyGesture()
                 .onChanged { value in
@@ -18153,10 +18152,9 @@ struct LyricsScrollView: View, @MainActor Equatable {
             .if(!usesLazyRows) { $0.id(LyricsScrollTarget.line(id: line.id)) }
             .opacity(browsedOpacity(index: index, base: activity.opacity))
             .blur(radius: inactiveLyricBlurRadius(for: index))
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                Self.rowAnchorY(proxy.frame(in: .named(Self.lyricsContentSpace)))
-            } action: { y in
-                rowAnchorYs.values[index] = y
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.lyricsContentSpace)) } action: { frame in
+                rowAnchorYs.record(.init(frame: frame, text: line.text, fontSize: Self.lyricsLayoutBaseSize * CGFloat(effectiveLyricsScale),
+                                         alignment: alignment.scaleAnchor(in: lyricLayoutDirection).x), index: index, anchorY: Self.rowAnchorY(frame))
             }
             .padding(.vertical, 5)
 
@@ -19570,13 +19568,9 @@ private struct NowPlayingMiddlePaneVisibility: ViewModifier {
             .accessibilityHidden(!isShown)
             .transaction { $0.animation = nil }
             .opacity(isShown ? 1 : 0)
-            .animation(
-                NowPlayingLyricsHandoffAnimation.opacity(
-                    appearing: isShown,
-                    reduceMotion: reduceMotion
-                ),
-                value: isShown
-            )
+            .animation(presentation.turntable.paneAnimation(
+                appearing: isShown, isLyricsPane: showsWhenLyricsVisible, reduceMotion: reduceMotion
+            ), value: isShown)
     }
 }
 
@@ -19652,18 +19646,16 @@ private struct PlayerLyricsSurfaceVisibility: ViewModifier {
     func body(content: Content) -> some View {
         let isVisible = presentation?.isVisible ?? isVisible
         let showsContent = isVisible && hasViewport
+        // 唱盘切歌词时露多少由转场逐帧说了算，这里只管挂着。
+        let isDriven = presentation?.turntable.drivesLyrics == true && hasViewport
         content
+            .environment(\.turntableLyricsMotion, presentation?.turntable)
             .allowsHitTesting(showsContent && allowsInteraction)
             .accessibilityHidden(!showsContent || !allowsInteraction)
             .transaction(value: showsContent) { $0.animation = nil }
-            .opacity(showsContent ? 1 : 0)
-            .animation(
-                NowPlayingLyricsHandoffAnimation.opacity(
-                    appearing: showsContent,
-                    reduceMotion: reduceMotion
-                ),
-                value: showsContent
-            )
+            .opacity(showsContent || isDriven ? 1 : 0)
+            .animation(isDriven ? nil : NowPlayingLyricsHandoffAnimation.opacity(appearing: showsContent, reduceMotion: reduceMotion), value: showsContent)
+            .modifier(TurntableLyricsReveal(motion: presentation?.turntable))
     }
 }
 
@@ -19690,6 +19682,7 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
         let preparing = !shouldMount && mountsHiddenViewport && prewarmMotion?.isHeld == false
         let resolved = shouldMount ? (viewport ?? retainedViewport ?? prewarmViewport) : nil
         ZStack {
+            TurntableDeckBehindLyrics(motion: presentation?.turntable)
             if let resolved {
                 PlayerRetainedLyricsContent(source: source, collapsesChrome: resolved.collapsesChrome)
                     .frame(width: max(0, resolved.rect.width), height: max(0, resolved.rect.height))
@@ -19717,7 +19710,7 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
         .onChange(of: [viewport, resolved], initial: true) { _, _ in
             if resolved != nil, !hasMountedContent { hasMountedContent = true }
             // 封面页没有歌词槽位时保留最后的尺寸和原生滚动视图，淡出时不压成零尺寸。
-            if let viewport, viewport.rect.width > 0, viewport.rect.height > 0 { retainedViewport = viewport }
+            if let viewport, viewport.rect.width > 0, viewport.rect.height > 0 { retainedViewport = viewport; presentation?.turntable.lyricsRectChanged(to: viewport.rect) }
         }
     }
 }

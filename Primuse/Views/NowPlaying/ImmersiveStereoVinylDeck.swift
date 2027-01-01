@@ -99,6 +99,20 @@ struct ImmersiveDiscFace {
 @MainActor @Observable
 final class ImmersiveVinylRotation {
     var radians: Double = 0
+    /// 转盘和唱臂自己的图层,给切歌词的转场直接摆位置(`TurntableLyricsMotion`)。
+    @ObservationIgnored fileprivate(set) weak var surface: AnyObject?
+    @ObservationIgnored weak var arm: AnyObject?
+    @ObservationIgnored var surfaceDidAttach: (@MainActor () -> Void)?
+    /// 画面放得很大时按几倍密度画。
+    @ObservationIgnored var resolutionBoost: Double = 1
+}
+
+extension ImmersiveVinylRotation {
+    func attach(surface: AnyObject) {
+        guard self.surface !== surface else { return }
+        self.surface = surface
+        surfaceDidAttach?()
+    }
 }
 
 /// 平面和立体唱台切换时会短暂共存，各自的封面只读自己的转盘。

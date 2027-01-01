@@ -9510,6 +9510,11 @@
 "vinyl_pressing_picture" = "Picture Disc";
 "vinyl_pressing_classic" = "Klassisches Schwarz";
 "vinyl_cover_rotates" = "Cover mitdrehen";
+"turntable_lyrics_transition" = "Übergang zum Songtext";
+"turntable_lyrics_transition_groove" = "Rillen zu Zeilen";
+"turntable_lyrics_transition_sleeve" = "In die Hülle";
+"turntable_lyrics_transition_horizon" = "Platte ganz nah";
+"turntable_lyrics_transition_description" = "Rillen zu Zeilen: Die Rillen rollen sich zu den Zeilen des Songtexts ab. In die Hülle: Die Platte gleitet in ihre Hülle, die in die Ecke fliegt. Platte ganz nah: Die Platte wird groß und dreht sich hinter dem Songtext weiter, das braucht mehr Akku. Ist „Bewegung reduzieren“ aktiv, wird nur überblendet.";
 "duo_era_evolution" = "Grammophon-Epoche";
 "duo_era_antique" = "Antikes Trichtergrammophon";
 "duo_era_vintage" = "Retro-Kofferplattenspieler";

@@ -9416,6 +9416,11 @@
 "vinyl_pressing_picture" = "Пікчер-диск";
 "vinyl_pressing_classic" = "Класичний чорний";
 "vinyl_cover_rotates" = "Обертати обкладинку";
+"turntable_lyrics_transition" = "Перехід до тексту";
+"turntable_lyrics_transition_groove" = "Доріжки в рядки";
+"turntable_lyrics_transition_sleeve" = "У конверт";
+"turntable_lyrics_transition_horizon" = "Платівка зблизька";
+"turntable_lyrics_transition_description" = "Доріжки в рядки: доріжки розгортаються й стають рядками тексту. У конверт: платівка ковзає в конверт, і він летить у куток. Платівка зблизька: платівка росте й далі обертається за текстом, це витрачає більше заряду. Якщо ввімкнено зменшення руху, буде просте згасання.";
 "duo_era_evolution" = "Еволюція грамофона";
 "duo_era_antique" = "Рупорний грамофон";
 "duo_era_vintage" = "Вінтажна валізка";

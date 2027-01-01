@@ -9510,6 +9510,11 @@
 "vinyl_pressing_picture" = "픽처 디스크";
 "vinyl_pressing_classic" = "클래식 블랙";
 "vinyl_cover_rotates" = "앨범 아트 회전";
+"turntable_lyrics_transition" = "가사로 전환하는 애니메이션";
+"turntable_lyrics_transition_groove" = "홈이 가사로";
+"turntable_lyrics_transition_sleeve" = "재킷 속으로";
+"turntable_lyrics_transition_horizon" = "레코드 가까이";
+"turntable_lyrics_transition_description" = "홈이 가사로: 레코드의 홈이 풀려 가사 한 줄 한 줄이 됩니다. 재킷 속으로: 레코드가 재킷에 들어가고 재킷이 왼쪽 위로 날아갑니다. 레코드 가까이: 레코드가 커져 가사 뒤에서 계속 돌며, 배터리를 더 사용합니다. 동작 줄이기가 켜져 있으면 페이드만 적용됩니다.";
 "duo_era_evolution" = "축음기 시대 변화";
 "duo_era_antique" = "클래식 혼 축음기";
 "duo_era_vintage" = "빈티지 케이스 턴테이블";

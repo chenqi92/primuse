@@ -62,6 +62,28 @@ struct FullBleedMiddleSofteningToggle: View {
     }
 }
 
+/// 唱盘样式下切到歌词用哪种动画。
+struct TurntableLyricsTransitionRow: View {
+    @AppStorage(TurntableLyricsTransitionStyle.storageKey)
+    private var rawValue = TurntableLyricsTransitionStyle.defaultValue.rawValue
+
+    var body: some View {
+        Picker(selection: Binding(
+            get: { TurntableLyricsTransitionStyle(storedValue: rawValue) },
+            set: { rawValue = $0.rawValue }
+        )) {
+            ForEach(TurntableLyricsTransitionStyle.allCases) { style in
+                Text(LocalizedStringKey(style.titleKey)).tag(style)
+            }
+        } label: {
+            SettingsInfoLabel("turntable_lyrics_transition") {
+                Text("turntable_lyrics_transition_description")
+            }
+        }
+        .accessibilityIdentifier("playerTurntableLyricsTransitionPicker")
+    }
+}
+
 struct ArtworkCardSizeSlider: View {
     @AppStorage private var storedScale: Double
 
@@ -191,6 +213,7 @@ struct MusicArtworkStyleSections: View {
             } else if style == .turntable {
                 ArtworkCardSizeSlider(key: NowPlayingArtworkCardSize.musicKey)
                 VinylPressingStyleSettingsRow()
+                TurntableLyricsTransitionRow()
             } else {
                 ArtworkCardSizeSlider(key: NowPlayingArtworkCardSize.musicKey)
                 ArtworkCardLookRows()

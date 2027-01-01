@@ -9416,6 +9416,11 @@
 "vinyl_pressing_picture" = "أسطوانة مصورة";
 "vinyl_pressing_classic" = "أسود كلاسيكي";
 "vinyl_cover_rotates" = "تدوير الغلاف";
+"turntable_lyrics_transition" = "الانتقال إلى الكلمات";
+"turntable_lyrics_transition_groove" = "أخاديد تصبح كلمات";
+"turntable_lyrics_transition_sleeve" = "إلى الغلاف";
+"turntable_lyrics_transition_horizon" = "الأسطوانة عن قرب";
+"turntable_lyrics_transition_description" = "أخاديد تصبح كلمات: تنفرد أخاديد الأسطوانة لتصير أسطر الكلمات. إلى الغلاف: تنزلق الأسطوانة في غلافها ثم يطير الغلاف إلى الزاوية. الأسطوانة عن قرب: تكبر الأسطوانة وتستمر في الدوران خلف الكلمات، وهذا يستهلك بطارية أكثر. عند تفعيل تقليل الحركة يظهر تلاشٍ بسيط فقط.";
 "duo_era_evolution" = "تطور الفونوغراف";
 "duo_era_antique" = "فونوغراف ببوق كلاسيكي";
 "duo_era_vintage" = "مشغل حقيبة كلاسيكي";

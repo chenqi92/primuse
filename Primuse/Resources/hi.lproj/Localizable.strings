@@ -9416,6 +9416,11 @@
 "vinyl_pressing_picture" = "पिक्चर डिस्क";
 "vinyl_pressing_classic" = "क्लासिक ब्लैक";
 "vinyl_cover_rotates" = "आर्टवर्क घुमाएँ";
+"turntable_lyrics_transition" = "गीत के बोल पर जाने का ऐनिमेशन";
+"turntable_lyrics_transition_groove" = "खाँचों से पंक्तियाँ";
+"turntable_lyrics_transition_sleeve" = "कवर के अंदर";
+"turntable_lyrics_transition_horizon" = "रिकॉर्ड के पास";
+"turntable_lyrics_transition_description" = "खाँचों से पंक्तियाँ: रिकॉर्ड के खाँचे खुलकर बोल की पंक्तियाँ बन जाते हैं। कवर के अंदर: रिकॉर्ड अपने कवर में जाता है और कवर कोने में उड़ जाता है। रिकॉर्ड के पास: रिकॉर्ड बड़ा होकर बोल के पीछे घूमता रहता है, इसमें बैटरी ज़्यादा लगती है। “गति घटाएँ” चालू होने पर सिर्फ़ फ़ेड होता है।";
 "duo_era_evolution" = "ग्रामोफ़ोन युग विकास";
 "duo_era_antique" = "क्लासिक हॉर्न ग्रामोफ़ोन";
 "duo_era_vintage" = "विंटेज सूटकेस प्लेयर";

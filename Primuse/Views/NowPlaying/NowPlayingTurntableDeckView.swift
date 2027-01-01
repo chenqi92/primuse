@@ -187,6 +187,8 @@ struct NowPlayingTurntableDeckView: View {
     let isLightAppearance: Bool
     var tonearmInteraction: TurntableTonearmInteraction? = nil
     var enablesDirectTonearmGesture = false
+    /// 切歌词的转场要直接摆唱片和唱臂,也要用盘心那张封面。
+    var lyricsMotion: TurntableLyricsMotion? = nil
 
     @Environment(ThemeService.self) private var theme
     @Environment(SourceManager.self) private var sources: SourceManager?
@@ -334,7 +336,9 @@ struct NowPlayingTurntableDeckView: View {
             let result = isCoverPlacement ? await subject.resolveTurntableCover(using: sources) : nil
             guard !Task.isCancelled else { return }
             resolvedCover = result
+            lyricsMotion?.coverImage = result?.image
         }
+        .environment(\.immersiveVinylRotation, lyricsMotion?.surfaces)
         .onAppear {
             displayedSubject = subject
             displayedColors = currentColors
@@ -703,61 +707,7 @@ private struct TonearmHardwareCanvas: View, Equatable {
     }
 }
 
-// MARK: - 飞行层与设置页实时动态预览
-
-struct NowPlayingTurntableFlightView: View {
-    let subject: NowPlayingArtworkSwapSubject
-    let rect: CGRect
-    let cornerRadius: CGFloat
-    let shadow: LyricsArtworkShadow
-    let shadowCornerRadius: CGFloat
-    let renderSize: CGFloat
-    let isCoverPlacement: Bool
-    let isPlaying: Bool
-    let isSurfaceAwake: Bool
-    let loadsHighResolution: Bool
-    let isLightAppearance: Bool
-    var tonearmInteraction: TurntableTonearmInteraction? = nil
-
-    var body: some View {
-        if isCoverPlacement {
-            let side = max(min(rect.width, rect.height), 1)
-            NowPlayingTurntableDeckView(
-                subject: subject,
-                renderSize: side,
-                isCoverPlacement: true,
-                isPlaying: isPlaying,
-                isSurfaceAwake: isSurfaceAwake,
-                loadsHighResolution: loadsHighResolution,
-                isLightAppearance: isLightAppearance,
-                tonearmInteraction: tonearmInteraction
-            )
-            .frame(width: side, height: side)
-            .position(x: rect.midX, y: rect.midY)
-            .transaction { $0.animation = nil }
-        } else {
-            NowPlayingTurntableDeckView(
-                subject: subject,
-                renderSize: renderSize,
-                isCoverPlacement: false,
-                isPlaying: false,
-                isSurfaceAwake: false,
-                loadsHighResolution: loadsHighResolution,
-                isLightAppearance: isLightAppearance
-            )
-            .modifier(LyricsArtworkMotion(flight: LyricsArtworkFlight(
-                rect: rect,
-                cornerRadius: cornerRadius,
-                shadow: shadow,
-                bottomFade: 0,
-                trailingFade: 0,
-                renderSize: renderSize,
-                usesShadowSprite: true,
-                shadowCornerRadius: shadowCornerRadius
-            ), usesCompositorTransform: false))
-        }
-    }
-}
+// MARK: - 设置页实时动态预览
 
 struct NowPlayingTurntablePreviewCard<Cover: View>: View {
     let side: CGFloat

@@ -9511,6 +9511,11 @@
 "vinyl_pressing_picture" = "ピクチャー盤";
 "vinyl_pressing_classic" = "クラシックブラック";
 "vinyl_cover_rotates" = "アートワークを回転";
+"turntable_lyrics_transition" = "歌詞への切り替えアニメーション";
+"turntable_lyrics_transition_groove" = "溝が歌詞に";
+"turntable_lyrics_transition_sleeve" = "ジャケットへ";
+"turntable_lyrics_transition_horizon" = "レコードに寄る";
+"turntable_lyrics_transition_description" = "溝が歌詞に：レコードの溝がほどけて、歌詞の各行になります。ジャケットへ：レコードがジャケットに収まり、左上へ飛んでいきます。レコードに寄る：レコードが大きくなり、歌詞の後ろで回り続けます。電池の消費は増えます。「視差効果を減らす」がオンのときは、フェードだけになります。";
 "duo_era_evolution" = "蓄音機の変遷";
 "duo_era_antique" = "ホーン蓄音機";
 "duo_era_vintage" = "レトロポータブル";

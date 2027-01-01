@@ -234,7 +234,7 @@ private struct VinylMetalRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ view: VinylMetalHostView, context: Context) {
-        context.coordinator.labelRotation = context.environment.immersiveVinylRotation
+        context.coordinator.labelRotation = context.environment.immersiveVinylRotation; context.environment.immersiveVinylRotation?.attach(surface: view)
         context.coordinator.apply(
             modeIndex: modeIndex, seedPhase: seedPhase,
             colorA: colorA, colorB: colorB, wantsSpin: wantsSpin, spinPeriod: spinPeriod,
@@ -536,7 +536,7 @@ final class VinylMetalCoordinator {
         #else
         let scale = view.window?.windowScene?.screen.scale ?? view.traitCollection.displayScale
         #endif
-        let pixelSide = VinylRenderPolicy.drawableSide(
+        let pixelSide = Int(labelRotation?.resolutionBoost ?? 1) * VinylRenderPolicy.drawableSide(
             points: localSide, scale: scale, liquid: modeIndex == VinylPressingStyle.liquidCore.metalShaderIndex,
             preview: stagePriority == .settingsPreview, constrained: lowPower || hot
         )

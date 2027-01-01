@@ -9416,6 +9416,11 @@
 "vinyl_pressing_picture" = "Picture Disc";
 "vinyl_pressing_classic" = "Klasyczna czerń";
 "vinyl_cover_rotates" = "Obracaj okładkę";
+"turntable_lyrics_transition" = "Przejście do tekstu";
+"turntable_lyrics_transition_groove" = "Rowki w wersy";
+"turntable_lyrics_transition_sleeve" = "Do okładki";
+"turntable_lyrics_transition_horizon" = "Płyta z bliska";
+"turntable_lyrics_transition_description" = "Rowki w wersy: rowki rozwijają się w kolejne wiersze tekstu. Do okładki: płyta wsuwa się do okładki, a ta leci w róg. Płyta z bliska: płyta rośnie i dalej obraca się za tekstem, co zużywa więcej baterii. Przy włączonej redukcji ruchu jest tylko przenikanie.";
 "duo_era_evolution" = "Ewolucja gramofonu";
 "duo_era_antique" = "Gramofon z tubą";
 "duo_era_vintage" = "Gramofon walizkowy";

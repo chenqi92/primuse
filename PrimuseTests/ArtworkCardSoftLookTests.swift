@@ -266,5 +266,12 @@ final class ArtworkCardSoftLookTests: XCTestCase {
         XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(turntableCoverKey), turntableCoverKey)
         XCTAssertTrue(ListeningShareSettingsPolicy.allowedKeys.contains(turntableCoverKey), turntableCoverKey)
         XCTAssertTrue(SettingsCatalog.search("封面跟随旋转").map(\.id).contains("appearance.playerTurntableCoverRotates"))
+        let transitionKey = TurntableLyricsTransitionStyle.storageKey
+        XCTAssertTrue(InterfaceLayoutSync.keys.contains(transitionKey), transitionKey)
+        XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(transitionKey), transitionKey)
+        XCTAssertTrue(ListeningShareSettingsPolicy.allowedKeys.contains(transitionKey), transitionKey)
+        #if os(iOS)
+        XCTAssertTrue(SettingsCatalog.search("声纹化词").map(\.id).contains("appearance.playerTurntableLyricsTransition"))
+        #endif
     }
 }

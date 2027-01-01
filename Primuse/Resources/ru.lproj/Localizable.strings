@@ -9416,6 +9416,11 @@
 "vinyl_pressing_picture" = "Пикчер-диск";
 "vinyl_pressing_classic" = "Классический чёрный";
 "vinyl_cover_rotates" = "Вращать обложку";
+"turntable_lyrics_transition" = "Переход к тексту";
+"turntable_lyrics_transition_groove" = "Дорожки в строки";
+"turntable_lyrics_transition_sleeve" = "В конверт";
+"turntable_lyrics_transition_horizon" = "Пластинка крупно";
+"turntable_lyrics_transition_description" = "Дорожки в строки: дорожки разворачиваются и становятся строками текста. В конверт: пластинка уходит в конверт, и он улетает в угол. Пластинка крупно: пластинка растёт и продолжает вращаться за текстом, это расходует больше заряда. Если включено уменьшение движения, будет простое затухание.";
 "duo_era_evolution" = "Эволюция граммофона";
 "duo_era_antique" = "Рупорный граммофон";
 "duo_era_vintage" = "Винтажный чемоданчик";

@@ -9603,6 +9603,11 @@
 "vinyl_pressing_picture" = "全盘画胶";
 "vinyl_pressing_classic" = "经典黑胶";
 "vinyl_cover_rotates" = "封面跟随旋转";
+"turntable_lyrics_transition" = "切到歌词的动画";
+"turntable_lyrics_transition_groove" = "声纹化词";
+"turntable_lyrics_transition_sleeve" = "收盘入套";
+"turntable_lyrics_transition_horizon" = "推近唱片";
+"turntable_lyrics_transition_description" = "声纹化词：声槽一圈圈展开，落成每一行歌词。收盘入套：唱片滑进封套，封套飞到左上角。推近唱片：唱片放大，沉到歌词后面继续转，歌词页会更耗电。系统开了「减弱动态效果」时只做淡入淡出。";
 "duo_era_evolution" = "留声机形态演变";
 "duo_era_antique" = "古典号角留声机";
 "duo_era_vintage" = "复古箱式唱机";

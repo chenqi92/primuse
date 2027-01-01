@@ -9416,6 +9416,11 @@
 "vinyl_pressing_picture" = "Disco ilustrado";
 "vinyl_pressing_classic" = "Negro clásico";
 "vinyl_cover_rotates" = "Girar portada";
+"turntable_lyrics_transition" = "Transición a la letra";
+"turntable_lyrics_transition_groove" = "Surcos en versos";
+"turntable_lyrics_transition_sleeve" = "A la funda";
+"turntable_lyrics_transition_horizon" = "Disco de cerca";
+"turntable_lyrics_transition_description" = "Surcos en versos: los surcos se desenrollan hasta formar cada línea de la letra. A la funda: el disco entra en su funda y esta vuela a la esquina. Disco de cerca: el disco crece y sigue girando detrás de la letra, lo que gasta más batería. Con Reducir movimiento activado, solo es un fundido.";
 "duo_era_evolution" = "Época del gramófono";
 "duo_era_antique" = "Gramófono clásico";
 "duo_era_vintage" = "Tocadiscos de maleta";

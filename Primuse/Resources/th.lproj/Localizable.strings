@@ -9416,6 +9416,11 @@
 "vinyl_pressing_picture" = "แผ่นภาพเต็มแผ่น";
 "vinyl_pressing_classic" = "ดำคลาสสิก";
 "vinyl_cover_rotates" = "หมุนปกตามแผ่นเสียง";
+"turntable_lyrics_transition" = "แอนิเมชันไปยังเนื้อเพลง";
+"turntable_lyrics_transition_groove" = "ร่องเสียงเป็นเนื้อเพลง";
+"turntable_lyrics_transition_sleeve" = "เก็บเข้าซอง";
+"turntable_lyrics_transition_horizon" = "ซูมแผ่นเสียง";
+"turntable_lyrics_transition_description" = "ร่องเสียงเป็นเนื้อเพลง: ร่องเสียงคลี่ออกเป็นเนื้อเพลงแต่ละบรรทัด เก็บเข้าซอง: แผ่นเสียงเลื่อนเข้าซอง แล้วซองลอยไปที่มุม ซูมแผ่นเสียง: แผ่นเสียงขยายใหญ่และหมุนต่ออยู่หลังเนื้อเพลง ซึ่งใช้แบตเตอรี่มากขึ้น เมื่อเปิดลดการเคลื่อนไหว จะเป็นการเฟดธรรมดา";
 "duo_era_evolution" = "วิวัฒนาการเครื่องเล่นแผ่นเสียง";
 "duo_era_antique" = "หีบเสียงปากแตรโบราณ";
 "duo_era_vintage" = "เครื่องเล่นกระเป๋าวินเทจ";
