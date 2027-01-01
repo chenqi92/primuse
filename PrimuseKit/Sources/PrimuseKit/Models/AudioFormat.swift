@@ -67,11 +67,13 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
     case pcm
     case wmaLossless = "wma-lossless"
     case wavpackHybrid = "wavpack-hybrid"
+    /// 带杜比全景声的 E-AC-3(`DolbyDigitalPlusConfiguration`)。
+    case eac3Atmos = "eac3-atmos"
 
     /// 只当编码用的值,不会是 `Song.fileFormat`。
     public var isCodecOnly: Bool {
         switch self {
-        case .pcm, .wmaLossless, .wavpackHybrid: true
+        case .pcm, .wmaLossless, .wavpackHybrid, .eac3Atmos: true
         default: false
         }
     }
@@ -93,7 +95,7 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
              .ac3, .eac3, .mlp, .truehd, .amr, .atrac, .tak, .tta,
              .mpc, .shn, .speex, .qoa, .mka, .webm, .mp2, .w64, .rf64, .ra,
              .mod, .xm, .it, .s3m, .stm, .mtm, .ptm, .okt, .composer669,
-             .wmaLossless, .wavpackHybrid:
+             .wmaLossless, .wavpackHybrid, .eac3Atmos:
             return true
         }
     }
@@ -109,7 +111,7 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
     public var prefersFFmpegDecoder: Bool {
         switch self {
         case .aac, .av3a, .dts, .ac3, .eac3, .mlp, .truehd, .amr, .atrac, .tak, .wma, .qoa, .tta,
-             .mka, .webm, .mp2, .w64, .rf64, .ra, .wmaLossless:
+             .mka, .webm, .mp2, .w64, .rf64, .ra, .wmaLossless, .eac3Atmos:
             return true
         case .mp3, .m4a, .mp4, .m4v, .mov, .alac, .flac, .wav, .aiff, .aif, .au, .caf,
              .ape, .dsf, .dff, .sacdISO, .ogg, .opus, .wv, .mpc, .shn, .speex,
@@ -173,6 +175,7 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
         case .pcm: return "PCM"
         case .wmaLossless: return "WMA Lossless"
         case .wavpackHybrid: return "WavPack Hybrid"
+        case .eac3Atmos: return "Dolby Atmos (E-AC-3)"
         }
     }
 
@@ -185,7 +188,7 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
         // not. Without the codec on the song, claim nothing.
         case .mp3, .aac, .m4a, .mp4, .m4v, .mov, .ogg, .opus, .wma, .av3a, .dts,
              .ac3, .eac3, .amr, .atrac, .mpc, .speex, .qoa, .mka, .webm, .mp2, .ra,
-             .mod, .xm, .it, .s3m, .stm, .mtm, .ptm, .okt, .composer669, .wavpackHybrid:
+             .mod, .xm, .it, .s3m, .stm, .mtm, .ptm, .okt, .composer669, .wavpackHybrid, .eac3Atmos:
             return false
         }
     }
@@ -259,7 +262,7 @@ public enum AudioFormat: String, Codable, Sendable, CaseIterable {
              .ac3, .eac3, .mlp, .truehd, .amr, .atrac, .tak, .tta,
              .mpc, .shn, .speex, .qoa, .mka, .webm, .mp2, .w64, .rf64, .ra,
              .mod, .xm, .it, .s3m, .stm, .mtm, .ptm, .okt, .composer669,
-             .pcm, .wmaLossless, .wavpackHybrid: return nil
+             .pcm, .wmaLossless, .wavpackHybrid, .eac3Atmos: return nil
         }
     }
 }
@@ -349,11 +352,6 @@ public enum ContainerAudioCodecPolicy {
     public static func inspectedCodec(_ codec: AudioFormat?, container: AudioFormat) -> AudioFormat? {
         guard container.holdsVariousCodecs else { return nil }
         return codec ?? container
-    }
-
-    /// 还没读过音轨编码的 M4A/MP4。
-    public static func isUnread(format: AudioFormat, audioCodec: AudioFormat?) -> Bool {
-        format.holdsVariousCodecs && audioCodec == nil
     }
 
     /// 曲库接口(Subsonic 一族)只给码率、采样率和声道数,不给编码。MP4 容器的码率超过

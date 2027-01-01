@@ -127,13 +127,10 @@ struct NowPlayingAudioTagRow: View {
         NowPlayingAudioTagBadgePolicy.displayQuality(for: song)
     }
 
-    /// 杜比全景声单独一枚,只给 Apple Music 目录曲(见 `NowPlayingAudioTagBadgePolicy.showsDolbyAtmos`)。
+    /// 杜比全景声单独一枚(见 `NowPlayingAudioTagBadgePolicy.showsDolbyAtmos`)。
     private var dolbyAtmosLabel: String? {
-        NowPlayingAudioTagBadgePolicy.showsDolbyAtmos(
-            sourceID: song.sourceID,
-            audioVariants: song.audioVariants,
-            isTranscoded: transcodedStream != nil
-        ) ? PMString(AudioVariant.dolbyAtmos.localizationKey) : nil
+        NowPlayingAudioTagBadgePolicy.showsDolbyAtmos(for: song, isTranscoded: transcodedStream != nil)
+            ? PMString(AudioVariant.dolbyAtmos.localizationKey) : nil
     }
 
     private var resolvedBadges: NowPlayingAudioTagBadgePolicy.Resolved {
@@ -463,7 +460,7 @@ struct NowPlayingAudioTagRow: View {
     private var tagDetail: String? {
         if let transcodedStream { return transcodedStream.tagDetail }
         return NowPlayingAudioInfoTextPolicy.tagDetail(
-            formatName: song.codecFormat.displayName,
+            formatName: NowPlayingAudioTagBadgePolicy.formatName(for: song, showsDolbyAtmos: dolbyAtmosLabel != nil),
             sampleRate: song.sampleRate,
             bitDepth: song.qualityBitDepth,
             bitRate: song.bitRate,

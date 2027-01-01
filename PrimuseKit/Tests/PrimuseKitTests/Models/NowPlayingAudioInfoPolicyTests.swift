@@ -243,7 +243,24 @@ struct NowPlayingAudioInfoPolicyTests {
         #expect(NowPlayingAudioTagBadgePolicy.spatialAudioSymbolName == "person.wave.2.fill")
     }
 
-    @Test("Dolby Atmos is its own badge, and only for Apple Music catalog songs")
+    @Test("An M4A that carries Atmos gets the same badge, and the spec does not say it twice")
+    func dolbyAtmosInFiles() {
+        func song(_ codec: AudioFormat?) -> Song {
+            Song(id: "song", title: "Song", fileFormat: .m4a, filePath: "song.m4a", sourceID: "navidrome-1", audioCodec: codec)
+        }
+        typealias Policy = NowPlayingAudioTagBadgePolicy
+        #expect(Policy.showsDolbyAtmos(for: song(.eac3Atmos), isTranscoded: false))
+        #expect(!Policy.showsDolbyAtmos(for: song(.eac3Atmos), isTranscoded: true))
+        #expect(!Policy.showsDolbyAtmos(for: song(.eac3), isTranscoded: false))
+        #expect(!Policy.showsDolbyAtmos(for: song(nil), isTranscoded: false))
+        #expect(Policy.formatName(for: song(.eac3Atmos), showsDolbyAtmos: true) == "E-AC-3")
+        #expect(Policy.formatName(for: song(.eac3Atmos), showsDolbyAtmos: false) == "Dolby Atmos (E-AC-3)")
+        #expect(Policy.formatName(for: song(.eac3), showsDolbyAtmos: false) == "Dolby Digital Plus (E-AC-3)")
+        #expect(Policy.tierBadges(for: song(.eac3Atmos), isTranscoded: false, content: .words).count == 1)
+        #expect(Policy.tierBadges(for: song(.eac3), isTranscoded: false, content: .words).isEmpty)
+    }
+
+    @Test("Dolby Atmos from an offered version only counts for Apple Music catalog songs")
     func dolbyAtmosOnlyForAppleMusic() {
         let appleMusic = AppleMusicLibraryIdentity.sourceID
         let offers: [AudioVariant] = [.lossless, .dolbyAtmos]

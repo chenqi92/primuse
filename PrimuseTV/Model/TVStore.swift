@@ -9635,17 +9635,17 @@ extension TVStore {
     private static let containerCodecPassFlushCount = 50
     private static let containerCodecPassFlushInterval: TimeInterval = 20
 
-    nonisolated static func needsContainerCodecRead(_ song: Song, sourceType: MusicSourceType) -> Bool {
-        sourceType.readsContainerCodecFromFileHeader
-            && !song.isStreamDescriptor
-            && ContainerAudioCodecPolicy.isUnread(format: song.fileFormat, audioCodec: song.audioCodec)
+    /// 开播时先前只记成 E-AC-3 的也再读一次,里面可能带着全景声。
+    nonisolated static func needsContainerCodecRead(_ song: Song, sourceType: MusicSourceType, startingPlayback: Bool = false) -> Bool {
+        sourceType.readsContainerCodecFromFileHeader && !song.isStreamDescriptor
+            && (ContainerAudioCodecPolicy.isUnread(format: song.fileFormat, audioCodec: song.audioCodec) || startingPlayback && song.audioCodec == .eac3)
     }
 
     /// 开播的这首是还没读过编码的 M4A 一类容器:顺手读一次文件头,列表、播放页和
     /// 沉浸页的格式与音质跟着换成 ALAC / AAC。读不出下次播放再试。
     func readContainerCodecForPlayback(song: Song, source: MusicSource, credential: SourceCredential?) {
         readMediaTracksForPlayback(song: song, source: source, credential: credential)
-        guard Self.needsContainerCodecRead(song, sourceType: source.type),
+        guard Self.needsContainerCodecRead(song, sourceType: source.type, startingPlayback: true),
               containerCodecPlaybackReads.insert(song.id).inserted else { return }
         Task(priority: .utility) { @MainActor [weak self] in
             let codec = await TVSourceAssetReader.shared.inspectedContainerCodec(
@@ -9686,7 +9686,7 @@ extension TVStore {
         var updated: [Song] = []
         for (songID, codec) in codecs {
             guard var song = library.song(id: songID), song.sourceID == sourceID,
-                  ContainerAudioCodecPolicy.isUnread(format: song.fileFormat, audioCodec: song.audioCodec) else {
+                  ContainerAudioCodecPolicy.improves(codec, on: song.audioCodec, format: song.fileFormat) else {
                 continue
             }
             song.audioCodec = codec

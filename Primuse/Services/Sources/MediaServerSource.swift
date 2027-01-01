@@ -4173,7 +4173,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
             artistArtworkFileName: artistArtworkFileName,
             serverLibraryID: library.id.isEmpty ? nil : library.id,
             audioCodec: ContainerAudioCodecPolicy.storedCodec(
-                ContainerAudioCodecPolicy.codec(named: audioStream?.codec), container: format
+                ContainerAudioCodecPolicy.codec(named: audioStream?.codec, profile: audioStream?.profile), container: format
             ),
             serverDateAdded: serverDateAdded,
             contentMetadata: sourceCredits.isEmpty ? nil : SongContentMetadata(artistCredits: sourceCredits),
@@ -5106,37 +5106,6 @@ struct UserItemData: Decodable {
 struct EmbyLyricsStreamDescriptor: Sendable {
     let mediaSourceID: String
     let streamIndex: Int
-}
-
-struct AudioStream: Decodable {
-    let type: String?
-    let index: Int?
-    let codec: String?
-    let isTextSubtitleStream: Bool?
-    let bitRate: Int?
-    let sampleRate: Int?
-    let bitDepth: Int?
-
-    enum CodingKeys: String, CodingKey {
-        case type = "Type"
-        case index = "Index"
-        case codec = "Codec"
-        case isTextSubtitleStream = "IsTextSubtitleStream"
-        case bitRate = "BitRate"
-        case sampleRate = "SampleRate"
-        case bitDepth = "BitDepth"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        type = MediaServerFlexibleJSON.string(c, forKey: .type)
-        index = MediaServerFlexibleJSON.int(c, forKey: .index)
-        codec = MediaServerFlexibleJSON.string(c, forKey: .codec)
-        isTextSubtitleStream = MediaServerFlexibleJSON.bool(c, forKey: .isTextSubtitleStream)
-        bitRate = MediaServerFlexibleJSON.int(c, forKey: .bitRate)
-        sampleRate = MediaServerFlexibleJSON.int(c, forKey: .sampleRate)
-        bitDepth = MediaServerFlexibleJSON.int(c, forKey: .bitDepth)
-    }
 }
 
 struct AudioMediaSource: Decodable {

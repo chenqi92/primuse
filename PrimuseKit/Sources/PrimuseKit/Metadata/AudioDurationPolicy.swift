@@ -165,39 +165,6 @@ public enum AudioDurationPolicy {
     }
 }
 
-public struct ISOBaseMediaAudioProfile: Equatable, Sendable {
-    public enum Codec: String, Equatable, Sendable {
-        case aac = "mp4a"
-        case alac
-        case ac3 = "ac-3"
-        case enhancedAC3 = "ec-3"
-        case applePositionalAudio = "apac"
-        case unknown
-    }
-
-    public let codec: Codec
-    public let codecFourCC: String
-    public let channelCount: Int
-
-    public init(codecFourCC: String, channelCount: Int) {
-        self.codecFourCC = codecFourCC
-        self.channelCount = channelCount
-        self.codec = Codec(rawValue: codecFourCC) ?? .unknown
-    }
-
-    /// Preserve encoded multichannel and spatial metadata by handing these
-    /// presentations to AVPlayer instead of decoding them into Primuse's PCM
-    /// effects graph. Stereo AAC/ALAC intentionally remain on the established
-    /// decoder path so EQ, transitions, ReplayGain, and cache behavior do not
-    /// change for ordinary M4A files.
-    public var prefersSystemMediaPlayback: Bool {
-        channelCount > 2
-            || codec == .ac3
-            || codec == .enhancedAC3
-            || codec == .applePositionalAudio
-    }
-}
-
 public enum ISOBaseMediaAudioProfileParser {
     public static func readRemote(
         fileSize: Int64,
@@ -330,9 +297,16 @@ public enum ISOBaseMediaAudioProfileParser {
                 } else {
                     channels = Int(readUInt16BE(data, at: entry.full.lowerBound + 24))
                 }
+                // 音频描述固定部分之后是子盒子;QuickTime 的第 1、2 版描述比第 0 版长 16、36 字节。
+                let childrenStart = entry.full.lowerBound + (version == 1 ? 52 : version == 2 ? 72 : 36)
+                let carriesAtmos = codec == "ec-3" && childrenStart < entry.full.upperBound
+                    && atoms(in: data, range: childrenStart..<entry.full.upperBound)
+                        .first { $0.type == "dec3" }
+                        .map { DolbyDigitalPlusConfiguration.carriesDolbyAtmos(data[$0.payload]) } == true
                 result.append(ISOBaseMediaAudioProfile(
                     codecFourCC: codec,
-                    channelCount: channels
+                    channelCount: channels,
+                    carriesDolbyAtmos: carriesAtmos
                 ))
             }
             cursor = entry.full.upperBound

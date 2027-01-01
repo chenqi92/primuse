@@ -1614,7 +1614,7 @@ actor ConnectorScanner {
             if refreshed.bitRate == nil { refreshed.bitRate = incoming.bitRate }
             if refreshed.sampleRate == nil { refreshed.sampleRate = incoming.sampleRate }
             if refreshed.bitDepth == nil { refreshed.bitDepth = incoming.bitDepth }
-            if refreshed.audioCodec == nil { refreshed.audioCodec = existing.audioCodec }
+            refreshed.audioCodec = ContainerAudioCodecPolicy.preferred(refreshed.audioCodec, over: existing.audioCodec)
             return ServerSongCatalogMergePolicy.mergingAddedDates(
                 existing: existing, incoming: incoming, into: refreshed
             )

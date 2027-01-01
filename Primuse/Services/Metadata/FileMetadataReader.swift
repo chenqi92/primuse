@@ -1308,7 +1308,7 @@ enum FileMetadataReader {
                                 if let codec = ContainerAudioCodecPolicy.codec(
                                     coreAudioFormatID: basic.mFormatID
                                 ) {
-                                    metadata.audioCodec = codec
+                                    metadata.audioCodec = codec == .eac3 && DolbyDigitalPlusConfiguration.carriesDolbyAtmos(desc) ? .eac3Atmos : codec
                                 }
                                 // ALAC 的每声道位数报 0，源位深写在格式标志里。
                                 if basic.mFormatID == kAudioFormatAppleLossless,

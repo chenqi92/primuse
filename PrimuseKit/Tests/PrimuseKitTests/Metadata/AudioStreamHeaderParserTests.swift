@@ -81,7 +81,7 @@ struct AudioStreamHeaderParserTests {
     func codecOnlyValues() {
         #expect(AudioFormat.from(fileExtension: "pcm") == nil)
         #expect(AudioFormat.from(fileExtension: "wma-lossless") == nil)
-        #expect(AudioFormat.allCases.filter(\.isCodecOnly) == [.pcm, .wmaLossless, .wavpackHybrid])
+        #expect(AudioFormat.allCases.filter(\.isCodecOnly) == [.pcm, .wmaLossless, .wavpackHybrid, .eac3Atmos])
         #expect(ContainerAudioCodecPolicy.codec(named: "wmalossless") == .wmaLossless)
         #expect(ContainerAudioCodecPolicy.codec(named: "pcm_s24le") == .pcm)
         #expect(ContainerAudioCodecPolicy.codec(sampleEntry: "sowt") == .pcm)

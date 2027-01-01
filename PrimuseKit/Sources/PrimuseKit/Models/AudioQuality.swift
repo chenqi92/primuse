@@ -272,8 +272,19 @@ public enum NowPlayingAudioTagBadgePolicy {
         }
     }
 
-    /// 要不要单独标一枚杜比全景声。只有 Apple Music 目录曲(由系统播放器出声,可以按全景声渲染)提供它时才标;
-    /// 本机文件、服务器源就算带着这组值也不标 —— 我们自己的引擎不按全景声渲染,标了是误导。转码流也不标。
+    /// 这首歌要不要单独标一枚杜比全景声:Apple Music 目录曲按它提供的版本,文件按读出来的编码。
+    public static func showsDolbyAtmos(for song: Song, isTranscoded: Bool) -> Bool {
+        if !isTranscoded, song.codecFormat == .eac3Atmos { return true }
+        return showsDolbyAtmos(sourceID: song.sourceID, audioVariants: song.audioVariants, isTranscoded: isTranscoded)
+    }
+
+    /// 单独标了全景声时规格里只写 E-AC-3,同一行不写两遍全景声。
+    public static func formatName(for song: Song, showsDolbyAtmos: Bool) -> String {
+        showsDolbyAtmos && song.codecFormat == .eac3Atmos ? "E-AC-3" : song.codecFormat.displayName
+    }
+
+    /// 只凭提供的版本要不要标。只有 Apple Music 目录曲(由系统播放器出声,可以按全景声渲染)提供它时才标;
+    /// 本机文件、服务器源就算带着这组值也不算数,它们看文件里读出来的编码(M4A 里的全景声也交给系统播放器放)。转码流也不标。
     public static func showsDolbyAtmos(sourceID: String, audioVariants: [AudioVariant]?, isTranscoded: Bool) -> Bool {
         !isTranscoded && sourceID == AppleMusicLibraryIdentity.sourceID && audioVariants?.offersDolbyAtmos == true
     }

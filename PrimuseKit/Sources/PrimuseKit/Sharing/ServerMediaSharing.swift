@@ -313,7 +313,7 @@ public enum MediaRelaySourcePolicy {
         case .wv: return "audio/wavpack"
         case .dts: return "audio/vnd.dts"
         case .ac3: return "audio/ac3"
-        case .eac3: return "audio/eac3"
+        case .eac3, .eac3Atmos: return "audio/eac3"
         case .mlp: return "audio/vnd.dolby.mlp"
         case .av3a: return "audio/av3a"
         case .truehd: return "audio/true-hd"

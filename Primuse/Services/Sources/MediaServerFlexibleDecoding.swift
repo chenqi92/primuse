@@ -195,3 +195,37 @@ enum MediaServerFlexibleJSON {
         return (lastComponent as NSString).deletingPathExtension
     }
 }
+
+struct AudioStream: Decodable {
+    let type: String?
+    let index: Int?
+    let codec: String?
+    let profile: String?
+    let isTextSubtitleStream: Bool?
+    let bitRate: Int?
+    let sampleRate: Int?
+    let bitDepth: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case type = "Type"
+        case index = "Index"
+        case codec = "Codec"
+        case profile = "Profile"
+        case isTextSubtitleStream = "IsTextSubtitleStream"
+        case bitRate = "BitRate"
+        case sampleRate = "SampleRate"
+        case bitDepth = "BitDepth"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = MediaServerFlexibleJSON.string(c, forKey: .type)
+        index = MediaServerFlexibleJSON.int(c, forKey: .index)
+        codec = MediaServerFlexibleJSON.string(c, forKey: .codec)
+        profile = MediaServerFlexibleJSON.string(c, forKey: .profile)
+        isTextSubtitleStream = MediaServerFlexibleJSON.bool(c, forKey: .isTextSubtitleStream)
+        bitRate = MediaServerFlexibleJSON.int(c, forKey: .bitRate)
+        sampleRate = MediaServerFlexibleJSON.int(c, forKey: .sampleRate)
+        bitDepth = MediaServerFlexibleJSON.int(c, forKey: .bitDepth)
+    }
+}

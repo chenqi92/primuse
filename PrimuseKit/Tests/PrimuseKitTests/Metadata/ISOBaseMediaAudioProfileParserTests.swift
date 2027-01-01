@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreMedia)
+import CoreMedia
+#endif
 import Testing
 @testable import PrimuseKit
 
@@ -32,6 +35,50 @@ struct ISOBaseMediaAudioProfileParserTests {
             #expect(profile?.prefersSystemMediaPlayback == true)
         }
     }
+
+    @Test("Dolby Atmos is read from the E-AC-3 configuration box, whichever sound description carries it")
+    func dolbyAtmos() {
+        for version in [UInt16(0), 2] {
+            func profile(_ boxes: [UInt8]) -> ISOBaseMediaAudioProfile? {
+                ISOBaseMediaAudioProfileParser.parseMetadataFile(
+                    mediaFile(codec: "ec-3", channels: 6, soundDescriptionVersion: version, boxes: Data(boxes))
+                ).first
+            }
+            #expect(profile(DolbyFixtures.atmos)?.carriesDolbyAtmos == true)
+            #expect(profile(DolbyFixtures.atmos)?.audioFormat == .eac3Atmos)
+            #expect(profile(DolbyFixtures.surround)?.carriesDolbyAtmos == false)
+            #expect(profile(DolbyFixtures.surround)?.audioFormat == .eac3)
+            #expect(profile([])?.audioFormat == .eac3)
+        }
+        // 有从属子流(7.1)时每条独立子流多一个字节的声道位置。
+        #expect(DolbyDigitalPlusConfiguration.carriesDolbyAtmos([0x18, 0x00, 0x20, 0x0F, 0x02, 0x00, 0x01, 0x10]))
+        #expect(!DolbyDigitalPlusConfiguration.carriesDolbyAtmos([0x18, 0x00, 0x20, 0x0F, 0x02, 0x00]))
+        #expect(!DolbyDigitalPlusConfiguration.carriesDolbyAtmos([0x18]))
+    }
+
+    #if canImport(CoreMedia)
+    @Test("AVFoundation keeps the configuration box in the magic cookie")
+    func dolbyAtmosFromFormatDescription() throws {
+        func description(cookie: [UInt8]) throws -> CMFormatDescription {
+            var format = AudioStreamBasicDescription(
+                mSampleRate: 48_000, mFormatID: kAudioFormatEnhancedAC3, mFormatFlags: 0, mBytesPerPacket: 0,
+                mFramesPerPacket: 1_536, mBytesPerFrame: 0, mChannelsPerFrame: 6, mBitsPerChannel: 0, mReserved: 0
+            )
+            var result: CMFormatDescription?
+            CMAudioFormatDescriptionCreate(
+                allocator: nil, asbd: &format, layoutSize: 0, layout: nil, magicCookieSize: cookie.count,
+                magicCookie: cookie, extensions: nil, formatDescriptionOut: &result
+            )
+            return try #require(result)
+        }
+        // 在 macOS 27 上从两个真实的 M4A 里读出来的样子。
+        let box: [UInt8] = [0, 0, 0, 15] + Array("dec3".utf8) + [0x14, 0x00, 0x60, 0x0F, 0x00, 0x01, 0x10]
+        #expect(DolbyDigitalPlusConfiguration.carriesDolbyAtmos(try description(cookie: box)))
+        let plain: [UInt8] = [0, 0, 0, 14] + Array("dec3".utf8) + [0x14, 0x00, 0x60, 0x0F, 0x00, 0x00]
+        #expect(!DolbyDigitalPlusConfiguration.carriesDolbyAtmos(try description(cookie: plain)))
+        #expect(!DolbyDigitalPlusConfiguration.carriesDolbyAtmos(try description(cookie: [1, 2, 3])))
+    }
+    #endif
 
     @Test("Reads the real channel count from QuickTime sound description v2")
     func quickTimeV2ChannelCount() {
@@ -123,7 +170,8 @@ struct ISOBaseMediaAudioProfileParserTests {
         codec: String,
         channels: UInt16,
         handler: String = "soun",
-        soundDescriptionVersion: UInt16 = 0
+        soundDescriptionVersion: UInt16 = 0,
+        boxes: Data = Data()
     ) -> Data {
         var sampleEntryPayload = Data(repeating: 0, count: 8)
         appendUInt16(soundDescriptionVersion, to: &sampleEntryPayload)
@@ -137,7 +185,7 @@ struct ISOBaseMediaAudioProfileParserTests {
             appendUInt16(channels, to: &sampleEntryPayload)
             sampleEntryPayload += Data(repeating: 0, count: 10)
         }
-        let sampleEntry = atom(codec, payload: sampleEntryPayload)
+        let sampleEntry = atom(codec, payload: sampleEntryPayload + boxes)
         let stsd = atom(
             "stsd",
             payload: Data(repeating: 0, count: 4) + bigEndian(UInt32(1)) + sampleEntry

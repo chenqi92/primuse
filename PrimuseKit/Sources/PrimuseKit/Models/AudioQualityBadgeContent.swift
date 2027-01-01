@@ -61,8 +61,8 @@ extension NowPlayingAudioTagBadgePolicy {
         badge(symbol: symbolName(for: quality, isTranscoded: false), name: quality.displayName, content: content)
     }
 
-    /// 这首歌该有的几枚:无损、Hi-Res、DSD 一枚,Apple Music 目录里带杜比全景声的再加一枚(判定见
-    /// `showsDolbyAtmos`)。有损的歌和转码流一枚也没有。
+    /// 这首歌该有的几枚:无损、Hi-Res、DSD 一枚,带杜比全景声的再加一枚(判定见 `showsDolbyAtmos`)。
+    /// 其余有损的歌和转码流一枚也没有。
     public static func tierBadges(
         for song: Song, isTranscoded: Bool, content: AudioQualityBadgeContent
     ) -> [TierBadge] {
@@ -71,7 +71,7 @@ extension NowPlayingAudioTagBadgePolicy {
             let symbol = symbolName(for: displayQuality(for: song), isTranscoded: isTranscoded)
             badges.append(badge(symbol: symbol, name: name, content: content))
         }
-        if showsDolbyAtmos(sourceID: song.sourceID, audioVariants: song.audioVariants, isTranscoded: isTranscoded) {
+        if showsDolbyAtmos(for: song, isTranscoded: isTranscoded) {
             let name = PMString(AudioVariant.dolbyAtmos.localizationKey)
             badges.append(badge(symbol: spatialAudioSymbolName, name: name, content: content))
         }

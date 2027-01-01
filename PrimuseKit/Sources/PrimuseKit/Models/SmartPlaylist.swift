@@ -817,9 +817,10 @@ public struct SmartPlaylistCompiledFilter: Sendable {
         case .comment: return Self.compareString(song.comment ?? "", rule)
         case .fileFormat:
             let codec = song.codecFormat
-            return Self.compareStrings(
-                codec == song.fileFormat ? [codec.rawValue] : [song.fileFormat.rawValue, codec.rawValue], rule
-            )
+            var names = codec == song.fileFormat ? [codec.rawValue] : [song.fileFormat.rawValue, codec.rawValue]
+            // 认出全景声之前写的「eac3」规则照样收得到这些歌。
+            if codec == .eac3Atmos { names.append(AudioFormat.eac3.rawValue) }
+            return Self.compareStrings(names, rule)
         case .directory:
             guard case .string(let target) = rule.matcher else { return false }
             return SmartPlaylistDirectoryPolicy.matches(

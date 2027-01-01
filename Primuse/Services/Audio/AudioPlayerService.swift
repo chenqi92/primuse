@@ -4153,12 +4153,12 @@ extension AudioPlayerService {
                     fileSize: song.fileSize
                 )
             }.value
-            if let profile { recordInspectedContainerCodec(sampleEntry: profile.codecFourCC, for: song) }
+            if let profile { recordInspectedContainerCodec(profile.audioFormat, for: song) }
         } else if sourceManager != nil || isExternalURLItem(song) {
             do {
                 let profiles = try await probeRemoteSystemAudioProfiles(for: song, url: url)
                 if let audio = profiles.first {
-                    recordInspectedContainerCodec(sampleEntry: audio.codecFourCC, for: song)
+                    recordInspectedContainerCodec(audio.audioFormat, for: song)
                 }
                 profile = profiles.first(where: \.prefersSystemMediaPlayback)
             } catch {
@@ -4172,11 +4172,10 @@ extension AudioPlayerService {
     }
 
     /// 开播前读到了音轨描述, 而这首歌的编码还没读过(Navidrome 这类接口不给编码的源):
-    /// 顺手记到歌上, 播放页与列表的音质标签不用等后台回填。
-    private func recordInspectedContainerCodec(sampleEntry fourCC: String, for song: Song) {
-        guard !song.isStreamDescriptor,
-              let codec = ContainerAudioCodecPolicy.codec(sampleEntry: fourCC),
-              ContainerAudioCodecPolicy.isUnread(format: song.fileFormat, audioCodec: song.audioCodec),
+    /// 顺手记到歌上, 播放页与列表的音质标签不用等后台回填。先前只记成 E-AC-3 的, 认出全景声时补记。
+    private func recordInspectedContainerCodec(_ codec: AudioFormat?, for song: Song) {
+        guard !song.isStreamDescriptor, let codec,
+              ContainerAudioCodecPolicy.improves(codec, on: song.audioCodec, format: song.fileFormat),
               let stored = ContainerAudioCodecPolicy.inspectedCodec(codec, container: song.fileFormat) else {
             return
         }
@@ -4187,7 +4186,7 @@ extension AudioPlayerService {
             queueEntries[queueIndex].song.audioCodec = stored
         }
         if let library, var storedSong = library.storedSong(id: song.id),
-           ContainerAudioCodecPolicy.isUnread(format: storedSong.fileFormat, audioCodec: storedSong.audioCodec) {
+           ContainerAudioCodecPolicy.improves(codec, on: storedSong.audioCodec, format: storedSong.fileFormat) {
             storedSong.audioCodec = stored
             library.replaceSong(storedSong)
         }

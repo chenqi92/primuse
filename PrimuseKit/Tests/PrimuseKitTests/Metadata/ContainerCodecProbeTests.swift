@@ -17,6 +17,29 @@ struct ContainerCodecProbeTests {
         #expect(ContainerAudioCodecPolicy.codec(coreAudioFormatID: 0x61763361) == .av3a)
     }
 
+    @Test("E-AC-3 with Atmos objects is told apart from plain E-AC-3")
+    func dolbyAtmos() {
+        let atmos = ftyp() + moov(tracks: [track(handler: "soun", entry: "ec-3", boxes: DolbyFixtures.atmos)]) + mdat(200_000)
+        let plain = ftyp() + moov(tracks: [track(handler: "soun", entry: "ec-3", boxes: DolbyFixtures.surround)]) + mdat(200_000)
+        #expect(probe(atmos, container: .m4a).codec == .eac3Atmos)
+        #expect(probe(atmos, container: .m4a).reads.count == 1)
+        #expect(probe(plain, container: .mp4).codec == .eac3)
+        #expect(probe(ftyp() + moov(tracks: [track(handler: "soun", entry: "ec-3")]), container: .m4a).codec == .eac3)
+
+        // 第一窗恰好断在配置盒子前面:再读一段,不能当成普通 E-AC-3 记下来。
+        let window = Int(ContainerCodecProbe.windowByteCount)
+        func file(padding: Int) -> [UInt8] {
+            ftyp() + moov(tracks: [track(handler: "soun", entry: "ec-3", padding: padding, boxes: DolbyFixtures.atmos)]) + mdat(1_000)
+        }
+        let base = file(padding: 1)
+        let configuration = Data(base).range(of: Data("dec3".utf8))!.lowerBound
+        for cut in [0, 4, 9] {
+            let run = probe(file(padding: 1 + window - configuration - cut), container: .m4a)
+            #expect(run.codec == .eac3Atmos)
+            #expect(run.reads.count == 2)
+        }
+    }
+
     @Test("moov ahead of the audio is read in one window")
     func movieFirst() {
         let file = ftyp() + moov(tracks: [track(handler: "soun", entry: "alac")]) + mdat(200_000)
@@ -123,10 +146,10 @@ struct ContainerCodecProbeTests {
     }
 
     /// `padding` 撑大 stsd 前面的盒子,模拟视频轨很长的采样表。
-    private func track(handler: String, entry: String, padding: Int = 0) -> [UInt8] {
+    private func track(handler: String, entry: String, padding: Int = 0, boxes: [UInt8] = []) -> [UInt8] {
         let hdlr = box("hdlr", [0, 0, 0, 0] + be32(0) + Array(handler.utf8) + [UInt8](repeating: 0, count: 13))
         let sampleEntry = box(entry, [UInt8](repeating: 0, count: 6) + be16(1) + [UInt8](repeating: 0, count: 8)
-            + be16(2) + be16(16) + [0, 0, 0, 0] + be32(44_100 << 16))
+            + be16(2) + be16(16) + [0, 0, 0, 0] + be32(44_100 << 16) + boxes)
         let stsd = box("stsd", [0, 0, 0, 0] + be32(1) + sampleEntry)
         let stbl = box("stbl", stsd + box("stts", be32(0) + be32(0)))
         let filler = padding > 0 ? box("free", [UInt8](repeating: 0, count: padding)) : []
@@ -134,6 +157,12 @@ struct ContainerCodecProbeTests {
         let mdia = box("mdia", box("mdhd", [UInt8](repeating: 0, count: 24)) + hdlr + minf)
         return box("trak", box("tkhd", [UInt8](repeating: 0, count: 84)) + mdia)
     }
+}
+
+/// `dec3` 盒子:768 kbps、一条 5.1 独立子流;全景声那份末尾带着扩展标志和复杂度 16。
+enum DolbyFixtures {
+    static let surround: [UInt8] = [0, 0, 0, 13] + Array("dec3".utf8) + [0x18, 0x00, 0x20, 0x0F, 0x00]
+    static let atmos: [UInt8] = [0, 0, 0, 15] + Array("dec3".utf8) + [0x18, 0x00, 0x20, 0x0F, 0x00, 0x01, 0x10]
 }
 
 @Suite("Codec from server catalogue numbers")

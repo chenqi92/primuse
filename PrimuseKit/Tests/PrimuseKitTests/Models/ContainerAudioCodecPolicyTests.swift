@@ -64,6 +64,26 @@ struct ContainerAudioCodecPolicyTests {
         #expect(ContainerAudioCodecPolicy.codec(sampleEntry: "enca") == nil)
     }
 
+    @Test("Atmos survives servers that only report E-AC-3, and upgrades rows that were read before")
+    func dolbyAtmos() {
+        typealias Policy = ContainerAudioCodecPolicy
+        #expect(Policy.codec(sampleEntry: "ec-3", carriesDolbyAtmos: true) == .eac3Atmos)
+        #expect(Policy.codec(sampleEntry: "alac", carriesDolbyAtmos: true) == .alac)
+        #expect(Policy.codec(named: "eac3", profile: "Dolby Digital Plus + Dolby Atmos") == .eac3Atmos)
+        #expect(Policy.codec(named: "eac3", profile: nil) == .eac3)
+        #expect(Policy.codec(named: "flac", profile: "Dolby Atmos") == .flac)
+
+        #expect(Policy.preferred(.eac3, over: .eac3Atmos) == .eac3Atmos)
+        #expect(Policy.preferred(nil, over: .alac) == .alac)
+        #expect(Policy.preferred(.aac, over: .eac3Atmos) == .aac)
+
+        #expect(Policy.improves(.eac3Atmos, on: .eac3, format: .m4a))
+        #expect(Policy.improves(.alac, on: nil, format: .m4a))
+        #expect(!Policy.improves(.eac3, on: .eac3Atmos, format: .m4a))
+        #expect(!Policy.improves(.eac3Atmos, on: .eac3Atmos, format: .m4a))
+        #expect(!Policy.improves(.eac3Atmos, on: nil, format: .eac3))
+    }
+
     @Test("Maps Core Audio format IDs")
     func coreAudioIDs() {
         let fourCC = ContainerAudioCodecPolicy.fourCC
