@@ -226,7 +226,7 @@ extension NFSv4Session {
         w.writeUInt32(Self.opRemove)
         w.writeString(name)
 
-        var r = try await compound(opCount: 2, opsData: w.data, operation: "remove")
+        var r = try await compound(opCount: 2, opsData: w.data, operation: "remove-compound")
         try expectOpResult(&r, expectedOp: Self.opPutfh, operation: "putfh")
         try expectOpResult(&r, expectedOp: Self.opRemove, operation: "remove")
     }

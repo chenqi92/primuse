@@ -159,7 +159,7 @@ struct SpokenTranscriptImportSheet: View {
         let outcome = SpokenTranscriptImportOutcome(
             imported: alreadyImported + plan.rows.count - failed.count, failed: failed
         )
-        plog("📜 imported \(outcome.imported) transcript(s) into '\(request.title)' failed=\(failed.count)")
+        plog("📜 imported \(outcome.imported) transcript(s) failed=\(failed.count)")
         phase = .done(outcome)
     }
 

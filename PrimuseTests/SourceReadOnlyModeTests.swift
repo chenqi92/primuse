@@ -242,6 +242,39 @@ final class SourceReadOnlyModeTests: XCTestCase {
         }
     }
 
+    func testFTPDeleteRefusalKeepsTheRecordingAndDoesNotTryItsSidecars() async {
+        let track = song("/Music/Track.flac", album: "Album", sourceID: "ftp")
+        for code in [550, 553] {
+            let refused = SharedFolderConnector(sourceID: track.sourceID) { path in
+                let reply = FTPClientError.replyFailure(command: "DELE", code: code, message: "Access denied: \(path)")
+                return FTPSource.deletionError(for: reply, path: path)
+            }
+            let result = await SourceManager.performSourceFileDeletion(for: track, connector: refused, deleteSidecars: true)
+            XCTAssertFalse(result.shouldRemoveLibraryRecord)
+            XCTAssertTrue(result.hasFailures)
+            XCTAssertNil(result.refusalScope)
+            XCTAssertFalse(result.failedPaths.contains { $0.message.contains(track.filePath) })
+            let attempted = await refused.deletions
+            XCTAssertEqual(attempted, [track.filePath])
+        }
+    }
+
+    func testFTPDeleteStillSucceedsWhenGuessedSidecarsAreAbsent() async {
+        let track = song("/Music/Track.flac", album: "Album", sourceID: "ftp")
+        let audioPath = track.filePath
+        let connector = SharedFolderConnector(sourceID: track.sourceID) { path in
+            if path == audioPath { return nil }
+            let response = FTPClientError.replyFailure(command: "DELE", code: 550, message: "Unavailable")
+            return FTPSource.deletionError(for: response, path: path)
+        }
+        let result = await SourceManager.performSourceFileDeletion(for: track, connector: connector, deleteSidecars: true)
+        XCTAssertTrue(result.shouldRemoveLibraryRecord)
+        XCTAssertTrue(result.sidecarWarnings.isEmpty)
+        XCTAssertTrue(result.failedPaths.isEmpty)
+        let attempted = await connector.deletions
+        XCTAssertGreaterThan(attempted.count, 1)
+    }
+
     func testOneProtectedFileOrAnExpiredSignInDuringDeletion() async throws {
         let source = MusicSource(id: "del-\(UUID().uuidString)", name: "Harbour NAS", type: .webdav, host: "nas.invalid")
         let songs = (1...4).map { song("/Music/Paper Boats/0\($0).flac", album: "Paper Boats", sourceID: source.id) }

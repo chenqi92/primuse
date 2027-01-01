@@ -6602,7 +6602,10 @@ struct NowPlayingView: View {
                 .spring(response: 0.5, dampingFraction: 0.75),
                 value: artworkAppearsPlaying
             )
-            .onTapGesture { openTextFromArtwork() }
+            .onTapGesture {
+                guard !player.isMusicVideoPlaybackActive || usesSpokenWordTransport || currentItemIsPodcast else { return }
+                openTextFromArtwork()
+            }
             .frame(width: CGFloat(metrics.artworkColumnWidth))
     }
 
@@ -9759,42 +9762,27 @@ struct NowPlayingView: View {
         let displayedSize = size * (keepsTurntableScale ? 1 : playbackScale)
         let displayedCornerRadius = cornerRadius * (keepsTurntableScale ? 1 : playbackScale)
         if player.isMusicVideoPlaybackActive, let videoPlayer = player.musicVideoPlayer {
-            ZStack(alignment: .topTrailing) {
-                MusicVideoSurface(player: videoPlayer)
-                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .frame(width: size, height: size * 9 / 16)
-                    .background(Color.black)
-
+            MusicVideoSurface(player: videoPlayer)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .frame(width: size, height: size * 9 / 16)
+                .background(Color.black)
                 #if os(iOS)
-                Button {
-                    presentMusicVideoFullScreen(videoPlayer)
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(.black.opacity(0.44), in: Circle())
-                        .overlay {
-                            Circle().strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
-                        }
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .padding(10)
-                .accessibilityLabel(Text("full_screen_player"))
+                .modifier(InlineMusicVideoControls(
+                    songID: player.currentSong?.id,
+                    autoHides: !usesSpokenWordTransport && !currentItemIsPodcast,
+                    enterFullScreen: { presentMusicVideoFullScreen(videoPlayer) }
+                ))
                 #endif
-            }
-            .frame(width: size, height: size * 9 / 16)
-            .overlay(alignment: .topLeading) { spokenWordVideoToggleButton(showsVideo: true, compact: size < 220) }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
-            }
-            .scaleEffect(playbackScale)
-            .if(drawsCoverShadow) { view in
-                view.shadow(color: .black.opacity(shadow.opacity), radius: shadow.radius, y: shadow.y)
-            }
+                .overlay(alignment: .topLeading) { spokenWordVideoToggleButton(showsVideo: true, compact: size < 220) }
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
+                }
+                .scaleEffect(playbackScale)
+                .if(drawsCoverShadow) { view in
+                    view.shadow(color: .black.opacity(shadow.opacity), radius: shadow.radius, y: shadow.y)
+                }
         } else if usesSpokenWordTransport && !currentItemIsPodcast {
             // 书封放进方形书框:方图直接铺满,竖版或横版的原图整张放进去、空出来的边用它自己的模糊放大垫上,
             // 和书架、书页是同一个零件。占的仍是原来那块方形槽位,别的布局不用跟着改。
@@ -16834,10 +16822,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
     @State private var lineHandoff: LyricLineHandoff?
     @State private var lyricsPinchScale: CGFloat = 1.0
     @State private var isPinchingLyrics = false
-    /// 这次亲手拖动开始时的滚动位置。往上翻过 `chromeCollapseScrollDistance` 才收起控件:
-    /// 一碰就收的话, 往下拉(回看前几句、下拉收起播放页)也会先弹出整屏歌词, 控件让出的
-    /// 高度还把歌词整体往下推, 跟着手指的那几帧整页重排, 看着就是一卡。
-    @State private var userScrollStartOffsetY: CGFloat?
     @State private var currentLineIndex = -1
     /// 对唱两人时间重叠时同时在唱的几行(`currentLineIndex` 是其中最早开口、滚动对准的那一行);
     /// 只有一行在唱时为 nil。
@@ -16866,6 +16850,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
     @State private var surfacePressStartedAt: Date?
     /// 手动浏览时停在定位线上的那一句（网易云式的时间线标识）。
     @State private var browsedLineIndex: Int?
+    /// 拖动那一刻歌词区的大小，第一句上方的留白照它算，换上新歌词才放开（见 `LyricsDragPolicy.insets`）。
+    @State private var draggedViewport: CGSize?
     /// 各行定位点在滚动内容里的纵坐标。只随排版变化，放在引用盒子里，
     /// 写入不触发重绘；滚动时按它找出定位线上的那一句。
     @State private var rowAnchorYs = LyricRowAnchorYs()
@@ -16874,7 +16860,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
     @State private var playbackSnapshotRevision = 0
     @State private var backgroundSnapTick = 0
     @State private var suppressedAnimatedTarget: LyricsScrollTarget?
-    /// 惰性列表定位前只占位，定位后从当前句上方 `lazyRowFloorMargin` 行起建行。回跳时上移，手动拖动则全放开。
+    /// 惰性列表定位前只占位，定位后从当前句上方 `lazyRowFloorMargin` 行起建行。回跳时上移，手动往回翻到附近再接着放行。
     @State private var lazyRowFloor: Int?
     private static let lazyRowFloorMargin = 16
 
@@ -16884,7 +16870,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
     /// 下一次变化时尝试 scrollTo，遇到长句/间奏就会长期停在错误位置。
     @State private var lineAutoFollowResumeTask: Task<Void, Never>? = nil
     private static let manualScrollGracePeriod: TimeInterval = 3.0
-    private static let chromeCollapseScrollDistance: CGFloat = 24
 
     private static let lyricsMinScale: Double = 0.7
     private static let lyricsMaxScale: Double = 1.8
@@ -17058,6 +17043,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 currentLineIndex = -1
                 concurrentRows = nil
                 activeInterlude = nil
+                draggedViewport = nil
             }
             lastLyricRowTapAt = .distantPast
             lastSurfaceLongPressAt = .distantPast
@@ -17071,6 +17057,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             currentLineIndex = -1
             concurrentRows = nil
             activeInterlude = nil
+            draggedViewport = nil
         }
         .contentShape(Rectangle())
         .onLongPressGesture(
@@ -17236,15 +17223,16 @@ struct LyricsScrollView: View, @MainActor Equatable {
             let layoutWidth = lyricLayoutWidth(in: size.width)
             let textWidth = lyricTextWidth(in: size.width)
             let isDuet = isDuetLyrics
+            let insets = LyricsDragPolicy.insets(viewport: size, held: draggedViewport, anchor: Self.lyricsVisualAnchor)
 
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LyricsRowStack(isLazy: usesLazyRows, spacing: lyricsRowSpacing) {
-                        Spacer().frame(height: size.height * Self.lyricsVisualAnchor)
+                        Spacer().frame(height: insets.top)
                         lyricRowCells(pass: pass, isDuet: isDuet, textWidth: textWidth) { index in
                             lineLevelRowVisualActivity(index: index)
                         }
-                        Spacer().frame(height: size.height * (1 - Self.lyricsVisualAnchor))
+                        Spacer().frame(height: insets.bottom)
                     }
                     .frame(width: layoutWidth, alignment: .topLeading)
                     .coordinateSpace(.named(Self.lyricsContentSpace))
@@ -17253,6 +17241,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 .simultaneousGesture(
                     MagnifyGesture()
                         .onChanged { value in
+                            scrollDriver.cancelCollapse()
                             isPinchingLyrics = true
                             headerActivity.setHoldingInteraction(true)
                             lyricsPinchScale = value.magnification
@@ -17269,12 +17258,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 // scrollTo 暂时退让, 用户能往上往下浏览其他歌词。
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 4)
-                        .onChanged { _ in
-                            beginLineManualBrowsing()
-                        }
-                        .onEnded { _ in
-                            endLineManualBrowsing(proxy: proxy)
-                        }
+                        .onChanged { _ in lyricFingerMoved(proxy: proxy) }
+                        .onEnded { _ in endLineManualBrowsing(proxy: proxy) }
                 )
 
                 // DragGesture.onEnded describes the finger, not the actual
@@ -17297,28 +17282,11 @@ struct LyricsScrollView: View, @MainActor Equatable {
                     )
                 } action: { _, metrics in
                     handoffTracker.metrics = metrics; rowAnchorYs.noteScroll(metrics, motion: presentation?.turntable)
-                    collapseChromeIfScrolledUp(offsetY: metrics.offsetY)
+                    revealEarlierRowsIfNeeded()
+                    scrollDriver.updateCollapse(offsetY: metrics.offsetY, pinching: isPinchingLyrics, perform: onUserScroll)
                 }
                 .onScrollPhaseChange { oldPhase, newPhase, context in
-                    trackUserScrollStart(
-                        from: oldPhase,
-                        to: newPhase,
-                        offsetY: context.geometry.contentOffset.y
-                    )
-                    switch newPhase {
-                    case .tracking, .interacting, .decelerating:
-                        beginLineManualBrowsing()
-                    case .idle:
-                        if oldPhase == .tracking
-                            || oldPhase == .interacting
-                            || oldPhase == .decelerating {
-                            endLineManualBrowsing(proxy: proxy)
-                        }
-                    case .animating:
-                        // Programmatic scrollTo animation is auto-follow, not
-                        // a reason to enter manual browsing mode.
-                        break
-                    }
+                    lyricScrollPhaseChanged(from: oldPhase, to: newPhase, offsetY: context.geometry.contentOffset.y, proxy: proxy)
                 }
                 .modifier( scrollFollowLifecycle(proxy: proxy, viewportSize: size, animatesOnlyWhilePlaying: false) )
             }
@@ -17334,16 +17302,17 @@ struct LyricsScrollView: View, @MainActor Equatable {
             let layoutWidth = lyricLayoutWidth(in: size.width)
             let textWidth = lyricTextWidth(in: size.width)
             let isDuet = isDuetLyrics
+            let insets = LyricsDragPolicy.insets(viewport: size, held: draggedViewport, anchor: Self.lyricsVisualAnchor)
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LyricsRowStack(isLazy: usesLazyRows, spacing: lyricsRowSpacing) {
-                        Spacer().frame(height: size.height * Self.lyricsVisualAnchor)
+                        Spacer().frame(height: insets.top)
 
                         lyricRowCells(pass: pass, isDuet: isDuet, textWidth: textWidth) { index in
                             rowVisualActivity(index: index)
                         }
 
-                        Spacer().frame(height: size.height * (1 - Self.lyricsVisualAnchor))
+                        Spacer().frame(height: insets.bottom)
                     }
                     .frame(width: layoutWidth, alignment: .topLeading)
                     .coordinateSpace(.named(Self.lyricsContentSpace))
@@ -17351,7 +17320,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 4)
-                        .onChanged { _ in beginLineManualBrowsing() }
+                        .onChanged { _ in lyricFingerMoved(proxy: proxy) }
                         .onEnded { _ in endLineManualBrowsing(proxy: proxy) }
                 )
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
@@ -17369,26 +17338,11 @@ struct LyricsScrollView: View, @MainActor Equatable {
                     )
                 } action: { _, metrics in
                     handoffTracker.metrics = metrics; rowAnchorYs.noteScroll(metrics, motion: presentation?.turntable)
-                    collapseChromeIfScrolledUp(offsetY: metrics.offsetY)
+                    revealEarlierRowsIfNeeded()
+                    scrollDriver.updateCollapse(offsetY: metrics.offsetY, pinching: isPinchingLyrics, perform: onUserScroll)
                 }
                 .onScrollPhaseChange { oldPhase, newPhase, context in
-                    trackUserScrollStart(
-                        from: oldPhase,
-                        to: newPhase,
-                        offsetY: context.geometry.contentOffset.y
-                    )
-                    switch newPhase {
-                    case .tracking, .interacting, .decelerating:
-                        beginLineManualBrowsing()
-                    case .idle:
-                        if oldPhase == .tracking
-                            || oldPhase == .interacting
-                            || oldPhase == .decelerating {
-                            endLineManualBrowsing(proxy: proxy)
-                        }
-                    case .animating:
-                        break
-                    }
+                    lyricScrollPhaseChanged(from: oldPhase, to: newPhase, offsetY: context.geometry.contentOffset.y, proxy: proxy)
                 }
                 .modifier( scrollFollowLifecycle(proxy: proxy, viewportSize: size, animatesOnlyWhilePlaying: true) )
             }
@@ -17398,6 +17352,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
         .simultaneousGesture(
             MagnifyGesture()
                 .onChanged { value in
+                    scrollDriver.cancelCollapse()
                     isPinchingLyrics = true
                     lyricsPinchScale = value.magnification
                 }
@@ -17735,24 +17690,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
         let reduceMotion: Bool
     }
 
-    /// 亲手开始拖动时记下起点, 停下或改成程序滚动时清掉。
-    private func trackUserScrollStart(from oldPhase: ScrollPhase, to newPhase: ScrollPhase, offsetY: CGFloat) {
-        if newPhase == .interacting, oldPhase != .interacting, !isPinchingLyrics, onUserScroll != nil {
-            userScrollStartOffsetY = offsetY
-        } else if newPhase == .idle || newPhase == .animating {
-            userScrollStartOffsetY = nil
-        }
-    }
-
-    /// 从起点往上翻够一段才收起控件; 松手后的惯性接着往上也算。往回拉偏移只会变小, 不收。
-    private func collapseChromeIfScrolledUp(offsetY: CGFloat) {
-        guard let start = userScrollStartOffsetY,
-              !isPinchingLyrics,
-              offsetY - start >= Self.chromeCollapseScrollDistance else { return }
-        userScrollStartOffsetY = nil
-        onUserScroll?()
-    }
-
     /// 恢复任务被生命周期切换取消后，不再有松手回调来清理浏览或捏合状态。
     /// 一并清掉临时状态，避免自动跟随已恢复、歌词却仍被当作正在浏览而保持清晰。
     private func resetLyricsInteraction() {
@@ -17768,7 +17705,31 @@ struct LyricsScrollView: View, @MainActor Equatable {
         if lastUserScrollTime != .distantPast { lastUserScrollTime = .distantPast }
         if lyricsPinchScale != 1 { lyricsPinchScale = 1 }
         if isPinchingLyrics { isPinchingLyrics = false }
-        if userScrollStartOffsetY != nil { userScrollStartOffsetY = nil }
+        scrollDriver.cancelCollapse()
+        scrollDriver.isUserScrolling = false
+    }
+
+    private func lyricScrollPhaseChanged(from old: ScrollPhase, to new: ScrollPhase, offsetY: CGFloat, proxy: ScrollViewProxy) {
+        scrollDriver.trackCollapse(from: old, to: new, offsetY: offsetY, pinching: isPinchingLyrics, perform: onUserScroll)
+        scrollDriver.isUserScrolling = LyricsDragPolicy.isUserDriven(new)
+        switch LyricsDragPolicy.step(from: old, to: new, isBrowsing: isManuallyBrowsingLyrics) {
+        case .begin: beginLineManualBrowsing()
+        case .end: endLineManualBrowsing(proxy: proxy)
+        case nil: break
+        }
+    }
+
+    /// 列表还没滚起来时手势可能直接被取消，不会再有松手或停下的回调：先排好恢复跟随，滚起来后由滚动阶段接管。
+    private func lyricFingerMoved(proxy: ScrollViewProxy) {
+        beginLineManualBrowsing()
+        if !scrollDriver.isUserScrolling { scheduleLineAutoFollowResume(proxy: proxy) }
+    }
+
+    private func revealEarlierRowsIfNeeded() {
+        guard isManuallyBrowsingLyrics, let floor = lazyRowFloor, floor > 0, let row = LyricsDragPolicy.rowToReveal(
+            floor: floor, lowestBuiltRow: rowAnchorYs.lowestBuiltRow, margin: Self.lazyRowFloorMargin / 2
+        ) else { return }
+        lowerLazyRowFloor(toCover: row)
     }
 
     private func beginLineManualBrowsing() {
@@ -17776,13 +17737,12 @@ struct LyricsScrollView: View, @MainActor Equatable {
         onUserScrollActivity?()
         headerActivity.setHoldingInteraction(true)
         scrollRestoreState.invalidate()
-        // 拖动可能一路拖到下限以上,整个放开。
-        if lazyRowFloor != nil { lowerLazyRowFloor(toCover: 0) }
         lineAutoFollowResumeTask?.cancel()
         lastUserScrollTime = Date()
         // 按住后拖动了就是滚动，滚动自己有保护期；长按记录不再留着挡后面的点按。
         lastSurfaceLongPressAt = .distantPast
         guard !isManuallyBrowsingLyrics else { return }
+        draggedViewport = LyricsDragPolicy.heldViewport(draggedViewport, dragging: scrollDriver.viewportSize)
         lineHandoff = nil
         withAnimation(.easeOut(duration: 0.18)) {
             isManuallyBrowsingLyrics = true
@@ -17861,7 +17821,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             }
             guard !Task.isCancelled,
                   isLyricsSceneActive,
-                  !isPinchingLyrics,
+                  !isPinchingLyrics, !scrollDriver.isUserScrolling,
                   Date().timeIntervalSince(lastUserScrollTime) >= delay else { return }
             withAnimation(.smooth(duration: Self.lyricsTransitionDuration, extraBounce: 0)) {
                 isManuallyBrowsingLyrics = false

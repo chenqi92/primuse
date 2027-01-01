@@ -86,13 +86,15 @@ final class LyricRowAnchorYs {
         var alignment: CGFloat
     }
 
-    var values: [Int: CGFloat] = [:]
+    private(set) var values: [Int: CGFloat] = [:]
+    private(set) var lowestBuiltRow: Int?
     private(set) var rows: [Int: Row] = [:] // bounded: the lyric rows of the current song
     private(set) var metrics: LyricScrollMetrics?
 }
 
 extension LyricRowAnchorYs {
     func record(_ row: Row, index: Int, anchorY: CGFloat) {
+        if index < (lowestBuiltRow ?? Int.max) { lowestBuiltRow = index }
         values[index] = anchorY
         rows[index] = row
     }
@@ -103,6 +105,7 @@ extension LyricRowAnchorYs {
     }
 
     func removeAll() {
+        lowestBuiltRow = nil
         values.removeAll()
         rows.removeAll()
     }

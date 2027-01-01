@@ -1,6 +1,7 @@
 import Foundation
 import NFSKit
 import PrimuseKit
+import SMBKit
 
 struct NFSRemoteEntry: Sendable {
     let name: String
@@ -174,5 +175,30 @@ final class NFSv4ClientBackend: NFSClientBackend {
 
     func rename(path: String, to newPath: String) async throws {
         try await session.rename(path, to: newPath)
+    }
+}
+
+enum NFSDeletionFailure {
+    /// 挂载导出目录、找上级文件夹、删文件都可能答「没有」。只有对删文件那一步答的才说明文件没了；
+    /// 前两步答的多半是盘没挂上，不能当成这首歌已经删了。连接出的错也可能带着同一个系统错误码，说的不是文件。
+    static func resolved(_ error: any Error, deleting path: String) -> any Error {
+        switch error as? NFSError {
+        case .nfs3Status(2, operation: "remove"), .nfs4Status(2, operation: "remove"): SourceError.fileNotFound(path)
+        case .nfs3Status(2, _), .nfs4Status(2, _), .mountStatus(2, _): SourceError.pathNotFound(path)
+        default: SourceManager.isMissingFileError(error) ? SourceError.connectionFailed(error.localizedDescription) : error
+        }
+    }
+}
+
+extension NFSClientBackend {
+    /// 删歌本身的文件。NFS 服务器按字节比文件名，答「没有」时文件可能还在，只是重音字母换了一种拼写（é 是一个字符还是两个）；
+    /// 认成没了，再扫描也不会加回来。用另一种拼写只看一眼，不删：在就留着这首歌，看不清楚也留着。
+    func removeSong(path: String) async throws {
+        do { try await remove(path: path) } catch let gone as NFSError {
+            guard case SourceError.fileNotFound = NFSDeletionFailure.resolved(gone, deleting: path),
+                  let other = SMBClient.alternateFileName(in: path) else { throw gone }
+            do { _ = try await fileSize(path: other) } catch NFSError.nfs3Status(2, operation: "lookup"), NFSError.nfs4Status(2, operation: "lookup") { throw gone }
+            throw SourceError.pathNotFound(path)
+        }
     }
 }

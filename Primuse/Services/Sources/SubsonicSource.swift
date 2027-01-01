@@ -2409,21 +2409,21 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     // MARK: - Similar songs (Song Radio)
 
     /// 优先调用 OpenSubsonic / Subsonic ID3 接口 `getSimilarSongs2`，若无结果或旧服务端不支持则回退 `getSimilarSongs`。
-    func fetchSimilarSongIDs(for path: String, limit: Int) async throws -> [String] {
+    func fetchSimilarChildren(for path: String, limit: Int) async throws -> [SubsonicChild] {
         guard let seedID = songID(from: path), !seedID.isEmpty, limit > 0 else { return [] }
         try await connect()
         let count = URLQueryItem(name: "count", value: String(max(1, min(limit, 100))))
         let query = [URLQueryItem(name: "id", value: seedID), count]
         // 部分旧版 Subsonic 服务端只实现 getSimilarSongs，答的是「没有这个接口」，继续回退尝试。
         let v2: SimilarSongs2Container? = try await similarSongsReply("getSimilarSongs2", query: query)
-        var rawIDs = (v2?.similarSongs2?.song ?? []).map(\.id)
+        var children = v2?.similarSongs2?.song ?? []
         // Navidrome 的两个接口是同一段代码，第一个说没有就是没有。
-        if rawIDs.isEmpty, serverType?.lowercased() != "navidrome" {
+        if children.isEmpty, serverType?.lowercased() != "navidrome" {
             let v1: SimilarSongsContainer? = try await similarSongsReply("getSimilarSongs", query: query)
-            rawIDs = (v1?.similarSongs?.song ?? []).map(\.id)
+            children = v1?.similarSongs?.song ?? []
         }
         var seen: Set<String> = [seedID]
-        return rawIDs.filter { !$0.isEmpty && seen.insert($0).inserted }
+        return children.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
     }
 
     /// 服务器答了「不行」是 nil。没等到答复往上报：换个接口再发一遍，服务器又要从头找一次。

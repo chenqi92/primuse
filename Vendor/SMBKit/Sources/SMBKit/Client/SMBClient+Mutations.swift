@@ -445,7 +445,7 @@ extension SMBClient {
                 }
             }
         }
-        try await withUnicodePathFallback(path: path) { candidatePath in
+        try await withDeletePathFallback(path: path) { candidatePath in
             try await self.withShareRetry(share: share) { conn, treeID, _ in
                 try await self.deleteSingleItem(connection: conn, treeID: treeID, path: candidatePath)
             }
@@ -472,15 +472,27 @@ extension SMBClient {
             fileInfoClass: 0x0D, // FileDispositionInformation
             buffer: SMBTreeOperations.buildDispositionDeleteBuffer()
         )
-        let sResp = try await connection.sendSingle(
-            SMBPendingRequestSpec(command: .setInfo, treeID: treeID, body: setBody, expectedMaxResponsePayload: 128)
+        let marked = try await finalStatus(
+            of: SMBPendingRequestSpec(command: .setInfo, treeID: treeID, body: setBody, expectedMaxResponsePayload: 128), on: connection
         )
         let closeBody = SMBTreeOperations.buildCloseBody(fileID: fid)
-        _ = try? await connection.sendSingle(
-            SMBPendingRequestSpec(command: .close, treeID: treeID, body: closeBody, expectedMaxResponsePayload: 128)
+        let closed = marked == .fileClosed ? marked : try await finalStatus(
+            of: SMBPendingRequestSpec(command: .close, treeID: treeID, body: closeBody, expectedMaxResponsePayload: 128), on: connection
         )
-        guard sResp.header.status.isSuccess else {
-            throw SMBError.serverStatus(sResp.header.status, command: .setInfo)
+        guard marked.isSuccess else { throw SMBError.serverStatus(marked, command: .setInfo) }
+        // The server removes the file when it is closed, and this is where it says that it could not.
+        guard closed.isSuccess else { throw SMBError.serverStatus(closed, command: .close) }
+    }
+
+    /// The file is open by now. A lost answer does not say whether the delete took effect, so it must not look like a dropped
+    /// session, which would run the whole delete again: the same name may then be an empty mount, read as "already gone".
+    private func finalStatus(of spec: SMBPendingRequestSpec, on connection: SMBConnection) async throws -> NTStatus {
+        do {
+            let status = try await connection.sendSingle(spec).header.status
+            return status.isTransientSessionDrop ? .fileClosed : status
+        } catch {
+            try Task.checkCancellation()
+            return .fileClosed
         }
     }
 

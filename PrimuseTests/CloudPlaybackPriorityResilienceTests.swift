@@ -770,3 +770,231 @@ final class CloudPlaybackPriorityResilienceTests: XCTestCase {
         return predicate()
     }
 }
+
+// MARK: - Queue seeds
+
+@MainActor
+extension CloudPlaybackPriorityResilienceTests {
+    private static let openSeed: [[Int64]] = [[0, 1_048_576], [8_126_464, 8_388_608]]
+    private static let longHead: [[Int64]] = [[0, 3_145_728], [8_126_464, 8_388_608]]
+    private static let longTail: [[Int64]] = [[0, 1_048_576], [7_340_032, 8_388_608]]
+    private static let longBoth: [[Int64]] = [longHead[0], longTail[1]]
+    private static let readers = ["probe", "prefetch", "cached audio"]
+
+    /// Silent audio is real zero bytes: every reader returns it and nothing is fetched twice.
+    func testNextSongSeedWritesExactlyTheBytesItFetchedEvenWhenAllAreZero() async throws {
+        for silent in [false, true] {
+            let seed = try await makeSeedFixture(silent: silent)
+            for _ in 0..<2 {
+                await seed.manager.cacheForUpcomingPlayback(song: seed.song, queueRank: 0)
+                try await seed.check(Self.longHead, fetched: 3_407_872, written: [1_310_720, 2_097_152])
+            }
+            for reader in Self.readers {
+                let tail = try await seed.tail(readBy: reader)
+                XCTAssertEqual(tail, Data(seed.payload.suffix(262_144)), reader)
+            }
+        }
+    }
+
+    func testTrailingMP4IndexIsKeptWhenOnlyTheTailGrows() async throws {
+        let seed = try await makeSeedFixture(duration: 400, trailingIndexBytes: 1_048_576)
+        // A complete seed is neither fetched nor written again.
+        for _ in 0..<2 {
+            await seed.manager.cacheForUpcomingPlayback(song: seed.song, queueRank: 0)
+            try await seed.check(Self.longTail, fetched: 2_097_152, written: [1_310_720, 786_432])
+        }
+        // After a library sweep: the head with the usual short tail.
+        let swept = try await makeSeedFixture(duration: 400, trailingIndexBytes: 1_048_576, stored: Self.openSeed)
+        await swept.manager.cacheForUpcomingPlayback(song: swept.song, queueRank: 0)
+        try await swept.check(Self.longTail, fetched: 786_432, written: [1_310_720, 786_432])
+    }
+
+    func testCancelledSeedGrowthKeepsTheOpenSeedAndResumesFromIt() async throws {
+        let seed = try await makeSeedFixture()
+        seed.onStaged = { if seed.written.count == 2 { seed.manager.cancelBackgroundAudioCaching(keeping: []) } }
+        await seed.manager.cacheForUpcomingPlayback(song: seed.song, queueRank: 0)
+        try await seed.check(Self.openSeed, fetched: 3_407_872, written: [1_310_720, 2_097_152])
+        await seed.manager.cacheForUpcomingPlayback(song: seed.song, queueRank: 0)
+        try await seed.check(Self.longHead, fetched: 5_505_024, written: [1_310_720, 2_097_152, 2_097_152])
+    }
+
+    func testPlaybackThatOpensDuringASeedWriteKeepsItsFile() async throws {
+        let seed = try await makeSeedFixture(stored: Self.openSeed)
+        let before = try Data(contentsOf: seed.partial)
+        var session: CloudInputSourceObjC?
+        seed.onStaged = {
+            session = try? self.makeInput(sourceID: seed.song.sourceID, cacheURL: seed.manager.cacheURL(for: seed.song),
+                                          payload: seed.payload, connector: seed.connector, prefetchAhead: 0)
+        }
+        await seed.store(Self.longHead)
+        XCTAssertEqual(try Data(contentsOf: seed.partial), before)
+        XCTAssertEqual(seed.ranges, [], "the session owns the file, so no seed marker may return")
+        XCTAssertEqual(seed.stagingFiles, [])
+        let read = await Self.readOffMain(UncheckedInputBox(try XCTUnwrap(session)), offset: 1_044_480, length: 4_096)
+        XCTAssertEqual(read.data, seed.payload.subdata(in: 1_044_480..<1_048_576))
+        let requests = await seed.connector.recordedRequests.count
+        XCTAssertEqual(requests, 0, "the session reads the seed it opened")
+    }
+
+    func testASeedPublishesOnlyItsOwnBytes() async throws {
+        let seed = try await makeSeedFixture(stored: Self.openSeed)
+        let a = seed.work(Self.longHead)
+        let b = seed.work(Self.openSeed, bytes: Data(repeating: 0xA5, count: seed.payload.count))
+        _ = try SourceManager.writePrewarmSeed(a)
+        _ = try SourceManager.writePrewarmSeed(b)
+        try SourceManager.publishPrewarmSeed(a)
+        XCTAssertEqual(seed.stagingFiles.count, 2, "only B's staging files are left")
+        // A publish that cannot finish must not cost the live seed.
+        SourceManager.discardPrewarmSeed(b)
+        XCTAssertThrowsError(try SourceManager.publishPrewarmSeed(b))
+        try await seed.check(Self.longHead, fetched: 0, written: [1_310_720])
+        // Tags at the end were rewritten, same size: no stored byte may be reused.
+        seed.payload.replaceSubrange((seed.payload.count - 128)..<seed.payload.count, with: Data(repeating: 0xEE, count: 128))
+        await seed.store(Self.longBoth)
+        try await seed.check(Self.longBoth, fetched: 0, written: [1_310_720, 4_194_304])
+    }
+
+    /// The path lease does not serialize seeders: a prefetch, a cold-start probe and the synchronous
+    /// call can each publish while another seed is staged, and its cache or source can go away.
+    func testWhatHappensWhileASeedIsStagedDecidesWhatIsPublished() async throws {
+        typealias Event = @MainActor (SeedFixture) async -> Void
+        let clear: Event = { SourceManager.removeCacheFileFamily(at: $0.manager.cacheURL(for: $0.song)) }
+        let seedHead: Event = { $0.manager.seedPrewarmCache(song: $0.song, head: Data($0.payload.prefix(2_097_152))) }
+        let cases: [(name: String, live: [[Int64]]?, staged: [[Int64]], event: Event, result: [[Int64]]?)] = [
+            ("longer tail published", nil, Self.longHead, { await $0.store(Self.longTail) }, Self.longBoth),
+            ("longer head published", nil, Self.longTail, { await $0.store(Self.longHead) }, Self.longBoth),
+            ("synchronous head published", nil, Self.longHead, seedHead, Self.longHead),
+            ("cache removed", nil, Self.longHead, clear, nil),
+            ("cache with a seed removed", Self.openSeed, Self.longHead, clear, nil),
+            ("source changed", nil, Self.longHead, { CloudPlaybackSource.cancelSessions(sourceID: $0.song.sourceID) }, nil),
+        ]
+        for (name, live, staged, event, result) in cases {
+            let seed = try await makeSeedFixture(stored: live)
+            seed.onStaged = { seed.onStaged = nil; await event(seed) }
+            await seed.store(staged)
+            if let result { try await seed.check(result, fetched: 0) }
+            XCTAssertEqual(FileManager.default.fileExists(atPath: seed.partial.path), result != nil, name)
+            XCTAssertEqual(seed.ranges, result ?? [], name)
+            XCTAssertEqual(seed.stagingFiles, [], name)
+        }
+    }
+
+    /// A reader has the seed open when it is replaced once, or twice back to the same ranges. The
+    /// marker then describes another file: believing it returned 786,432 zero bytes of a hole as audio.
+    func testSeedReadersRejectTheMarkerOfAnotherFile() async throws {
+        for replacements in [[Self.longTail], [Self.longTail, Self.openSeed]] {
+            for reader in Self.readers {
+                let seed = try await makeSeedFixture(stored: Self.openSeed)
+                try seed.replaceWhenOpened(with: replacements)
+                let tail = try await seed.tail(readBy: reader)
+                XCTAssertNil(tail, reader)
+                try await seed.check(replacements.last!, fetched: 0)
+            }
+        }
+    }
+
+    func testPrefetchWhoseSeedIsReplacedWhileReadStoresNoHoleAndCanBeCancelled() async throws {
+        for cancels in [false, true] {
+            let seed = try await makeSeedFixture(stored: Self.openSeed), manager = seed.manager
+            try seed.replaceWhenOpened(with: [Self.longTail]) {
+                if cancels { DispatchQueue.main.sync { MainActor.assumeIsolated { manager.cancelBackgroundAudioCaching(keeping: []) } } }
+            }
+            await manager.cacheForUpcomingPlayback(song: seed.song, queueRank: 0)
+            try await seed.check(cancels ? Self.longTail : Self.longBoth, fetched: cancels ? 1_310_720 : 3_407_872)
+        }
+    }
+
+    @MainActor
+    private final class SeedFixture {
+        let manager: SourceManager, connector: RecordingRangeConnector, song: Song
+        var payload: Data, written: [Int64] = []
+        var onStaged: (@MainActor () async -> Void)? // between staging a seed and publishing it
+        var partial: URL { URL(fileURLWithPath: manager.cacheURL(for: song).path + ".partial") }
+        var marker: URL { URL(fileURLWithPath: partial.path + CloudPlaybackSource.prewarmMarkerSuffix) }
+        var ranges: [[Int64]] { CloudPlaybackSource.PrewarmMarker.read(from: marker)?.ranges ?? [] }
+        var stagingFiles: [String] {
+            let names = try? FileManager.default.contentsOfDirectory(atPath: partial.deletingLastPathComponent().path)
+            return (names ?? []).filter { $0.hasSuffix(".seedstage") }
+        }
+
+        /// 8 MiB of bytes that differ by page and by MiB, or are all zero; an MP4 when it has a trailing `moov`.
+        init(duration: TimeInterval, trailingIndexBytes index: Int, silent: Bool) {
+            let size = 8 * 1_048_576
+            var bytes = (0..<2_048).reduce(into: Data(capacity: size)) { bytes, page in
+                bytes.append(Data(repeating: silent ? 0 : UInt8(truncatingIfNeeded: page &* 31 &+ page / 256), count: 4_096))
+            }
+            for (type, at, length) in [("ftyp", 0, 32), ("mdat", 32, size - index - 32), ("moov", size - index, index)] where index > 0 {
+                bytes.replaceSubrange(at..<(at + 8), with: withUnsafeBytes(of: UInt32(length).bigEndian) { Data($0) } + Data(type.utf8))
+            }
+            payload = bytes
+            let source = MusicSource(id: "seed-\(UUID().uuidString)", name: "Seed fixture", type: .googleDrive)
+            let connector = RecordingRangeConnector(sourceID: source.id, payload: bytes)
+            self.connector = connector
+            manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+            song = Song(id: UUID().uuidString, title: "Seed fixture", duration: duration, fileFormat: index > 0 ? .m4a : .flac,
+                        filePath: "/seed", sourceID: source.id, fileSize: Int64(size))
+            manager.prewarmSeedStagedForTesting = { [weak self] in self?.written.append($0); await self?.onStaged?() }
+        }
+
+        /// A seed of the head and tail `ranges` describe.
+        func work(_ ranges: [[Int64]], bytes: Data? = nil) -> SourceManager.PrewarmSeedWork {
+            let bytes = bytes ?? payload, head = Data(bytes.prefix(Int(ranges[0][1])))
+            return .init(partial: partial, marker: marker, head: head, tail: Data(bytes.dropFirst(Int(ranges[1][0]))), fileSize: song.fileSize)
+        }
+        func store(_ ranges: [[Int64]]) async {
+            let work = work(ranges)
+            await manager.seedPrewarmCache(song: song, head: work.head, tail: work.tail, fileSize: work.fileSize)
+        }
+
+        /// Publishes `replacements` once the next reader has the seed open.
+        func replaceWhenOpened(with replacements: [[[Int64]]], then: @escaping @Sendable () -> Void = {}) throws {
+            let works = replacements.map { work($0) }, live = partial.path, opened = LockedInt64Sequence()
+            for work in works { _ = try SourceManager.writePrewarmSeed(work) }
+            CloudPlaybackSource.PrewarmMarker.seedOpenedForTesting = { url in
+                guard url.path == live, opened.values.isEmpty else { return }
+                opened.append(1)
+                for work in works { try? SourceManager.publishPrewarmSeed(work) }
+                then()
+            }
+        }
+
+        /// The last 256 KiB as one of the seed readers returns it; nil is a miss.
+        func tail(readBy reader: String) async throws -> Data? {
+            switch reader {
+            case "probe": return await manager.prewarmedBytes(for: song, offset: -262_144, length: 262_144)
+            case "prefetch": return await manager.existingPrewarmSeed(for: song)?.tail.suffix(262_144)
+            default:
+                let paths = [partial.path], id = song.sourceID, size = song.fileSize
+                let cached = await CloudPlaybackSource.cachedAudioRanges(partialPaths: paths, sourceID: id, fileSize: size)
+                return try await cached?.read(offset: song.fileSize - 262_144, length: 262_144) { @Sendable _, _ in Data() }
+            }
+        }
+
+        func check(_ expected: [[Int64]], fetched: Int64, written: [Int64]? = nil, line: UInt = #line) async throws {
+            let received = await connector.recordedRequests.reduce(Int64(0)) { $0 + $1.length }
+            XCTAssertEqual(received, fetched, "fetched", line: line)
+            XCTAssertEqual(self.written, written ?? self.written, "written", line: line)
+            XCTAssertEqual(ranges, expected, line: line)
+            XCTAssertEqual(stagingFiles, [], line: line)
+            let stored = try Data(contentsOf: partial)
+            for range in expected.map({ Int($0[0])..<Int($0[1]) }) {
+                XCTAssertTrue(stored.count >= range.upperBound && stored[range] == payload[range], "\(range)", line: line)
+            }
+        }
+    }
+
+    private func makeSeedFixture(
+        duration: TimeInterval = 60, trailingIndexBytes: Int = 0, silent: Bool = false, stored: [[Int64]]? = nil
+    ) async throws -> SeedFixture {
+        let fixture = SeedFixture(duration: duration, trailingIndexBytes: trailingIndexBytes, silent: silent)
+        addTeardownBlock { @MainActor in
+            fixture.onStaged = nil
+            CloudPlaybackSource.PrewarmMarker.seedOpenedForTesting = nil
+            CloudPlaybackSource.cancelSessions(sourceID: fixture.song.sourceID)
+            fixture.manager.deleteAudioCache(for: fixture.song)
+        }
+        _ = await fixture.manager.ensureAudioCacheScopeValidated(for: fixture.song.sourceID)
+        if let stored { await fixture.store(stored) }
+        return fixture
+    }
+}

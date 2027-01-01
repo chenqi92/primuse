@@ -510,4 +510,189 @@ final class CarPlayP2GuardsTests: XCTestCase {
         await Task.yield()
         XCTAssertEqual(events, ["two", "one", "late"])
     }
+
+    // MARK: - Server results in the keyboard search
+
+    private func song(_ id: String) -> Song {
+        Song(id: id, title: "Title \(id)", artistName: "Artist \(id)", fileFormat: .flac, filePath: "/songs/\(id).flac", sourceID: "nd")
+    }
+
+    private func hit(_ id: String) -> ServerSearchHit {
+        ServerSearchHit(song: song(id), sourceName: "Home Server", sourceType: .navidrome)
+    }
+
+    private func results(of coordinator: CarPlayKeyboardSearchCoordinator, _ template: CPSearchTemplate, _ text: String) async -> [CPListItem] {
+        await withCheckedContinuation { continuation in
+            coordinator.searchTemplate(template, updatedSearchText: text) { continuation.resume(returning: $0) }
+        }
+    }
+
+    func testKeyboardSearchPutsServerHitsAfterLocalOnesAndQueuesThemApart() async throws {
+        var local: ([String], Int)?
+        var remote: ([String], Int)?
+        var asked: [Bool] = []
+        let coordinator = CarPlayKeyboardSearchCoordinator(
+            isConnected: { $0 == 1 }, recentQueries: { [] },
+            searchEntries: { _ in [self.song("A"), self.song("B")] },
+            allowsServerResults: { true },
+            searchServer: { _, besideLocalMatches in
+                asked.append(besideLocalMatches)
+                return ["B", "C", "C", "D", "E"].map(self.hit)
+            },
+            maximumItemCount: { 4 }, debounceDuration: .zero,
+            onSelectEntry: { local = ($0.map(\.id), $1) },
+            onSelectServerEntry: { remote = ($0.map(\.id), $1) },
+            onSelectRecentQuery: { _ in }
+        )
+        let template = coordinator.makeSearchTemplate(generation: 1)
+        let items = await results(of: coordinator, template, "title")
+        XCTAssertEqual(items.map(\.text), ["Title A", "Title B", "Title C", "Title D"], "local first, no repeats, within the limit")
+        XCTAssertEqual(items.last?.detailText, "Artist D · Home Server")
+        XCTAssertEqual(asked, [true])
+        coordinator.searchTemplate(template, selectedResult: try XCTUnwrap(items.last)) {}
+        XCTAssertEqual(remote?.0, ["C", "D"])
+        XCTAssertEqual(remote?.1, 1)
+        XCTAssertNil(local)
+        coordinator.searchTemplate(template, selectedResult: items[1]) {}
+        XCTAssertEqual(local?.0, ["A", "B"], "playing a local match never runs on into server results")
+        XCTAssertEqual(local?.1, 1)
+    }
+
+    func testKeyboardSearchAsksTheServerOnlyWithRoomLeftAndTheKeyboardAllowed() async {
+        var allowed = true
+        var limit = 1
+        var asked = 0
+        var restrictsWhileAsking = false
+        let coordinator = CarPlayKeyboardSearchCoordinator(
+            isConnected: { $0 == 1 }, recentQueries: { [] },
+            searchEntries: { _ in [self.song("A")] },
+            allowsServerResults: { allowed },
+            searchServer: { _, _ in
+                asked += 1
+                if restrictsWhileAsking { allowed = false }
+                return [self.hit("C")]
+            },
+            maximumItemCount: { limit }, debounceDuration: .zero,
+            onSelectEntry: { _, _ in }, onSelectRecentQuery: { _ in }
+        )
+        let template = coordinator.makeSearchTemplate(generation: 1)
+        var items = await results(of: coordinator, template, "full")
+        XCTAssertEqual(items.map(\.text), ["Title A"])
+        limit = 10
+        allowed = false
+        items = await results(of: coordinator, template, "restricted")
+        XCTAssertEqual(items.map(\.text), ["Title A"])
+        XCTAssertEqual(asked, 0)
+        allowed = true
+        restrictsWhileAsking = true
+        items = await results(of: coordinator, template, "restricted on the way")
+        XCTAssertEqual(items.map(\.text), ["Title A"], "local matches stay when the keyboard is taken away")
+        XCTAssertEqual(asked, 1)
+    }
+
+    func testKeyboardSearchDropsServerHitsOfAnOlderQuery() async {
+        let asking = expectation(description: "the first query asks the server")
+        let returned = expectation(description: "the first query comes back late")
+        var resumeFirst: CheckedContinuation<Void, Never>?
+        var wasCancelled: Bool?
+        let coordinator = CarPlayKeyboardSearchCoordinator(
+            isConnected: { $0 == 1 }, recentQueries: { [] }, searchEntries: { _ in [] },
+            allowsServerResults: { true },
+            searchServer: { query, _ in
+                guard query == "old" else { return [self.hit("new")] }
+                await withCheckedContinuation { resumeFirst = $0; asking.fulfill() }
+                wasCancelled = Task.isCancelled
+                returned.fulfill()
+                return [self.hit("old")]
+            },
+            maximumItemCount: { 10 }, debounceDuration: .zero,
+            onSelectEntry: { _, _ in }, onSelectRecentQuery: { _ in }
+        )
+        let template = coordinator.makeSearchTemplate(generation: 1)
+        var events: [[String?]] = []
+        coordinator.searchTemplate(template, updatedSearchText: "old") { events.append($0.map(\.text)) }
+        await fulfillment(of: [asking], timeout: 5)
+        let items = await results(of: coordinator, template, "new")
+        resumeFirst?.resume()
+        await fulfillment(of: [returned], timeout: 5)
+        XCTAssertEqual(items.map(\.text), ["Title new"])
+        XCTAssertEqual(events, [[]], "the older query answers once, with nothing")
+        XCTAssertEqual(wasCancelled, true)
+    }
+
+    func testServerSearchAsksOnlyNavidromeAndSubsonicAndNeverWhileOffline() async {
+        let types: [MusicSourceType] = [.navidrome, .subsonic, .airsonic, .gonic, .jellyfin, .plex, .smb]
+        let sources = types.map { MusicSource(id: $0.rawValue, name: $0.rawValue, type: $0, isEnabled: true) }
+        let asked = CarPlayServerSearch.sources(in: sources)
+        XCTAssertEqual(asked.map(\.type), [.navidrome, .subsonic])
+        // 加在 `start` 之前的这一步不绕过开关:只有各自开了服务器搜索的才会真的去问。
+        XCTAssertTrue(ServerSearchAvailabilityPolicy.activeSearchableSources(in: asked, featureEnabled: false).isEmpty)
+        XCTAssertEqual(ServerSearchAvailabilityPolicy.activeSearchableSources(
+            in: asked, featureEnabled: false, sourceOverridesRawValue: "subsonic=1"
+        ).map(\.type), [.subsonic])
+
+        let search = CarPlayServerSearch()
+        let none = await search.hits(besideLocalMatches: false, isOffline: true) { _ in XCTFail("nothing is asked offline") }
+        XCTAssertTrue(none.isEmpty)
+
+        let connector = CarPlayStubServer(songs: [song("C"), song("known")])
+        let found = await search.hits(
+            besideLocalMatches: true, isOffline: false, wait: .seconds(30), service: ServerSongSearchService(debounce: .zero)
+        ) { service in
+            service.search(
+                query: "c", sources: CarPlayServerSearch.sources(in: sources),
+                connectorProvider: { _ in connector }, isLocalSongIndexed: { $0.id == "known" }
+            )
+        }
+        XCTAssertEqual(found.map(\.song.id), ["C"], "songs already in the library are left to the local results")
+    }
+
+    /// 没开服务器搜索的人一点也不等;服务器不答时,有本地结果的搜索接下来不再等它。
+    func testServerSearchDoesNotKeepLocalMatchesWaiting() async {
+        let search = CarPlayServerSearch()
+        let navidrome = MusicSource(id: "nd", name: "Home Server", type: .navidrome, isEnabled: true)
+        var asked = 0
+        func ask(besideLocalMatches: Bool, sources: [MusicSource], wait: Duration) async -> [ServerSearchHit] {
+            await search.hits(
+                besideLocalMatches: besideLocalMatches, isOffline: false, wait: wait,
+                service: ServerSongSearchService(debounce: .seconds(600))
+            ) { service in
+                asked += 1
+                service.search(query: "c", sources: sources, connectorProvider: { _ in nil }, isLocalSongIndexed: { _ in false })
+            }
+        }
+        // 没有开着的来源:立刻回来,不把等的时间用掉。
+        let started = ContinuousClock.now
+        var hits = await ask(besideLocalMatches: true, sources: [], wait: .seconds(5))
+        XCTAssertTrue(hits.isEmpty)
+        XCTAssertTrue(ContinuousClock.now - started < .seconds(5), "a search without server sources does not wait")
+        // 到时间没有答案。
+        hits = await ask(besideLocalMatches: true, sources: [navidrome], wait: .zero)
+        XCTAssertTrue(hits.isEmpty)
+        XCTAssertEqual(asked, 2)
+        hits = await ask(besideLocalMatches: true, sources: [navidrome], wait: .zero)
+        XCTAssertEqual(asked, 2, "local matches do not wait for it again right away")
+        hits = await ask(besideLocalMatches: false, sources: [navidrome], wait: .zero)
+        XCTAssertEqual(asked, 3, "with nothing local it is still worth asking")
+    }
+}
+
+private actor CarPlayStubServer: ServerSongSearchingConnector {
+    let sourceID = "navidrome"
+    let songs: [Song]
+    init(songs: [Song]) { self.songs = songs }
+
+    func connect() async throws {}
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func streamingURL(for path: String) async throws -> URL? { nil }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func imageURL(for path: String) async throws -> URL? { nil }
+    func searchServerSongs(query: String, limit: Int) async throws -> [Song] { songs }
 }

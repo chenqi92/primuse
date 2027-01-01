@@ -497,8 +497,8 @@
 "gapless_playback" = "Gapless Playback";
 "gapless_desc" = "Seamlessly transition between tracks without any silence gap.";
 "auto_continue_similar" = "Keep Playing Similar Songs";
-"auto_continue_similar_footer" = "When the queue ends, songs from your library like the last few keep the music going. They appear under \"Autoplay\" in the queue. Audiobooks, radio and repeat are not affected.";
-"auto_continue_server_radio_footer" = "If Song Radio Source is Server Only or Server First, your server picks what comes after a Song Radio.";
+"auto_continue_similar_footer" = "When the queue ends, songs from your library like the last few can keep the music going. They appear under \"Autoplay\" in the queue. Audiobooks, radio and repeat are not affected.";
+"auto_continue_server_radio_footer" = "If Song Radio Source is Server Only, your server can pick what comes after a Song Radio or an ordinary queue. Server First applies only to Song Radio.";
 "music_hold_seek" = "Hold to Seek in Music";
 "music_hold_seek_smooth" = "Smooth";
 "music_hold_seek_accelerate" = "Accelerate";

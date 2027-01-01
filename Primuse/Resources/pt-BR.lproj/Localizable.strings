@@ -1491,8 +1491,8 @@
 "fullscreen_effect_settings_title" = "Efeitos de tela cheia";
 "gapless_desc" = "Transição perfeita entre faixas sem qualquer intervalo de silêncio.";
 "auto_continue_similar" = "Continuar com músicas parecidas";
-"auto_continue_similar_footer" = "Quando a fila termina, músicas da sua biblioteca parecidas com as últimas continuam tocando. Elas aparecem na fila em “Reprodução automática”. Audiolivros, rádio e repetição não são afetados.";
-"auto_continue_server_radio_footer" = "Se “Fonte da rádio da música” estiver em “Apenas servidor” ou “Servidor primeiro”, seu servidor escolhe como a rádio continua.";
+"auto_continue_similar_footer" = "Quando a fila termina, músicas da sua biblioteca parecidas com as últimas podem continuar tocando. Elas aparecem na fila em “Reprodução automática”. Audiolivros, rádio e repetição não são afetados.";
+"auto_continue_server_radio_footer" = "Se “Fonte da rádio da música” estiver em “Apenas servidor”, seu servidor pode escolher o que toca depois de uma rádio da música ou de uma fila comum. “Servidor primeiro” vale só para a rádio da música.";
 "music_hold_seek" = "Segure para avançar ou voltar na música";
 "music_hold_seek_smooth" = "Suave";
 "music_hold_seek_accelerate" = "Acelerar";

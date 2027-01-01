@@ -423,10 +423,10 @@ final class SlowServerSongRadioTests: SongRadioTestCase {
         let key = ServerSimilarSongsRequest.Key(sourceID: "plain", songPath: "/songs/remote-0.mp3", limit: 5)
         let ticket = board.ask(key) {
             guard await tries.next() > 1 else { throw cut }
-            return ["remote-1"]
+            return [ServerSimilarSong(id: "remote-1")]
         }
         let answer = try await ticket.answer()
-        XCTAssertEqual(answer, ["remote-1"])
+        XCTAssertEqual(answer.map(\.id), ["remote-1"])
         let count = await tries.count
         XCTAssertEqual(count, 2)
     }
@@ -455,6 +455,205 @@ final class SlowServerSongRadioTests: SongRadioTestCase {
         )
         let ids = try await routed.fetchSimilarSongIDs(for: "/songs/remote-0.mp3", limit: 5)
         XCTAssertEqual(ids, ["/songs/remote-0.mp3", "5"])
+    }
+
+    // MARK: - 不在资料库里的推荐
+
+    private func entry(_ id: String, _ title: String, by artist: String, extra: String = "") -> String {
+        #"{"id":"\#(id)","title":"\#(title)","artist":"\#(artist)","suffix":"mp3","duration":180\#(extra)}"#
+    }
+
+    func testServerOnlyQueuesRecommendationsOutsideTheLibraryWithoutStoringThem() async throws {
+        let fixture = try await makeFixture(.serverOnly, replies: [.entries([
+            entry("out-1", "Night Ferry", by: "Paper Lanterns"),
+            entry("remote-3", "Track 3", by: "Artist 3"),
+            entry("out-2", "Track 3 (Remastered 2011)", by: "Artist 3"), // 资料库里那一首的另一份
+            entry("out-7", "Track 3 (Live at the Pier)", by: "Artist 3"), // 现场是另一个录音
+            entry("out-8", "Track 3 (Kite Remix)", by: "Artist 3"),
+            entry("out-9", "Track 3 (Tide Remix)", by: "Artist 3"),
+            entry("out-3", "Night Ferry", by: "Paper Lanterns"), // 同一首又来一次
+            entry("out-4", "Harbour Film", by: "Paper Lanterns", extra: #","isVideo":true"#),
+            #"{"id":"out-5"}"#, // 没有资料
+            entry("remote-7", "Track 7", by: "Artist 0"), // 听的人删掉的
+            entry("out-6", "Harbour Lights", by: "Paper Lanterns"),
+        ], after: 0)])
+        fixture.library.deleteSong(fixture.songs[7])
+        await fixture.library.waitForPendingIndex()
+        let count = fixture.library.songs.count
+
+        let radio = try await ready(ask(fixture))
+        XCTAssertEqual(radio.songs.map(\.title), [
+            "Track 0", "Night Ferry", "Track 3", "Track 3 (Live at the Pier)", "Track 3 (Kite Remix)", "Track 3 (Tide Remix)",
+            "Harbour Lights",
+        ])
+        XCTAssertEqual(radio.songs[2].id, "local-3", "a song that is in the library stays the library's own")
+        XCTAssertTrue(radio.songs.allSatisfy { $0.sourceID == fixture.songs[0].sourceID })
+        XCTAssertTrue(radio.songs.dropFirst().allSatisfy { radio.context.origins[$0.id] == .server })
+
+        let player = try makePlayer(fixture)
+        player.currentSong = fixture.songs[0]
+        player.isLoading = true
+        await radio.play(on: player)
+        XCTAssertEqual(player.queue.map(\.id), radio.songs.map(\.id))
+        await fixture.library.waitForPendingIndex()
+        XCTAssertEqual(fixture.library.songs.count, count)
+        XCTAssertNil(fixture.library.storedSong(id: radio.songs[1].id))
+        player.isLoading = false
+    }
+
+    func testOtherRadiosStillKeepToTheLibrary() async throws {
+        for mode in [SongRadioSource.serverFirst, .automatic] {
+            let fixture = try await makeFixture(mode, replies: [.entries([
+                entry("out-1", "Night Ferry", by: "Paper Lanterns"), entry("remote-3", "Track 3", by: "Artist 3"),
+            ], after: 0)])
+            let radio = try await ready(ask(fixture))
+            XCTAssertTrue(radio.songs.contains { $0.id == "local-3" }, "\(mode)")
+            XCTAssertTrue(radio.songs.allSatisfy { fixture.library.storedSong(id: $0.id) != nil }, "\(mode)")
+        }
+    }
+
+    func testServerOnlyContinuesWithSongsOutsideTheLibrary() async throws {
+        for (mode, expected) in [
+            (SongRadioSource.serverOnly, ["local-2", "Night Ferry", "local-5"]), (.serverFirst, ["local-2", "local-5"]),
+        ] {
+            let fixture = try await makeFixture(mode, replies: [.entries([
+                entry("out-1", "Night Ferry", by: "Paper Lanterns"),
+                entry("out-2", "Track 2", by: "Artist 2"), // 队列里已经有资料库的那一首
+                entry("remote-5", "Track 5", by: "Artist 5"),
+            ], after: 8)])
+            let player = try makePlayer(fixture)
+            player.currentSong = fixture.songs[1]
+            player.isLoading = true
+            await player.play(queue: [fixture.songs[1], fixture.songs[2]], songRadio: SongRadioContext(
+                source: mode, origins: ["local-2": .server], run: UUID()
+            ))
+            player.askServerToContinueRadioIfNeeded()
+            try await waitUntil { fixture.server.received("getSimilarSongs2") == 1 }
+            try await fixture.clock.waitForSleep(at: 8)
+            let waiting = player.installedSongRadio?.serverLink.waiting
+            fixture.clock.advance(to: 8)
+            await waiting?.value
+            let added = player.queue.dropFirst().map { $0.id.hasPrefix("local-") ? $0.id : $0.title }
+            XCTAssertEqual(Array(added.prefix(expected.count)), expected, "\(mode)")
+            XCTAssertEqual(added.contains("Night Ferry"), mode == .serverOnly, "\(mode)")
+            player.isLoading = false
+        }
+    }
+
+    // MARK: - 没装电台的队列放到头
+
+    /// 播放器读的是这台设备的设置，不是测试自己那一份。
+    private func chooseRadioSource(_ source: SongRadioSource) {
+        let previous = UserDefaults.standard.string(forKey: SongRadioSource.defaultsKey)
+        UserDefaults.standard.set(source.rawValue, forKey: SongRadioSource.defaultsKey)
+        addTeardownBlock { UserDefaults.standard.set(previous, forKey: SongRadioSource.defaultsKey) }
+    }
+
+    /// 平常的队列，正在放最后一首。资料库里挑的这就接在后面。
+    private func playLastSong(_ index: Int, of fixture: Fixture) async throws -> AudioPlayerService {
+        let player = try makePlayer(fixture)
+        player.currentSong = fixture.songs[index]
+        player.isLoading = true
+        player.setQueue([fixture.songs[index]], startAt: 0)
+        player.scheduleAutoContinuationIfNeeded()
+        await player.autoContinuationTask?.value
+        return player
+    }
+
+    func testAnOrdinaryQueueContinuesWithTheServersSongsInServerOnly() async throws {
+        let fixture = try await makeFixture(.serverOnly, replies: [.entries([
+            entry("out-1", "Night Ferry", by: "Paper Lanterns"),
+            entry("out-2", "Track 2", by: "Artist 2"), // 正在放的那一首
+            entry("out-3", "Track 2 (Live at the Pier)", by: "Artist 2"),
+            entry("remote-5", "Track 5", by: "Artist 5"),
+        ], after: 25)])
+        chooseRadioSource(.serverOnly)
+        let player = try await playLastSong(2, of: fixture)
+        XCTAssertNil(player.installedSongRadio)
+        XCTAssertNotNil(player.nextSongInQueue(), "Next works while the server is still looking")
+        XCTAssertTrue(player.queue.allSatisfy { fixture.library.storedSong(id: $0.id) != nil })
+
+        try await waitUntil { fixture.server.received("getSimilarSongs2") == 1 }
+        XCTAssertEqual(fixture.server.seeds, ["remote-2"])
+        let waiting = try XCTUnwrap(player.serverLink?.waiting)
+        try await fixture.clock.waitForSleep(at: 25)
+        for moment in stride(from: 4.0, through: 24, by: 4) {
+            try await fixture.clock.waitForSleep(at: moment)
+            fixture.clock.advance(to: moment)
+        }
+        fixture.clock.advance(to: 25)
+        await waiting.value
+        XCTAssertEqual(player.queue.map(\.title), ["Track 2", "Night Ferry", "Track 2 (Live at the Pier)", "Track 5"])
+        XCTAssertTrue(player.queueEntries.dropFirst().allSatisfy { player.isAutoContinuationEntry($0) })
+        XCTAssertNil(player.installedSongRadio, "an ordinary queue does not turn into a radio")
+        XCTAssertNil(fixture.library.storedSong(id: player.queue[1].id))
+        XCTAssertEqual(fixture.server.received("getSimilarSongs2"), 1, "one song asks once")
+        player.isLoading = false
+    }
+
+    func testWhatTheListenerDidMeanwhileIsKept() async throws {
+        let fixture = try await makeFixture(.serverOnly, replies: [.entries([
+            entry("out-1", "Night Ferry", by: "Paper Lanterns"),
+        ], after: 2)])
+        chooseRadioSource(.serverOnly)
+        let player = try await playLastSong(2, of: fixture)
+        player.appendToQueue([fixture.songs[30]])
+        try await waitUntil { fixture.server.received("getSimilarSongs2") == 1 }
+        try await fixture.clock.waitForSleep(at: 2)
+        let waiting = player.serverLink?.waiting
+        fixture.clock.advance(to: 2)
+        await waiting?.value
+        XCTAssertEqual(player.queue.map(\.title), ["Track 2", "Track 30", "Night Ferry"])
+
+        // 已经放到别的歌：不换了。
+        let other = try await makeFixture(.serverOnly, replies: [.entries([
+            entry("out-1", "Night Ferry", by: "Paper Lanterns"),
+        ], after: 2)])
+        let second = try await playLastSong(2, of: other)
+        try await waitUntil { other.server.received("getSimilarSongs2") == 1 }
+        try await other.clock.waitForSleep(at: 2)
+        advance(second)
+        let queue = second.queue.map(\.id)
+        let late = second.serverLink?.waiting
+        other.clock.advance(to: 2)
+        await late?.value
+        XCTAssertEqual(second.queue.map(\.id), queue)
+        player.isLoading = false
+        second.isLoading = false
+    }
+
+    func testAnOrdinaryQueueAsksNoServerInOtherModesOrNearItsEnd() async throws {
+        for mode in [SongRadioSource.automatic, .serverFirst, .serverOnly] {
+            let fixture = try await makeFixture(mode)
+            chooseRadioSource(mode)
+            let player = try makePlayer(fixture)
+            player.currentSong = fixture.songs[2]
+            player.isLoading = true
+            // 仅服务器：这首只剩五秒，不等它。
+            if mode == .serverOnly { player.duration = 180; player.currentTime = 175 }
+            player.setQueue([fixture.songs[2]], startAt: 0, keepsCurrentSong: true)
+            player.scheduleAutoContinuationIfNeeded()
+            await player.autoContinuationTask?.value
+            XCTAssertGreaterThan(player.queue.count, 1, "\(mode)")
+            XCTAssertTrue(player.queue.allSatisfy { fixture.library.storedSong(id: $0.id) != nil }, "\(mode)")
+            XCTAssertNil(player.serverLink, "\(mode)")
+            XCTAssertEqual(fixture.server.received("getSimilarSongs2"), 0, "\(mode)")
+            player.isLoading = false
+        }
+    }
+
+    func testASourceTakenOfflineMeanwhileGivesNothingFromOutsideTheLibrary() async throws {
+        let fixture = try await makeFixture(.serverOnly, replies: [.entries([
+            entry("out-1", "Night Ferry", by: "Paper Lanterns"),
+        ], after: 8)])
+        let request = await fixture.manager.requestServerSimilarSongs(for: fixture.songs[0], limit: 5)
+        let waiting = Task { await request?.answer(in: fixture.library, takesUnindexed: true) }
+        try await waitUntil { fixture.server.received("getSimilarSongs2") == 1 }
+        try await fixture.clock.waitForSleep(at: 8)
+        fixture.manager.setSourceManuallyOffline(true, sourceID: fixture.songs[0].sourceID)
+        fixture.clock.advance(to: 8)
+        // 请求跟着断开、还是答复到了才发现已经离线，都一样：没有歌可放。
+        if case .songs(let songs)? = await waiting.value { XCTAssertEqual(songs.map(\.title), []) }
     }
 
     // MARK: - 界面共用的那一份

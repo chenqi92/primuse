@@ -1,5 +1,7 @@
 import Foundation
+import os
 import PrimuseKit
+import SQLite3
 import XCTest
 @testable import Primuse
 
@@ -593,5 +595,382 @@ final class IncomingRowsWithoutTheModelTests: IncomingRowsTwinTestCase {
             XCTAssertTrue(again.changeSets.isEmpty && again.notes.isEmpty)
         }
         try await assertEverythingEqualAfterLoading(trio, songIDs: songs.map(\.id) + incoming.map(\.id), "collection-only")
+    }
+}
+
+/// 客串歌手的那一首按自己的署名算出的专辑 id 不对,随后要按同一张专辑的别的歌纠正、写回歌曲那一行。
+@MainActor
+final class AlbumIDReconcileTests: XCTestCase {
+    override func tearDown() async throws {
+        MusicLibrary.albumIDCorrectionsReadyForTesting = nil
+        try await super.tearDown()
+    }
+
+    /// 平时没有人等 `waitForPendingIndex()`,只有到点自己跑的这一趟。
+    func testTheScheduledPassWritesTheCorrection() async throws {
+        let library = libraryWithAGuestTrack()
+        let scheduled = try XCTUnwrap(library.albumIDReconcileTask, "an import schedules a pass")
+        await scheduled.value
+        try assertTheGuestTrackIsCorrected(library)
+    }
+
+    /// 前一趟已经领走标题、还没写回去时再等一次:返回时纠正要已经在了。
+    func testWaitingJoinsThePassThatAlreadyTookTheTitles() async throws {
+        let library = libraryWithAGuestTrack()
+        let taken = expectation(description: "the running pass took the titles")
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        MusicLibrary.albumIDCorrectionsReadyForTesting = {
+            taken.fulfill()
+            for await _ in gate {}
+        }
+        let running = Task { await library.reconcileDirtyAlbumIDsInCatalog() }
+        await fulfillment(of: [taken], timeout: 30)
+        MusicLibrary.albumIDCorrectionsReadyForTesting = nil
+        XCTAssertTrue(library.dirtyAlbumInferenceTitles.isEmpty)
+        // 放行之前让主线程转很多轮:不等那一趟就返回的话几轮之内就回来了,那时还没放行,下面读到的一定是没纠正的。
+        Task {
+            for _ in 0..<200 { await Task.yield() }
+            open.finish()
+        }
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        try assertTheGuestTrackIsCorrected(library)
+        await running.value
+    }
+
+    func testAnEditMadeWhileThePassRunsIsKept() async throws {
+        let library = libraryWithAGuestTrack()
+        let edited = expectation(description: "the row changed before the correction was written")
+        MusicLibrary.albumIDCorrectionsReadyForTesting = {
+            MusicLibrary.albumIDCorrectionsReadyForTesting = nil
+            if var song = library.storedSong(id: "2") {
+                song.serverPlayCount = 9
+                library.addSongs([song], notifyRemovals: false, pruneMissingSongs: false, mergeServerCatalogRows: true)
+            }
+            edited.fulfill()
+        }
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        await fulfillment(of: [edited], timeout: 30)
+        XCTAssertEqual(library.storedSong(id: "2")?.serverPlayCount, 9)
+        try assertTheGuestTrackIsCorrected(library)
+    }
+
+    private func libraryWithAGuestTrack() -> MusicLibrary {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root))
+        library.addSongs(["李测浩", "李测浩", "李测浩 & 张演梅"].enumerated().map { index, artist in
+            Song(id: "\(index)", title: "Track \(index)", albumTitle: "纸船夜航", artistName: artist, albumArtistName: artist,
+                 duration: 180, fileFormat: .mp3, filePath: "\(index).mp3", sourceID: "server")
+        })
+        return library
+    }
+
+    private func assertTheGuestTrackIsCorrected(
+        _ library: MusicLibrary, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let host = try XCTUnwrap(library.storedSong(id: "0"), file: file, line: line)
+        let guest = try XCTUnwrap(library.storedSong(id: "2"), file: file, line: line)
+        var alone = guest
+        MusicLibrary.fillDerivedIDs(&alone)
+        XCTAssertNotEqual(alone.albumID, host.albumID, "the fixture needs a correction", file: file, line: line)
+        XCTAssertEqual(guest.albumID, host.albumID, file: file, line: line)
+    }
+}
+
+/// 纠正专辑归属的那一趟一次读最多 64 个标题:读失败的、行数超过物化上限的都不能当成「没有要纠正的」丢掉。写没写进去看
+/// 目录文件本身:另开一条只读连接读,经过曲库的读法会先看待写登记,还没落盘也像是有了。
+@MainActor
+final class AlbumIDReconcileRetryTests: XCTestCase {
+    private struct ReadFailure: Error {}
+    private struct TitleRead: Equatable {
+        let titles: Set<String>
+        /// nil:超过上限,一行没读。
+        let rows: Int?
+    }
+
+    private struct PersistedRow {
+        let title: String
+        let albumID: String
+    }
+
+    private let reads = OSAllocatedUnfairLock<[TitleRead]>(initialState: [])
+    private let unreadable = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+
+    override func setUp() async throws {
+        try await super.setUp()
+        MusicLibrary.albumTitleRowsReadForTesting = { [reads, unreadable] titles, rows in
+            reads.withLock { $0.append(TitleRead(titles: titles, rows: rows)) }
+            if !unreadable.withLock({ $0.isDisjoint(with: titles) }) { throw ReadFailure() }
+        }
+    }
+
+    override func tearDown() async throws {
+        MusicLibrary.albumTitleRowsReadForTesting = nil
+        MusicLibrary.sourceCountRecountSpacingForTesting = nil
+        try await super.tearDown()
+    }
+
+    /// 两批里有一批读失败:另一批照常纠正,失败的那批这一趟不重试、留着脏,下一趟写回去。
+    func testAFailedReadKeepsItsTitlesForTheNextPass() async throws {
+        let titles = Self.titles(70)
+        let (library, catalog) = makeLibrary(titles.map { ($0, 3) })
+        let failed = Set(titles.prefix(64))
+        unreadable.withLock { $0 = [titles[0]] }
+
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        XCTAssertEqual(takeReads().map(\.titles), [failed, Set(titles.dropFirst(64))], "every batch is read once")
+        XCTAssertEqual(library.dirtyAlbumInferenceTitles, failed)
+        XCTAssertEqual(try correctedTitles(in: catalog, of: titles), Set(titles.dropFirst(64)))
+
+        unreadable.withLock { $0 = [] }
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        XCTAssertEqual(takeReads().map(\.titles), [failed], "only what failed is read again")
+        XCTAssertTrue(library.dirtyAlbumInferenceTitles.isEmpty)
+        XCTAssertEqual(try correctedTitles(in: catalog, of: titles), Set(titles))
+    }
+
+    /// 64 个标题合起来超过上限:按整个标题拆开读,每次读出的行都不超过上限,一趟里全部纠正。
+    func testABatchOverTheCapIsSplitByWholeTitle() async throws {
+        let perTitle = LibraryScale.maxMaterializedRows / 64 + 1
+        let titles = Self.titles(64)
+        let (library, catalog) = makeLibrary(titles.map { ($0, perTitle) })
+
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        let reads = takeReads()
+        XCTAssertEqual(reads.first, TitleRead(titles: Set(titles), rows: nil), "the fixture is over the cap")
+        let answered = reads.filter { $0.rows != nil }
+        XCTAssertEqual(answered.map(\.titles.count), [32, 32])
+        XCTAssertEqual(answered.reduce(into: Set()) { $0.formUnion($1.titles) }, Set(titles))
+        for read in answered {
+            XCTAssertEqual(read.rows, read.titles.count * perTitle, "every row of each title, in one read")
+            XCTAssertLessThanOrEqual(read.rows ?? .max, LibraryScale.maxMaterializedRows)
+        }
+        XCTAssertTrue(library.dirtyAlbumInferenceTitles.isEmpty)
+        XCTAssertEqual(try correctedTitles(in: catalog, of: titles), Set(titles))
+    }
+
+    /// 单独一个标题就超过上限:它的行一行不读、留着脏,同一批里别的标题照常纠正;每一趟都停得下来,不自己再来。
+    func testATitleOverTheCapStaysDirtyAndHoldsUpNothing() async throws {
+        let titles = Self.titles(3)
+        let big = titles[1], small = Set([titles[0], titles[2]])
+        let (library, catalog) = makeLibrary([(titles[0], 3), (big, LibraryScale.maxMaterializedRows + 1), (titles[2], 3)])
+
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        let reads = takeReads()
+        XCTAssertEqual(Set(reads.map(\.titles)).count, reads.count, "no batch is read twice")
+        XCTAssertTrue(reads.filter { $0.titles.contains(big) }.allSatisfy { $0.rows == nil })
+        XCTAssertEqual(library.dirtyAlbumInferenceTitles, [big])
+        XCTAssertNil(library.albumIDReconcileTask, "the pass does not schedule itself again")
+        XCTAssertEqual(try correctedTitles(in: catalog, of: titles), small)
+
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        XCTAssertEqual(takeReads(), [TitleRead(titles: [big], rows: nil)])
+        XCTAssertEqual(library.dirtyAlbumInferenceTitles, [big])
+    }
+
+    /// 一次交来的新歌比物化上限多一首(Apple Music 第一次同步就是整份一次交):写之前不逐首比新旧,归属照样要纠正。
+    /// 接着一次删掉这五千多首、换上一张新专辑,那一批同样不逐首比。
+    func testNewSongsInABatchOverTheCapAreCorrected() async throws {
+        let (library, catalog) = try await assertOneBatchIsCorrected(songs: LibraryScale.maxMaterializedRows + 1)
+        let fresh = "纸船归港"
+        library.addSongs(Self.songs([(fresh, 3)]), affectedSourceIDs: ["server"])
+        XCTAssertTrue(library.dirtyAlbumInferenceTitles.contains(fresh))
+        await library.waitForCatalogMirror()
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        XCTAssertEqual(try correctedTitles(in: catalog, of: [fresh]), [fresh])
+    }
+
+    /// 对照:少一首,刚好到上限,逐首比新旧的那条路。
+    func testNewSongsInABatchAtTheCapAreCorrected() async throws {
+        _ = try await assertOneBatchIsCorrected(songs: LibraryScale.maxMaterializedRows)
+    }
+
+    func testAMoveBetweenAlbumsInASmallRescanRegroupsBothSides() async throws {
+        try await assertARescanRegroupsOnlyTheMove(songs: 20)
+    }
+
+    func testAMoveBetweenAlbumsInARescanOverTheCapRegroupsBothSides() async throws {
+        try await assertARescanRegroupsOnlyTheMove(songs: LibraryScale.maxMaterializedRows + 1)
+    }
+
+    /// 整源重扫三遍:一点没变的、每首只改播放次数的都不记、不读;第三遍里两首搬进第二张专辑,只读搬动涉及的三张。
+    private func assertARescanRegroupsOnlyTheMove(songs count: Int) async throws {
+        let titles = Self.titles(10), (pair, target, donor) = (titles[0], titles[1], titles[2])
+        // 第一张只有原唱和客串各一首:原唱搬走,剩下的客串要回到自己名下。
+        let albums = titles.map { ($0, $0 == pair ? 2 : (count - 2) / 9 + ($0 == target ? (count - 2) % 9 : 0)) }
+        let (library, catalog) = makeLibrary(albums)
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        XCTAssertEqual(try correctedTitles(in: catalog, of: titles), Set(titles))
+        _ = takeReads()
+
+        var rows = Self.songs(albums)
+        func rescan(plays: Int?) -> [Int] {
+            for index in rows.indices { rows[index].serverPlayCount = plays }
+            library.persistedSongChangeSetsForTesting = []
+            library.addSongs(rows, notifyRemovals: false, pruneMissingSongs: false)
+            return (library.persistedSongChangeSetsForTesting ?? []).map(\.upserts.count)
+        }
+        XCTAssertEqual(rescan(plays: nil), [], "an unchanged rescan writes nothing")
+        XCTAssertEqual(rescan(plays: 7), [count])
+        XCTAssertTrue(library.dirtyAlbumInferenceTitles.isEmpty)
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        XCTAssertEqual(takeReads(), [])
+
+        let host = "\(pair)/0", left = "\(pair)/1", guest = try XCTUnwrap(rows.last { $0.albumTitle == donor }?.id)
+        for index in rows.indices where [host, guest].contains(rows[index].id) { rows[index].albumTitle = target }
+        XCTAssertEqual(rescan(plays: 8), [count], "one batch")
+        XCTAssertEqual(library.dirtyAlbumInferenceTitles, [pair, target, donor])
+        await library.waitForCatalogMirror()
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        XCTAssertEqual(takeReads().map(\.titles), [[pair, target, donor]], "no other album is read")
+        XCTAssertEqual(try correctedTitles(in: catalog, of: titles), Set(titles))
+        let stored = try persistedRows(in: catalog)
+        XCTAssertEqual([host, guest].map { stored[$0]?.title }, [target, target])
+        XCTAssertEqual(stored[host]?.albumID, stored["\(target)/0"]?.albumID)
+        var alone = try XCTUnwrap(rows.first { $0.id == left })
+        MusicLibrary.fillDerivedIDs(&alone)
+        XCTAssertEqual(stored[left]?.albumID, alone.albumID, "left alone, it is back under its own credit")
+        XCTAssertEqual(library.storedSong(id: guest)?.serverPlayCount, 8)
+    }
+
+    /// 手动改过专辑的歌留在改成的那张:重扫仍报原来的专辑时不搬、不记;别的歌搬进来时跟着一起归,改过的字段不动。
+    func testARescanKeepsAManuallyChosenAlbum() async throws {
+        let (scanned, chosen, editedAt) = ("纸船夜航", "纸船精选", Date(timeIntervalSince1970: 1_700_600_000))
+        for (source, merges) in [("server", true), (AppleMusicLibraryIdentity.sourceID, false)] {
+            var rows = Self.songs([(scanned, 3), (chosen, 2)], source: source)
+            var edited = rows[2]
+            (edited.albumTitle, edited.userMetadataEditedAt) = (chosen, editedAt)
+            let (library, catalog) = makeLibrary(rows: [rows[0], rows[1], edited, rows[3], rows[4]])
+            await library.reconcileDirtyAlbumIDsInCatalog()
+            let before = try persistedRows(in: catalog)
+            XCTAssertEqual(before[edited.id]?.albumID, before["\(chosen)/0"]?.albumID, source)
+
+            for index in rows.indices { rows[index].serverPlayCount = 7 }
+            library.addSongs(rows, notifyRemovals: false, pruneMissingSongs: false, mergeServerCatalogRows: merges)
+            XCTAssertTrue(library.dirtyAlbumInferenceTitles.isEmpty, source)
+            rows[0].albumTitle = chosen
+            library.addSongs(rows, notifyRemovals: false, pruneMissingSongs: false, mergeServerCatalogRows: merges)
+            XCTAssertEqual(library.dirtyAlbumInferenceTitles, [scanned, chosen], source)
+            await library.waitForCatalogMirror()
+            await library.reconcileDirtyAlbumIDsInCatalog()
+            let after = try persistedRows(in: catalog)
+            XCTAssertEqual(after.filter { $0.value.title == chosen }.count, 4, source)
+            XCTAssertEqual(try correctedTitles(in: catalog, of: [scanned, chosen]), [scanned, chosen], source)
+            XCTAssertEqual(after[edited.id]?.albumID, before[edited.id]?.albumID, source)
+            XCTAssertEqual(library.storedSong(id: edited.id)?.userMetadataEditedAt, editedAt, source)
+        }
+    }
+
+    /// 标签里的署名末尾带空格:重扫时文字对不上,专辑 id 按它自己重算;去掉空格后又和库里一样。一点没变的重扫不能把它拆出去。
+    func testARescanWithUntrimmedTagsKeepsTheAlbumTogether() async throws {
+        let title = "纸船夜航"
+        var rows = Self.songs([(title, 3)])
+        rows[2].artistName? += " "
+        rows[2].albumArtistName? += " "
+        let (library, catalog) = makeLibrary(rows: rows)
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        XCTAssertEqual(library.storedSong(id: rows[2].id)?.artistName, "李测浩 & 张演梅", "trimmed on import")
+        library.addSongs(rows, notifyRemovals: false, pruneMissingSongs: false)
+        await library.waitForCatalogMirror()
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        XCTAssertEqual(try correctedTitles(in: catalog, of: [title]), [title])
+    }
+
+    /// 读到的只剩一首也要重新归:和它归在一起的原唱没了。
+    func testTheOnlySongLeftInAnAlbumIsRegrouped() async throws {
+        let rows = Self.songs([("纸船夜航", 2)])
+        let (library, catalog) = makeLibrary(rows: rows)
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        var alone = rows[1]
+        MusicLibrary.fillDerivedIDs(&alone)
+        XCTAssertNotEqual(try persistedRows(in: catalog)[alone.id]?.albumID, alone.albumID)
+        library.addSongs([rows[1]], affectedSourceIDs: ["server"], notifyRemovals: false)
+        await library.waitForCatalogMirror()
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        let stored = try persistedRows(in: catalog)
+        XCTAssertEqual(stored.mapValues(\.albumID), [alone.id: alone.albumID])
+    }
+
+    /// 十张专辑一次交完。每源歌数照旧:超过上限的一批算不出增量,只认「有可播放的歌」,总数等重数。
+    private func assertOneBatchIsCorrected(songs count: Int) async throws -> (library: MusicLibrary, catalog: URL) {
+        MusicLibrary.sourceCountRecountSpacingForTesting = .milliseconds(20)
+        let titles = Self.titles(10)
+        let albums = titles.map { ($0, $0 == titles[0] ? count - 9 * (count / 10) : count / 10) }
+        let (library, catalog) = makeLibrary(albums, batchSize: count)
+        addTeardownBlock { await library.waitForSourceCountRecount() }
+        let counts = library.capturePrePersistSongChangeDelta(upserts: Self.songs(albums), deletingIDs: [], renaming: [:]).sourceCounts
+        XCTAssertEqual(counts.isKnown, count <= LibraryScale.maxMaterializedRows)
+        XCTAssertEqual(counts.gainedPlayable, ["server"])
+
+        // 先等歌本身写进文件:漏记的标题读出来是「没纠正」,不是「没有这张专辑」。
+        await library.waitForCatalogMirror()
+        await library.reconcileDirtyAlbumIDsInCatalog()
+        XCTAssertTrue(library.dirtyAlbumInferenceTitles.isEmpty)
+        XCTAssertEqual(try correctedTitles(in: catalog, of: titles), Set(titles))
+        await library.waitForSourceCountRecount()
+        XCTAssertEqual(library.songCountsBySourceID()["server"], count)
+        return (library, catalog)
+    }
+
+    private static func titles(_ count: Int) -> [String] {
+        (0..<count).map { String(format: "纸船夜航 %03d", $0) }
+    }
+
+    /// 每个标题一张专辑,最后一首多一位客串歌手,要纠正的就是它。
+    private static func songs(_ albums: [(title: String, songs: Int)], source: String = "server") -> [Song] {
+        albums.flatMap { title, count in
+            (0..<count).map { index in
+                let artist = index == count - 1 ? "李测浩 & 张演梅" : "李测浩"
+                return Song(id: "\(title)/\(index)", title: "Track \(index)", albumTitle: title, artistName: artist,
+                            albumArtistName: artist, duration: 180, fileFormat: .mp3, filePath: "\(title)-\(index).mp3",
+                            sourceID: source, dateAdded: Date(timeIntervalSince1970: 1_700_500_000))
+            }
+        }
+    }
+
+    private func makeLibrary(
+        _ albums: [(title: String, songs: Int)] = [], rows: [Song]? = nil, batchSize: Int = 2_000
+    ) -> (library: MusicLibrary, catalog: URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root))
+        let songs = rows ?? Self.songs(albums)
+        for start in stride(from: 0, to: songs.count, by: batchSize) {
+            library.addSongs(Array(songs[start..<min(songs.count, start + batchSize)]), notifyRemovals: false, pruneMissingSongs: false)
+        }
+        XCTAssertEqual(library.dirtyAlbumInferenceTitles, Set(songs.compactMap(\.albumTitle)))
+        return (library, root.appendingPathComponent("library-catalog.sqlite"))
+    }
+
+    private func takeReads() -> [TitleRead] {
+        reads.withLock { reads in
+            defer { reads = [] }
+            return reads
+        }
+    }
+
+    /// 目录文件里整张专辑只剩一个专辑 id 的标题。
+    private func correctedTitles(in catalog: URL, of titles: [String]) throws -> Set<String> {
+        let albums = Dictionary(grouping: try persistedRows(in: catalog).values, by: \.title).mapValues { Set($0.map(\.albumID)) }
+        XCTAssertEqual(Set(albums.keys), Set(titles), "every album is in the file")
+        return Set(albums.filter { $0.value.count == 1 }.keys)
+    }
+
+    private func persistedRows(in catalog: URL) throws -> [String: PersistedRow] {
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        guard sqlite3_open_v2(catalog.path, &database, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { throw ReadFailure() }
+        sqlite3_busy_timeout(database, 5_000)
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let sql = "SELECT id, albumTitle, albumID FROM song NOT INDEXED"
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else { throw ReadFailure() }
+        var rows: [String: PersistedRow] = [:]
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let columns = (0..<3).map { sqlite3_column_text(statement, $0).map { String(cString: $0) } }
+            guard let id = columns[0], let title = columns[1], let albumID = columns[2] else { throw ReadFailure() }
+            rows[id] = PersistedRow(title: title, albumID: albumID)
+        }
+        return rows
     }
 }

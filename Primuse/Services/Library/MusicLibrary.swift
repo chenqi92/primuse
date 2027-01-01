@@ -3430,6 +3430,7 @@ final class MusicLibrary {
     @ObservationIgnored var releasedChapterTitles: [String: String?] = [:]
     @ObservationIgnored var dirtyAlbumInferenceTitles: Set<String> = []
     @ObservationIgnored var albumIDReconcileTask: Task<Void, Never>?
+    @ObservationIgnored var albumIDReconcilePass: Task<Void, Never>?
     @ObservationIgnored var lastCatalogSpokenDigest: UInt64 = 0
     @ObservationIgnored var lastCatalogPodcastDigest: UInt64 = 0
     @ObservationIgnored var lastCatalogMusicVideoCount = 0
@@ -11159,8 +11160,7 @@ extension MusicLibrary {
     private func scheduleAlbumIDReconcileIfNeeded() {
         guard !dirtyAlbumInferenceTitles.isEmpty, albumIDReconcileTask == nil else { return }
         albumIDReconcileTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(50))
-            guard !Task.isCancelled else { return }
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
             await self?.reconcileDirtyAlbumIDsInCatalog()
         }
     }

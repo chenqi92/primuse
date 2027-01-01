@@ -45,6 +45,11 @@ public actor SMBClient {
         return nil
     }
 
+    public nonisolated static func alternateFileName(in path: String) -> String? {
+        let whole = path as NSString
+        return alternateUnicodeNormalization(of: whole.lastPathComponent).map { (whole.deletingLastPathComponent as NSString).appendingPathComponent($0) }
+    }
+
     internal nonisolated static func isNotFoundError(_ error: Error) -> Bool {
         guard case let SMBError.serverStatus(status, _) = error else { return false }
         return status == .objectNameNotFound || status == .objectPathNotFound || status == .noSuchFile
@@ -429,6 +434,27 @@ public actor SMBClient {
                 return try await operation(altPath)
             }
             throw error
+        }
+    }
+
+    internal func withDeletePathFallback<T: Sendable>(
+        path: String,
+        operation: (String) async throws -> T
+    ) async throws -> T {
+        do {
+            return try await operation(path)
+        } catch {
+            // Never repeat SET_INFO or CLOSE. Only a failed open can be retried with another spelling.
+            guard case SMBError.serverStatus(let status, .create) = error, Self.isNotFoundError(error) else { throw error }
+            // Once the folder was found, changing its spelling could delete a file in a different folder.
+            let alternate = status == .objectPathNotFound
+                ? Self.alternateUnicodeNormalization(of: path) : Self.alternateFileName(in: path)
+            guard let alternate else { throw error }
+            do {
+                return try await operation(alternate)
+            } catch let second where status == .objectPathNotFound && Self.isNotFoundError(second) {
+                throw error
+            }
         }
     }
 

@@ -258,6 +258,8 @@ final class SlowServerClock: @unchecked Sendable {
 final class SlowNavidrome: @unchecked Sendable {
     enum Reply: Sendable {
         case songs([Int], after: TimeInterval)
+        /// 带着歌名、艺人这些资料的条目，照写的 JSON 给。
+        case entries([String], after: TimeInterval)
         case status(Int)
         /// 状态码是 200，正文里说不行。
         case refusal
@@ -332,6 +334,9 @@ final class SlowNavidromeProtocol: URLProtocol, @unchecked Sendable {
                 let list = songs.map { #"{"id":"remote-\#($0)"}"# }.joined(separator: ",")
                 let key = method == "getSimilarSongs2" ? "similarSongs2" : "similarSongs"
                 answer(after: delay, by: server.clock, with: #"{"status":"ok","\#(key)":{"song":[\#(list)]}}"#)
+            case .entries(let entries, let delay):
+                let key = method == "getSimilarSongs2" ? "similarSongs2" : "similarSongs"
+                answer(after: delay, by: server.clock, with: #"{"status":"ok","\#(key)":{"song":[\#(entries.joined(separator: ","))]}}"#)
             case .silence:
                 state.withLock { isWaiting = true }
             }

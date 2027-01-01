@@ -227,7 +227,7 @@ extension SourceManager {
                existing.control.isForeground,
                !existing.task.isCancelled,
                !existing.control.isCancellationRequested {
-                plog("⏩ Transcode prefetch yielded to active foreground materialization: '\(song.title)'")
+                plog("⏩ Transcode prefetch yielded to active foreground materialization")
                 return nil
             }
             existing.control.cancel()
@@ -256,7 +256,7 @@ extension SourceManager {
                     rejectedPayload = true
                 }
                 if !(error is CancellationError) {
-                    plog("⚠️ Transcode materialization failed for '\(song.title)': \(error.localizedDescription)")
+                    plog("⚠️ Transcode materialization failed: code=\((error as NSError).code)")
                 }
                 return nil
             }
@@ -320,7 +320,7 @@ extension SourceManager {
                 transcode: .transcode(bitRateKbps: bitRateKbps, format: format)
             ) else { return }
             try Task.checkCancellation()
-            plog("⏩ Transcode prefetch: '\(song.title)' @\(bitRateKbps)kbps")
+            plog("⏩ Transcode prefetch: @\(bitRateKbps)kbps")
             _ = await materializeAdaptiveTranscode(
                 song: song,
                 bitRateKbps: bitRateKbps,
@@ -330,7 +330,7 @@ extension SourceManager {
             )
         } catch {
             if !(error is CancellationError) {
-                plog("⚠️ Transcode prefetch failed for '\(song.title)': \(error.localizedDescription)")
+                plog("⚠️ Transcode prefetch failed: code=\((error as NSError).code)")
             }
         }
     }

@@ -2,6 +2,12 @@ import CryptoKit
 import Foundation
 import PrimuseKit
 
+/// FTP 的 550/553 也可能表示无权删除，不能据此清掉本地记录。
+struct FTPDeletionUnconfirmed: LocalizedError {
+    let code: Int
+    var errorDescription: String? { String(localized: "delete_song_failed_title") + " (\(code))" }
+}
+
 /// 数据连接没能建立:多半是数据连接方式不对(被动模式下服务器报了连不上的地址、主动模式下
 /// 服务器连不进来),也可能只是服务器一时没接上(超时、425)。列目录时换一条新的数据连接再试一次,
 /// 还是不行再报出去,告诉用户该改哪里。
@@ -536,6 +542,13 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         return "ftp:\(size):\(Int64(modifiedDate.timeIntervalSince1970))"
     }
 
+    nonisolated static func deletionError(for error: Error, path: String) -> Error {
+        if let reply = error as? FTPClientError, reply.isPathFailure, let code = reply.replyCode {
+            return FTPDeletionUnconfirmed(code: code)
+        }
+        return sourceError(for: error, path: path, isDirectory: false)
+    }
+
     func deleteFile(at path: String) async throws {
         let generation = try connectedGeneration()
         let providerFilePath = pathPolicy.providerPath(forSourcePath: path)
@@ -544,7 +557,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
                 try await session.delete(providerFilePath)
             }
         } catch {
-            throw Self.sourceError(for: error, path: path, isDirectory: false)
+            throw Self.deletionError(for: error, path: path)
         }
         fileSizeCache[fileSizeCacheKey(for: path)] = nil
     }

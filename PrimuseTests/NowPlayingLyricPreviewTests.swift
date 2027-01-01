@@ -24,6 +24,171 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
         XCTAssertTrue(canSnap(false, false, 3, 3))
     }
 
+    // MARK: - 歌词列表首次拖动
+
+    /// 拖过 24 点底部控件收起，歌词区从 480 长到 780。短拖、折返、取消和普通拖动，字都要一路跟着手指。
+    func testFirstLyricDragFollowsTheFingerWhileControlsCollapse() {
+        let shown = CGSize(width: 393, height: 480)
+        let rowY: CGFloat = 1_600, startOffset: CGFloat = 1_500
+        let drags: [(name: String, finger: [CGFloat])] = [
+            ("short", [6, 14, 26, 36]), ("reversed", [12, 30, 44, 20, -18]),
+            ("cancelled", [9, 25]), ("ordinary", [20, 60, 140, 260])
+        ]
+        for drag in drags {
+            var held: CGSize?
+            var viewport = shown
+            let before = LyricsDragPolicy.insets(viewport: viewport, held: held, anchor: 0.36)
+            held = LyricsDragPolicy.heldViewport(held, dragging: viewport)
+            for travel in drag.finger {
+                if travel >= 24 { viewport.height = min(780, viewport.height + 150) }
+                let insets = LyricsDragPolicy.insets(viewport: viewport, held: held, anchor: 0.36)
+                let moved = (before.top + rowY - startOffset) - (insets.top + rowY - startOffset - travel)
+                XCTAssertEqual(moved, travel, accuracy: 0.01, drag.name)
+                XCTAssertEqual(insets.top + insets.bottom, viewport.height, accuracy: 0.01, "能滚到的最远处不变")
+            }
+            // 控件还收着时再拖一次，不能改用长高之后的高度。
+            XCTAssertEqual(LyricsDragPolicy.heldViewport(held, dragging: viewport), shown, drag.name)
+        }
+    }
+
+    func testLyricInsetsFollowTheViewportUntilDraggedAndAfterRotation() {
+        let portrait = CGSize(width: 393, height: 480), landscape = CGSize(width: 520, height: 300)
+        let fresh = LyricsDragPolicy.insets(viewport: portrait, held: nil, anchor: 0.36)
+        XCTAssertEqual(fresh.top, 172.8, accuracy: 0.01)
+        XCTAssertEqual(fresh.bottom, 307.2, accuracy: 0.01)
+        let rotated = LyricsDragPolicy.insets(viewport: landscape, held: portrait, anchor: 0.36)
+        XCTAssertEqual(rotated.top, 108, accuracy: 0.01)
+        XCTAssertEqual(LyricsDragPolicy.heldViewport(portrait, dragging: landscape), landscape)
+        XCTAssertGreaterThanOrEqual(
+            LyricsDragPolicy.insets(viewport: CGSize(width: 393, height: 40), held: portrait, anchor: 0.36).bottom, 0)
+    }
+
+    /// 从第 40 句打开时第 24 句往上只占着位：原地拖几下不动它们，翻到附近才一段一段放行。
+    func testEarlierLyricRowsAreRevealedOnlyWhenTheDragComesNear() {
+        XCTAssertNil(LyricsDragPolicy.rowToReveal(floor: 24, lowestBuiltRow: 35, margin: 8))
+        XCTAssertNil(LyricsDragPolicy.rowToReveal(floor: 24, lowestBuiltRow: 33, margin: 8))
+        XCTAssertNil(LyricsDragPolicy.rowToReveal(floor: 0, lowestBuiltRow: 0, margin: 8))
+        XCTAssertEqual(LyricsDragPolicy.rowToReveal(floor: 24, lowestBuiltRow: nil, margin: 8), 0)
+        var floor = 24
+        for lowest in stride(from: 35, through: 0, by: -1) {
+            if let row = LyricsDragPolicy.rowToReveal(floor: floor, lowestBuiltRow: lowest, margin: 8) {
+                floor = min(floor, max(0, row - 16))
+            }
+            XCTAssertTrue(floor == 0 || lowest - floor > 8, "翻到第 \(lowest) 句时上面还要有真的行")
+        }
+        XCTAssertEqual(floor, 0)
+    }
+
+    /// 滚动被打断也要算拖完，否则歌词一直当作正在翻看，不再跟着唱。
+    func testRevealingEarlierLinesResetsWhenLyricsChange() {
+        let anchors = LyricRowAnchorYs()
+        let row = LyricRowAnchorYs.Row(frame: .zero, text: "A kite above the bay", fontSize: 20, alignment: 0)
+        for index in [40, 44, 38, 41] { anchors.record(row, index: index, anchorY: CGFloat(index * 40)) }
+        XCTAssertNil(LyricsDragPolicy.rowToReveal(floor: 24, lowestBuiltRow: anchors.lowestBuiltRow, margin: 8))
+        anchors.record(row, index: 32, anchorY: 1280)
+        XCTAssertEqual(LyricsDragPolicy.rowToReveal(floor: 24, lowestBuiltRow: anchors.lowestBuiltRow, margin: 8), 32)
+        anchors.removeAll()
+        anchors.record(row, index: 82, anchorY: 3280)
+        XCTAssertNil(LyricsDragPolicy.rowToReveal(floor: 64, lowestBuiltRow: anchors.lowestBuiltRow, margin: 8))
+    }
+
+    func testEveryInterruptedLyricDragEnds() {
+        typealias Policy = LyricsDragPolicy
+        let driven: [ScrollPhase] = [.tracking, .interacting, .decelerating]
+        for phase in driven {
+            XCTAssertEqual(Policy.step(from: .idle, to: phase, isBrowsing: false), .begin)
+            XCTAssertEqual(Policy.step(from: phase, to: .idle, isBrowsing: true), .end)
+            XCTAssertEqual(Policy.step(from: phase, to: .animating, isBrowsing: true), .end)
+            XCTAssertNil(Policy.step(from: phase, to: .animating, isBrowsing: false), "点歌词跳转时已经不算在翻看")
+        }
+        XCTAssertNil(Policy.step(from: .idle, to: .animating, isBrowsing: false))
+        XCTAssertNil(Policy.step(from: .animating, to: .idle, isBrowsing: false))
+    }
+
+    /// 真的歌词列表放进窗口里拖。每句带一行编的译文，行高和占位行不一样。
+    func testHostedFirstDragKeepsTheLineUnderTheFinger() async throws {
+        let drags: [(name: String, moves: [CGFloat], collapses: Bool)] = [
+            ("short", [8, 10, 10, 8], true), ("reversed", [12, 18, 14, -24, -14], true),
+            ("back", [-8, -10, -8], false), ("ordinary", [30, 60, 90, 60], true)
+        ]
+        for drag in drags {
+            try await assertHostedDrag(drag.name, moves: drag.moves, collapses: drag.collapses)
+        }
+    }
+
+    private func assertHostedDrag(_ name: String, moves: [CGFloat], collapses: Bool) async throws {
+        await UserScrollActivityMonitor.shared.waitUntilSettled()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })
+        let previous = scene.keyWindow
+        let suite = "LyricDrag.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(false, forKey: PlayerAppearancePreferences.showsLyricsInterludeKey)
+        let player = AudioPlayerService(playbackSettings: PlaybackSettingsStore(defaults: defaults),
+                                        activateAudioSession: { _ in XCTFail("No audio should start") })
+        player.currentTime = 202
+        let stage = LyricDragStage()
+        stage.presentation.isVisible = true
+        let host = UIHostingController(rootView: LyricDragStageView(stage: stage, player: player, defaults: defaults))
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previous?.makeKeyAndVisible()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        func scrollView(_ view: UIView) -> UIScrollView? {
+            (view as? UIScrollView) ?? view.subviews.lazy.compactMap { scrollView($0) }.first
+        }
+        func lineY(_ scroll: UIScrollView) -> CGFloat? {
+            stage.presentation.turntable.rows?.values[40].map { $0 - scroll.contentOffset.y }
+        }
+        host.view.layoutIfNeeded()
+        var steady = 0
+        var last: CGFloat?
+        for _ in 0..<80 where steady < 6 {
+            try await Task.sleep(for: .milliseconds(50))
+            let now = scrollView(host.view).flatMap { $0.contentOffset.y > 500 ? lineY($0) : nil }
+            steady = now != nil && now == last ? steady + 1 : 0
+            last = now
+        }
+        XCTAssertEqual(steady, 6, "\(name): 第 40 句应先停稳")
+        let scroll = try XCTUnwrap(scrollView(host.view))
+        let start = try XCTUnwrap(lineY(scroll))
+
+        let delegate = try XCTUnwrap(scroll.delegate)
+        delegate.scrollViewWillBeginDragging?(scroll)
+        // 代发的回调和第一次位移不走 UIKit 的触摸分发，先核对滚动阶段和布局都已收到起点。
+        var ready = 0
+        for _ in 0..<30 where ready < 2 {
+            try await Task.sleep(for: .milliseconds(16))
+            let offset = stage.presentation.turntable.rows?.metrics?.offsetY
+            if stage.userScrolls > 0, let offset, abs(offset - scroll.contentOffset.y) < 1, lineY(scroll) == start {
+                ready += 1
+            } else { ready = 0 }
+        }
+        XCTAssertEqual(ready, 2, "\(name): 拖动开始时列表和起点应一致")
+        var distance: CGFloat = 0
+        for move in moves {
+            scroll.contentOffset.y += move
+            distance += move
+            try await Task.sleep(for: .milliseconds(16))
+            let y = try XCTUnwrap(lineY(scroll))
+            XCTAssertEqual(start - y, distance, accuracy: 2, "\(name): \(distance)")
+        }
+        // 控件收起的 0.35 秒里手指没动，字也不能动。
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(stage.collapses, collapses ? 1 : 0, name)
+        let dragged = try XCTUnwrap(lineY(scroll))
+        XCTAssertEqual(start - dragged, moves.reduce(0, +), accuracy: 2, name)
+        delegate.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        // 停手 3 秒后回到正在唱的那句。
+        try await Task.sleep(for: .milliseconds(4_400))
+        let resumed = try XCTUnwrap(lineY(scroll))
+        XCTAssertEqual(resumed, stage.height * 0.36, accuracy: 4, name)
+    }
+
     private var lookahead: TimeInterval { NowPlayingLyricPreviewWordTiming.lookahead }
     /// 和 `NowPlayingLyricPreview` 换句用的提前量一致。
     private var previewLookahead: TimeInterval { 0.25 }
@@ -363,5 +528,47 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
             text: text,
             syllables: words.map { LyricSyllable(text: $0.0, start: $0.1, end: $0.1 + 0.3) }
         )
+    }
+}
+
+@MainActor
+@Observable
+private final class LyricDragStage {
+    var height: CGFloat = 440
+    @ObservationIgnored let presentation = NowPlayingLyricsPresentation()
+    @ObservationIgnored var userScrolls = 0
+    @ObservationIgnored var collapses = 0
+}
+
+/// 和竖屏播放页一样：往上翻过一段就收起控件，歌词区往下长高。
+private struct LyricDragStageView: View {
+    let stage: LyricDragStage
+    let player: AudioPlayerService
+    let defaults: UserDefaults
+
+    private static let lines = (0..<80).map {
+        LyricLine(id: "drag-\($0)", timestamp: Double($0 * 5), text: "Paper boats drift past lantern \($0)", isSynchronized: true)
+    }
+    private static let translations = Dictionary(uniqueKeysWithValues: lines.map {
+        ($0.id, "纸船漂过一盏又一盏灯，慢慢靠向对岸")
+    })
+
+    var body: some View {
+        LyricsScrollView(
+            document: PlayerLyricsDocument(Self.lines), lyricsWritingDirection: .leftToRight, lyricsRevision: 0,
+            isResolvingLyrics: false, player: player, songID: "drag-lyrics", isSceneActive: true,
+            presentation: stage.presentation, isScrapingCurrentSong: false, canTranscribeAudio: false,
+            isScrapeActionUnavailable: true, onAutomaticScrape: {}, onTranscribeAudio: {}, onBackgroundTap: {},
+            onShareLyricLine: { _ in }, translatedTextByLineID: Self.translations, translationActivity: .idle,
+            onUserScroll: {
+                stage.collapses += 1
+                withAnimation(.smooth(duration: 0.35, extraBounce: 0)) { stage.height = 720 }
+            },
+            onUserScrollActivity: { stage.userScrolls += 1 }
+        )
+        .frame(height: stage.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .defaultAppStorage(defaults)
+        .ignoresSafeArea()
     }
 }

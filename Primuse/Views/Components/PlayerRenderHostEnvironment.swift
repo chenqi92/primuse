@@ -51,6 +51,42 @@ enum PlayerCoveredSettlePolicy {
     }
 }
 
+enum LyricsDragPolicy {
+    enum Step: Equatable { case begin, end }
+
+    /// 收起控件会增高歌词区。只调整尾部留白，避免把手指下的歌词往回推。
+    static func insets(viewport: CGSize, held: CGSize?, anchor: CGFloat) -> (top: CGFloat, bottom: CGFloat) {
+        let top = anchor * (held.map { isSameColumn($0, viewport) ? $0.height : viewport.height } ?? viewport.height)
+        return (top, max(0, viewport.height - top))
+    }
+
+    /// 开始拖动时记下的歌词区大小。已经按同一栏宽记过就沿用，免得第二次拖动时留白又变。
+    static func heldViewport(_ held: CGSize?, dragging viewport: CGSize) -> CGSize {
+        if let held, isSameColumn(held, viewport) { return held }
+        return viewport
+    }
+
+    private static func isSameColumn(_ lhs: CGSize, _ rhs: CGSize) -> Bool { abs(lhs.width - rhs.width) < 1 }
+
+    /// 仅在翻到占位行附近时补齐真实行高，防止初次轻拖就改变上方布局。
+    static func rowToReveal(floor: Int, lowestBuiltRow: Int?, margin: Int) -> Int? {
+        guard floor > 0 else { return nil }
+        guard let lowestBuiltRow else { return 0 }
+        return lowestBuiltRow - floor <= margin ? lowestBuiltRow : nil
+    }
+
+    /// 手指在拖，或松手后的惯性还没停。
+    static func isUserDriven(_ phase: ScrollPhase) -> Bool {
+        phase == .tracking || phase == .interacting || phase == .decelerating
+    }
+
+    /// 惯性途中被系统的滚动接走（点状态栏回顶）时不会再回到 idle，也要算拖完。
+    static func step(from old: ScrollPhase, to new: ScrollPhase, isBrowsing: Bool) -> Step? {
+        if isUserDriven(new) { return .begin }
+        return isUserDriven(old) && (new == .idle || isBrowsing) ? .end : nil
+    }
+}
+
 #if DEBUG
 /// 取证用:惰性歌词列表一共建过几行(`lyricsToggle` 每次开关记一次增量)。
 @MainActor
@@ -208,10 +244,59 @@ final class LyricScrollDriver {
     var proxy: ScrollViewProxy?
     var viewportSize: CGSize = .zero
     var animatesOnlyWhilePlaying = false
+    /// 手指在拖或惯性没停（见 `LyricsDragPolicy.isUserDriven`）。
+    var isUserScrolling = false
     var polledTime: TimeInterval = 0
     var activeBackgroundSummary: UInt64 = 0
     var cachedLazyRenderer: AnyObject?
     var cachedEagerRenderer: AnyObject?
+
+    private static let collapseDistance: CGFloat = 24
+    private var collapseOrigin: CGFloat?
+    private var collapseDeadline: ContinuousClock.Instant?
+    private var collapseTask: Task<Void, Never>?
+
+    func trackCollapse(from old: ScrollPhase, to new: ScrollPhase, offsetY: CGFloat, pinching: Bool, perform: (() -> Void)?) {
+        if pinching || perform == nil || new == .animating || new == .tracking {
+            cancelCollapse()
+        } else if new == .interacting, old != .interacting {
+            cancelCollapse()
+            collapseOrigin = offsetY
+        } else if new == .idle {
+            let reached = collapseDeadline != nil || collapseOrigin.map { offsetY - $0 >= Self.collapseDistance } == true
+            cancelCollapse()
+            if reached { perform?() }
+        }
+    }
+
+    /// 拖动中改变视口高度会让 SwiftUI 写回前一帧的偏移。越过门槛后等手指停稳，松手后仍有惯性时继续等。
+    func updateCollapse(offsetY: CGFloat, pinching: Bool, perform: (() -> Void)?) {
+        guard let origin = collapseOrigin else { return }
+        guard !pinching, let perform else { cancelCollapse(); return }
+        guard collapseDeadline != nil || offsetY - origin >= Self.collapseDistance else { return }
+        collapseDeadline = .now.advanced(by: .milliseconds(100))
+        guard collapseTask == nil else { return }
+        collapseTask = Task { @MainActor [weak self] in
+            while let deadline = self?.collapseDeadline {
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                if self.collapseDeadline == deadline {
+                    self.collapseOrigin = nil
+                    self.collapseDeadline = nil
+                    self.collapseTask = nil
+                    perform()
+                    return
+                }
+            }
+        }
+    }
+
+    func cancelCollapse() {
+        collapseTask?.cancel()
+        collapseTask = nil
+        collapseOrigin = nil
+        collapseDeadline = nil
+    }
 
     func bind(proxy: ScrollViewProxy, viewportSize: CGSize, animatesOnlyWhilePlaying: Bool) {
         self.proxy = proxy

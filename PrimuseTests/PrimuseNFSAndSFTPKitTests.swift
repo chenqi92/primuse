@@ -6,6 +6,51 @@ import XCTest
 @testable import Primuse
 
 final class PrimuseNFSAndSFTPKitTests: XCTestCase {
+    func testNFSDeletionCountsOnlyTheMissingFileItselfAsGone() {
+        func resolved(_ error: any Error) -> Error { NFSDeletionFailure.resolved(error, deleting: "/Album/a.flac") }
+        for gone in [NFSError.nfs3Status(2, operation: "remove"), .nfs4Status(2, operation: "remove")] {
+            XCTAssertTrue(SourceManager.isMissingFileError(resolved(gone)), "\(gone)")
+        }
+        for unclear in [NFSError.nfs3Status(2, operation: "lookup"), .nfs4Status(2, operation: "lookup"), .nfs4Status(2, operation: "mount_lookup"),
+                        .nfs4Status(2, operation: "remove-compound"),
+                        .mountStatus(2, detail: "export"), .nfs3Status(13, operation: "remove"), .nfs3Status(70, operation: "remove"), .timeout("remove")] {
+            XCTAssertFalse(SourceManager.isMissingFileError(resolved(unclear)), "\(unclear)")
+        }
+        // 连接出的错也可能带着「没有这个文件」的系统错误码。
+        for connection in [NFSError.transportError("lost", posixCode: ENOENT), POSIXError(.ENOENT)] as [any Error] {
+            XCTAssertFalse(SourceManager.isMissingFileError(resolved(connection)), "\(connection)")
+        }
+    }
+
+    /// NFS 服务器按字节比文件名：答「没有」时，文件可能只是重音换了一种拼写。另一种拼写只看一眼，不删。
+    func testNFSLooksForTheOtherSpellingBeforeCountingASongAsGone() async {
+        func outcome(_ name: String, removing: (any Error)?, looking: (any Error)?) async -> (gone: Bool, failed: Bool, calls: [String]) {
+            let backend = OneSongNFSBackend(removing: removing, looking: looking)
+            do {
+                try await backend.removeSong(path: "/R\u{E9}/" + name)
+                return (false, false, backend.calls)
+            } catch {
+                return (SourceManager.isMissingFileError(NFSDeletionFailure.resolved(error, deleting: name)), true, backend.calls)
+            }
+        }
+        let missing = NFSError.nfs3Status(2, operation: "remove")
+        let gone = await outcome("Caf\u{E9}.flac", removing: missing, looking: NFSError.nfs3Status(2, operation: "lookup"))
+        XCTAssertTrue(gone.gone)
+        XCTAssertEqual(gone.calls.count, 2)
+        XCTAssertTrue(gone.calls.last?.utf16.elementsEqual("size /R\u{E9}/Cafe\u{301}.flac".utf16) == true, "only the file name is spelled the other way")
+
+        for looking in [nil, NFSError.nfs3Status(13, operation: "lookup"), NFSError.nfs4Status(70, operation: "lookup"), NFSError.timeout("lookup"),
+                        NFSError.transportError("lost", posixCode: ENOENT), POSIXError(.ENOENT), CancellationError()] as [(any Error)?] {
+            let kept = await outcome("Caf\u{E9}.flac", removing: missing, looking: looking)
+            XCTAssertTrue(kept.failed && !kept.gone, "\(String(describing: looking))")
+            XCTAssertEqual(kept.calls.filter { $0.hasPrefix("remove") }.count, 1)
+        }
+        for (name, removing) in [("plain.flac", missing), ("Caf\u{E9}.flac", nil), ("Caf\u{E9}.flac", .nfs3Status(13, operation: "remove"))] as [(String, NFSError?)] {
+            let direct = await outcome(name, removing: removing, looking: nil)
+            XCTAssertEqual(direct.calls.count, 1, "nothing more to look at: \(name) \(String(describing: removing))")
+        }
+    }
+
     func testSFTPListingWriteDenialAndTransportErrorMapping() {
         let denied = SFTPStatusError(code: .permissionDenied, message: "Permission denied")
         XCTAssertTrue(SFTPSource.listingError(denied, path: "/srv/music/lost+found") is RemoteLocationUnreadableError)
@@ -118,4 +163,36 @@ final class PrimuseNFSAndSFTPKitTests: XCTestCase {
             await krbSession.unmount()
         }
     }
+}
+
+private final class OneSongNFSBackend: NFSClientBackend, @unchecked Sendable {
+    private let removing: (any Error)?
+    private let looking: (any Error)?
+    private let lock = NSLock()
+    private var log: [String] = []
+    var calls: [String] { lock.withLock { log } }
+
+    init(removing: (any Error)?, looking: (any Error)?) {
+        (self.removing, self.looking) = (removing, looking)
+    }
+
+    func remove(path: String) async throws {
+        lock.withLock { log.append("remove " + path) }
+        if let removing { throw removing }
+    }
+
+    func fileSize(path: String) async throws -> Int64 {
+        lock.withLock { log.append("size " + path) }
+        if let looking { throw looking }
+        return 4
+    }
+
+    func connect(exportPath: String) async throws {}
+    func disconnect() async {}
+    func listExports() async throws -> [String] { [] }
+    func listDirectory(path: String) async throws -> [NFSRemoteEntry] { [] }
+    func read(path: String, offset: Int64, length: Int64) async throws -> Data { Data() }
+    func download(path: String, to localURL: URL) async throws {}
+    func upload(localURL: URL, to path: String) async throws {}
+    func rename(path: String, to newPath: String) async throws {}
 }

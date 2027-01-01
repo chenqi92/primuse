@@ -279,10 +279,10 @@ actor NFSSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter,
     }
 
     func deleteFile(at path: String) async throws {
-        let selection = try await resolveSelectionPath(for: path)
-        let client = try await ensureConnected(to: selection.exportPath)
-
-        try await client.remove(path: selection.relativePath)
+        do {
+            let selection = try await resolveSelectionPath(for: path)
+            try await ensureConnected(to: selection.exportPath).removeSong(path: selection.relativePath)
+        } catch { throw NFSDeletionFailure.resolved(error, deleting: path) }
     }
 
     func writeFile(data: Data, to path: String) async throws {

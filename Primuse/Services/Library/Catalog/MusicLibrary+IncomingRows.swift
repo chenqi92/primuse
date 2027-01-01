@@ -49,6 +49,10 @@ extension MusicLibrary {
     static var incomingRowsReadDidFinishForTesting: (() async -> Void)?
     /// 测试:不靠模型落地不了时记下为什么(nil 时不记)。
     static var incomingRowsRefusalsForTesting: [String]?
+    /// 测试:专辑归属的纠正算好了、还没写回去的那一刻。
+    static var albumIDCorrectionsReadyForTesting: (() async -> Void)?
+    /// 测试:按标题读一批时在读事务里调,给这批的标题和读出的行数(nil:超过上限,一行没读);抛错就当这一次读失败。
+    static var albumTitleRowsReadForTesting: (@Sendable (Set<String>, Int?) throws -> Void)?
     #endif
 
     /// 交来的歌此刻能不能经曲库目录直接落地:小状态落得了盘、目录答得出、前面没有排着的突变(`smallStateWritesWithoutTheModel`)。
@@ -544,6 +548,10 @@ extension MusicLibrary {
         for removedSong in removed {
             noteDirtyAlbumInferenceTitle(removedSong.albumTitle)
         }
+        // 新来的、归组依据或专辑 id 与库里那一行不同的,新旧两个标题都记脏:合并时专辑 id 按它自己重算了,它离开的那张也要重新归。
+        for song in upserts where base.stored[song.id].map({ !Self.sharesGroupingInputs($0, song) || $0.albumID != song.albumID }) ?? true {
+            for title in [base.stored[song.id]?.albumTitle, song.albumTitle] { noteDirtyAlbumInferenceTitle(title) }
+        }
         persistSongChanges(upserts: upserts, deletingIDs: removedIDs, withoutTheModel: true)
 
         let replacements = referenced.isEmpty ? [:] : siblingReplacements(
@@ -756,9 +764,21 @@ extension MusicLibrary {
         dirtyAlbumInferenceTitles.insert(title)
     }
 
+    /// 到点自己跑的那个任务也走这里,下面取消的就是它自己,所以活放在另一个任务里做,不然领走标题就停了。前一趟领走的
+    /// 标题还没写完时接在它后面:返回时那些也写回去了。目录此刻读不了的留着脏,下一次维护再来。
     func reconcileDirtyAlbumIDsInCatalog() async {
         albumIDReconcileTask?.cancel()
         albumIDReconcileTask = nil
+        let previous = albumIDReconcilePass
+        let pass = Task {
+            await previous?.value
+            await self.reconcileTakenAlbumTitles()
+        }
+        albumIDReconcilePass = pass
+        await pass.value
+    }
+
+    private func reconcileTakenAlbumTitles() async {
         guard !dirtyAlbumInferenceTitles.isEmpty, let host = catalogHost, hasAuthoritativeCatalog else { return }
         _ = await host.waitUntilAuthoritativeWritesCommitted()
         guard let catalog = host.mirror.caughtUpCatalog, host.pendingWrites.pendingCount == 0 else { return }
@@ -766,25 +786,47 @@ extension MusicLibrary {
         dirtyAlbumInferenceTitles.removeAll(keepingCapacity: false)
         let config = artistNameConfiguration
         let unknown = String(localized: "unknown_artist")
-        var start = 0
         let titleChunkSize = 64
+        #if DEBUG
+        let didRead = Self.albumTitleRowsReadForTesting
+        #endif
+        // 还没读的几批,从末尾取。一批要么读成,要么留着脏等下一次维护,要么拆小放回来:这一趟里不重试,一定走得完。
+        var batches = stride(from: 0, to: titles.count, by: titleChunkSize).reversed()
+            .map { titles[$0..<min(titles.count, $0 + titleChunkSize)] }
         var anyCorrected = false
-        while start < titles.count {
-            guard !Task.isCancelled else { return }
-            let chunk = Set(titles[start..<min(titles.count, start + titleChunkSize)])
-            start += titleChunkSize
-            guard let (rows, authority) = try? await host.reader.read({ _ -> ([LibraryCatalogRegroupRow], Set<String>)? in
-                try catalog.readingOneVersion({ version -> ([LibraryCatalogRegroupRow], Set<String>)? in
-                    guard let rows = try version.regroupRows(albumTitles: chunk, limit: LibraryScale.maxMaterializedRows) else {
-                        return nil
-                    }
-                    let sources = Set(rows.map(\.song.sourceID))
-                    return (rows, try version.directoryAuthoritativeSourceIDs(among: sources))
-                }).value
-            }) else { continue }
+        while let batch = batches.popLast() {
+            let chunk = Set(batch)
+            let read: ([LibraryCatalogRegroupRow], Set<String>)?
+            do {
+                read = try await host.reader.read { _ in
+                    try catalog.readingOneVersion { version -> ([LibraryCatalogRegroupRow], Set<String>)? in
+                        let rows = try version.regroupRows(albumTitles: chunk, limit: LibraryScale.maxMaterializedRows)
+                        #if DEBUG
+                        try didRead?(chunk, rows?.count)
+                        #endif
+                        guard let rows else { return nil }
+                        return (rows, try version.directoryAuthoritativeSourceIDs(among: Set(rows.map(\.song.sourceID))))
+                    }.value
+                }
+            } catch {
+                // 后面的几批照读:有一批一直读不出来时,不能让排在它后面的永远轮不到。
+                noteCatalogByIDReadFailure(error)
+                dirtyAlbumInferenceTitles.formUnion(chunk)
+                continue
+            }
+            guard let (rows, authority) = read else {
+                // 行数超过物化上限,一行没读:归组只看同一个标题,按整个标题对半拆;单独一个就超的留着脏,下次维护再数。
+                if batch.count > 1 {
+                    batches += [batch.dropFirst(batch.count / 2), batch.prefix(batch.count / 2)]
+                } else {
+                    dirtyAlbumInferenceTitles.formUnion(chunk)
+                    plog("📚 album ids not checked: one title has more rows than the cap")
+                }
+                continue
+            }
             let admitted = deviceLocalExcludedSongIdentities.isEmpty
                 ? rows : rows.filter { admittedOutsideTheModel($0.song) != nil }
-            guard admitted.count > 1 else { continue }
+            guard !admitted.isEmpty else { continue }
             let corrections = await Task.detached(priority: .utility) { () -> [Song] in
                 let expected = LibraryGroupingReference.expectedAlbumIDs(
                     songs: admitted.map(\.song),
@@ -802,14 +844,34 @@ extension MusicLibrary {
                 }
                 return updates
             }.value
-            if !corrections.isEmpty {
-                anyCorrected = true
-                persistSongChanges(upserts: corrections, withoutTheModel: true)
+            guard !corrections.isEmpty else { continue }
+            #if DEBUG
+            if let pause = Self.albumIDCorrectionsReadyForTesting { await pause() }
+            #endif
+            guard let current = albumIDCorrectionsOnCurrentRows(corrections, host: host) else {
+                dirtyAlbumInferenceTitles.formUnion(chunk)
+                continue
             }
+            guard !current.isEmpty else { continue }
+            anyCorrected = true
+            persistSongChanges(upserts: current, withoutTheModel: true)
         }
         if anyCorrected {
             _ = await host.waitUntilAuthoritativeWritesCommitted()
             catalogCollectionLookups = CatalogCollectionLookups()
+        }
+    }
+
+    /// 算纠正的这会儿歌可能又被改过、删掉:只把专辑 id 补到此刻的行上,不拿读的那一刻的整行盖回去。归组的依据也变了的
+    /// 不补,改它的那次写自己会归组。nil:此刻读不出来。
+    private func albumIDCorrectionsOnCurrentRows(_ corrections: [Song], host: LibraryCatalogHost) -> [Song]? {
+        guard let rows = try? host.songLookup()?.songs(ids: corrections.map(\.id)) else { return nil }
+        return zip(corrections, rows).compactMap { corrected, row in
+            guard var song = row, song.filePath == corrected.filePath, song.albumVersion == corrected.albumVersion,
+                  AlbumArtistInferencePolicy.Track(song: song, directory: nil)
+                    == AlbumArtistInferencePolicy.Track(song: corrected, directory: nil) else { return nil }
+            song.albumID = corrected.albumID
+            return song
         }
     }
 

@@ -356,7 +356,7 @@ final class ImportedFontDescriptorStore: @unchecked Sendable {
     }
 }
 
-/// 按需下载的内置字体与用户导入的字体。宋体、楷体、圆体与手写、书法那几种在 iOS 上不预装,选了才去系统字体库里下;
+/// 按需下载的内置字体与用户导入的字体。宋体、楷体、圆体与手写、书法那几种在 iOS 上不预装,用户点了才去系统字体库里下;
 /// 下过的字体每次启动后也要再走一遍同一个接口才能用(这次很快,不再联网)。导入的字体启动时在后台注册一遍,
 /// 只在本 App 里生效。
 @MainActor
@@ -371,6 +371,9 @@ final class PlayerTextFontLibrary {
     /// 查过的「这台设备上现在有没有」。每次都去系统字体库里找一遍不便宜,歌词又重画得勤。
     @ObservationIgnored private var installedCache: [String: Bool] = [:]
     @ObservationIgnored private var previewPreparation: Task<[String: Bool], Never>?
+    /// 正在悄悄激活的(没有进度,也不算下载中)。
+    @ObservationIgnored private var activating: Set<String> = []
+    @ObservationIgnored private let activation: Activation
 
     /// 用户导入的字体,一个家族一项(选择器「我导入的」那一组)。
     var importedFonts: [ImportedFontEntry] = []
@@ -385,9 +388,11 @@ final class PlayerTextFontLibrary {
 
     init(
         loadsImportedFonts: Bool = true,
-        descriptorStore: ImportedFontDescriptorStore = ImportedFontDescriptorStore()
+        descriptorStore: ImportedFontDescriptorStore = ImportedFontDescriptorStore(),
+        activation: @escaping Activation = PlayerTextFontLibrary.activate
     ) {
         self.descriptorStore = descriptorStore
+        self.activation = activation
         #if os(iOS) || os(macOS)
         if loadsImportedFonts { loadImportedFonts() }
         #else
@@ -398,6 +403,9 @@ final class PlayerTextFontLibrary {
 }
 
 extension PlayerTextFontLibrary {
+    /// 激活这几个字体名;第二个参数为 false 时只激活下过的,不许下载。
+    typealias Activation = @Sendable ([String], Bool, @escaping @Sendable (Double) -> Void) async -> Bool
+
     enum State: Equatable {
         case available
         case needsDownload
@@ -411,15 +419,14 @@ extension PlayerTextFontLibrary {
     static let shared = PlayerTextFontLibrary(descriptorStore: .shared)
 
     /// 字体预览先用系统字体占位，后台一次查好，避免列表测量时同步访问字体服务。
-    func preparePreviews(
-        probe: @escaping @Sendable (String) -> Bool = PlayerTextFontLibrary.isInstalled
-    ) async {
+    func preparePreviews(probe: (@Sendable (String) -> Bool)? = nil) async {
         if previewPreparation == nil {
             let names = PlayerTextFont.Builtin.allCases.compactMap(\.postScriptName)
                 .filter { installedCache[$0] == nil }
             guard !names.isEmpty else { return }
             previewPreparation = Task.detached(priority: .utility) {
-                Dictionary(uniqueKeysWithValues: names.map { ($0, probe($0)) })
+                let isInstalled = probe ?? Self.installedProbe()
+                return Dictionary(uniqueKeysWithValues: names.map { ($0, isInstalled($0)) })
             }
         }
         guard let task = previewPreparation else { return }
@@ -495,9 +502,10 @@ extension PlayerTextFontLibrary {
         }
     }
 
-    /// 还不能用就去下载(或激活已经下过的)。正在下的不重复发起;失败过的再点一次重试。
+    /// 还不能用就激活这台设备下过的。只有用户点了这个字体(`userRequested`)才下载,失败过的再点一次重试;开机、
+    /// 打开页面、随 iCloud 同步来的选中值都不下,先用系统字体,标着「要下载」等用户点。
     /// 导入的字体不在这里:启动时已经在后台注册。
-    func prepare(_ font: PlayerTextFont) {
+    func prepare(_ font: PlayerTextFont, userRequested: Bool = false) {
         guard case let .builtin(builtin) = font, let name = builtin.postScriptName else { return }
         switch state(of: font) {
         case .available, .downloading, .unavailable:
@@ -505,17 +513,24 @@ extension PlayerTextFontLibrary {
         case .needsDownload, .failed:
             break
         }
-        states[name] = .downloading(0)
+        if userRequested {
+            states[name] = .downloading(0)
+        } else if !activating.insert(name).inserted {
+            return
+        }
         let names = [name] + builtin.companionPostScriptNames
         Task {
-            let succeeded = await Self.activate(postScriptNames: names) { fraction in
+            let succeeded = await activation(names, userRequested) { fraction in
                 Task { @MainActor in self.updateProgress(fraction, for: name) }
             }
+            if !userRequested { activating.remove(name) }
             if succeeded {
                 installedCache[name] = true
                 activatedNames.insert(name)
+                states[name] = .available
+            } else if userRequested, !activatedNames.contains(name) {
+                states[name] = .failed
             }
-            states[name] = succeeded ? .available : .failed
         }
     }
 
@@ -531,7 +546,29 @@ extension PlayerTextFontLibrary {
         return installed
     }
 
-    nonisolated static func isInstalled(_ postScriptName: String) -> Bool {
+    nonisolated static func isInstalled(_ postScriptName: String) -> Bool { installedProbe()(postScriptName) }
+
+    /// 查「这台设备上现在有没有」,只看不要。Mac 上按名字建一个没装的系统字体,系统会当成 App 要用它、弹窗问要不要下载,
+    /// 所以那边只对装着的名单;苹方是系统自带的,不在名单里也算有。
+    nonisolated static func installedProbe() -> @Sendable (String) -> Bool {
+        #if os(macOS)
+        let installed = Set(CTFontManagerCopyAvailablePostScriptNames() as? [String] ?? [])
+        return { installed.contains($0) || $0 == PlayerTextFont.Builtin.pingFang.postScriptName }
+        #else
+        return { resolves($0) }
+        #endif
+    }
+
+    #if DEBUG
+    /// 测试:按名字去要过哪些字体(nil 时不记)。
+    nonisolated(unsafe) static var nameRequestsForTesting: [String]?
+    #endif
+
+    /// 按名字真去建一个。Mac 上会引出下载提示,那边只在用户点了下载之后用。
+    private nonisolated static func resolves(_ postScriptName: String) -> Bool {
+        #if DEBUG
+        nameRequestsForTesting?.append(postScriptName)
+        #endif
         let font = CTFontCreateWithName(postScriptName as CFString, 12, nil)
         return (CTFontCopyPostScriptName(font) as String) == postScriptName
     }
@@ -547,8 +584,9 @@ extension PlayerTextFontLibrary {
 
     /// 系统的进度回调在 CoreText 自己的队列上跑,所以这里不带主线程隔离。第一个名字是主字体,
     /// 成没成按它算;后面的是同家族粗的那一面,一起要下来。
-    private nonisolated static func activate(
+    nonisolated static func activate(
         postScriptNames: [String],
+        userRequested: Bool,
         progress: @escaping @Sendable (Double) -> Void
     ) async -> Bool {
         guard let primary = postScriptNames.first else { return false }
@@ -561,6 +599,10 @@ extension PlayerTextFontLibrary {
                 descriptors as CFArray,
                 nil
             ) { state, parameters in
+                guard continuesMatching(state, userRequested: userRequested) else {
+                    if once.claim() { continuation.resume(returning: false) }
+                    return false
+                }
                 switch state {
                 case .downloading:
                     let info = parameters as NSDictionary
@@ -569,7 +611,7 @@ extension PlayerTextFontLibrary {
                     }
                 case .didFinish:
                     if once.claim() {
-                        continuation.resume(returning: PlayerTextFontLibrary.isInstalled(primary))
+                        continuation.resume(returning: isInstalled(primary) || (userRequested && resolves(primary)))
                     }
                 default:
                     break
@@ -580,6 +622,11 @@ extension PlayerTextFontLibrary {
                 continuation.resume(returning: false)
             }
         }
+    }
+
+    /// 不是用户要下载的,到真要下载那一步就停(给系统返回 false,它就不下了)。
+    nonisolated static func continuesMatching(_ state: CTFontDescriptorMatchingState, userRequested: Bool) -> Bool {
+        userRequested || (state != .willBeginDownloading && state != .downloading)
     }
 }
 
@@ -644,8 +691,8 @@ extension EnvironmentValues {
 }
 
 /// 把设置里选的歌词字体放进环境。挂在每个窗口的根上:iPhone / iPad / Mac 主窗口、外接屏,
-/// Mac 的桌面歌词、歌词岛、迷你播放器这些独立窗口,以及电视。选了要下载的字体时顺手去下
-/// (或激活这台设备下过的),下好之前环境里先是系统字体;导入的字体同样等启动时注册好再换上。
+/// Mac 的桌面歌词、歌词岛、迷你播放器这些独立窗口,以及电视。这台设备下过的字体在这里激活,
+/// 没下过的不下、环境里是系统字体,等用户在选择器里点;导入的字体同样等启动时注册好再换上。
 struct LyricsTypefaceProvider: ViewModifier {
     @AppStorage(PlayerAppearancePreferences.lyricsFontKey)
     private var rawValue = PlayerTextFont.system.rawValue
@@ -660,7 +707,7 @@ struct LyricsTypefaceProvider: ViewModifier {
         let languageFonts = LyricsFontFallbackPolicy
             .drawableLanguageFonts(in: preferences) { library.isAvailable(selection: $0) }
             .compactMapValues(PlayerTextFont.init(rawValue:))
-        // 单独选的字体还没下好也照样去下,下好之前这种文字先跟默认字体。
+        // 单独选的字体也照样激活,用不了的这种文字先跟默认字体。
         let fonts = [family] + preferences.overriddenLanguages.compactMap {
             preferences[$0].flatMap(PlayerTextFont.init(rawValue:))
         }
@@ -755,63 +802,6 @@ extension LyricsFontLanguage {
 }
 
 #if os(iOS) || os(macOS)
-struct LyricsLanguageFontMenu: View {
-    @AppStorage(PlayerAppearancePreferences.lyricsFontKey) private var defaultFont = PlayerTextFont.system.rawValue
-    @AppStorage(LyricsFontLanguage.preferencesKey) private var languageFonts = ""
-
-    var body: some View {
-        StableMenuContent([defaultFont, languageFonts]) { _ in
-            Menu {
-                picker(for: nil)
-                ForEach(LyricsFontLanguage.allCases, id: \.self) { picker(for: $0) }
-            } label: {
-                Label(String(localized: "transcript_font"), systemImage: "textformat")
-            }
-        }
-    }
-
-    private func picker(for language: LyricsFontLanguage?) -> some View {
-        let library = PlayerTextFontLibrary.shared
-        let rawValue = language.map { LyricsLanguageFontPreferences(rawValue: languageFonts)[$0] ?? "" } ?? defaultFont
-        let font = PlayerTextFont(rawValue: rawValue)
-        return Picker(selection: Binding(snapshot: font.map { library.pickerFont(for: $0).rawValue } ?? "", set: { value in
-            if let language {
-                var preferences = LyricsLanguageFontPreferences(rawValue: languageFonts)
-                preferences[language] = value.isEmpty ? nil : value
-                languageFonts = preferences.rawValue
-                CloudKVSSync.shared.markChanged(key: LyricsFontLanguage.preferencesKey)
-            } else {
-                defaultFont = value
-                CloudKVSSync.shared.markChanged(key: PlayerAppearancePreferences.lyricsFontKey)
-            }
-            if let font = PlayerTextFont(rawValue: value) { library.prepare(font) }
-        })) {
-            if language != nil { Text("lyrics_font_follow_default").tag("") }
-            ForEach(PlayerTextFont.Category.allCases, id: \.self) { category in
-                Section(category.title) {
-                    ForEach(category.fonts, id: \.self) { builtin in
-                        PlayerTextFont.builtin(builtin).title.tag(builtin.rawValue)
-                    }
-                }
-            }
-            if !library.importedFonts.isEmpty {
-                Section(String(localized: "transcript_reader_font_group_imported")) {
-                    ForEach(library.importedFonts) { entry in
-                        Text(verbatim: entry.title).tag(PlayerTextFont.imported(postScriptName: entry.postScriptName).rawValue)
-                    }
-                }
-            }
-            if case let .imported(name)? = font, library.importedEntry(containing: name) == nil {
-                Text(verbatim: String(format: String(localized: "transcript_reader_font_imported_missing_short"), name))
-                    .tag(rawValue)
-            }
-        } label: {
-            Text(verbatim: language?.title ?? String(localized: "lyrics_font_default"))
-        }
-        .pickerStyle(.menu)
-    }
-}
-
 struct LyricsLanguageFontPicker: View {
     @AppStorage(PlayerAppearancePreferences.lyricsFontKey) private var defaultFont = PlayerTextFont.system.rawValue
     @AppStorage(LyricsFontLanguage.preferencesKey) private var languageFonts = ""
@@ -1057,7 +1047,7 @@ struct PlayerTextFontPicker: View {
         let state = previewsReady ? library.state(of: font) : nil
         return Button {
             selection = font.rawValue
-            library.prepare(font)
+            library.prepare(font, userRequested: true)
         } label: {
             VStack(spacing: 4) {
                 Text(verbatim: font.sample)

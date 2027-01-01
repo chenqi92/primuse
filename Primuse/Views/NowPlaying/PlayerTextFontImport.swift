@@ -380,3 +380,61 @@ enum PlayerTextFontImportPanel {
     }
 }
 #endif
+
+/// 播放页「更多」里的歌词字体菜单,只列名字,不画预览。
+struct LyricsLanguageFontMenu: View {
+    @AppStorage(PlayerAppearancePreferences.lyricsFontKey) private var defaultFont = PlayerTextFont.system.rawValue
+    @AppStorage(LyricsFontLanguage.preferencesKey) private var languageFonts = ""
+
+    var body: some View {
+        StableMenuContent([defaultFont, languageFonts]) { _ in
+            Menu {
+                picker(for: nil)
+                ForEach(LyricsFontLanguage.allCases, id: \.self) { picker(for: $0) }
+            } label: {
+                Label(String(localized: "transcript_font"), systemImage: "textformat")
+            }
+        }
+    }
+
+    private func picker(for language: LyricsFontLanguage?) -> some View {
+        let library = PlayerTextFontLibrary.shared
+        let rawValue = language.map { LyricsLanguageFontPreferences(rawValue: languageFonts)[$0] ?? "" } ?? defaultFont
+        let font = PlayerTextFont(rawValue: rawValue)
+        return Picker(selection: Binding(snapshot: font.map { library.pickerFont(for: $0).rawValue } ?? "", set: { value in
+            if let language {
+                var preferences = LyricsLanguageFontPreferences(rawValue: languageFonts)
+                preferences[language] = value.isEmpty ? nil : value
+                languageFonts = preferences.rawValue
+                CloudKVSSync.shared.markChanged(key: LyricsFontLanguage.preferencesKey)
+            } else {
+                defaultFont = value
+                CloudKVSSync.shared.markChanged(key: PlayerAppearancePreferences.lyricsFontKey)
+            }
+            if let font = PlayerTextFont(rawValue: value) { library.prepare(font, userRequested: true) }
+        })) {
+            if language != nil { Text("lyrics_font_follow_default").tag("") }
+            ForEach(PlayerTextFont.Category.allCases, id: \.self) { category in
+                Section(category.title) {
+                    ForEach(category.fonts, id: \.self) { builtin in
+                        PlayerTextFont.builtin(builtin).title.tag(builtin.rawValue)
+                    }
+                }
+            }
+            if !library.importedFonts.isEmpty {
+                Section(String(localized: "transcript_reader_font_group_imported")) {
+                    ForEach(library.importedFonts) { entry in
+                        Text(verbatim: entry.title).tag(PlayerTextFont.imported(postScriptName: entry.postScriptName).rawValue)
+                    }
+                }
+            }
+            if case let .imported(name)? = font, library.importedEntry(containing: name) == nil {
+                Text(verbatim: String(format: String(localized: "transcript_reader_font_imported_missing_short"), name))
+                    .tag(rawValue)
+            }
+        } label: {
+            Text(verbatim: language?.title ?? String(localized: "lyrics_font_default"))
+        }
+        .pickerStyle(.menu)
+    }
+}

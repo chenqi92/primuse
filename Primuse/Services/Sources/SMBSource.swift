@@ -698,10 +698,14 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
     }
 
     private static func mapDeleteMutationError(_ error: Error, path: String) -> Error {
+        // 共享和父目录不可用时也可能得到 ENOENT，不能据此移除本地歌曲和离线副本。
+        if case SMBError.serverStatus(let status, command: .create) = error {
+            if status == .objectNameNotFound || status == .noSuchFile { return SourceError.fileNotFound(path) }
+            if status == .objectPathNotFound { return SourceError.pathNotFound(path) }
+        }
         let ns = error as NSError
         if ns.domain == NSPOSIXErrorDomain {
             switch ns.code {
-            case Int(ENOENT): return SourceError.fileNotFound(path)
             case Int(EACCES), Int(EPERM): return SourceFileMutationError.permissionDenied
             case Int(EROFS): return SourceFileMutationError.readOnly
             default: break

@@ -411,6 +411,21 @@ struct SongRemovedFromLibraryError: LocalizedError {
     }
 }
 
+extension SubsonicSource: ServerSimilarSongDetailsConnector {
+    func fetchSimilarSongIDs(for path: String, limit: Int) async throws -> [String] {
+        try await fetchSimilarChildren(for: path, limit: limit).map(\.id)
+    }
+
+    /// 排除过服务器上某个曲库时只给 id:答复里看不出一首歌在哪个库,不能把排除掉的放进来。
+    func fetchSimilarSongs(for path: String, limit: Int) async throws -> [ServerSimilarSong] {
+        try await fetchSimilarChildren(for: path, limit: limit).map { child in
+            let title = (child.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let isSong = child.isVideo != true && child.isDir != true && !title.isEmpty
+            return ServerSimilarSong(id: child.id, song: isSong && excludedLibraryIDs.isEmpty ? buildSong(from: child) : nil)
+        }
+    }
+}
+
 extension SubsonicSource: ServerAlbumSearchingConnector {
     func searchServerSongs(query: String, limit: Int) async throws -> [Song] {
         let payload = try await searchServerCatalog(

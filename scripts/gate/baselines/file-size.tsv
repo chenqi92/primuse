@@ -15,7 +15,7 @@ Primuse/Services/Audio/AudioPlayerService+Casting.swift	2782
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1161
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1785
 Primuse/Services/Audio/AudioPlayerService.swift	9204
-Primuse/Services/Audio/CloudPlaybackSource.swift	3074
+Primuse/Services/Audio/CloudPlaybackSource.swift	3072
 Primuse/Services/Audio/KaraokeSession.swift	1288
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1431
 Primuse/Services/Cloud/CloudKitSyncService.swift	4623
@@ -51,7 +51,7 @@ Primuse/Services/Sources/MediaServerSource.swift	6249
 Primuse/Services/Sources/MusicSourceProtocol.swift	2511
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SSLTrustStore.swift	1411
-Primuse/Services/Sources/SourceManager.swift	17889
+Primuse/Services/Sources/SourceManager.swift	17854
 Primuse/Services/Sources/SourcesStore.swift	1449
 Primuse/Services/Sources/SubsonicSource.swift	4235
 Primuse/Services/Sources/SynologyScanner.swift	1339
@@ -104,8 +104,8 @@ Primuse/Views/NowPlaying/ImmersiveWatercolorStoryScene.swift	1475
 Primuse/Views/NowPlaying/KaraokeStageView.swift	1618
 Primuse/Views/NowPlaying/LyricsTranslationTask.swift	1053
 Primuse/Views/NowPlaying/NowPlayingCarousel.swift	1672
-Primuse/Views/NowPlaying/NowPlayingView.swift	19756
-Primuse/Views/NowPlaying/PlayerTextFont.swift	1247
+Primuse/Views/NowPlaying/NowPlayingView.swift	19716
+Primuse/Views/NowPlaying/PlayerTextFont.swift	1237
 Primuse/Views/NowPlaying/ScrapeFieldReviewView.swift	1072
 Primuse/Views/NowPlaying/SpokenWordPlayerComponents.swift	3668
 Primuse/Views/Podcast/PodcastComponents.swift	1355

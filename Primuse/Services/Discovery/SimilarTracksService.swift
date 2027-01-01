@@ -587,7 +587,7 @@ private final class SongRadioAssembly {
 
     private func serverSongs(within seconds: TimeInterval?) async -> [Song] {
         guard let request else { return [] }
-        switch await request.answer(in: library, within: seconds) {
+        switch await request.answer(in: library, within: seconds, takesUnindexed: source == .serverOnly) {
         case .songs(let songs):
             server = .answered
             return songs

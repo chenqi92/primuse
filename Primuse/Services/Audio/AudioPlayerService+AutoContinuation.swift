@@ -234,7 +234,7 @@ extension AudioPlayerService {
         // The prepared successor was "none"; there is one now.
         invalidatePreparedQueueSuccessor()
         queueEntries.append(contentsOf: entries)
-        installedSongRadio?.serverLink.noteQueued(entries)
+        serverLink?.noteQueued(entries)
         autoContinuationEntryIDs.formUnion(entries.map(\.id))
         pendingNextShuffleIndices = nil
         if isAppleMusicMode {

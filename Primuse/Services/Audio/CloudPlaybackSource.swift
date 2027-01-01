@@ -886,13 +886,11 @@ enum CloudPlaybackSource {
                   isCurrentStreamEpoch(sourceID: sourceID, epoch: state.streamEpoch) else { return nil }
             return state.openCachedAudioRanges()
         }
-        let marker = URL(fileURLWithPath: path + prewarmMarkerSuffix)
-        guard let seed = PrewarmMarker.read(from: marker) else { return nil }
-        let ranges = State.coalescedRanges(seed.swiftRanges)
+        guard let seed = PrewarmMarker.openSeed(partial: URL(fileURLWithPath: path)) else { return nil }
+        let ranges = State.coalescedRanges(seed.ranges)
         guard let first = ranges.first, first.lowerBound >= 0, let last = ranges.last,
-              (fileSize <= 0 || last.upperBound <= fileSize), let handle = FileHandle(forReadingAtPath: path),
-              let size = try? handle.seekToEnd(), size >= UInt64(last.upperBound) else { return nil }
-        return CachedAudioRanges(handle: handle, ranges: ranges, totalLength: max(fileSize, Int64(size)))
+              fileSize <= 0 || last.upperBound <= fileSize else { return nil }
+        return CachedAudioRanges(handle: seed.handle, ranges: ranges, totalLength: max(fileSize, seed.size))
     }
 
     /// Ends a session opened ahead of playback that was never played (another

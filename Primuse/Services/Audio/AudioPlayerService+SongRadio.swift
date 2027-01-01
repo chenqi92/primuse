@@ -169,6 +169,7 @@ extension SongRadioQueue {
         } else {
             await player.play(queue: queue, startingAt: index, songRadio: radio, caller: caller)
         }
+        if context.source == .serverOnly { player.registerOutsideSongsForLiking(songs) }
         player.followServer(for: self)
         return true
     }
@@ -193,7 +194,7 @@ extension AudioPlayerService {
 
     /// 听的人往队列里加了这几条。`emptyQueueRequest` 见 `SongRadioStartPoint.noteQueued`。
     func noteQueuedByListener(_ entries: [QueueEntry], startingQueueAfter emptyQueueRequest: UInt64? = nil) {
-        installedSongRadio?.serverLink.noteQueued(entries)
+        serverLink?.noteQueued(entries)
         SongRadioStartPoint.noteQueued(entries.map(\.id), on: self, startingQueueAfter: emptyQueueRequest)
     }
 
@@ -259,15 +260,19 @@ extension AudioPlayerService {
     /// 它有一两首歌的时间慢慢找；没等到不耽误放歌：服务器优先照旧先用曲库里相似的接上，答复到了再换，
     /// 仅服务器照旧停在最后一首。
     func askServerToContinueRadioIfNeeded() {
+        askServerToContinueQueueIfNeeded()
         guard serverMayContinueRadio, let radio = installedSongRadio, radio.serverLink.waiting == nil,
               queueEntries.count - currentIndex <= 2, let library, let sourceManager else { return }
         let playing = queueEntries[currentIndex]
         guard radio.serverLink.askedWhilePlaying != playing.id,
               let seed = (queueEntries.last(where: { radio.origins[$0.id] == .server }) ?? queueEntries.last)?.song
         else { return }
+        let takesUnindexed = radio.source == .serverOnly
         radio.serverLink.wait(askedWhilePlaying: playing.id) { [weak self, weak link = radio.serverLink] in
             guard let request = await sourceManager.requestServerSimilarSongs(for: seed, limit: SongRadioBuilder.limit),
-                  case .songs(let songs) = await request.answer(in: library), !songs.isEmpty, !Task.isCancelled,
+                  case .songs(let songs) = await request.answer(
+                      in: library, takesUnindexed: takesUnindexed, besides: { [weak self] in self?.queue ?? [] }
+                  ), !songs.isEmpty, !Task.isCancelled,
                   let self, let link, self.installedSongRadio?.serverLink === link,
                   self.serverMayContinueRadio else { return }
             self.continueRadio(withServerSongs: songs)
@@ -276,8 +281,12 @@ extension AudioPlayerService {
 
     /// 按顺序放到头就停的音乐队列，「播完后继续播放相似歌曲」又开着，才请服务器接着给。
     private var serverMayContinueRadio: Bool {
-        guard let source = installedSongRadio?.source, source != .automatic,
-              playbackSettings.autoContinueSimilarEnabled, repeatMode == .off, !shuffleEnabled,
+        guard let source = installedSongRadio?.source, source != .automatic else { return false }
+        return queueMayContinue
+    }
+
+    private var queueMayContinue: Bool {
+        guard playbackSettings.autoContinueSimilarEnabled, repeatMode == .off, !shuffleEnabled,
               !isMedleyActive, !isInstallingMedleyQueue, !isLiveRadio, queueContinuation == nil,
               queueEntries.indices.contains(currentIndex) else { return false }
         let playing = queueEntries[currentIndex].song
@@ -310,7 +319,7 @@ extension AudioPlayerService {
     private func replaceUpcoming(
         _ standIns: Set<UUID>, with songs: [Song], origins: [String: SongRadioOrigin], asAutoplay: Bool
     ) -> Int {
-        guard var radio = installedSongRadio, !isLiveRadio, !isMedleyActive,
+        guard let link = serverLink, !isLiveRadio, !isMedleyActive,
               queueEntries.indices.contains(currentIndex) else { return 0 }
         let currentEntryID = queueEntries[currentIndex].id
         let upcomingIDs = QueuePresentationPolicy.firstCurrentRoundUpcomingIndices(
@@ -323,7 +332,7 @@ extension AudioPlayerService {
         let kept = handQueuedEntryIDs.union([queueStopAfterEntryID].compactMap { $0 })
         let replaced = standIns.intersection(upcomingIDs).subtracting(kept)
         let swappedOut = queueEntries.filter { replaced.contains($0.id) }.map(\.song.id)
-        let takenOut = radio.serverLink.takenOut(of: queueEntries)
+        let takenOut = link.takenOut(of: queueEntries)
         var queuedSongIDs = Set(queueEntries.lazy.filter { !replaced.contains($0.id) }.map(\.song.id))
         let added = songs.filter {
             $0.isPlayable && !takenOut.contains($0.id) && queuedSongIDs.insert($0.id).inserted
@@ -356,13 +365,16 @@ extension AudioPlayerService {
         invalidatePreparedQueueSuccessor()
         queueEntries = entries
         currentIndex = current
-        radio.serverLink.noteSwappedOut(swappedOut)
-        radio.serverLink.noteQueued(entries)
+        link.noteSwappedOut(swappedOut)
+        link.noteQueued(entries)
         autoContinuationEntryIDs.subtract(replaced)
         if asAutoplay { autoContinuationEntryIDs.formUnion(added.map(\.id)) }
-        radio.origins = radio.origins.filter { !replaced.contains($0.key) }
-        for entry in added { radio.origins[entry.id] = origins[entry.song.id] }
-        installedSongRadio = radio
+        if var radio = installedSongRadio {
+            radio.origins = radio.origins.filter { !replaced.contains($0.key) }
+            for entry in added { radio.origins[entry.id] = origins[entry.song.id] }
+            installedSongRadio = radio
+        }
+        if installedSongRadio.map({ $0.source == .serverOnly }) ?? true { registerOutsideSongsForLiking(added.map(\.song)) }
         if isAppleMusicMode {
             isPrimuseManagingAppleMusicQueue = true
             AppServices.shared.appleMusic.prepareForPrimuseManagedQueue()
@@ -379,5 +391,109 @@ extension AudioPlayerService {
             synchronizeAppleMusicQueue()
         }
         return added.count
+    }
+}
+
+/// 没装电台的那条队列在等服务器的什么。换了队列，记号对不上就作废。
+@MainActor
+private final class QueueServerLink {
+    let queueToken: UInt64
+    let link = SongRadioServerLink()
+
+    init(queueToken: UInt64) { self.queueToken = queueToken }
+}
+
+extension AudioPlayerService {
+    // MARK: - 平常的队列放到头
+
+    private static let queueServerLinks = NSMapTable<AudioPlayerService, QueueServerLink>.weakToStrongObjects()
+
+    /// 眼前这条队列在等服务器的什么：装着电台的在电台那里，平常的队列另记一份。没问过的是 nil。
+    var serverLink: SongRadioServerLink? {
+        if let installedSongRadio { return installedSongRadio.serverLink }
+        guard let asked = Self.queueServerLinks.object(forKey: self), asked.queueToken == queueRequestToken else { return nil }
+        return asked.link
+    }
+
+    /// 没装电台的队列放到最后一首、歌曲电台的来源选了「仅服务器」时，也请这首歌的服务器推荐，不在资料库里的也收。
+    /// 资料库里挑的照常先接上（「下一首」马上能按），答复到了再把还没放到的那几首换掉；没有推荐、等不到就不换。
+    private func askServerToContinueQueueIfNeeded() {
+        guard installedSongRadio == nil, serverMayContinueQueue, autoContinuationDecision == .similarSongs,
+              let library, let sourceManager else { return }
+        let playing = queueEntries[currentIndex]
+        let token = queueRequestToken
+        let link: SongRadioServerLink
+        if let asked = serverLink {
+            link = asked
+        } else {
+            let asked = QueueServerLink(queueToken: token)
+            Self.queueServerLinks.setObject(asked, forKey: self)
+            link = asked.link
+        }
+        guard link.waiting == nil, link.askedWhilePlaying != playing.id else { return }
+        link.noteQueued(queueEntries)
+        link.wait(askedWhilePlaying: playing.id) { [weak self] in
+            guard let request = await sourceManager.requestServerSimilarSongs(
+                for: playing.song, limit: SongRadioBuilder.limit, needsDetails: true
+            ) else { return }
+            while !Task.isCancelled, self?.isStillPlaying(playing.id, token: token) == true {
+                switch await request.answer(
+                    in: library, within: SongRadioWaits.listener.standIn, takesUnindexed: true,
+                    besides: { [weak self] in self?.songsStaying ?? [] }
+                ) {
+                case .pending:
+                    continue
+                case .noAnswer:
+                    return
+                case .songs(let songs):
+                    guard !Task.isCancelled, let self, self.isStillPlaying(playing.id, token: token) else { return }
+                    self.continueQueue(withServerSongs: songs)
+                    return
+                }
+            }
+        }
+    }
+
+    /// 还是那条队列、还在放那一首，也没有别的开始管这条队列。
+    private func isStillPlaying(_ entryID: UUID, token: UInt64) -> Bool {
+        queueRequestToken == token && installedSongRadio == nil && serverMayContinueQueue
+            && queueEntries[currentIndex].id == entryID
+    }
+
+    /// 快放完时不问也不换：下一首已经在准备了。
+    private var serverMayContinueQueue: Bool {
+        guard SongRadioSource.preference() == .serverOnly, queueMayContinue else { return false }
+        // 队列刚装上、这首还没起播时，`duration` 和 `currentTime` 还是上一首的。
+        let song = queueEntries[currentIndex].song
+        let isLoaded = currentSong?.id == song.id
+        let length = isLoaded && duration > 0 ? duration : song.duration
+        return length - (isLoaded ? currentTime : 0) > SongRadioWaits.listener.standIn * 3
+    }
+
+    /// 换的时候留着不动的：放过的、正在放的，和听的人自己排的。
+    private var songsStaying: [Song] {
+        queueEntries.enumerated().filter { $0.offset <= currentIndex || !autoContinuationEntryIDs.contains($0.element.id) }
+            .map(\.element.song)
+    }
+
+    private func continueQueue(withServerSongs songs: [Song]) {
+        // 与资料库里挑的同一个规矩：最近放过的不挑，一次接这么多首。
+        let recent = Set(library?.recentPlaybackSongIDsForSync ?? [])
+        let list = Array(songs.filter { !recent.contains($0.id) }.prefix(QueueContinuationPolicy.batchSize))
+        let standIns = queueEntries.dropFirst(currentIndex + 1).filter { autoContinuationEntryIDs.contains($0.id) }
+        let count = replaceUpcoming(
+            Set(standIns.map(\.id)), with: list,
+            origins: Dictionary(list.map { ($0.id, SongRadioOrigin.server) }, uniquingKeysWith: { first, _ in first }),
+            asAutoplay: true
+        )
+        plog("📻 Autoplay: continued by the server, songs put in=\(count)")
+    }
+
+    /// 与在线搜索搜到的一样，登记了喜欢才点得了，只在内存里。真排进队列的才登记：取消了的、超出首数没用上的都不登记。
+    fileprivate func registerOutsideSongsForLiking(_ songs: [Song]) {
+        guard let library, let sources = library.searchSources else { return }
+        let queued = Set(queueEntries.lazy.map(\.song.id))
+        let outside = songs.filter { queued.contains($0.id) && library.storedSong(id: $0.id) == nil }
+        if !outside.isEmpty { library.searchFavorites.register(outside, sources: sources) }
     }
 }

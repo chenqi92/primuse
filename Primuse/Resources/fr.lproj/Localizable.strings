@@ -780,8 +780,8 @@
 "gapless_playback" = "Lecture sans interruption";
 "gapless_desc" = "Enchaînez les morceaux en continu, sans silence entre eux.";
 "auto_continue_similar" = "Continuer avec des titres similaires";
-"auto_continue_similar_footer" = "Quand la file d’attente se termine, des titres de votre bibliothèque proches des derniers écoutés prennent le relais. Ils apparaissent sous « Lecture automatique » dans la file. Les livres audio, la radio et la répétition ne sont pas concernés.";
-"auto_continue_server_radio_footer" = "Si « Source de la radio du titre » est réglée sur « Serveur uniquement » ou « Serveur en priorité », votre serveur choisit la suite de la radio.";
+"auto_continue_similar_footer" = "Quand la file d’attente se termine, des titres de votre bibliothèque proches des derniers écoutés peuvent prendre le relais. Ils apparaissent sous « Lecture automatique » dans la file. Les livres audio, la radio et la répétition ne sont pas concernés.";
+"auto_continue_server_radio_footer" = "Si « Source de la radio du titre » est réglée sur « Serveur uniquement », votre serveur peut choisir la suite d’une radio du titre ou d’une file d’attente ordinaire. « Serveur en priorité » ne s’applique qu’à la radio du titre.";
 "music_hold_seek" = "Appui long pour avancer ou reculer";
 "music_hold_seek_smooth" = "Fluide";
 "music_hold_seek_accelerate" = "Accéléré";

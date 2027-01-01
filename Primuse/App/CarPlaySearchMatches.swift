@@ -1,6 +1,7 @@
 #if os(iOS)
 @preconcurrency import CarPlay
 import Foundation
+import Observation
 import PrimuseKit
 import UIKit
 
@@ -57,6 +58,57 @@ enum CarPlaySearchMatches {
     }
 }
 
+/// 车机键盘搜索问 Navidrome 与 Subsonic 服务器的那一半。开关、停用与离线的来源、每台限量、去掉已在资料库里的、喜欢的登记都走手机搜索页的
+/// `ServerSongSearchService`,搜到的歌只在内存里,不写资料库。这里只管两件事:车机只问这两种来源;等多久。
+/// 车机的搜索页每次输入只收一次结果,不能像手机那样先摆本地的、再慢慢补上服务器的,所以要等,而且只等一小会儿。
+@MainActor
+final class CarPlayServerSearch {
+    /// 已经有本地结果时,最多让它们等这么久(含 `ServerSearchAvailabilityPolicy.debounce`)。
+    static let waitBesideLocalMatches: Duration = .milliseconds(1_500)
+    /// 本地一首都没有时多等一会儿。
+    static let waitWithoutLocalMatches: Duration = .seconds(5)
+    /// 服务器没答上来之后,这段时间里有本地结果的搜索不再等它:车开出家里的网络,每敲一个字都白等。
+    static let pauseAfterNoAnswer: Duration = .seconds(30)
+
+    private let clock = ContinuousClock()
+    private var pausedUntil: ContinuousClock.Instant?
+
+    static func sources(in sources: [MusicSource]) -> [MusicSource] {
+        sources.filter { $0.type == .navidrome || $0.type == .subsonic }
+    }
+
+    /// `start` 用给它的服务发起这一次搜索。等到搜完、到时间或者取消为止;到时间时先回来的那几台的结果照给。
+    func hits(
+        besideLocalMatches: Bool, isOffline: Bool, wait: Duration? = nil,
+        service: ServerSongSearchService = ServerSongSearchService(), start: (ServerSongSearchService) -> Void
+    ) async -> [ServerSearchHit] {
+        guard !isOffline else { return [] }
+        if besideLocalMatches, let pausedUntil, clock.now < pausedUntil { return [] }
+        defer { service.clear() }
+        start(service)
+        await Self.settle(
+            service, within: wait ?? (besideLocalMatches ? Self.waitBesideLocalMatches : Self.waitWithoutLocalMatches)
+        )
+        guard !Task.isCancelled else { return [] }
+        let isAnswered = service.hasCompletedQuery
+            && (service.failedSourceCount == 0 || service.failedSourceCount < service.searchedSourceCount)
+        pausedUntil = isAnswered || !service.hits.isEmpty ? nil : clock.now + Self.pauseAfterNoAnswer
+        return service.hits
+    }
+
+    private static func settle(_ service: ServerSongSearchService, within wait: Duration) async {
+        let (wake, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        withObservationTracking { _ = service.isSearching } onChange: { signal.finish() }
+        guard service.isSearching else { return }
+        let timer = Task {
+            try? await Task.sleep(for: wait)
+            signal.finish()
+        }
+        defer { timer.cancel() }
+        for await _ in wake {}
+    }
+}
+
 enum CarPlaySearchPresentationPolicy {
     static func shouldUseKeyboardSearch(
         supportsAudioSearchTemplate: Bool,
@@ -91,7 +143,8 @@ final class CarPlayKeyboardSearchCoordinator: NSObject {
     private enum DisplayedSnapshot {
         case empty
         case recentQueries([String])
-        case entries(snapshotID: UUID, entries: [Song])
+        /// 前 `localCount` 首是资料库里的,后面是服务器搜到、不在资料库里的。
+        case entries(snapshotID: UUID, entries: [Song], localCount: Int)
     }
 
     @MainActor private final class Session {
@@ -112,11 +165,15 @@ final class CarPlayKeyboardSearchCoordinator: NSObject {
     private let isConnected: @MainActor (Int) -> Bool
     private let recentQueries: @MainActor () -> [String]
     private let searchEntries: @MainActor (String) async -> [Song]
+    private let allowsServerResults: @MainActor () -> Bool
+    private let searchServer: @MainActor (_ query: String, _ besideLocalMatches: Bool) async -> [ServerSearchHit]
     private let makeEntryItem: @MainActor (Song, Int, CarPlayKeyboardSearchItemPayload) -> CPListItem
+    private let makeServerItem: @MainActor (ServerSearchHit, Int, CarPlayKeyboardSearchItemPayload) -> CPListItem
     private let makeRecentQueryItem: @MainActor (String, CarPlayKeyboardSearchItemPayload) -> CPListItem
     private let maximumItemCount: @MainActor () -> Int
     private let debounceDuration: Duration
     private let onSelectEntry: @MainActor ([Song], Int) -> Void
+    private let onSelectServerEntry: @MainActor ([Song], Int) -> Void
     private let onSelectRecentQuery: @MainActor (String) -> Void
 
     private var sessions: [ObjectIdentifier: Session] = [:]
@@ -125,21 +182,29 @@ final class CarPlayKeyboardSearchCoordinator: NSObject {
         isConnected: @escaping @MainActor (Int) -> Bool,
         recentQueries: @escaping @MainActor () -> [String],
         searchEntries: @escaping @MainActor (String) async -> [Song],
+        allowsServerResults: @escaping @MainActor () -> Bool = { false },
+        searchServer: @escaping @MainActor (_ query: String, _ besideLocalMatches: Bool) async -> [ServerSearchHit] = { _, _ in [] },
         makeEntryItem: @escaping @MainActor (Song, Int, CarPlayKeyboardSearchItemPayload) -> CPListItem = CarPlayKeyboardSearchCoordinator.defaultEntryItem,
+        makeServerItem: @escaping @MainActor (ServerSearchHit, Int, CarPlayKeyboardSearchItemPayload) -> CPListItem = CarPlayKeyboardSearchCoordinator.defaultServerItem,
         makeRecentQueryItem: @escaping @MainActor (String, CarPlayKeyboardSearchItemPayload) -> CPListItem = CarPlayKeyboardSearchCoordinator.defaultRecentQueryItem,
         maximumItemCount: @escaping @MainActor () -> Int = { min(CarPlaySearchMatches.songLimit, CPListTemplate.maximumItemCount) },
         debounceDuration: Duration = .milliseconds(120),
         onSelectEntry: @escaping @MainActor ([Song], Int) -> Void,
+        onSelectServerEntry: @escaping @MainActor ([Song], Int) -> Void = { _, _ in },
         onSelectRecentQuery: @escaping @MainActor (String) -> Void
     ) {
         self.isConnected = isConnected
         self.recentQueries = recentQueries
         self.searchEntries = searchEntries
+        self.allowsServerResults = allowsServerResults
+        self.searchServer = searchServer
         self.makeEntryItem = makeEntryItem
+        self.makeServerItem = makeServerItem
         self.makeRecentQueryItem = makeRecentQueryItem
         self.maximumItemCount = maximumItemCount
         self.debounceDuration = debounceDuration
         self.onSelectEntry = onSelectEntry
+        self.onSelectServerEntry = onSelectServerEntry
         self.onSelectRecentQuery = onSelectRecentQuery
         super.init()
     }
@@ -173,6 +238,24 @@ final class CarPlayKeyboardSearchCoordinator: NSObject {
         )
         item.userInfo = payload
         return item
+    }
+
+    static func defaultServerItem(
+        _ hit: ServerSearchHit,
+        index: Int,
+        payload: CarPlayKeyboardSearchItemPayload
+    ) -> CPListItem {
+        let item = defaultEntryItem(hit.song, index: index, payload: payload)
+        item.setDetailText(serverDetail(for: hit))
+        return item
+    }
+
+    /// 与手机搜索页那一行相同,末尾写着来自哪台服务器。
+    static func serverDetail(for hit: ServerSearchHit) -> String {
+        [hit.song.artistName, hit.song.albumTitle, hit.sourceName]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 
     static func defaultRecentQueryItem(
@@ -235,6 +318,15 @@ final class CarPlayKeyboardSearchCoordinator: NSObject {
         }
     }
 
+    /// 排在本地结果后面的服务器结果。本地的已经摆满、此刻不让用键盘(车开起来了)时不问,问的途中变了也不摆。
+    private func serverHits(matching query: String, after local: [Song]) async -> [ServerSearchHit] {
+        guard local.count < maximumItemCount(), allowsServerResults() else { return [] }
+        let hits = await searchServer(query, !local.isEmpty)
+        guard allowsServerResults() else { return [] }
+        var shown = Set(local.map(\.id))
+        return hits.filter { shown.insert($0.song.id).inserted }
+    }
+
     private func cancelAndFlush(_ session: Session) {
         session.searchTask?.cancel()
         session.searchTask = nil
@@ -286,21 +378,33 @@ extension CarPlayKeyboardSearchCoordinator: CPSearchTemplateDelegate {
                   self.isConnected(session.generation) else { return }
 
             let matches = await self.searchEntries(normalized)
+            guard !Task.isCancelled, session.pendingCompletion === once,
+                  self.isConnected(session.generation) else { return }
+            let found = await self.serverHits(matching: normalized, after: matches)
             guard !Task.isCancelled, session.pendingCompletion === once else { return }
             session.searchTask = nil
             session.pendingCompletion = nil
             guard self.isConnected(session.generation), session.template != nil else { return }
             let maxItems = max(0, self.maximumItemCount())
-            let displayedEntries = Array(matches.prefix(maxItems))
+            let local = Array(matches.prefix(maxItems))
+            let remote = Array(found.prefix(maxItems - local.count))
             let snapshotID = UUID()
-            let items = displayedEntries.enumerated().map { index, entry in
+            var items = local.enumerated().map { index, entry in
                 self.makeEntryItem(
                     entry,
                     index,
                     .song(snapshotID: snapshotID, index: index, songID: entry.id)
                 )
             }
-            session.displayedSnapshot = .entries(snapshotID: snapshotID, entries: displayedEntries)
+            items += remote.enumerated().map { offset, hit in
+                let index = local.count + offset
+                return self.makeServerItem(
+                    hit, index, .song(snapshotID: snapshotID, index: index, songID: hit.song.id)
+                )
+            }
+            session.displayedSnapshot = .entries(
+                snapshotID: snapshotID, entries: local + remote.map(\.song), localCount: local.count
+            )
             once.invoke(items)
         }
     }
@@ -321,12 +425,17 @@ extension CarPlayKeyboardSearchCoordinator: CPSearchTemplateDelegate {
 
         switch payload {
         case .song(let snapshotID, let index, let songID):
-            guard case .entries(let displayedID, let entries) = session.displayedSnapshot,
+            guard case .entries(let displayedID, let entries, let localCount) = session.displayedSnapshot,
                   displayedID == snapshotID else {
                 return
             }
             guard entries.indices.contains(index), entries[index].id == songID else { return }
-            onSelectEntry(entries, index)
+            // 与手机搜索页相同:本地的只排本地的,服务器搜到的只排服务器搜到的,不混成一个队列。
+            if index < localCount {
+                onSelectEntry(Array(entries[..<localCount]), index)
+            } else {
+                onSelectServerEntry(Array(entries[localCount...]), index - localCount)
+            }
         case .recentQuery(let query):
             guard case .recentQueries(let queries) = session.displayedSnapshot,
                   queries.contains(query) else {
@@ -390,6 +499,7 @@ extension CarPlaySceneDelegate {
         if let existing = keyboardSearchCoordinator {
             return existing
         }
+        let serverSearch = CarPlayServerSearch()
         let coordinator = CarPlayKeyboardSearchCoordinator(
             isConnected: { [weak self] generation in
                 self?.isConnected(generation: generation) ?? false
@@ -400,6 +510,23 @@ extension CarPlaySceneDelegate {
             searchEntries: { query in
                 await CarPlaySearchMatches.songs(matching: query, in: AppServices.shared.musicLibrary)
             },
+            allowsServerResults: { [weak self] in
+                self?.shouldUseKeyboardSearch(supportsAudioSearchTemplate: true) ?? false
+            },
+            searchServer: { query, besideLocalMatches in
+                let services = AppServices.shared
+                return await serverSearch.hits(
+                    besideLocalMatches: besideLocalMatches, isOffline: NetworkMonitor.shared.isUnsatisfied
+                ) { service in
+                    service.search(
+                        query: query,
+                        sources: CarPlayServerSearch.sources(in: services.sourcesStore.sources),
+                        disabledSourceIDs: services.musicLibrary.disabledSourceIDs,
+                        library: services.musicLibrary,
+                        sourceManager: services.sourceManager
+                    )
+                }
+            },
             makeEntryItem: { [weak self] song, index, payload in
                 guard let self else {
                     return CarPlayKeyboardSearchCoordinator.defaultEntryItem(song, index: index, payload: payload)
@@ -409,7 +536,23 @@ extension CarPlaySceneDelegate {
                 item.userInfo = payload
                 return item
             },
+            makeServerItem: { [weak self] hit, index, payload in
+                guard let self else {
+                    return CarPlayKeyboardSearchCoordinator.defaultServerItem(hit, index: index, payload: payload)
+                }
+                let item = self.songRowItem(hit.song, title: hit.song.title,
+                                            loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: index))
+                item.setDetailText(CarPlayKeyboardSearchCoordinator.serverDetail(for: hit))
+                item.userInfo = payload
+                return item
+            },
             onSelectEntry: { [weak self] songs, index in self?.play(queue: songs, startAt: index) },
+            onSelectServerEntry: { [weak self] songs, index in
+                // 与手机搜索页点服务器结果相同:登记喜欢用的对应关系(只在内存里),再按选中的这一首起播。
+                let services = AppServices.shared
+                services.musicLibrary.searchFavorites.register(songs, sources: services.sourcesStore)
+                self?.play(queue: songs, startAt: index)
+            },
             onSelectRecentQuery: { [weak self] query in
                 self?.pushSearchResults(for: query)
             }

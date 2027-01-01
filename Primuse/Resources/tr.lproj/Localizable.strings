@@ -1364,8 +1364,8 @@
 "error_oauth_denied %@ %@" = "Yetki reddedildi: %@ %@";
 "gapless_desc" = "Parçalar arasında herhangi bir sessizlik boşluğu olmadan sorunsuz geçiş yapın.";
 "auto_continue_similar" = "Benzer şarkılarla devam et";
-"auto_continue_similar_footer" = "Sıra bittiğinde kitaplığındaki, son çalınanlara benzeyen şarkılar çalmaya devam eder. Sırada “Otomatik oynatma” altında görünürler. Sesli kitaplar, radyo ve tekrar bundan etkilenmez.";
-"auto_continue_server_radio_footer" = "“Şarkı Radyosu kaynağı” “Yalnızca sunucu” ya da “Önce sunucu” ise radyonun devamını sunucu seçer.";
+"auto_continue_similar_footer" = "Sıra bittiğinde kitaplığındaki, son çalınanlara benzeyen şarkılar çalmaya devam edebilir. Sırada “Otomatik oynatma” altında görünürler. Sesli kitaplar, radyo ve tekrar bundan etkilenmez.";
+"auto_continue_server_radio_footer" = "“Şarkı Radyosu kaynağı” “Yalnızca sunucu” ise Şarkı Radyosu veya normal bir sıra bittiğinde ne çalacağını sunucu seçebilir. “Önce sunucu” yalnızca Şarkı Radyosu için geçerlidir.";
 "music_hold_seek" = "Müzikte basılı tutarak sarma";
 "music_hold_seek_smooth" = "Akıcı";
 "music_hold_seek_accelerate" = "Hızlanarak";

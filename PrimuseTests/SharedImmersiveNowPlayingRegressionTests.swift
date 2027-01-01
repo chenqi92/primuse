@@ -378,6 +378,37 @@ final class SharedImmersiveNowPlayingRegressionTests: XCTestCase {
     // MARK: - SU-17: MusicVideoOrientationController iPhone Plus / Pro Max landscape restore
 
     #if os(iOS)
+    func testInlineMusicVideoFadesAndTappingRestartsTheFullInterval() throws {
+        var control = InlineMusicVideoVisibility()
+        let opening = try XCTUnwrap(control.countdown(pinned: false))
+        control.expire(opening, pinned: false)
+        XCTAssertFalse(control.isShown)
+        XCTAssertNil(control.countdown(pinned: false))
+        control.toggle()
+        control.expire(opening, pinned: false)
+        XCTAssertTrue(control.isShown)
+        let second = try XCTUnwrap(control.countdown(pinned: false))
+        control.toggle()
+        XCTAssertFalse(control.isShown)
+        control.toggle()
+        control.expire(second, pinned: false)
+        XCTAssertTrue(control.isShown)
+        control.expire(try XCTUnwrap(control.countdown(pinned: false)), pinned: false)
+        XCTAssertFalse(control.isShown)
+    }
+
+    func testInlineMusicVideoProtectsFocusAndNewTracksFromAnOldTimeout() throws {
+        var control = InlineMusicVideoVisibility()
+        let previous = try XCTUnwrap(control.countdown(pinned: false))
+        XCTAssertNil(control.countdown(pinned: true))
+        control.expire(previous, pinned: true)
+        XCTAssertTrue(control.isShown)
+        control.reveal()
+        control.expire(previous, pinned: false)
+        XCTAssertTrue(control.isShown)
+        XCTAssertNotEqual(control.countdown(pinned: false), previous)
+    }
+
     func testMusicVideoOrientationAllowsLandscapeIPhonePlusAndRejectsRegularCanvas() {
         XCTAssertTrue(MusicVideoOrientationController.canRequestPhoneOrientation(
             idiom: .phone, horizontal: .compact, vertical: .regular

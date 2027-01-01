@@ -3828,6 +3828,8 @@ final class SourceManager {
     @ObservationIgnored private var audioCacheScopeReconciliationsInProgress: [String: (generation: Int, task: Task<AudioCacheScopeReconciliationResult, Never>)] = [:]
     @ObservationIgnored private var credentialChangesInProgress: Set<String> = []
     @ObservationIgnored var automaticAudioCachingEnabled = true
+    /// Tests: audio bytes a seed wrote to its staging file, reported before it is published.
+    @ObservationIgnored var prewarmSeedStagedForTesting: (@MainActor (Int64) async -> Void)?
     /// MV 后台下载登记表。带 run 身份: 被取消的旧任务可能过几秒才真正退出,
     /// 它的收尾不能把同一个 key 下新登记的替代任务删掉 —— 否则切歌取消、
     /// 驱逐保护 (protectedVideoCachePaths) 都再也找不到那个下载。
@@ -11423,7 +11425,7 @@ extension SourceManager {
             let sources = try await sourcesProvider()
             guard let source = sources.first(where: { $0.id == song.sourceID }) else {
                 let result = Self.sourceNotFoundDeletionResult(for: song)
-                Self.logDeletionFailures(result, song: song)
+                Self.logDeletionFailures(result)
                 return result
             }
             if SourceWriteProtectionPolicy.isBlocked(source) { return Self.readOnlyDeletionResult(for: song) }
@@ -11436,7 +11438,7 @@ extension SourceManager {
         } catch {
             var result = SongFileDeletionResult()
             result.failedPaths.append(.init(path: song.filePath, error: error))
-            Self.logDeletionFailures(result, song: song)
+            Self.logDeletionFailures(result)
             return result
         }
     }
@@ -11659,6 +11661,7 @@ extension SourceManager {
                 try await connector.connect()
                 for path in Self.sidecarPathsToDelete(for: song) {
                     do { try await connector.deleteFile(at: path) }
+                    catch is FTPDeletionUnconfirmed { }
                     catch where Self.isMissingFileError(error) { }
                     catch { plog("⚠️ Sidecar cleanup failed: \(error.localizedDescription)") }
                 }
@@ -11738,7 +11741,7 @@ extension SourceManager {
                 } else {
                     result.failedPaths.append(.init(path: song.filePath, error: error))
                     result.refusalScope = SourceDeletionRefusals.scope(of: error)
-                    logDeletionFailures(result, song: song)
+                    logDeletionFailures(result)
                     return result
                 }
             }
@@ -11748,6 +11751,9 @@ extension SourceManager {
                     do {
                         try await connector.deleteFile(at: path)
                         result.deletedPaths.append(path)
+                    } catch is FTPDeletionUnconfirmed {
+                        // 旁挂文件名是猜的，不能把每个未确认的名字都当成一次删除失败。
+                        continue
                     } catch {
                         if isMissingFileError(error) {
                             result.missingPaths.append(path)
@@ -11769,14 +11775,13 @@ extension SourceManager {
             result.refusalScope = SourceDeletionRefusals.scope(of: error)
         }
 
-        logDeletionFailures(result, song: song)
+        logDeletionFailures(result)
         return result
     }
 
-    private nonisolated static func logDeletionFailures(_ result: SongFileDeletionResult, song: Song) {
+    private nonisolated static func logDeletionFailures(_ result: SongFileDeletionResult) {
         guard result.hasFailures else { return }
-        let failures = result.failedPaths.map { "\($0.path): \($0.message)" }.joined(separator: "; ")
-        plog("⚠️ Delete source files failed for '\(song.title)': \(failures)")
+        plog("⚠️ Delete source files failed, count=\(result.failedPaths.count)")
     }
 
     private static var smbCacheDir: URL {
@@ -12001,6 +12006,8 @@ extension SourceManager {
                 if name.hasSuffix(".partial.prewarmed") {
                     // marker 本身, 算到 prewarm 类
                     result.prewarmSeedBytes += size
+                } else if name.hasSuffix(PrewarmSeedWork.stageSuffix) {
+                    result.partialBytes += size
                 } else if name.hasSuffix(".offline") {
                     if protectedInFlightPaths.contains(fileURL.path) {
                         // 正在跑的离线下载 / 后台整文件预热的暂存文件,
@@ -12131,7 +12138,8 @@ extension SourceManager {
         var partials: [(URL, Int64)] = []
         while let fileURL = enumerator.nextObject() as? URL {
             let name = fileURL.lastPathComponent
-            guard name.hasSuffix(".partial") || name.hasSuffix(".partial.prewarmed") || name.hasSuffix(".offline") else { continue }
+            guard name.hasSuffix(".partial") || name.hasSuffix(".partial.prewarmed") || name.hasSuffix(".offline")
+                || name.hasSuffix(PrewarmSeedWork.stageSuffix) else { continue }
             if protectedAbsolutePaths.contains(fileURL.path) { continue }
             let size = Int64((try? fileURL.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize) ?? 0)
             partials.append((fileURL, size))
@@ -12158,7 +12166,8 @@ extension SourceManager {
                     try FileManager.default.removeItem(at: url)
                     freed += size
                 } catch {
-                    failed += 1
+                    // A staging file that was published or dropped meanwhile is no failure.
+                    if FileManager.default.fileExists(atPath: url.path) { failed += 1 }
                 }
             }
             index = upperBound
@@ -12742,6 +12751,8 @@ extension SourceManager {
     }
 
     nonisolated static func removeCacheFileFamily(at url: URL) {
+        // First, so a seed staged before this cannot be published after it.
+        PrewarmSeedStaging.withdraw(partialPath: url.path + ".partial")
         // A song can be playing from these files (a tag edit during
         // playback); it finishes from its own copy instead of losing them.
         CloudPlaybackSource.detachSessionFromCache(partialPath: url.path + ".partial")
@@ -13426,7 +13437,9 @@ extension SourceManager {
                 return false
             }
             let name = fileURL.lastPathComponent
-            guard name.hasSuffix(".partial") || name.hasSuffix(".partial.prewarmed") else { continue }
+            // A seed interrupted while it was staged leaves its staging files.
+            guard name.hasSuffix(".partial") || name.hasSuffix(".partial.prewarmed")
+                || name.hasSuffix(PrewarmSeedWork.stageSuffix) else { continue }
             guard let values = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey, .totalFileAllocatedSizeKey]),
                   let mtime = values.contentModificationDate,
                   mtime < cutoff else { continue }
@@ -13881,10 +13894,10 @@ extension SourceManager {
                 return
             case .connectorSeed, .directSeed:
                 guard !speculativeRangeUnsupportedKeys.contains(seedKey) else { return }
-                guard !isPrewarmed(
-                    song: song,
+                guard !(await upcomingSeedIsComplete(
+                    for: song,
                     minimumHeadBytes: upcomingSeedHeadBytes(for: song, rank: rank)
-                ) else { return }
+                )) else { return }
             case .completeFile:
                 break
             }
@@ -14075,13 +14088,15 @@ extension SourceManager {
         do {
             var head: Data
             var tail: Data
+            let storedBytes: Int
             let openHead = min(chunk, targetHead)
             if let existing = await existingPrewarmSeed(for: song),
                Int64(existing.head.count) >= openHead {
                 head = existing.head
-                tail = tailSize > 0 && Int64(existing.tail.count) >= tailSize
-                    ? Data(existing.tail.suffix(Int(tailSize)))
-                    : Data()
+                // A trailing MP4 index already on disk is longer than the
+                // usual tail; keep all of it instead of fetching it again.
+                tail = tailSize > 0 && Int64(existing.tail.count) >= tailSize ? existing.tail : Data()
+                storedBytes = existing.head.count + existing.tail.count
                 if tailSize > 0, tail.isEmpty {
                     tail = try await boundedFetch(fileSize - tailSize, tailSize)
                 }
@@ -14099,6 +14114,7 @@ extension SourceManager {
                 guard !head.isEmpty else { return }
                 notePlaybackTransferSucceeded(sourceID: song.sourceID)
                 await seedPrewarmCache(song: song, head: head, tail: tail, fileSize: fileSize)
+                storedBytes = head.count + tail.count
             }
 
             // Cover art and tags in front of the audio count against the head,
@@ -14127,7 +14143,7 @@ extension SourceManager {
                 )) != nil
             }
             if headTarget > targetHead {
-                plog("⏩ Prewarm: '\(song.title)' has large tags or cover art before the audio; seed head grows to \(headTarget / 1024)KB")
+                plog("⏩ Prewarm: large tags or cover art before the audio; seed head grows to \(headTarget / 1024)KB")
             }
             guard await reserveGrownSeed() else { return }
 
@@ -14170,7 +14186,7 @@ extension SourceManager {
                     tail = front + tail
                 }
             }
-            guard Int64(head.count) > openHead || tail.count > Int(tailSize) else { return }
+            guard head.count + tail.count > storedBytes else { return }
             await seedPrewarmCache(song: song, head: head, tail: tail, fileSize: fileSize)
         } catch {
             if Self.isRangeIgnoredFailure(error) {
@@ -14185,9 +14201,9 @@ extension SourceManager {
                 ExternalSingleStreamSourceTracker.shared.recordPrewarmContention(sourceID: song.sourceID)
                 plog("⏭ Prefetch: source \(song.sourceID.prefix(8)) busy during prewarm for '\(song.title)'; suppressing prewarm")
             } else if Task.isCancelled || (error as? URLError)?.code == .cancelled {
-                plog("↩️ Prewarm cancelled for '\(song.title)'")
+                plog("↩️ Prewarm cancelled")
             } else {
-                plog("⚠️ Prewarm failed for '\(song.title)': \(error.localizedDescription)")
+                plog("⚠️ Prewarm failed: code=\((error as NSError).code)")
             }
         }
     }
@@ -14222,12 +14238,12 @@ extension SourceManager {
         let end = min(fileSize, start + (offset >= 0 ? length : min(length, -offset)))
         guard end > start else { return nil }
         let partial = URL(fileURLWithPath: cacheURL(for: song).path + ".partial")
-        let marker = URL(fileURLWithPath: partial.path + CloudPlaybackSource.prewarmMarkerSuffix)
         return await Task.detached(priority: .userInitiated) { () -> Data? in
-            guard let parsed = CloudPlaybackSource.PrewarmMarker.read(from: marker) else { return nil }
+            guard let seed = CloudPlaybackSource.PrewarmMarker.openSeed(partial: partial) else { return nil }
+            defer { try? seed.handle.close() }
             // Head and tail of a short file touch; treat them as one span.
             var coveredEnd: Int64?
-            for range in parsed.swiftRanges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            for range in seed.ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
                 if let current = coveredEnd, range.lowerBound <= current {
                     coveredEnd = max(current, range.upperBound)
                 } else if range.lowerBound <= start {
@@ -14237,12 +14253,8 @@ extension SourceManager {
                 }
             }
             guard let coveredEnd, coveredEnd >= end,
-                  let attributes = try? FileManager.default.attributesOfItem(atPath: partial.path),
-                  let size = attributes[.size] as? Int64, size >= end,
-                  let handle = try? FileHandle(forReadingFrom: partial) else { return nil }
-            defer { try? handle.close() }
-            guard (try? handle.seek(toOffset: UInt64(start))) != nil,
-                  let bytes = try? handle.read(upToCount: Int(end - start)),
+                  (try? seed.handle.seek(toOffset: UInt64(start))) != nil,
+                  let bytes = try? seed.handle.read(upToCount: Int(end - start)),
                   Int64(bytes.count) == end - start else { return nil }
             return bytes
         }.value
@@ -14254,31 +14266,25 @@ extension SourceManager {
         guard audioCacheReadsAreAllowed(for: song.sourceID), song.fileSize > 0 else { return nil }
         let partial = URL(fileURLWithPath: cacheURL(for: song).path + ".partial")
         guard !CloudPlaybackSource.activeSessionPaths().contains(partial.path) else { return nil }
-        let marker = URL(fileURLWithPath: partial.path + CloudPlaybackSource.prewarmMarkerSuffix)
         let fileSize = song.fileSize
         return await Task.detached(priority: .utility) {
-            Self.readPrewarmSeed(partial: partial, marker: marker, fileSize: fileSize)
+            Self.readPrewarmSeed(partial: partial, fileSize: fileSize)
         }.value
     }
 
     nonisolated private static func readPrewarmSeed(
         partial: URL,
-        marker: URL,
         fileSize: Int64
     ) -> (head: Data, tail: Data)? {
-        guard let parsed = CloudPlaybackSource.PrewarmMarker.read(from: marker) else { return nil }
-        let ranges = parsed.swiftRanges.sorted { $0.lowerBound < $1.lowerBound }
+        guard let seed = CloudPlaybackSource.PrewarmMarker.openSeed(partial: partial) else { return nil }
+        let handle = seed.handle
+        defer { try? handle.close() }
+        let ranges = seed.ranges.sorted { $0.lowerBound < $1.lowerBound }
         guard let first = ranges.first,
               first.lowerBound == 0,
               first.upperBound > 0,
-              let maxEnd = ranges.map(\.upperBound).max(),
-              maxEnd <= fileSize,
-              let attributes = try? FileManager.default.attributesOfItem(atPath: partial.path),
-              let size = attributes[.size] as? Int64,
-              size >= maxEnd,
-              let handle = try? FileHandle(forReadingFrom: partial) else { return nil }
-        defer { try? handle.close() }
-        guard let head = try? handle.read(upToCount: Int(first.upperBound)),
+              ranges.allSatisfy({ $0.upperBound <= fileSize }),
+              let head = try? handle.read(upToCount: Int(first.upperBound)),
               Int64(head.count) == first.upperBound else { return nil }
         var tail = Data()
         if ranges.count > 1, let last = ranges.last, last.upperBound == fileSize,
@@ -14466,9 +14472,9 @@ extension SourceManager {
             await seedPrewarmCache(song: song, head: head, tail: tail, fileSize: fileSize)
         } catch {
             if Task.isCancelled {
-                plog("↩️ Prewarm cancelled for '\(song.title)'")
+                plog("↩️ Prewarm cancelled")
             } else {
-                plog("⚠️ Prewarm failed for '\(song.title)': \(error.localizedDescription)")
+                plog("⚠️ Prewarm failed: code=\((error as NSError).code)")
             }
         }
     }
@@ -14902,13 +14908,14 @@ extension SourceManager {
     /// 新代码应使用 `seedPrewarmCache(song:head:tail:fileSize:)`。
     func seedPrewarmCache(song: Song, head: Data) {
         guard let work = prewarmSeedWork(song: song, head: head, tail: Data(), fileSize: 0) else { return }
+        PrewarmSeedStaging.begin(work)
+        defer { PrewarmSeedStaging.finish(work) }
         do {
-            try Self.writePrewarmSeed(work)
-            try Self.publishPrewarmSeed(work)
-            plog("⏩ Prewarm: '\(song.title)' head=\(head.count / 1024)KB tail=0KB cached")
+            _ = try Self.writePrewarmSeed(work)
+            guard try PrewarmSeedStaging.publish(work) else { return }
+            plog("⏩ Prewarm: head=\(head.count / 1024)KB tail=0KB cached")
         } catch {
-            Self.discardPrewarmSeed(work)
-            plog("⚠️ Prewarm seed failed for '\(song.title)': \(error.localizedDescription)")
+            plog("⚠️ Prewarm seed failed: code=\((error as NSError).code)")
         }
     }
 
@@ -14917,55 +14924,60 @@ extension SourceManager {
     /// MetadataBackfillService (head-only, via the compatibility overload).
     /// fileSize=0 means "tail unknown, only seed head".
     ///
-    /// 归属判定与所有字典读取留在主 actor 上, 只有 ~1.25MB 的落盘放到
-    /// 后台执行器。写完再复核一次: 写的这几毫秒里如果有播放会话认领了
+    /// 归属判定与所有字典读取留在主 actor 上, 只有落盘 (只写磁盘上还没有的
+    /// 那几段) 放到后台执行器。写完再复核一次: 写的这几毫秒里如果有播放会话认领了
     /// 这个路径, 刚写的种子必须撤掉, 不能压在活跃会话的文件上。
+    ///
+    /// The path lease only counts holders, and a cancelled prefetch keeps
+    /// writing after playback moved on, so a cold-start probe, another prefetch
+    /// or another row of the same file can publish a seed meanwhile. Then this
+    /// one is staged again on top of that seed.
     func seedPrewarmCache(song: Song, head: Data, tail: Data, fileSize: Int64) async {
-        guard let work = prewarmSeedWork(song: song, head: head, tail: tail, fileSize: fileSize) else { return }
-        do {
-            try await Task.detached(priority: .utility) { [work] in
-                try Self.writePrewarmSeed(work)
-            }.value
-        } catch {
-            plog("⚠️ Prewarm seed failed for '\(song.title)': \(error.localizedDescription)")
+        let streamEpoch = CloudPlaybackSource.streamEpochTicket(sourceID: song.sourceID)
+        for _ in 0..<3 {
+            guard !Task.isCancelled,
+                  let work = prewarmSeedWork(song: song, head: head, tail: tail, fileSize: fileSize) else { return }
+            let base = Self.publishedPrewarmSeed(work)
+            PrewarmSeedStaging.begin(work)
+            defer { PrewarmSeedStaging.finish(work) }
+            do {
+                let written = try await Task.detached(priority: .utility) { [work] in
+                    try Self.writePrewarmSeed(work)
+                }.value
+                await prewarmSeedStagedForTesting?(written)
+
+                // 从这里到改名之间没有 await: 会话不可能在这两步之间认领这个路径。
+                // 改名只是一次 rename, 写盘已经在上面的后台任务里做完了。
+                guard !Task.isCancelled, automaticAudioCachingEnabled,
+                      audioCacheReadsAreAllowed(for: song.sourceID),
+                      CloudPlaybackSource.isStreamEpochTicketCurrent(sourceID: song.sourceID, ticket: streamEpoch) else {
+                    plog("⏭ Prewarm seed dropped: cancelled or invalidated while it was written")
+                    return
+                }
+                let relativePath = audioCacheRelativePath(for: song)
+                guard AudioCachePrewarmSeedPolicy.keepsSeedAfterWrite(
+                    isActiveSessionPath: CloudPlaybackSource.activeSessionPaths().contains(work.partial.path),
+                    activePlaybackUses: activePlaybackAudioCachePaths[relativePath] ?? 0,
+                    hasPlaybackLease: playbackAudioCacheLeases[song.id] != nil
+                ) else {
+                    plog("⏭ Prewarm seed skipped: cache path is owned by an active playback session")
+                    return
+                }
+                let current = Self.publishedPrewarmSeed(work)
+                // Another seed arrived: start over from it.
+                if let current, current != base { continue }
+                // The seed this one grew from is gone: cleared, or used up by playback.
+                guard current == base, try PrewarmSeedStaging.publish(work) else {
+                    plog("⏭ Prewarm seed dropped: its cache was removed while it was written")
+                    return
+                }
+                plog("⏩ Prewarm: head=\(head.count / 1024)KB tail=\(tail.count / 1024)KB cached wrote=\(written / 1024)KB")
+            } catch {
+                plog("⚠️ Prewarm seed failed: code=\((error as NSError).code)")
+            }
             return
         }
-
-        let relativePath = audioCacheRelativePath(for: song)
-        guard AudioCachePrewarmSeedPolicy.keepsSeedAfterWrite(
-            isActiveSessionPath: CloudPlaybackSource.activeSessionPaths().contains(work.partial.path),
-            activePlaybackUses: activePlaybackAudioCachePaths[relativePath] ?? 0,
-            hasPlaybackLease: playbackAudioCacheLeases[song.id] != nil
-        ) else {
-            Self.discardPrewarmSeed(work)
-            plog("⏭ Prewarm seed skipped for '\(song.title)': cache path is owned by an active playback session")
-            return
-        }
-        // 复核与改名之间没有 await: 会话不可能在这两步之间认领这个路径。
-        // 改名只是一次 rename, 1.25MB 的写盘已经在上面的后台任务里做完了。
-        do {
-            try Self.publishPrewarmSeed(work)
-        } catch {
-            Self.discardPrewarmSeed(work)
-            plog("⚠️ Prewarm seed failed for '\(song.title)': \(error.localizedDescription)")
-            return
-        }
-        plog("⏩ Prewarm: '\(song.title)' head=\(head.count / 1024)KB tail=\(tail.count / 1024)KB cached")
-    }
-
-    private struct PrewarmSeedWork: Sendable {
-        let partial: URL
-        let marker: URL
-        let head: Data
-        let tail: Data
-        let fileSize: Int64
-
-        /// 种子先写到暂存路径, 确认没有会话认领目标路径之后才改名发布。
-        /// 这样写盘的那一段时间里活跃会话的 `.partial` 完全不受影响。
-        var stagedPartial: URL { URL(fileURLWithPath: partial.path + Self.stageSuffix) }
-        var stagedMarker: URL { URL(fileURLWithPath: marker.path + Self.stageSuffix) }
-
-        static let stageSuffix = ".seedstage"
+        plog("⏭ Prewarm seed dropped: other seeds kept replacing it")
     }
 
     /// 主 actor 上的准入判定: 缓存是否开启、作用域是否可读、是否已经预热,
@@ -14983,9 +14995,9 @@ extension SourceManager {
         let partial = URL(fileURLWithPath: cache.path + ".partial")
         let marker = URL(fileURLWithPath: partial.path + CloudPlaybackSource.prewarmMarkerSuffix)
 
-        // Already seeded with at least as long a head? Skip. A longer head
-        // (the next song's) replaces a shorter seed.
-        if isPrewarmed(song: song, minimumHeadBytes: max(Self.prewarmHeadSize, Int64(head.count))) {
+        // Already seeded with at least as much at both ends? Skip. A longer
+        // head (the next song's) or tail (an MP4 index) extends the seed.
+        if storedSeedCovers(song: song, headCount: Int64(head.count), tailCount: Int64(tail.count), fileSize: fileSize) {
             return nil
         }
         // A streaming session records the ranges it wrote in memory and reads
@@ -14997,7 +15009,7 @@ extension SourceManager {
             activePlaybackUses: activePlaybackAudioCachePaths[relativePath] ?? 0,
             hasPlaybackLease: playbackAudioCacheLeases[song.id] != nil
         ) else {
-            plog("⏭ Prewarm seed skipped for '\(song.title)': cache path is owned by an active playback session")
+            plog("⏭ Prewarm seed skipped: cache path is owned by an active playback session")
             return nil
         }
         return PrewarmSeedWork(
@@ -15007,53 +15019,6 @@ extension SourceManager {
             tail: tail,
             fileSize: fileSize
         )
-    }
-
-    nonisolated private static func writePrewarmSeed(_ work: PrewarmSeedWork) throws {
-        try? FileManager.default.createDirectory(
-            at: work.partial.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try? FileManager.default.removeItem(at: work.stagedPartial)
-        try? FileManager.default.removeItem(at: work.stagedMarker)
-
-        // 写 sparse partial: head 在 offset 0, tail 在 fileSize-tail.count
-        // (中间 byte hole, file system 自动 sparse, 不占实际空间)
-        FileManager.default.createFile(atPath: work.stagedPartial.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: work.stagedPartial)
-        try handle.write(contentsOf: work.head)
-        let ranges = AudioCachePrewarmSeedPolicy.seedRanges(
-            headCount: Int64(work.head.count),
-            tailCount: Int64(work.tail.count),
-            fileSize: work.fileSize
-        )
-        if let tailRange = ranges.dropFirst().first, let tailOffset = tailRange.first {
-            try handle.seek(toOffset: UInt64(tailOffset))  // 不覆盖 head
-            try handle.write(contentsOf: work.tail)
-        }
-        try handle.close()
-        // marker JSON 必须最后写 —— 如果中间崩溃, 没 marker 就不信任 partial。
-        let m = CloudPlaybackSource.PrewarmMarker(
-            v: CloudPlaybackSource.PrewarmMarker.currentVersion,
-            ranges: ranges
-        )
-        try m.write(to: work.stagedMarker)
-    }
-
-    /// 发布暂存的种子。只有在主 actor 上复核过没有播放会话持有目标路径之后
-    /// 才会调用, 并且整段没有挂起点 —— 两次改名之间不会有新会话插进来。
-    /// marker 最后发布: 中途失败留下的 partial 没有 marker, 本来就不被信任。
-    nonisolated private static func publishPrewarmSeed(_ work: PrewarmSeedWork) throws {
-        try? FileManager.default.removeItem(at: work.marker)
-        try? FileManager.default.removeItem(at: work.partial)
-        try FileManager.default.moveItem(at: work.stagedPartial, to: work.partial)
-        try FileManager.default.moveItem(at: work.stagedMarker, to: work.marker)
-    }
-
-    /// 只清理暂存文件。活跃会话自己的 `.partial` 与 marker 绝不能在这里删掉。
-    nonisolated private static func discardPrewarmSeed(_ work: PrewarmSeedWork) {
-        try? FileManager.default.removeItem(at: work.stagedMarker)
-        try? FileManager.default.removeItem(at: work.stagedPartial)
     }
 
     /// Build a streaming `SFBInputSource` for `song`. Used by
