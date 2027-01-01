@@ -14,7 +14,7 @@ Primuse/Services/Audio/AudioEngine.swift	2571
 Primuse/Services/Audio/AudioPlayerService+Casting.swift	2782
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1161
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1785
-Primuse/Services/Audio/AudioPlayerService.swift	9205
+Primuse/Services/Audio/AudioPlayerService.swift	9204
 Primuse/Services/Audio/CloudPlaybackSource.swift	3074
 Primuse/Services/Audio/KaraokeSession.swift	1288
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1431
@@ -47,7 +47,7 @@ Primuse/Services/Sources/ConnectorScanner.swift	2222
 Primuse/Services/Sources/FnMusicAPI.swift	1153
 Primuse/Services/Sources/LocalBookmarkStore.swift	1151
 Primuse/Services/Sources/LocalFileSource.swift	1861
-Primuse/Services/Sources/MediaServerSource.swift	6280
+Primuse/Services/Sources/MediaServerSource.swift	6249
 Primuse/Services/Sources/MusicSourceProtocol.swift	2511
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SSLTrustStore.swift	1411
@@ -85,7 +85,7 @@ Primuse/Views/Library/PlaylistDetailView.swift	2707
 Primuse/Views/Library/PlaylistListView.swift	1405
 Primuse/Views/Library/SongListView.swift	7028
 Primuse/Views/Library/SpokenWordLibraryView.swift	2973
-Primuse/Views/Library/TagEditorView.swift	2684
+Primuse/Views/Library/TagEditorView.swift	2666
 Primuse/Views/Mac/MacContentView.swift	1412
 Primuse/Views/Mac/MacHomeView.swift	2003
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2312
@@ -143,11 +143,11 @@ PrimuseKit/Sources/PrimuseKit/Listening/ListeningIntent.swift	1108
 PrimuseKit/Sources/PrimuseKit/Lyrics/AudioWordTimingAligner.swift	1058
 PrimuseKit/Sources/PrimuseKit/Lyrics/LyricRowFrameBatchPolicy.swift	1209
 PrimuseKit/Sources/PrimuseKit/Lyrics/LyricTranslationGroupingPolicy.swift	3161
-PrimuseKit/Sources/PrimuseKit/Metadata/AudioDurationPolicy.swift	2083
+PrimuseKit/Sources/PrimuseKit/Metadata/AudioDurationPolicy.swift	2057
 PrimuseKit/Sources/PrimuseKit/Metadata/EmbeddedTagMetadataParser.swift	1894
 PrimuseKit/Sources/PrimuseKit/Metadata/NativeAudioStreamParsers.swift	1114
 PrimuseKit/Sources/PrimuseKit/Metadata/TextEncodingRepair.swift	1123
-PrimuseKit/Sources/PrimuseKit/Models/AudioFormat.swift	1064
+PrimuseKit/Sources/PrimuseKit/Models/AudioFormat.swift	1062
 PrimuseKit/Sources/PrimuseKit/Models/LyricLine.swift	3709
 PrimuseKit/Sources/PrimuseKit/Models/Song.swift	1552
 PrimuseKit/Sources/PrimuseKit/Models/SourceSyncIndex.swift	2085

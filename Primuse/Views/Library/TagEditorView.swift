@@ -2022,35 +2022,17 @@ struct TagEditorView: View {
                 ))
             }
         } else if extEdits.hasChanges {
-            let mode = await sourceManager.tagMetadataPersistenceMode(for: original)
+            let written = await BatchTagEditService.writeExtendedOnly(
+                original, updated: updated, extended: extEdits, coverData: nil, sourceManager: sourceManager
+            )
+                ?? .init(song: updated, notice: nil, previousFileTags: nil, isLocalOnly: true)
             guard isSaveActive else { return false }
-            if mode == .embedded, await sourceManager.supportsEmbeddedTagWrite(for: original) {
-                let commentEdit: EmbeddedLyricsEdit
-                switch extEdits.comment {
-                case .keep: commentEdit = .keep
-                case .set(let s): commentEdit = s.map { .set($0) } ?? .remove
-                }
-                do {
-                    let rewritten = try await EmbeddedExtendedTagScope.run(extEdits) {
-                        try await sourceManager.writeEmbeddedComment(commentEdit, for: original)
-                    }
-                    guard isSaveActive else { return false }
-                    updated.takeFileIdentity(from: rewritten)
-                    sourceMutationOccurred = true
-                } catch {
-                    guard isSaveActive, !OperationCancellationPolicy.isCancellation(error) else { return false }
-                    let fallback = BatchTagEditService.written(after: error, song: updated, coverChanged: false)
-                    metadataSavedLocally = fallback.isLocalOnly
-                    metadataWritebackNotice = fallback.notice
-                    if fallback.missedWrite {
-                        Self.appendNotice(&metadataWritebackNotice, String(localized: "tag_editor_metadata_writeback_kept_local"))
-                    }
-                }
-            } else if mode == .localOnly {
-                metadataSavedLocally = true
-                Self.appendNotice(&metadataWritebackNotice, String(localized: "save_location_tags_read_only_source"))
-            } else {
-                metadataSavedLocally = true
+            updated = written.song
+            sourceMutationOccurred = !written.isLocalOnly
+            metadataSavedLocally = metadataSavedLocally || written.isLocalOnly
+            Self.appendNotice(&metadataWritebackNotice, written.notice)
+            if written.missedWrite {
+                Self.appendNotice(&metadataWritebackNotice, String(localized: "tag_editor_metadata_writeback_kept_local"))
             }
         }
 

@@ -23,18 +23,29 @@ extension BatchTagEditService {
               TagMetadataWritebackField.changedFields(from: original, to: updated, includesCover: false).isEmpty
         else { return nil }
         let mode = await sourceManager.tagMetadataPersistenceMode(for: original)
-        guard mode == .embedded, await sourceManager.supportsEmbeddedTagWrite(for: original) else {
-            // 只读源、服务器接口、旁路文件都不收这一项：存在 Primuse，补写也写不进去。
-            return Written(
-                song: updated,
-                notice: mode == .localOnly ? String(localized: "save_location_tags_read_only_source") : nil,
-                previousFileTags: nil,
-                isLocalOnly: true
-            )
+        let comment: EmbeddedLyricsEdit = switch extended.comment {
+        case .keep: .keep
+        case .set(let value): value.map { .set($0) } ?? .remove
         }
         do {
+            guard mode == .embedded, await sourceManager.supportsEmbeddedTagWrite(for: original) else {
+                // Navidrome 关联了 SMB、WebDAV 时写进那边的文件;曲库里这一行的大小、时间等服务器重新扫描后再更新。
+                if mode == .serverAPI, try await EmbeddedExtendedTagScope.run(extended, operation: {
+                    try await sourceManager.writeExtendedTagsViaLinkedStorage(comment: comment, for: original)
+                }) {
+                    return Written(song: updated, notice: nil, previousFileTags: nil)
+                }
+                // 只读源、服务器接口、旁路文件都不收这几项：存在 Primuse，补写也写不进去。
+                return Written(
+                    song: updated,
+                    notice: String(localized: mode == .localOnly
+                        ? "save_location_tags_read_only_source" : "save_location_extended_tags_unsupported"),
+                    previousFileTags: nil,
+                    isLocalOnly: true
+                )
+            }
             let rewritten: Song = try await EmbeddedExtendedTagScope.run(extended) {
-                try await sourceManager.writeEmbeddedComment(.keep, for: original)
+                try await sourceManager.writeEmbeddedComment(comment, for: original)
             }
             var saved = updated
             saved.filePath = rewritten.filePath
@@ -43,7 +54,7 @@ extension BatchTagEditService {
             saved.revision = rewritten.revision
             return Written(song: saved, notice: nil, previousFileTags: nil)
         } catch {
-            // 补写清单只重写文字标签，再写一次情绪得从批量编辑重来：这一首存在 Primuse，不排补写。
+            // 补写清单只重写文字标签，再写一次这几项得重新编辑：这一首存在 Primuse，不排补写。
             var kept = written(after: error, song: updated, coverChanged: false)
             kept.canRetry = false
             return kept

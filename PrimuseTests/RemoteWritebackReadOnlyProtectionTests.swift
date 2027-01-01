@@ -121,6 +121,95 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         XCTAssertEqual(serverCalls, 0)
     }
 
+    /// #649:填反了文件夹、文件不在那里时说清楚是哪一条路径;只改备注、情绪这些也写进关联存储,不再悄悄只存在 Primuse。
+    @MainActor
+    func testLinkedStorageExplainsMissesAndTakesExtendedTags() async throws {
+        let server = MusicSource(id: UUID().uuidString, name: "Server", type: .navidrome, host: "nav.invalid")
+        let storage = MusicSource(id: UUID().uuidString, name: "Share", type: .smb, host: "nas.invalid")
+        func makeManager(_ connector: Wave4RecordingConnector) -> SourceManager {
+            SourceManager(sourcesProvider: { [server, storage] }, connectorFactory: { source in
+                source.id == server.id ? Wave4RecordingConnector(sourceID: server.id) : connector
+            })
+        }
+        func link(_ serverPrefix: String, _ storagePrefix: String) {
+            SubsonicLinkedStorageStore.save(
+                .init(subsonicSourceID: server.id, storageSourceID: storage.id,
+                      serverPrefix: serverPrefix, storagePrefix: storagePrefix),
+                for: server.id
+            )
+        }
+        defer { SubsonicLinkedStorageStore.save(nil, for: server.id) }
+        var song = sampleSong(filePath: "/songs/42.flac", sourceID: server.id)
+        song.serverFilePath = "/music/2025/Café.flac"
+        var edit = song
+        edit.title = "New title"
+
+        // 服务器那一格填成了存储源的文件夹。
+        link("/Library", "")
+        let working = Wave4RecordingConnector(sourceID: storage.id, files: ["/Library/2025/Café.flac"])
+        let mismatch = try await makeManager(working).writeTagMetadata(original: song, updated: edit, coverData: nil)
+        XCTAssertFalse(mismatch.remoteMutationOccurred)
+        XCTAssertTrue(mismatch.keepOutcome.isLocalOnly)
+        let mismatchMessage = try XCTUnwrap(mismatch.issueMessage)
+        XCTAssertTrue(mismatchMessage.contains("/music/2025/Café.flac") && mismatchMessage.contains("/Library"), mismatchMessage)
+        // 服务器没给真实路径是另一回事,不叫人去改文件夹。
+        var virtual = song
+        virtual.serverFilePath = "Artist/Album/01.flac"
+        let noPath = try await makeManager(working).writeTagMetadata(original: virtual, updated: edit, coverData: nil)
+        XCTAssertEqual(
+            noPath.issueMessage?.contains(String(localized: "subsonic_linked_storage_no_real_path")), true
+        )
+
+        // 前缀对得上,但存储源上没有这个文件 / 有这个文件而写失败。
+        link("/music", "/Wrong")
+        let broken = SourceError.connectionFailed("STATUS_SHARING_VIOLATION")
+        let missing = Wave4RecordingConnector(
+            sourceID: storage.id, embeddedWriteError: broken, files: ["/Library/2025/Café.flac"]
+        )
+        let missingMessage = try await makeManager(missing)
+            .writeTagMetadata(original: song, updated: edit, coverData: nil).issueMessage
+        XCTAssertEqual(missingMessage?.contains("/Wrong/2025/Café.flac"), true, missingMessage ?? "")
+        XCTAssertEqual(missingMessage?.contains("Share"), true)
+        link("/music", "/Library")
+        let refusedMessage = try await makeManager(missing)
+            .writeTagMetadata(original: song, updated: edit, coverData: nil).issueMessage
+        XCTAssertEqual(refusedMessage?.contains("STATUS_SHARING_VIOLATION"), true, refusedMessage ?? "")
+
+        // 设置页的核对:大小写不同、重音字母分解着存的都算找到。
+        let checker = makeManager(working)
+        let found = await checker.checkLinkedStorageFile("/Library/2025/cafe\u{301}.flac", on: storage)
+        XCTAssertEqual(found, .found)
+        let absent = await checker.checkLinkedStorageFile("/Library/2025/Other.flac", on: storage)
+        XCTAssertEqual(absent, .missing)
+        let noFolder = await checker.checkLinkedStorageFile("/2025/Café.flac", on: storage)
+        XCTAssertEqual(noFolder, .missing)
+        let offline = Wave4RecordingConnector(sourceID: storage.id, files: nil)
+        guard case .unavailable = await makeManager(offline).checkLinkedStorageFile("/Library/2025/Café.flac", on: storage)
+        else { return XCTFail("An unreachable share is not a missing file") }
+
+        // 只改情绪、只改备注。
+        for (extended, label) in [
+            (EmbeddedMetadataEdits.ExtendedTagEdits(mood: .set("Calm")), "mood"),
+            (EmbeddedMetadataEdits.ExtendedTagEdits(comment: .set("Note")), "comment"),
+        ] {
+            let connector = Wave4RecordingConnector(sourceID: storage.id, files: ["/Library/2025/Café.flac"])
+            let written = await BatchTagEditService.writeExtendedOnly(
+                song, updated: song, extended: extended, coverData: nil, sourceManager: makeManager(connector)
+            )
+            XCTAssertEqual(written?.isLocalOnly, false, label)
+            XCTAssertNil(written?.notice, label)
+            XCTAssertEqual(written?.song.filePath, song.filePath, label)
+            let path = await connector.lastEmbeddedPath
+            XCTAssertEqual(path, "/Library/2025/Café.flac", label)
+        }
+        link("/Library", "")
+        let kept = await BatchTagEditService.writeExtendedOnly(
+            song, updated: song, extended: .init(mood: .set("Calm")), coverData: nil, sourceManager: makeManager(working)
+        )
+        XCTAssertEqual(kept?.isLocalOnly, true)
+        XCTAssertEqual(kept?.notice?.contains("/music/2025/Café.flac"), true)
+    }
+
     // MARK: - 1. LibraryFolderMarksService (album.nfo) Read-Only Circuit Breaker
 
     @MainActor
@@ -807,145 +896,5 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         let totalServerMutations = await serverConnector.totalMutationCalls
         XCTAssertEqual(totalFileMutations, 0)
         XCTAssertEqual(totalServerMutations, 0)
-    }
-}
-
-// MARK: - Isolated Recording Test Double
-
-private actor Wave4RecordingConnector: MusicSourceConnector, MediaServerWritebackConnector, PathFileRenameConnector {
-    let sourceID: String
-    nonisolated let supportsSidecarWriting = true
-    nonisolated let preferredDeleteBatchSize: Int
-
-    private let writeFileError: (any Error)?
-    private let embeddedWriteError: (any Error)?
-    private let deleteError: (any Error)?
-
-    private(set) var writeFileCount = 0
-    private(set) var embeddedWriteCount = 0
-    private(set) var lastEmbeddedPath: String?
-    private(set) var deleteFileSingleCount = 0
-    private(set) var deleteFilesBatchCount = 0
-    private(set) var mediaServerWriteCount = 0
-    private(set) var renameMoveCount = 0
-    private(set) var directoryMutationCount = 0
-
-    var totalMutationCalls: Int {
-        writeFileCount + embeddedWriteCount + deleteFileSingleCount + deleteFilesBatchCount
-            + mediaServerWriteCount + renameMoveCount + directoryMutationCount
-    }
-
-    init(
-        sourceID: String,
-        preferredDeleteBatchSize: Int = 1,
-        writeFileError: (any Error)? = nil,
-        embeddedWriteError: (any Error)? = nil,
-        deleteError: (any Error)? = nil
-    ) {
-        self.sourceID = sourceID
-        self.preferredDeleteBatchSize = preferredDeleteBatchSize
-        self.writeFileError = writeFileError
-        self.embeddedWriteError = embeddedWriteError
-        self.deleteError = deleteError
-    }
-
-    func connect() async throws {}
-    func disconnect() async {}
-    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
-    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
-    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
-    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
-
-    func writeFile(data: Data, to path: String) async throws {
-        writeFileCount += 1
-        if let writeFileError { throw writeFileError }
-    }
-
-    func verifySidecarWrite(data: Data, at path: String) async throws {}
-
-    private static let stubVerification = EmbeddedMetadataVerification(
-        title: nil, artist: nil, albumTitle: nil, genre: nil,
-        year: nil, trackNumber: nil, discNumber: nil, coverData: nil
-    )
-
-    func writeEmbeddedMetadata(
-        original: Song, updated: Song, coverData: Data?, lyrics: EmbeddedLyricsEdit, writesTextTags: Bool
-    ) async throws -> EmbeddedMetadataWritebackResult {
-        lastEmbeddedPath = original.filePath
-        embeddedWriteCount += 1
-        if let embeddedWriteError { throw embeddedWriteError }
-        return EmbeddedMetadataWritebackResult(
-            fileSize: updated.fileSize, modifiedDate: Date(), revision: "rev",
-            fileSHA256: "", verification: Self.stubVerification, filePath: updated.filePath
-        )
-    }
-
-    func writeEmbeddedComment(_ comment: EmbeddedLyricsEdit, for song: Song) async throws -> EmbeddedMetadataWritebackResult {
-        embeddedWriteCount += 1
-        if let embeddedWriteError { throw embeddedWriteError }
-        return EmbeddedMetadataWritebackResult(
-            fileSize: song.fileSize, modifiedDate: Date(), revision: "rev",
-            fileSHA256: "", verification: Self.stubVerification, filePath: song.filePath
-        )
-    }
-
-    func writeEmbeddedPictures(_ edits: [String: Data], for song: Song) async throws -> EmbeddedMetadataWritebackResult {
-        embeddedWriteCount += 1
-        if let embeddedWriteError { throw embeddedWriteError }
-        return EmbeddedMetadataWritebackResult(
-            fileSize: song.fileSize, modifiedDate: Date(), revision: "rev",
-            fileSHA256: "", verification: Self.stubVerification, filePath: song.filePath
-        )
-    }
-
-    func writeEmbeddedAssets(
-        original: Song, coverData: Data?, lyrics: EmbeddedLyricsEdit, policy: EmbeddedAssetWritePolicy
-    ) async throws -> EmbeddedMetadataWritebackResult {
-        embeddedWriteCount += 1
-        if let embeddedWriteError { throw embeddedWriteError }
-        return EmbeddedMetadataWritebackResult(
-            fileSize: original.fileSize, modifiedDate: Date(), revision: "rev",
-            fileSHA256: "", verification: Self.stubVerification, filePath: original.filePath
-        )
-    }
-
-    func deleteFile(at path: String) async throws {
-        deleteFileSingleCount += 1
-        if let deleteError { throw deleteError }
-    }
-
-    func deleteFiles(at paths: [String]) async throws {
-        deleteFilesBatchCount += 1
-        if let deleteError { throw deleteError }
-    }
-
-    func writeScrapedMetadata(
-        original: Song, updated: Song, coverData: Data?, lyricsLines: [LyricLine]?, lyricsContent: String?
-    ) async -> MediaServerWritebackResult {
-        mediaServerWriteCount += 1
-        return MediaServerWritebackResult()
-    }
-
-    func removeLyrics(for song: Song) async -> MediaServerWritebackResult {
-        mediaServerWriteCount += 1
-        return MediaServerWritebackResult()
-    }
-
-    func canMutateDirectories() async -> Bool { true }
-    func renameDirectory(at path: String, to newPath: String) async throws { directoryMutationCount += 1 }
-    func moveItem(at path: String, to newPath: String, isDirectory: Bool) async throws { directoryMutationCount += 1 }
-    func deleteDirectory(at path: String) async throws { directoryMutationCount += 1 }
-
-    // PathFileRenameConnector / EmbeddedMetadataWritebackAdapter
-    func metadataWritebackState(for path: String) async throws -> EmbeddedMetadataRemoteFileState {
-        EmbeddedMetadataRemoteFileState(fileSize: 100, modifiedDate: Date(), revision: "rev", replacementToken: "etag")
-    }
-    func downloadMetadataFile(at path: String, expected: EmbeddedMetadataRemoteFileState) async throws -> URL {
-        throw SourceError.fileNotFound(path)
-    }
-    func replaceMetadataFile(at path: String, with localURL: URL, expected: EmbeddedMetadataRemoteFileState) async throws {}
-    func invalidateMetadataWritebackCache(for path: String) async {}
-    func moveFileWithoutReplacing(from: String, to: String, expected: EmbeddedMetadataRemoteFileState) async throws {
-        renameMoveCount += 1
     }
 }
