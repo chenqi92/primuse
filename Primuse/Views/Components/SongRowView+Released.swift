@@ -172,6 +172,52 @@ struct SongRowTagRecoveryItems: View {
     }
 }
 
+extension EnvironmentValues {
+    /// 这几行就在那张专辑的页面里,菜单不再给「前往专辑」。
+    @Entry var songMenuHidesAlbumLink = false
+}
+
+/// 单曲菜单里的「前往专辑」(#737)。没写专辑的歌、有声书,和专辑页自己的曲目不给这一项。
+/// 给不给只看这首歌自己的信息:打开菜单时不在主线程上查曲库,别的歌写回曲库也不带着开着的菜单重建。点下去才去找那张专辑。
+struct SongRowAlbumMenuItem: View {
+    @Environment(MusicLibrary.self) private var library
+    @Environment(\.songMenuHidesAlbumLink) private var isHidden
+    #if os(iOS)
+    @Environment(\.openLibraryDestination) private var openLibraryDestination
+    #endif
+    let song: Song
+
+    private var isOffered: Bool {
+        #if os(iOS)
+        guard openLibraryDestination != nil else { return false }
+        #endif
+        guard !isHidden, !library.nonMusicSongIDs.contains(song.id) else { return false }
+        return song.albumID != nil || song.albumTitle?.isEmpty == false
+    }
+
+    var body: some View {
+        StableMenuContent(isOffered) { isOffered in
+            if isOffered {
+                Button { Task { await open() } } label: {
+                    Label(String(localized: "go_to_album"), systemImage: "square.stack")
+                }
+            }
+        }
+    }
+
+    private func open() async {
+        let album = await library.linkedMetadataEntitiesWhenAvailable(for: song)?.album
+            ?? CatalogAlbumNavigation.fallbackCatalogAlbum(for: song, in: library)
+        #if os(iOS)
+        // 专辑刚被改名、合并而找不到时,至少带到资料库里的这首歌。
+        openLibraryDestination?(album.map { .album($0) } ?? .song(song.id))
+        #elseif os(macOS)
+        guard let album else { return }
+        NotificationCenter.default.post(name: .primuseDetailOpenAlbum, object: album)
+        #endif
+    }
+}
+
 /// 单曲菜单里的「喜欢 / 不喜欢」(#193),歌曲菜单与 Mac 右键菜单共用。两者互斥,点了一个
 /// 就撤掉另一个。单独成一个视图:喜欢状态只在这里读,别处喜欢一首歌时只重算这两项,
 /// 不让整张列表的每一行都跟着重建 (#156)。任何一张歌单换了成员(扫描后跟服务器同步、iCloud 送来)这里也重算,

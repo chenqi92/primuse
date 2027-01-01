@@ -173,7 +173,7 @@ final class SongRowPreferencesTests: XCTestCase {
 
     func testStoredBitsKeepTheirMeaning() throws {
         // 原始值是存进设置里的位序号,改了老用户收起的项就对不上了。
-        XCTAssertEqual(SongRowMenuAction.allCases.map(\.rawValue), Array(0..<7))
+        XCTAssertEqual(SongRowMenuAction.allCases.map(\.rawValue), Array(0..<8))
         try withDefaults { defaults in
             // 以后版本的位、坏数据不收起任何认识的项。
             defaults.set((1 << 40) | (1 << SongRowMenuAction.similar.rawValue), forKey: SongRowPreferences.hiddenMenuActionsKey)

@@ -902,9 +902,9 @@ struct SongRowView: View {
         Section {
             // 尾部 ⋯ 收起设置里关掉的几项；长按同一行的菜单一项不少（`SongRowPreferences`）。
             let shown = SongRowPreferences.visibleMenuActions(entryPoint: entryPoint, isStandaloneMenu: actionsOnly)
+            if shown.contains(.goToAlbum) { SongRowAlbumMenuItem(song: song) }
             if shown.contains(.edit) {
-                // 改这首歌自身信息的几项收进一层子菜单：菜单平时短一半，
-                // 真要整理标签的人多点一下也还在原地。
+                // 改这首歌自身信息的几项收进一层子菜单：菜单平时短一半，整理标签的人多点一下也还在原地。
                 Menu {
                     Button {
                         requestScrape(from: entryPoint)

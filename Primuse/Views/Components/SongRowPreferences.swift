@@ -14,6 +14,7 @@ enum SongRowMenuAction: Int, CaseIterable, Identifiable, Sendable {
     case clipExport = 4
     case shuffleLink = 5
     case offlineDownload = 6
+    case goToAlbum = 7
 
     var id: Int { rawValue }
 }

@@ -145,6 +145,7 @@ private extension SongRowMenuAction {
         case .clipExport: SongPlaybackRangeEditor.clipMenuTitle
         case .shuffleLink: String(localized: "shuffle_link_menu")
         case .offlineDownload: String(localized: "offline_download")
+        case .goToAlbum: String(localized: "go_to_album")
         }
     }
 
@@ -157,6 +158,7 @@ private extension SongRowMenuAction {
         case .clipExport: SongPlaybackRangeEditor.clipSymbol
         case .shuffleLink: "link"
         case .offlineDownload: "arrow.down.circle"
+        case .goToAlbum: "square.stack"
         }
     }
 }

@@ -929,8 +929,8 @@ struct AlbumDetailView: View {
                 }
             }
         }
-        // 专辑详情页的行都在同一张专辑里, 宽行不必再补一列专辑名。
-        .songRowColumnsContainer(showsAlbum: false)
+        // 专辑详情页的行都在同一张专辑里, 宽行不必再补一列专辑名, 菜单也不给「前往专辑」。
+        .songRowColumnsContainer(showsAlbum: false).environment(\.songMenuHidesAlbumLink, true)
         .libraryDetailSection(tint: tint, cornerRadius: 20)
     }
 
