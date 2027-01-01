@@ -11,7 +11,7 @@ import PrimuseKit
 /// system as the design instead of embedding the older grouped Forms.
 enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
     case playback, storage, notifications, equalizer, effects, keyboard, theme
-    case scrape, artists, lyrics, appleMusic, scrobble, intelligence, widgets, cloud, deleted, ssl, siri, about
+    case scrape, artists, lyrics, appleMusic, scrobble, intelligence, mcp, widgets, cloud, deleted, ssl, siri, about
 
     var id: String { rawValue }
 
@@ -29,6 +29,7 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .appleMusic: return "Apple Music"
         case .scrobble: return SettingsPage.scrobble.title
         case .intelligence: return String(localized: "ai_settings_title")
+        case .mcp: return SettingsPage.mcp.title
         case .widgets: return Lz("Widgets")
         case .cloud: return "iCloud"
         case .theme: return Lz("Appearance")
@@ -53,6 +54,7 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .appleMusic: return "music.note"
         case .scrobble: return "waveform.path.ecg"
         case .intelligence: return "sparkles"
+        case .mcp: return "network"
         case .widgets: return "rectangle.grid.2x2"
         case .cloud: return "icloud"
         case .theme: return "sun.max"
@@ -82,7 +84,7 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .deleted: return "ST-09"
         case .ssl: return "ST-10"
         case .about: return "ST-11"
-        case .siri, .notifications: return ""
+        case .siri, .notifications, .mcp: return ""
         }
     }
 }
@@ -162,6 +164,7 @@ extension SettingsPage {
         case .appleMusic: .appleMusic
         case .scrobble: .scrobble
         case .intelligence: .intelligence
+        case .mcp: .mcp
         case .widgets: .widgets
         case .cloud: .cloud
         case .deleted: .deleted
@@ -189,6 +192,7 @@ private extension MacSettingsTab {
         case .appleMusic: .appleMusic
         case .scrobble: .scrobble
         case .intelligence: .intelligence
+        case .mcp: .mcp
         case .widgets: .widgets
         case .cloud: .cloud
         case .deleted: .deleted
@@ -437,44 +441,26 @@ struct MacSettingsView: View {
     @ViewBuilder
     private var settingsContent: some View {
         switch tab {
-        case .playback:
-            MacSTPlaybackView()
-        case .storage:
-            MacSTStorageView()
-        case .notifications:
-            MacNotificationSettingsView()
-        case .equalizer:
-            MacSTEqualizerView()
-        case .effects:
-            MacSTEffectsView()
-        case .keyboard:
-            MacSTKeyboardShortcutsView()
-        case .scrape:
-            MacSTScrapingView()
-        case .artists:
-            MacSTArtistNameView()
-        case .lyrics:
-            MacSTLyricsView()
-        case .appleMusic:
-            MacSTAppleMusicView()
-        case .scrobble:
-            ScrobbleSettingsView()
-        case .intelligence:
-            MacSTIntelligenceView()
-        case .widgets:
-            MacSTWidgetView()
-        case .cloud:
-            MacSTCloudView()
-        case .theme:
-            MacSTThemeView()
-        case .deleted:
-            MacSTDeletedView()
-        case .ssl:
-            MacSTSSLView()
-        case .about:
-            MacSTAboutView(settingID: navigation.settingID)
-        case .siri:
-            MacSTSiriView()
+        case .playback: MacSTPlaybackView()
+        case .storage: MacSTStorageView()
+        case .notifications: MacNotificationSettingsView()
+        case .equalizer: MacSTEqualizerView()
+        case .effects: MacSTEffectsView()
+        case .keyboard: MacSTKeyboardShortcutsView()
+        case .scrape: MacSTScrapingView()
+        case .artists: MacSTArtistNameView()
+        case .lyrics: MacSTLyricsView()
+        case .appleMusic: MacSTAppleMusicView()
+        case .scrobble: ScrobbleSettingsView()
+        case .intelligence: MacSTIntelligenceView()
+        case .mcp: MacSTMCPView()
+        case .widgets: MacSTWidgetView()
+        case .cloud: MacSTCloudView()
+        case .theme: MacSTThemeView()
+        case .deleted: MacSTDeletedView()
+        case .ssl: MacSTSSLView()
+        case .about: MacSTAboutView(settingID: navigation.settingID)
+        case .siri: MacSTSiriView()
         }
     }
 }

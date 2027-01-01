@@ -284,7 +284,7 @@ private struct SettingsPageContent: View {
         case .appearance, .themeColor, .player, .fullscreen, .appIcon, .cacheSync, .siri,
              .carplay, .home, .playerStyle, .notifications: EmptyView()
         #endif
-        case .keyboard, .widgets: EmptyView()
+        case .keyboard, .widgets, .mcp: EmptyView()
         }
     }
 }
