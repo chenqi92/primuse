@@ -1708,6 +1708,17 @@ def searchable_scroll_keeps_keyboard(lines):
 
 
 CLOUD_KVS_BUDGETS = "PrimuseKit/Sources/PrimuseKit/Settings/CloudKVSBudgetPolicy.swift"
+# 规则要对照的别的源文件：{路径: 内容}。关卡在 GitHub 上从只放了 scripts 的临时目录里跑，
+# 这里没有源码，由它把要检查的那一版内容填进来；直接运行本脚本时是空的，照旧读仓库里的文件。
+REFERENCE_PATHS = (CLOUD_KVS_BUDGETS,)
+REFERENCE_TEXTS = {}
+
+
+def reference_text(path):
+    if path not in REFERENCE_TEXTS:
+        with open(os.path.join(ROOT, path), encoding="utf-8") as file:
+            REFERENCE_TEXTS[path] = file.read()
+    return REFERENCE_TEXTS[path]
 
 
 @rule("cloud-kvs-budget-not-counted",
@@ -1718,8 +1729,7 @@ CLOUD_KVS_BUDGETS = "PrimuseKit/Sources/PrimuseKit/Settings/CloudKVSBudgetPolicy
       hints=("ByteBudget", "byteBudget"))
 def cloud_kvs_budget_not_counted(lines):
     text = code_text(lines)
-    with open(os.path.join(ROOT, CLOUD_KVS_BUDGETS), encoding="utf-8") as file:
-        counted = file.read()
+    counted = reference_text(CLOUD_KVS_BUDGETS)
     for match in re.finditer(r"\bstatic\s+let\s+(uploadByteBudget|cloudByteBudget|byteBudget)\b", text):
         owner = next((name for name in (
             re.search(r"\b(?:enum|struct|class|actor|extension)\s+([\w.]+)[^{}]*$", text[:start])

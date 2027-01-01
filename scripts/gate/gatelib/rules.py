@@ -328,8 +328,9 @@ class _Hit:
 
 def _crash_scan_chunk(job):
     """子进程里扫一批文件（--all 时文件多，分给几个进程）。"""
-    module_path, items = job
+    module_path, references, items = job
     module = load_module(module_path, "gate_crash_patterns")
+    getattr(module, "REFERENCE_TEXTS", {}).update(references)
     hits = []
     for path, text in items:
         for item in module.scan_text(path, text):
@@ -340,12 +341,15 @@ def _crash_scan_chunk(job):
 def scan_library_scale(ctx, module, paths):
     items = [(path, ctx.tree.read(path)) for path in paths]
     items = [(path, text) for path, text in items if text is not None]
+    # 规则要对照的文件也取自被检查的这一版，不从脚本所在的目录找。
+    references = {path: ctx.tree.read(path) or "" for path in getattr(module, "REFERENCE_PATHS", ())}
+    getattr(module, "REFERENCE_TEXTS", {}).update(references)
     workers = min(os.cpu_count() or 1, 8)
     if len(items) >= 300 and workers > 1:
         try:
             import concurrent.futures
             chunks = [items[i::workers * 4] for i in range(workers * 4)]
-            jobs = [(module.__file__, chunk) for chunk in chunks if chunk]
+            jobs = [(module.__file__, references, chunk) for chunk in chunks if chunk]
             with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
                 hits = [hit for result in pool.map(_crash_scan_chunk, jobs) for hit in result]
             hits.sort(key=lambda hit: (hit[1], hit[2], hit[0]))
