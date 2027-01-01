@@ -88,6 +88,7 @@ struct PlaylistDetailView: View {
     @State private var showCopyToServer = false
     @State var showsSongPicker = false
     @State private var showsDescriptionEditor = false
+    @State private var speedPitchTarget: CollectionSpeedPitchTarget?
     @State private var descriptionExpanded = false
     /// 「⋯」里点了「重命名」。
     @State private var renamingPlaylist: Playlist?
@@ -600,6 +601,7 @@ struct PlaylistDetailView: View {
             #endif
         }
         .sheet(isPresented: $showsDescriptionEditor) { PlaylistDescriptionEditor(playlist: currentPlaylist ?? playlist) }
+        .collectionSpeedPitchSheet($speedPitchTarget)
         .sheet(isPresented: $showsSongPicker) { PlaylistSongAdditionSheet(playlistID: playlist.id) }
         .pmToastHost(feedbackToasts)
         .batchScrapeResultSheet($scrapeResultReport)
@@ -1043,11 +1045,8 @@ struct PlaylistDetailView: View {
             PlaylistRenameButton(playlist: currentPlaylist ?? playlist, sourcesStore: sourcesStore) {
                 renamingPlaylist = currentPlaylist ?? playlist
             }
-            Button {
-                showArtworkEditor = true
-            } label: {
-                Label("artwork_edit", systemImage: "photo.badge.plus")
-            }
+            CollectionSpeedPitchMenuButton(target: .playlist(currentPlaylist ?? playlist), presented: $speedPitchTarget)
+            Button("artwork_edit", systemImage: "photo.badge.plus") { showArtworkEditor = true }
             Button {
                 startPlaylistScrape()
             } label: {
@@ -1808,9 +1807,8 @@ struct PlaylistDetailView: View {
                 renamingPlaylist = shownPlaylist
             })
         }
-        middle.append(.init(icon: "photo.badge.plus", title: String(localized: "artwork_edit")) {
-            showArtworkEditor = true
-        })
+        middle.append(.speedPitch(.playlist(shownPlaylist), presenting: $speedPitchTarget))
+        middle.append(.init(icon: "photo.badge.plus", title: String(localized: "artwork_edit")) { showArtworkEditor = true })
         if allowsReordering {
             middle.append(.init(icon: "arrow.up.arrow.down", title: String(localized: "playlist_reorder"),
                                 enabled: displayEntries.count >= 2) {

@@ -29,6 +29,7 @@ extension AudioPlayerService {
         playableOnly: Bool = true,
         startsAtChosenSong: Bool = false,
         recentItem: RecentPlaybackItem? = nil,
+        from collection: SpeedPitchCollection? = nil,
         caller: String = #fileID,
         callerLine: Int = #line
     ) async {
@@ -59,7 +60,7 @@ extension AudioPlayerService {
             #endif
             await play(
                 prepared: prepared, startsAtChosenSong: startsAtChosenSong,
-                recentItem: recentItem, caller: caller, callerLine: callerLine
+                recentItem: recentItem, from: collection, caller: caller, callerLine: callerLine
             )
         }
     }

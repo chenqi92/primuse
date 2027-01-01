@@ -7,7 +7,7 @@ extension PlayMediaIntentHandler {
     /// 其余立即开始;筛可播、打乱、取第一窗都在后台(`play(queueIDs:)`)。
     @MainActor
     static func playMemberIDs(
-        _ ids: [String], shouldShuffle: Bool, intent: INPlayMediaIntent, player: AudioPlayerService
+        _ ids: [String], of playlistID: String, shouldShuffle: Bool, intent: INPlayMediaIntent, player: AudioPlayerService
     ) {
         switch intent.playbackQueueLocation {
         case .next where player.currentSong != nil:
@@ -17,7 +17,9 @@ extension PlayMediaIntentHandler {
         default:
             player.shuffleEnabled = shouldShuffle
             Task { @MainActor in
-                await player.play(queueIDs: ids, order: shouldShuffle ? .shuffled : .asGiven, caller: "SiriKit")
+                await player.play(
+                    queueIDs: ids, order: shouldShuffle ? .shuffled : .asGiven, from: .playlist(playlistID), caller: "SiriKit"
+                )
             }
         }
     }

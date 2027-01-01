@@ -37,7 +37,7 @@ extension CarPlaySceneDelegate {
         SiriMediaInteractionDonor.donate(.playlist(id: id), shuffled: shuffled)
         AppServices.shared.playerService.shuffleEnabled = shuffled
         presentPlayback(failureTitle: title) { player in
-            await player.play(queueIDs: ids, order: shuffled ? .shuffled : .asGiven, caller: "CarPlay")
+            await player.play(queueIDs: ids, order: shuffled ? .shuffled : .asGiven, from: .playlist(id), caller: "CarPlay")
         }
         return true
     }

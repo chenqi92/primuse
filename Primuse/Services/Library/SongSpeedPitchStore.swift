@@ -1,7 +1,7 @@
 import Foundation
 import PrimuseKit
 
-/// 打开了「只用于这首歌」的歌各自的速度与升降调(REQ-495)。
+/// 打开了「只用于这首歌」的歌各自的速度与升降调(REQ-495),和整个设过的歌单、专辑(#743)。
 ///
 /// 本机的 JSON 文件是准。每次改动也经键值存储(iCloud KVS)同步到别的设备,一首歌一条、后写者胜、关掉留墓碑
 /// (`SongSpeedPitchSyncPolicy`),和播放时间段的同步是同一种做法。`Song.id` 里带着按设备生成的音乐源 id,
@@ -15,6 +15,8 @@ import PrimuseKit
 final class SongSpeedPitchStore {
     /// 按歌曲 id 的记录,含关掉的;至多 `SongSpeedPitchSyncPolicy.capacity` 条。
     private(set) var records: [String: SongSpeedPitchRecord] = [:]
+    /// 按 `SpeedPitchCollection.key` 的记录,含关掉的;至多 `SongSpeedPitchSyncPolicy.collectionCapacity` 条。
+    private(set) var collections: [String: SongSpeedPitchRecord] = [:]
     /// 歌名加艺人 → 记录的 id,找同一首歌在别的 id 下的记录用;和 `records` 一样有上限。
     @ObservationIgnored private var idsByMatchKey: [String: [String]] = [:]
     /// 手边几首的查找结果,至多 `lookupLimit` 条;记录一变就清空。
@@ -72,7 +74,16 @@ extension SongSpeedPitchStore {
     // MARK: - 读
 
     /// 一条也没有(连关掉的都没有):没用过这个功能的人走的都是这一条,后面什么也不查。
-    var isEmpty: Bool { records.isEmpty }
+    var isEmpty: Bool { records.isEmpty && collections.isEmpty }
+
+    /// 这张歌单、专辑整个设的;没设过为 nil。
+    func value(for collection: SpeedPitchCollection) -> MusicSpeedPitch? {
+        collections.isEmpty ? nil : collections[collection.key]?.value
+    }
+
+    private var state: SongSpeedPitchSyncState {
+        SongSpeedPitchSyncState(records: records, collections: collections)
+    }
 
     /// 这首歌自己的速度与升降调;跟着通用值时为 nil。`song` 要给整首的长度,还不知道就是 0:那时只认自己的 id。
     func value(for song: Song) -> MusicSpeedPitch? {
@@ -104,10 +115,23 @@ extension SongSpeedPitchStore {
 
     /// 设置里的列表:单独设过、现在还开着的歌,新设的在前。
     var listed: [SongSpeedPitchSyncPolicy.Listing] {
-        SongSpeedPitchSyncPolicy.listed(SongSpeedPitchSyncState(records: records))
+        SongSpeedPitchSyncPolicy.listed(state)
+    }
+
+    var listedCollections: [SongSpeedPitchSyncPolicy.CollectionListing] {
+        SongSpeedPitchSyncPolicy.listedCollections(state)
     }
 
     // MARK: - 改
+
+    /// 整张歌单、专辑的值;nil 是回到通用值。`name` 给设置里的列表和别的设备看,不知道时留着原来的。
+    func set(_ value: MusicSpeedPitch?, for collection: SpeedPitchCollection, name: String = "") {
+        guard let changed = SongSpeedPitchSyncPolicy.setting(
+            value, for: collection, name: name, in: state, now: Date()
+        ) else { return }
+        collections = changed.collections
+        didChangeHere()
+    }
 
     /// 记下这首歌自己的值。`song` 要给整首的长度,别的设备靠它认歌。
     func set(_ value: MusicSpeedPitch, for song: Song) {
@@ -126,7 +150,7 @@ extension SongSpeedPitchStore {
             // 拖滑杆时一格写一次:还是这首歌,条数和认法都没变,不用重排。
             records[whole.id] = written
         } else {
-            var state = SongSpeedPitchSyncState(records: records)
+            var state = state
             state.records[whole.id] = written
             records = SongSpeedPitchSyncPolicy.capped(state).records
             rebuildIndex()
@@ -167,7 +191,7 @@ extension SongSpeedPitchStore {
             records: records,
             twinIDs: twinIDs(title: title, artist: artist)
         )
-        let state = SongSpeedPitchSyncState(records: records)
+        let state = state
         let changed = SongSpeedPitchSyncPolicy.turnedOff(ids, in: state, now: Date())
         guard changed != state else { return }
         records = changed.records
@@ -185,7 +209,8 @@ extension SongSpeedPitchStore {
     private func load() {
         guard let data = try? Data(contentsOf: storeURL),
               let state = SongSpeedPitchSyncPolicy.decode(data) else { return }
-        records = SongSpeedPitchSyncPolicy.capped(SongSpeedPitchSyncPolicy.retained(state, now: Date())).records
+        let kept = SongSpeedPitchSyncPolicy.capped(SongSpeedPitchSyncPolicy.retained(state, now: Date()))
+        (records, collections) = (kept.records, kept.collections)
         rebuildIndex()
     }
 
@@ -201,7 +226,7 @@ extension SongSpeedPitchStore {
     func saveNow() {
         saveTask?.cancel()
         saveTask = nil
-        guard let data = SongSpeedPitchSyncPolicy.encode(SongSpeedPitchSyncState(records: records)) else { return }
+        guard let data = SongSpeedPitchSyncPolicy.encode(state) else { return }
         try? data.write(to: storeURL, options: .atomic)
     }
 
@@ -235,19 +260,19 @@ extension SongSpeedPitchStore {
         cloudPushTask = nil
         guard syncsThroughICloud else { return }
         let remote = SongSpeedPitchSyncPolicy.decode(UserDefaults.standard.data(forKey: Self.cloudStorageKey)) ?? .empty
-        settle(SongSpeedPitchSyncPolicy.merge(SongSpeedPitchSyncState(records: records), remote), over: remote)
+        settle(SongSpeedPitchSyncPolicy.merge(state, remote), over: remote)
     }
 
     /// 云端那份变了:拿这台没有的,这台有云端没有的才推回去。
     private func mergeCloudCopy() {
         guard let remote = SongSpeedPitchSyncPolicy.decode(UserDefaults.standard.data(forKey: Self.cloudStorageKey)) else { return }
-        settle(SongSpeedPitchSyncPolicy.merge(SongSpeedPitchSyncState(records: records), remote), over: remote)
+        settle(SongSpeedPitchSyncPolicy.merge(state, remote), over: remote)
     }
 
     private func settle(_ merged: SongSpeedPitchSyncState, over remote: SongSpeedPitchSyncState) {
         let kept = SongSpeedPitchSyncPolicy.capped(SongSpeedPitchSyncPolicy.retained(merged, now: Date()))
-        if kept.records != records {
-            records = kept.records
+        if kept != state {
+            (records, collections) = (kept.records, kept.collections)
             rebuildIndex()
             didChange()
             scheduleSave()

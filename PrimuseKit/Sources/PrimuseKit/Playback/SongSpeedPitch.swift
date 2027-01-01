@@ -205,18 +205,22 @@ public struct SongSpeedPitchRecord: Codable, Hashable, Sendable {
     }
 }
 
-/// 落盘和经键值存储同步的那一份:按歌曲 id 一条。
+/// 落盘和经键值存储同步的那一份:按歌曲 id 一条,歌单和专辑另放一格(`SpeedPitchCollection.key`)。
+/// 放在同一份里是因为键值存储的总额度已经分完;旧版本不认识这一格,它推上去时会漏掉,认识的设备再补回来。
 public struct SongSpeedPitchSyncState: Codable, Equatable, Sendable {
     public var records: [String: SongSpeedPitchRecord]
+    public var collections: [String: SongSpeedPitchRecord]
 
-    public init(records: [String: SongSpeedPitchRecord] = [:]) {
+    public init(records: [String: SongSpeedPitchRecord] = [:], collections: [String: SongSpeedPitchRecord] = [:]) {
         self.records = records
+        self.collections = collections
     }
 
     public static let empty = SongSpeedPitchSyncState()
 
     private enum CodingKeys: String, CodingKey {
         case records = "r"
+        case collections = "c"
     }
 
     /// 单条读不出(比如被别的版本写坏)只丢那一条。
@@ -231,6 +235,15 @@ public struct SongSpeedPitchSyncState: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let lossy = try container.decodeIfPresent([String: LossyRecord].self, forKey: .records) ?? [:]
         records = lossy.compactMapValues(\.record)
+        let lossyCollections = try? container.decodeIfPresent([String: LossyRecord].self, forKey: .collections)
+        collections = (lossyCollections ?? [:]).compactMapValues(\.record)
+    }
+
+    /// 没设过歌单、专辑时写出来的和以前一模一样。
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(records, forKey: .records)
+        if !collections.isEmpty { try container.encode(collections, forKey: .collections) }
     }
 }
 
@@ -364,15 +377,13 @@ public enum SongSpeedPitchSyncPolicy {
 
     /// 每首歌后写者胜;同一时刻写的,开着的胜过关掉的,再比数值,哪台设备算都一样。
     public static func merge(_ lhs: SongSpeedPitchSyncState, _ rhs: SongSpeedPitchSyncState) -> SongSpeedPitchSyncState {
-        var merged = lhs.records
-        for (id, incoming) in rhs.records {
-            guard let existing = merged[id] else {
-                merged[id] = incoming
-                continue
-            }
-            if wins(incoming, over: existing) { merged[id] = incoming }
+        let later: (SongSpeedPitchRecord, SongSpeedPitchRecord) -> SongSpeedPitchRecord = { existing, incoming in
+            wins(incoming, over: existing) ? incoming : existing
         }
-        return SongSpeedPitchSyncState(records: merged)
+        return SongSpeedPitchSyncState(
+            records: lhs.records.merging(rhs.records, uniquingKeysWith: later),
+            collections: lhs.collections.merging(rhs.collections, uniquingKeysWith: later)
+        )
     }
 
     public static func wins(_ candidate: SongSpeedPitchRecord, over existing: SongSpeedPitchRecord) -> Bool {
@@ -391,9 +402,12 @@ public enum SongSpeedPitchSyncPolicy {
 
     /// 过期的关掉记录不再留。
     public static func retained(_ state: SongSpeedPitchSyncState, now: Date) -> SongSpeedPitchSyncState {
-        SongSpeedPitchSyncState(records: state.records.filter { _, record in
+        let isKept: (String, SongSpeedPitchRecord) -> Bool = { _, record in
             record.value != nil || now.timeIntervalSince(record.updatedAt) < tombstoneLifetime
-        })
+        }
+        return SongSpeedPitchSyncState(
+            records: state.records.filter(isKept), collections: state.collections.filter(isKept)
+        )
     }
 
     /// 超过上限时先丢最早关掉的,再丢最早设的。
@@ -401,20 +415,27 @@ public enum SongSpeedPitchSyncPolicy {
         _ state: SongSpeedPitchSyncState,
         capacity: Int = SongSpeedPitchSyncPolicy.capacity
     ) -> SongSpeedPitchSyncState {
-        let excess = state.records.count - max(0, capacity)
-        guard excess > 0 else { return state }
-        let dropOrder = state.records.sorted { lhs, rhs in
+        SongSpeedPitchSyncState(
+            records: capped(state.records, to: capacity), collections: capped(state.collections, to: collectionCapacity)
+        )
+    }
+
+    private static func capped(_ records: [String: SongSpeedPitchRecord], to capacity: Int) -> [String: SongSpeedPitchRecord] {
+        let excess = records.count - max(0, capacity)
+        guard excess > 0 else { return records }
+        let dropOrder = records.sorted { lhs, rhs in
             if (lhs.value.value == nil) != (rhs.value.value == nil) { return lhs.value.value == nil }
             let lhsTime = lhs.value.updatedAt.timeIntervalSinceReferenceDate
             let rhsTime = rhs.value.updatedAt.timeIntervalSinceReferenceDate
             return lhsTime != rhsTime ? lhsTime < rhsTime : lhs.key < rhs.key
         }
-        var trimmed = state
-        for (id, _) in dropOrder.prefix(excess) { trimmed.records.removeValue(forKey: id) }
+        var trimmed = records
+        for (id, _) in dropOrder.prefix(excess) { trimmed.removeValue(forKey: id) }
         return trimmed
     }
 
     /// 上传的那一份:放得下就全传,放不下先丢最旧的关掉记录,再丢最早设的。本机那份照旧全留。
+    /// 丢的都是单曲那一格:歌单、专辑的上限(`collectionCapacity`)本来就只占额度的一小块。
     public static func uploadState(
         _ state: SongSpeedPitchSyncState,
         byteBudget: Int = uploadByteBudget

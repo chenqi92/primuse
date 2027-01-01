@@ -421,7 +421,7 @@ extension NowPlayingMoreMenuItems {
                 } label: {
                     Label(
                         SongSpeedPitchText.speedRowTitle(
-                            rate: snapshot.playbackRate, isOnlyForThisSong: snapshot.isSpeedOnlyForThisSong
+                            rate: snapshot.playbackRate, badge: snapshot.speedBadge
                         ),
                         systemImage: "speedometer"
                     )

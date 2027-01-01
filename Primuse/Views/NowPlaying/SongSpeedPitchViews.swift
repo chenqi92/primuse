@@ -20,7 +20,7 @@ enum SongSpeedPitchText {
         }
     }
 
-    /// 播放页速度键读屏读出来的现状;单独设过的歌最后带一句「只用于这首歌」。
+    /// 播放页速度键读屏读出来的现状;单独设过的歌最后带一句「只用于这首歌」,用着歌单、专辑的说是哪一种。
     @MainActor
     static func spokenValue(_ player: AudioPlayerService, rate: Float, audiblePitchSemitones: Int) -> String {
         let speedPitch = player.speedPitch
@@ -34,27 +34,38 @@ enum SongSpeedPitchText {
             parts = [String(format: "%.2f×", Double(rate))]
             if audiblePitchSemitones != 0 { parts.append(PlaybackPitchText.menuTitle(audiblePitchSemitones)) }
         }
-        if speedPitch.isOnlyForThisSong { parts.append(String(localized: "song_speed_pitch_only_this_song")) }
+        if speedPitch.isOnlyForThisSong {
+            parts.append(String(localized: "song_speed_pitch_only_this_song"))
+        } else if let collection = speedPitch.collection {
+            parts.append(kindName(collection))
+        }
         return parts.joined(separator: ", ")
     }
 
-    /// Mac「更多」里速度、升降调那两行的当前值;单独设过的歌后面带一个短注。
+    /// 速度后面的短注:「仅这首」,或者用着歌单、专辑的那一份时是「歌单」「专辑」。跟着通用值时没有。
+    @MainActor
+    static func badge(_ player: AudioPlayerService) -> String? {
+        let speedPitch = player.speedPitch
+        if speedPitch.isOnlyForThisSong { return String(localized: "song_speed_pitch_badge") }
+        return speedPitch.collection.map(kindName)
+    }
+
+    /// Mac「更多」里速度、升降调那两行的当前值,后面带短注。
     @MainActor
     static func rowValue(_ value: String, _ player: AudioPlayerService) -> String {
-        player.speedPitch.isOnlyForThisSong ? marked(value) : value
+        marked(value, badge(player))
     }
 
-    /// iPhone、iPad「更多」里速度那一行:原速时只写「播放速度」,变了速带上倍数。单独设过的歌原速也写出来,
+    /// iPhone、iPad「更多」里速度那一行:原速时只写「播放速度」,变了速带上倍数。不跟着通用值的原速也写出来,
     /// 后面带同一个短注 —— 通用的那一档可能不是原速。
-    static func speedRowTitle(rate: Float, isOnlyForThisSong: Bool) -> String {
+    static func speedRowTitle(rate: Float, badge: String?) -> String {
         let name = String(localized: "playback_rate")
-        guard isOnlyForThisSong || rate != 1 else { return name }
-        let title = String(format: "%@ %.2fx", name, rate)
-        return isOnlyForThisSong ? marked(title) : title
+        guard badge != nil || rate != 1 else { return name }
+        return marked(String(format: "%@ %.2fx", name, rate), badge)
     }
 
-    private static func marked(_ text: String) -> String {
-        "\(text) · \(String(localized: "song_speed_pitch_badge"))"
+    private static func marked(_ text: String, _ badge: String?) -> String {
+        badge.map { "\(text) · \($0)" } ?? text
     }
 
     /// 投放、高保真直通时为什么不起作用;用得上时为 nil。
@@ -70,18 +81,20 @@ enum SongSpeedPitchText {
     @MainActor
     static func note(_ player: AudioPlayerService) -> String {
         if player.isCastingMode { return String(localized: "song_speed_pitch_unavailable_casting") }
-        let note = String(localized: "song_speed_pitch_only_this_song_note")
+        var note = String(localized: "song_speed_pitch_only_this_song_note")
+        if let collection = player.speedPitch.collection { note = inUseNote(collection) + "\n" + note }
         let settings = player.playbackSettings
         guard player.speedPitch.isOnlyForThisSong,
               settings.gaplessEnabled || settings.crossfadeEnabled else { return note }
         return note + "\n" + String(localized: "song_speed_pitch_transition_note")
     }
 
-    /// 设置页改的是通用值。正在放的这首有自己的值时,改了也听不出来,要说一声。
+    /// 设置页改的是通用值。正在放的这首有自己的值、或者用着歌单、专辑的时,改了也听不出来,要说一声。
     @MainActor
     static func settingsNote(_ player: AudioPlayerService?) -> String? {
-        guard player?.speedPitch.isOnlyForThisSong == true else { return nil }
-        return String(localized: "song_speed_pitch_settings_note")
+        guard let speedPitch = player?.speedPitch else { return nil }
+        if speedPitch.isOnlyForThisSong { return String(localized: "song_speed_pitch_settings_note") }
+        return speedPitch.collection == nil ? nil : String(localized: "collection_speed_pitch_settings_note")
     }
 }
 

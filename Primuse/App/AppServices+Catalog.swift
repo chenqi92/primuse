@@ -302,7 +302,7 @@ extension AppServices {
             guard let ids = await library.playbackMemberIDs(
                 ofPlaylistOrSmart: resolved.selected.id, shuffled: shuffled
             ) else { return nil }
-            playerService.startIntentQueue(ids: ids, shuffled: shuffled)
+            playerService.startIntentQueue(ids: ids, shuffled: shuffled, from: .playlist(resolved.selected.id))
             return String(
                 format: String(localized: "intent_playing_playlist_format"),
                 resolved.selected.name

@@ -173,8 +173,8 @@ final class PlayMediaIntentHandler: NSObject,
             case .wholeLibrary(let shouldShuffle):
                 await Self.playWholeLibrary(shouldShuffle: shouldShuffle, player: player, completion: completion, startedAt: startedAt)
 
-            case .memberIDs(let ids, let shouldShuffle):
-                Self.playMemberIDs(ids, shouldShuffle: shouldShuffle, intent: intent, player: player)
+            case .memberIDs(let ids, let shouldShuffle, let playlistID):
+                Self.playMemberIDs(ids, of: playlistID, shouldShuffle: shouldShuffle, intent: intent, player: player)
                 Self.respond(.success, completion: completion, startedAt: startedAt, detail: "playlist-members")
 
             case .radio(let station):
@@ -959,7 +959,7 @@ final class PlayMediaIntentHandler: NSObject,
         }
         let shuffled = intent.playShuffled == true && startsNow(intent, player: AppServices.shared.playerService)
         guard let ids = await library.playbackMemberIDs(ofPlaylistOrSmart: result.selected.id, shuffled: shuffled) else { return nil }
-        return .memberIDs(ids, shouldShuffle: intent.playShuffled == true)
+        return .memberIDs(ids, shouldShuffle: intent.playShuffled == true, playlistID: result.selected.id)
     }
 
     @MainActor
@@ -1394,7 +1394,7 @@ final class PlayMediaIntentHandler: NSObject,
 private enum IntentTarget {
     case songs([Song], shouldShuffle: Bool, songRadio: SongRadioQueue? = nil)
     /// 点名的歌单:只带成员 id,按 id 排队(歌单再大也不物化成歌曲数组)。
-    case memberIDs([String], shouldShuffle: Bool)
+    case memberIDs([String], shouldShuffle: Bool, playlistID: String)
     /// 「播放音乐」什么都没点名、现在就放:整库在目录上排队,不先物化成歌曲数组。
     case wholeLibrary(shouldShuffle: Bool)
     case radio(RadioStation)

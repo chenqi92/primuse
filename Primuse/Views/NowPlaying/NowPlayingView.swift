@@ -10311,7 +10311,7 @@ struct NowPlayingView: View {
                 : (player.currentItemIsSpokenWord
                     ? player.currentSpokenWordRate
                     : player.speedPitch.playbackRate),
-            isSpeedOnlyForThisSong: player.speedPitch.isOnlyForThisSong,
+            speedBadge: SongSpeedPitchText.badge(player),
             pitchSemitones: player.speedPitch.pitchSemitones,
             pitchAvailability: currentPitchAvailability,
             isLyricsTranslationEnabled: LyricsTranslationSettingsStore.shared.isEnabled,
@@ -15650,7 +15650,7 @@ struct NowPlayingMoreMenuSnapshot: Equatable {
     let equalizerBypassTitle: String?
     let playbackRate: Float
     /// 正在放的这首用的是自己的速度与升降调,速度那一行要写明(REQ-495)。
-    let isSpeedOnlyForThisSong: Bool
+    let speedBadge: String?
     /// 播放速度旁的升降调(#332):存下的半音数与此刻能不能用。
     let pitchSemitones: Int
     let pitchAvailability: PlaybackPitchPolicy.Availability

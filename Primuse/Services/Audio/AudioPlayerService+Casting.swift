@@ -1767,7 +1767,7 @@ extension AudioPlayerService {
         queue songs: [Song],
         startingAt index: Int = 0,
         startsAtChosenSong: Bool = false,
-        recentItem: RecentPlaybackItem? = nil,
+        recentItem: RecentPlaybackItem? = nil, from collection: SpeedPitchCollection? = nil,
         songRadio: SongRadioContext? = nil,
         caller: String = #fileID,
         callerLine: Int = #line
@@ -1777,13 +1777,13 @@ extension AudioPlayerService {
             resume: !startsAtChosenSong, shuffled: false, indexOf: { id in songs.firstIndex { $0.id == id } })
         guard !selection.cancelled else { return }
         await play(queue: songs, startingAt: selection.index ?? index, startsAtChosenSong: startsAtChosenSong,
-                   preparedContinuation: nil, recentItem: recentItem, songRadio: songRadio, caller: caller, callerLine: callerLine)
+                   preparedContinuation: nil, recentItem: recentItem, collection: collection, songRadio: songRadio, caller: caller, callerLine: callerLine)
     }
 
-    func play(prepared: PreparedQueueRequest<Song>, startsAtChosenSong: Bool = false, recentItem: RecentPlaybackItem? = nil,
+    func play(prepared: PreparedQueueRequest<Song>, startsAtChosenSong: Bool = false, recentItem: RecentPlaybackItem? = nil, from collection: SpeedPitchCollection? = nil,
               caller: String = #fileID, callerLine: Int = #line) async {
         await play(queue: prepared.items, startingAt: prepared.selectedIndex, startsAtChosenSong: startsAtChosenSong,
-                   preparedContinuation: prepared.continuation, recentItem: recentItem, caller: caller, callerLine: callerLine)
+                   preparedContinuation: prepared.continuation, recentItem: recentItem, collection: collection, caller: caller, callerLine: callerLine)
     }
 
     private func play(
@@ -1791,7 +1791,7 @@ extension AudioPlayerService {
         startingAt index: Int,
         startsAtChosenSong: Bool,
         preparedContinuation: QueueContinuation?,
-        recentItem: RecentPlaybackItem? = nil,
+        recentItem: RecentPlaybackItem? = nil, collection: SpeedPitchCollection?,
         songRadio: SongRadioContext? = nil,
         caller: String,
         callerLine: Int
@@ -1826,7 +1826,7 @@ extension AudioPlayerService {
             preparedContinuation: preparedContinuation,
             songRadio: radio
         )
-        songloftQueueInstalled(selectedSong, recentItem: recentItem)
+        songloftQueueInstalled(selectedSong, recentItem: recentItem); speedPitchQueueInstalled(from: collection ?? SpeedPitchCollection(recentItem))
         if let recentItem, listeningSpace(of: selectedSong) == .music {
             RecentPlaybackStore.shared.record(recentItem)
         }
@@ -1896,7 +1896,7 @@ extension AudioPlayerService {
             prepareQueueMemoryForReplacement(with: incomingSong, request: requested)
         }
         queueRequestToken &+= 1
-        if !keepsContinuation { resetAutoContinuation() }
+        if !keepsContinuation { resetAutoContinuation(); speedPitchQueueReplaced() }
         // Any other queue replaces the medley.
         if !isInstallingMedleyQueue { endMedleyIfNeeded() }
         // 二十多万首的「全部播放」不整份装进队列: 只装选中那首附近的一段,

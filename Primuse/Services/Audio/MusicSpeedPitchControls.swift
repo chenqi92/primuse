@@ -1,7 +1,7 @@
 import PrimuseKit
 
-/// 播放页、菜单、伴唱面板里的速度与升降调控件读写的那一份:正在放的这首打开了「只用于这首歌」时是它自己的,
-/// 否则是通用值(REQ-495)。属性和方法的名字与 `PlaybackSettingsStore` 上的一一对应;设置页改的始终是通用值,
+/// 播放页、菜单、伴唱面板里的速度与升降调控件读写的那一份:正在放的这首打开了「只用于这首歌」时是它自己的(REQ-495),
+/// 从整个设过的歌单、专辑点播时是那张歌单、专辑的(#743),否则是通用值。属性和方法的名字与 `PlaybackSettingsStore` 上的一一对应;设置页改的始终是通用值,
 /// 直接用那边。
 @MainActor
 struct MusicSpeedPitchControls: Sendable {
@@ -11,6 +11,14 @@ struct MusicSpeedPitchControls: Sendable {
 
     /// 这首歌自己的那份;跟着通用值时为 nil。
     var own: MusicSpeedPitch? { player.ownSpeedPitch(for: player.currentSong) }
+
+    /// 这首歌用的是哪张歌单、专辑的;有自己的那份、或者跟着通用值时为 nil。
+    var collection: SpeedPitchCollection? {
+        own == nil ? player.collectionSpeedPitch(for: player.currentSong)?.collection : nil
+    }
+
+    /// 不跟着通用值时的那一份。
+    private var assigned: MusicSpeedPitch? { player.assignedSpeedPitch(for: player.currentSong) }
 
     // MARK: - 只用于这首歌
 
@@ -26,16 +34,16 @@ struct MusicSpeedPitchControls: Sendable {
 
     // MARK: - 数值
 
-    var speedPitchMode: PlaybackSpeedPitchMode { own?.mode ?? general.speedPitchMode }
-    var varispeedRate: Float { own?.varispeedRate ?? general.varispeedRate }
+    var speedPitchMode: PlaybackSpeedPitchMode { assigned?.mode ?? general.speedPitchMode }
+    var varispeedRate: Float { assigned?.varispeedRate ?? general.varispeedRate }
 
     var playbackRate: Float {
-        get { own?.rate ?? general.playbackRate }
+        get { assigned?.rate ?? general.playbackRate }
         nonmutating set { edit(own: { $0.setRate(newValue) }, general: { $0.playbackRate = newValue }) }
     }
 
     var pitchSemitones: Int {
-        get { own?.pitchSemitones ?? general.pitchSemitones }
+        get { assigned?.pitchSemitones ?? general.pitchSemitones }
         nonmutating set { edit(own: { $0.setPitchSemitones(newValue) }, general: { $0.pitchSemitones = newValue }) }
     }
 
@@ -72,15 +80,22 @@ struct MusicSpeedPitchControls: Sendable {
         edit(own: { $0.resetActiveMode() }, general: { $0.resetActiveSpeedAndPitch() })
     }
 
-    /// 这首歌有自己的值就改它自己的,否则改通用值,并让播放器记下改之前是多少(接着打开开关时要放回去)。
+    /// 这首歌有自己的值就改它自己的,用着歌单、专辑的就改那一份,否则改通用值。后两种让播放器记下改之前是多少
+    /// (接着打开「只用于这首歌」时要放回去)。
     private func edit(own changeOwn: (inout MusicSpeedPitch) -> Void, general changeGeneral: (PlaybackSettingsStore) -> Void) {
         if let song = player.currentSong, var values = own {
             changeOwn(&values)
             player.songSpeedPitchStore.set(values, for: player.songForSpeedPitchRecord(song))
         } else {
-            let before = general.musicSpeedPitch
-            changeGeneral(general)
-            player.noteGeneralSpeedPitchAdjusted(from: before)
+            let before = player.baseSpeedPitch
+            if let collection {
+                var values = before
+                changeOwn(&values)
+                player.songSpeedPitchStore.set(values, for: collection)
+            } else {
+                changeGeneral(general)
+            }
+            player.noteBaseSpeedPitchAdjusted(from: before)
         }
     }
 }

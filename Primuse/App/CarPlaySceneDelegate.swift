@@ -1210,7 +1210,7 @@ extension CarPlaySceneDelegate {
         }
         let player = AppServices.shared.playerService
         player.shuffleEnabled = shuffled
-        play(queue: shuffled ? player.shufflePlayOrder(playable) : playable, startAt: 0)
+        play(queue: shuffled ? player.shufflePlayOrder(playable) : playable, startAt: 0, from: SpeedPitchCollection(donation))
     }
 
     static func isSpokenWordOnly(_ songs: [Song]) -> Bool {
@@ -1447,7 +1447,7 @@ extension CarPlaySceneDelegate {
             return CarPlayArtistLists.preparingSections
         }
         let items = songs.prefix(max(0, CPListTemplate.maximumItemCount - 2)).enumerated().map { idx, song in
-            songItem(song, ordinal: idx + 1, queueProvider: { (songs, idx) }, loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: idx))
+            songItem(song, ordinal: idx + 1, queueProvider: { (songs, idx) }, loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: idx), from: .playlist(playlistID))
         }
         return [CPListSection(items: collectionPlaybackItems(songs, donating: .playlist(id: playlistID)) + items)]
     }
@@ -1457,7 +1457,7 @@ extension CarPlaySceneDelegate {
             return CarPlayArtistLists.preparingSections
         }
         let items = songs.prefix(max(0, CPListTemplate.maximumItemCount - 2)).enumerated().map { idx, song in
-            songItem(song, ordinal: idx + 1, queueProvider: { (songs, idx) }, loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: idx))
+            songItem(song, ordinal: idx + 1, queueProvider: { (songs, idx) }, loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: idx), from: .album(albumID))
         }
         return [CPListSection(items: collectionPlaybackItems(songs, donating: .album(id: albumID)) + items)]
     }
@@ -1784,7 +1784,7 @@ extension CarPlaySceneDelegate {
         _ song: Song,
         ordinal: Int,
         queueProvider: @escaping () -> ([Song], Int),
-        loadsArtwork: Bool = true
+        loadsArtwork: Bool = true, from collection: SpeedPitchCollection? = nil
     ) -> CPListItem {
         let item = songRowItem(song, title: "\(ordinal.formatted()). \(song.title)", loadsArtwork: loadsArtwork)
         item.handler = { [weak self] _, completion in
@@ -1792,14 +1792,14 @@ extension CarPlaySceneDelegate {
             // 只把 Sendable 结果带进 hop, 避免把非 @Sendable 的 queueProvider 捕获进 Task。
             let (queue, index) = queueProvider()
             Task { @MainActor in
-                self?.play(queue: queue, startAt: index)
+                self?.play(queue: queue, startAt: index, from: collection)
                 completion()
             }
         }
         return item
     }
 
-    func play(queue: [Song], startAt index: Int) {
+    func play(queue: [Song], startAt index: Int, from collection: SpeedPitchCollection? = nil) {
         // Validate BEFORE mutating the player. setQueue() with a stale or
         // bogus index would otherwise replace the player's queue and leave
         // currentSong unset — the user would see a blank Now Playing screen
@@ -1821,7 +1821,7 @@ extension CarPlaySceneDelegate {
         }
         let song = filtered[newIndex]
         presentPlayback(failureTitle: song.title) { player in
-            await player.play(queue: filtered, startingAt: newIndex, startsAtChosenSong: true)
+            await player.play(queue: filtered, startingAt: newIndex, startsAtChosenSong: true, from: collection)
         }
     }
 

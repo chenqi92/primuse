@@ -10,6 +10,10 @@ final class SongSpeedPitchState {
     var playing: Song?
     /// 要接在后面的那首,同上;每次判断接不接得上时重新认。
     @ObservationIgnored var upcoming: Song?
+    /// 队列是从哪张歌单、专辑点播的(#743);不是从歌单、专辑来的为 nil。
+    @ObservationIgnored var queueCollection = AudioPlayerService.restoredSpeedPitchCollection()
+    /// 正在放的这首开始放时,队列是从哪里点播的。
+    var playingCollection: SpeedPitchCollection?
     /// 引擎正按哪一份放着这首,跟着通用值时为 nil。换走时要靠它知道该改回去,那时已经问不到上一首了。
     @ObservationIgnored var applied: MusicSpeedPitch?
     /// 上一首还在淡出时,正在放的这首换了标签或长度:淡完再认。
@@ -63,26 +67,31 @@ extension AudioPlayerService {
         return value
     }
 
-    /// 投放时由对方设备出声,变不了速,自己的那份先不算;回到本机播放时再用。
-    private func ownSpeedPitchInEffect(for song: Song?) -> MusicSpeedPitch? {
-        isCastingMode ? nil : ownSpeedPitch(for: song)
+    /// 不跟着通用值时用的那一份:先看这首歌自己的,再看点播它的歌单、专辑的。
+    func assignedSpeedPitch(for song: Song?) -> MusicSpeedPitch? {
+        ownSpeedPitch(for: song) ?? collectionSpeedPitch(for: song)?.value
+    }
+
+    /// 投放时由对方设备出声,变不了速,这一份先不算;回到本机播放时再用。
+    private func assignedSpeedPitchInEffect(for song: Song?) -> MusicSpeedPitch? {
+        isCastingMode ? nil : assignedSpeedPitch(for: song)
     }
 
     func musicPlaybackRate(for song: Song?) -> Float {
-        ownSpeedPitchInEffect(for: song)?.rate ?? playbackSettings.playbackRate
+        assignedSpeedPitchInEffect(for: song)?.rate ?? playbackSettings.playbackRate
     }
 
     func musicPitchSemitones(for song: Song?) -> Int {
-        ownSpeedPitchInEffect(for: song)?.pitchSemitones ?? playbackSettings.pitchSemitones
+        assignedSpeedPitchInEffect(for: song)?.pitchSemitones ?? playbackSettings.pitchSemitones
     }
 
     func speedPitchMode(for song: Song?) -> PlaybackSpeedPitchMode {
-        ownSpeedPitchInEffect(for: song)?.mode ?? playbackSettings.speedPitchMode
+        assignedSpeedPitchInEffect(for: song)?.mode ?? playbackSettings.speedPitchMode
     }
 
     /// 放 `song` 的效果图里要不要变速变调单元。投放时也按这首自己的算:图是回到本机播放时才建的。
     func wantsVarispeedUnit(for song: Song?) -> Bool {
-        (ownSpeedPitch(for: song)?.mode ?? playbackSettings.speedPitchMode) == .varispeed
+        (assignedSpeedPitch(for: song)?.mode ?? playbackSettings.speedPitchMode) == .varispeed
     }
 
     // MARK: - 按哪一份认
@@ -120,11 +129,12 @@ extension AudioPlayerService {
         state.songSwitch.songBegan()
         state.settlesAfterCrossfade = false
         state.upcoming = nil
+        state.playingCollection = state.queueCollection
         state.playing = songSpeedPitchStore.isEmpty ? nil : song.map { latestIdentity(of: $0) }
         if let playing = state.playing { songSpeedPitchStore.complete(with: playing) }
         audioEngine.graphIncludesVarispeedUnit = wantsVarispeedUnit(for: song)
         let previous = state.applied
-        state.applied = ownSpeedPitch(for: song)
+        state.applied = assignedSpeedPitch(for: song)
         let involvesOwnValues = previous != nil || state.applied != nil
         if involvesSpokenWord || (involvesOwnValues && !engineRunsRequestedSpeedAndPitch) { applyPlaybackRate() }
     }
@@ -139,7 +149,7 @@ extension AudioPlayerService {
     /// 从 `current` 接到 `next`,变速变调的单元是不是什么都不用改。两首都没有自己的值时一律算是,照原来的规则接。
     func speedAndPitchCarryOver(from current: Song, to next: Song) -> Bool {
         guard current.id != next.id,
-              ownSpeedPitch(for: current) != nil || ownSpeedPitch(for: next) != nil else { return true }
+              assignedSpeedPitch(for: current) != nil || assignedSpeedPitch(for: next) != nil else { return true }
         return appliedSpeedPitch(for: current).soundsLike(appliedSpeedPitch(for: next))
     }
 
@@ -188,7 +198,12 @@ extension AudioPlayerService {
             state.playing = identity
             songSpeedPitchStore.complete(with: identity)
         }
-        if ownSpeedPitch(for: currentSong) != state.applied { currentSpeedPitchDidChange() }
+        speedPitchSourceDidChange()
+    }
+
+    /// 正在放的这首换了用哪一份:和引擎正用着的不一样才动。
+    func speedPitchSourceDidChange() {
+        if assignedSpeedPitch(for: currentSong) != songSpeedPitchState.applied { currentSpeedPitchDidChange() }
     }
 
     /// 淡入淡出交接完、或者作废了,上一首不再出声:中间换过标签或长度的,现在再认一遍。
@@ -235,7 +250,7 @@ extension AudioPlayerService {
 
     /// 正在放的这首该是多少变了。
     private func currentSpeedPitchDidChange() {
-        songSpeedPitchState.applied = ownSpeedPitch(for: currentSong)
+        songSpeedPitchState.applied = assignedSpeedPitch(for: currentSong)
         syncEffectsGraphExtras()
         applyPlaybackRate()
         // 系统侧的进度按发布的速度往前推,和改通用值时一样要马上重发。
@@ -265,17 +280,18 @@ extension AudioPlayerService {
 
     // MARK: - 开关
 
-    /// 在播放页上改了通用值:记下改之前的样子,接着打开「只用于这首歌」时放回去(`SongSpeedPitchSwitch`)。
-    func noteGeneralSpeedPitchAdjusted(from before: MusicSpeedPitch) {
-        songSpeedPitchState.songSwitch.generalAdjusted(from: before, to: playbackSettings.musicSpeedPitch)
+    /// 在播放页上改了通用值(或者歌单、专辑的值):记下改之前的样子,接着打开「只用于这首歌」时放回去(`SongSpeedPitchSwitch`)。
+    func noteBaseSpeedPitchAdjusted(from before: MusicSpeedPitch) {
+        songSpeedPitchState.songSwitch.generalAdjusted(from: before, to: baseSpeedPitch)
     }
 
     /// 「只用于这首歌」。打开时现在的数归这首,刚才在播放页上动过的通用值放回去;关上时这首回到通用值。
+    /// 从整个设过的歌单、专辑点播时,「通用值」换成那张歌单、专辑的。
     func setSpeedPitchOnlyForCurrentSong(_ isOn: Bool) {
         guard let song = currentSong, SongSpeedPitchAvailability.supports(song) else { return }
         let own = ownSpeedPitch(for: song)
         guard (own != nil) != isOn else { return }
-        let general = playbackSettings.musicSpeedPitch
+        let general = baseSpeedPitch
         let recorded = songForSpeedPitchRecord(song)
         if let own {
             songSpeedPitchState.songSwitch.turnOff(own: own, general: general)
@@ -284,7 +300,7 @@ extension AudioPlayerService {
             let values = songSpeedPitchState.songSwitch.turnOn(general: general)
             // 先给这首记上再改通用值,正在响的这首才不会先跟着通用值跳一下。
             songSpeedPitchStore.set(values.own, for: recorded)
-            playbackSettings.musicSpeedPitch = values.general
+            baseSpeedPitch = values.general
         }
         plog("Speed and pitch for '\(song.title)' now follow \(isOn ? "the song's own values" : "the general setting")")
     }
@@ -298,7 +314,7 @@ extension AudioPlayerService {
     /// Siri、快捷指令点歌时说的速度(「用 1.5 倍速播放……」)给谁。
     ///
     /// 只点了一首、它又有自己的值:记给它自己,通用的不动 —— 改通用的话这首听不出来,别的歌反倒都变了。
-    /// 这首跟着通用值,或者点的是一串歌:改通用的那一档,一串里单独设过的仍按自己的放。
+    /// 这首跟着通用值,或者点的是一串歌:改通用的那一档,一串里单独设过的仍按自己的放。整个设过的专辑改它自己的。
     func setSpeed(_ rate: Float, requestedFor songs: [Song]) {
         let only = songs.count == 1 ? songs.first : nil
         if let only, only.id == currentSong?.id {
@@ -313,6 +329,13 @@ extension AudioPlayerService {
                 songSpeedPitchStore.set(values, for: whole)
                 return
             }
+        }
+        // 点的正好是整个设过的一张专辑:同样的道理,记给那张专辑。
+        if songs.count > 1, let albumID = songs.first?.albumID, songs.allSatisfy({ $0.albumID == albumID }),
+           var values = songSpeedPitchStore.value(for: .album(albumID)) {
+            values.setRate(rate)
+            songSpeedPitchStore.set(values, for: .album(albumID))
+            return
         }
         playbackSettings.playbackRate = rate
     }

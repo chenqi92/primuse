@@ -740,12 +740,12 @@ final class SongSpeedPitchTests: XCTestCase {
 
     func testTheSpeedRowInTheMenuSaysWhenTheSpeedIsOnlyThisSongs() {
         let name = String(localized: "playback_rate"), badge = String(localized: "song_speed_pitch_badge")
-        XCTAssertEqual(SongSpeedPitchText.speedRowTitle(rate: 1, isOnlyForThisSong: false), name)
-        let general = SongSpeedPitchText.speedRowTitle(rate: 1.25, isOnlyForThisSong: false)
+        XCTAssertEqual(SongSpeedPitchText.speedRowTitle(rate: 1, badge: nil), name)
+        let general = SongSpeedPitchText.speedRowTitle(rate: 1.25, badge: nil)
         XCTAssertTrue(general.contains("1.25") && !general.contains(badge), general)
-        let own = SongSpeedPitchText.speedRowTitle(rate: 1.25, isOnlyForThisSong: true)
+        let own = SongSpeedPitchText.speedRowTitle(rate: 1.25, badge: badge)
         XCTAssertTrue(own.contains("1.25") && own.hasSuffix(badge), own)
-        let atNormalSpeed = SongSpeedPitchText.speedRowTitle(rate: 1, isOnlyForThisSong: true)
+        let atNormalSpeed = SongSpeedPitchText.speedRowTitle(rate: 1, badge: badge)
         XCTAssertTrue(atNormalSpeed.contains("1.00") && atNormalSpeed.hasSuffix(badge), atNormalSpeed)
     }
 

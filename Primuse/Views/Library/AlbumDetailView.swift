@@ -33,6 +33,7 @@ struct AlbumDetailView: View {
 
     @State var scrapeNotice: ScrapeStartNotice?
     @State private var showArtworkEditor = false
+    @State private var speedPitchTarget: CollectionSpeedPitchTarget?
     @State private var coverReadAlbumID: String?
     @State private var coverReadToast = PMToastPresenter()
     /// 「批量编辑标签」:整张专辑的歌一起改同一项(流派、年份、专辑名…),不用先进多选。
@@ -344,6 +345,7 @@ struct AlbumDetailView: View {
         .task(id: songs.map(\.id)) {
             await loadAppleMusicCompletion()
         }
+        .collectionSpeedPitchSheet($speedPitchTarget)
         .pmToastHost(coverReadToast)
         .onChange(of: album.id) { _, _ in
             coverReadAlbumID = nil
@@ -584,11 +586,10 @@ struct AlbumDetailView: View {
                         Label("server_share_action", systemImage: "link.badge.plus")
                     }
                 }
-                Button {
-                    showArtworkEditor = true
-                } label: {
-                    Label("artwork_edit", systemImage: "photo.badge.plus")
+                if let target = CollectionSpeedPitchTarget.album(album, songs: songs) {
+                    CollectionSpeedPitchMenuButton(target: target, presented: $speedPitchTarget)
                 }
+                Button("artwork_edit", systemImage: "photo.badge.plus") { showArtworkEditor = true }
                 Button {
                     coverReadAlbumID = album.id
                 } label: {
@@ -1069,17 +1070,13 @@ struct AlbumDetailView: View {
             // 目录现拼的专辑没有可整理的曲库曲目:只留播放这一组,和能找到的艺人页。
             var sections = [playItems, [artworkItem]]
             let artistItems = macGoToArtistMenuItems
-            if !artistItems.isEmpty {
-                sections.append(artistItems)
-            }
+            if !artistItems.isEmpty { sections.append(artistItems) }
             return AnyView(MacHeaderMoreMenu(sections: sections))
         }
 
         var second: [MacHeaderMoreMenu.Item] = [
             artworkItem,
-            .init(icon: "photo.badge.plus", title: String(localized: "artwork_edit")) {
-                showArtworkEditor = true
-            },
+            .init(icon: "photo.badge.plus", title: String(localized: "artwork_edit")) { showArtworkEditor = true },
             .init(icon: "arrow.clockwise", title: String(localized: "reread_album_cover"),
                   enabled: canRereadAlbumCover) { coverReadAlbumID = album.id },
             .init(icon: "square.and.pencil", title: String(localized: "batch_edit_title"),
@@ -1105,6 +1102,9 @@ struct AlbumDetailView: View {
                 showsRestoreFileTagsConfirmation = true
             },
         ]
+        if let target = CollectionSpeedPitchTarget.album(album, songs: songs) {
+            second.insert(.speedPitch(target, presenting: $speedPitchTarget), at: 1)
+        }
         if !downloadableSongs.isEmpty {
             let isDownloading = isOfflineBatchRunning
             second.insert(.init(

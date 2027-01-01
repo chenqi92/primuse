@@ -36,6 +36,7 @@ struct SmartPlaylistDetailView: View {
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
 
     @State private var showEditor = false
+    @State private var speedPitchTarget: CollectionSpeedPitchTarget?
     @State private var pendingRemoval: PlaylistRemovalRequest?
     @State private var songLocation = SongListLocation()
     @State var matchedCache = SmartPlaylistMatchedCache()
@@ -277,35 +278,11 @@ struct SmartPlaylistDetailView: View {
                 .toolbar {
                     let locate = locateCurrentButton(matched)
                     let locateTarget = locate.targetID(player: player, library: library)
-                    PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4, showsPinned: locateTarget != nil, pinned: {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
                         if let locateTarget { locate.toolbarButton(target: locateTarget, filteredTarget: $filteredLocationTarget) }
-                    }) {
-                        Button {
-                            pmWithAnimation(.control) { isFindPresented = true }
-                        } label: {
-                            PMToolbarItemLabel("playlist_find_prompt", systemImage: "magnifyingglass", titled: verticalBarEdge != nil)
-                        }
-                        .disabled(matched.isEmpty)
-                        .accessibilityIdentifier("smartPlaylist.find")
-                        // 钉为「开始听」里的一个意图。
-                        let pinned = ListeningIntentService.shared.isSmartPlaylistPinned(smart.id)
-                        Button {
-                            ListeningIntentService.shared.setSmartPlaylistPinned(!pinned, playlistID: smart.id)
-                        } label: {
-                            PMToolbarItemLabel(
-                                pinned ? "listening_intent_unpin_smart_playlist" : "listening_intent_pin_smart_playlist",
-                                systemImage: pinned ? "pin.fill" : "pin",
-                                titled: verticalBarEdge != nil
-                            )
-                        }
-                        .accessibilityIdentifier("smartPlaylist.pinIntent")
-                    } primary: { collapsesActions in
-                        if collapsesActions {
-                            collapsedMoreMenu(smart, matched: matched)
-                        } else {
-                            editButton(smart)
-                        }
+                        moreMenu(smart, matched: matched)
                     }
+                    .pmHighVisibilityPriority()
                 }
                 .filteredSongLocationAlert($filteredLocationTarget) { songID in
                     locateCurrentButton(matched).locateClearingFilters(songID)
@@ -314,6 +291,7 @@ struct SmartPlaylistDetailView: View {
                 .sheet(isPresented: $showEditor) {
                     editor(for: smart)
                 }
+                .collectionSpeedPitchSheet($speedPitchTarget)
             } else {
                 ContentUnavailableView(
                     "smart_playlist_unavailable",
@@ -324,8 +302,8 @@ struct SmartPlaylistDetailView: View {
     }
 
     #if os(iOS)
-    /// 四颗键时顶栏只剩这颗「⋯」系统菜单：定位、找歌、钉选排在菜单顶上一行，下面是编辑。
-    private func collapsedMoreMenu(_ smart: SmartPlaylist, matched: [Song]) -> some View {
+    /// 顶栏的「⋯」系统菜单：找歌、钉选（钉为「开始听」里的一个意图）排在菜单顶上一行，下面是速度与音调、编辑。
+    private func moreMenu(_ smart: SmartPlaylist, matched: [Song]) -> some View {
         let pinned = ListeningIntentService.shared.isSmartPlaylistPinned(smart.id)
         return PMToolbarMoreMenu(collapsesShortcuts: true, titled: verticalBarEdge != nil) {
             PMMenuQuickActionButton(
@@ -346,6 +324,7 @@ struct SmartPlaylistDetailView: View {
             }
             .accessibilityIdentifier("smartPlaylist.pinIntent")
         } items: {
+            CollectionSpeedPitchMenuButton(target: .playlist(smart), presented: $speedPitchTarget)
             editButton(smart, titled: true)
         }
     }
@@ -715,6 +694,7 @@ struct SmartPlaylistDetailView: View {
                 .sheet(isPresented: $showEditor) {
                     editor(for: smart)
                 }
+                .collectionSpeedPitchSheet($speedPitchTarget)
             } else {
                 ContentUnavailableView(
                     "smart_playlist_unavailable",
@@ -765,6 +745,7 @@ struct SmartPlaylistDetailView: View {
                 icon: smart.effectiveKind == .ai ? "sparkles" : "slider.horizontal.3",
                 title: editTitle
             ) { showEditor = true },
+            .speedPitch(.playlist(smart), presenting: $speedPitchTarget),
             .init(icon: "wand.and.stars", title: String(localized: "scrape_missing_metadata"),
                   trailing: matched.count.formatted(),
                   enabled: !matched.isEmpty && !scraperService.isScraping) {
@@ -784,7 +765,7 @@ struct SmartPlaylistDetailView: View {
                     : String(localized: "offline_download")
             ) {
                 toggleOfflineBatch(matched)
-            }, at: 1)
+            }, at: 2)
         }
         return AnyView(MacHeaderMoreMenu(sections: [
             [

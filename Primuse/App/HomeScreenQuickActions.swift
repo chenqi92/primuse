@@ -146,7 +146,7 @@ final class HomeScreenQuickActionCenter {
         let ids = services.musicLibrary.playlistMemberIDs(MusicLibrary.likedSongsPlaylistID)
         guard !ids.isEmpty else { return }
         services.playerService.shuffleEnabled = true
-        await services.playerService.play(queueIDs: ids, order: .shuffled, caller: "QuickAction")
+        await services.playerService.play(queueIDs: ids, order: .shuffled, from: .playlist(MusicLibrary.likedSongsPlaylistID), caller: "QuickAction")
     }
 }
 

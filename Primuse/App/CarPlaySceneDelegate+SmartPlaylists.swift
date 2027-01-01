@@ -63,7 +63,7 @@ extension CarPlaySceneDelegate {
         }
         guard !songs.isEmpty else { return [] }
         let items = songs.prefix(max(0, CPListTemplate.maximumItemCount - 2)).enumerated().map { idx, song in
-            songItem(song, ordinal: idx + 1, queueProvider: { (songs, idx) }, loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: idx))
+            songItem(song, ordinal: idx + 1, queueProvider: { (songs, idx) }, loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: idx), from: .playlist(smartID))
         }
         return [CPListSection(items: collectionPlaybackItems(songs, donating: .playlist(id: smartID)) + items)]
     }
@@ -103,7 +103,7 @@ extension CarPlaySceneDelegate {
         SiriMediaInteractionDonor.donate(.playlist(id: smartID), shuffled: shuffled)
         AppServices.shared.playerService.shuffleEnabled = shuffled
         presentPlayback(failureTitle: title) { player in
-            await player.play(queueIDs: ids, order: shuffled ? .shuffled : .asGiven, caller: "CarPlay")
+            await player.play(queueIDs: ids, order: shuffled ? .shuffled : .asGiven, from: .playlist(smartID), caller: "CarPlay")
         }
     }
 }

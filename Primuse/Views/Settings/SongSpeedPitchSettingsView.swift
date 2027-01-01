@@ -1,7 +1,7 @@
 import PrimuseKit
 import SwiftUI
 
-/// 设置 › 播放 › 播放速度那一块的「单独设过的歌」(REQ-495)。两个设置页都只挂这一行:iPhone、iPad 上是一行
+/// 设置 › 播放 › 播放速度那一块的「单独设过的速度」(REQ-495、#743)。两个设置页都只挂这一行:iPhone、iPad 上是一行
 /// 导航进列表;Mac 上是一行带「编辑」,点开弹框列表。高保真直通时照样能进来看、能去掉。
 struct SongSpeedPitchSettingsRow: View {
     #if os(macOS)
@@ -9,7 +9,7 @@ struct SongSpeedPitchSettingsRow: View {
     #endif
 
     private var countText: String {
-        "\(SongSpeedPitchStore.shared.listed.count)"
+        "\(SongSpeedPitchStore.shared.listed.count + SongSpeedPitchStore.shared.listedCollections.count)"
     }
 
     var body: some View {
@@ -42,7 +42,7 @@ struct SongSpeedPitchSettingsRow: View {
     }
 }
 
-/// 单独设过速度与升降调的歌:每行歌名、艺人和它的值,左滑或长按(Mac 上右键、行尾按钮)改回通用设置。
+/// 单独设过速度与升降调的歌单、专辑和歌:每行名字、艺人和它的值,左滑或长按(Mac 上右键、行尾按钮)改回通用设置。
 /// 只列存档里那至多 `SongSpeedPitchSyncPolicy.capacity` 条,不碰曲库;歌已经不在曲库里也照样列出、照样能去掉。
 struct SongSpeedPitchList: View {
     @Environment(\.dismiss) private var dismiss
@@ -51,6 +51,7 @@ struct SongSpeedPitchList: View {
 
     var body: some View {
         let listings = store.listed
+        let collections = store.listedCollections
         #if os(macOS)
         VStack(spacing: 0) {
             MacSheetHeader(
@@ -60,9 +61,19 @@ struct SongSpeedPitchList: View {
             )
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if listings.isEmpty {
-                        emptyNote
-                    } else {
+                    if listings.isEmpty, collections.isEmpty { emptyNote }
+                    if !collections.isEmpty {
+                        MacSTGroup {
+                            ForEach(EnumeratedRows(collections), id: \.element.id) { index, listing in
+                                MacSTRow(listing.record.title, hint: Self.detail(of: listing), divider: index > 0) {
+                                    MacSTButton(title: String(localized: "song_speed_pitch_use_general")) {
+                                        store.set(nil, for: listing.collection)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !listings.isEmpty {
                         MacSTGroup(lazyRows: true) {
                             ForEach(EnumeratedRows(listings), id: \.element.id) { index, listing in
                                 MacSTRow(Self.title(of: listing), hint: Self.detail(of: listing), divider: index > 0) {
@@ -87,8 +98,23 @@ struct SongSpeedPitchList: View {
         .tint(PMColor.brand)
         #else
         List {
+            if !collections.isEmpty {
+                Section {
+                    ForEach(collections) { listing in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: listing.record.title)
+                                .lineLimit(2)
+                            Text(verbatim: Self.detail(of: listing))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) { removeButton(listing).tint(.red) }
+                        .contextMenu { removeButton(listing) }
+                    }
+                }
+            }
             Section {
-                if listings.isEmpty { emptyNote }
+                if listings.isEmpty, collections.isEmpty { emptyNote }
                 ForEach(listings) { listing in
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: Self.title(of: listing))
@@ -129,6 +155,20 @@ struct SongSpeedPitchList: View {
         } label: {
             Label(String(localized: "song_speed_pitch_use_general"), systemImage: "arrow.uturn.backward")
         }
+    }
+
+    private func removeButton(_ listing: SongSpeedPitchSyncPolicy.CollectionListing) -> some View {
+        Button {
+            store.set(nil, for: listing.collection)
+        } label: {
+            Label(String(localized: "song_speed_pitch_use_general"), systemImage: "arrow.uturn.backward")
+        }
+    }
+
+    /// 是歌单还是专辑,和它的速度、升降调。
+    private static func detail(of listing: SongSpeedPitchSyncPolicy.CollectionListing) -> String {
+        ([SongSpeedPitchText.kindName(listing.collection)] + [listing.record.value.map(SongSpeedPitchText.summary)].compactMap { $0 })
+            .joined(separator: " · ")
     }
 
     private static func title(of listing: SongSpeedPitchSyncPolicy.Listing) -> String {

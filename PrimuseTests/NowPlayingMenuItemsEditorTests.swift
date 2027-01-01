@@ -701,7 +701,7 @@ final class NowPlayingMenuItemsEditorTests: XCTestCase {
                 showsCompanionFontSize: false, transcriptOffsetItemKey: nil,
                 transcriptOffsetItemDelay: 0, lyricsTimingDelay: nil,
                 canChangePlaybackRate: false, showsEqualizer: false, showsAudioEffects: false,
-                equalizerBypassTitle: nil, playbackRate: 1.0, isSpeedOnlyForThisSong: false,
+                equalizerBypassTitle: nil, playbackRate: 1.0, speedBadge: nil,
                 pitchSemitones: 0, pitchAvailability: .notOffered,
                 isLyricsTranslationEnabled: false, lyricsTranslationMode: .system,
                 offersSmartLyricsTranslation: false, offersBaiduLyricsTranslation: false,
