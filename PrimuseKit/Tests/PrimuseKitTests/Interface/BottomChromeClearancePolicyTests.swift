@@ -61,6 +61,13 @@ struct BottomChromeClearancePolicyTests {
         ) == 0)
     }
 
+    @Test("The overlay sits on the tab bar, or on the safe area once the bar is hidden")
+    func overlayFollowsTheTabBar() {
+        #expect(BottomChromeClearancePolicy.overlayBottomPadding(tabBarHidden: false, tabBarClearance: 49) == 49)
+        #expect(BottomChromeClearancePolicy.overlayBottomPadding(tabBarHidden: false, tabBarClearance: -3) == 0)
+        #expect(BottomChromeClearancePolicy.overlayBottomPadding(tabBarHidden: true, tabBarClearance: 49) == 0)
+    }
+
     /// 竖屏 iPhone 的窗口，键盘 frame 已经换算到这个坐标系。
     private let phoneWindow = CGRect(x: 0, y: 0, width: 393, height: 852)
 

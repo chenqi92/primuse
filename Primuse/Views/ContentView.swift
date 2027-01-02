@@ -179,10 +179,6 @@ private struct AppNavigationModeEnvironmentKey: EnvironmentKey {
     static let defaultValue = AppNavigationMode.standard
 }
 
-private struct HiddenTabSettingsActionKey: EnvironmentKey {
-    static let defaultValue: (@MainActor () -> Void)? = nil
-}
-
 private struct SupplementaryTabDismissActionKey: EnvironmentKey {
     static let defaultValue: (@MainActor () -> Void)? = nil
 }
@@ -211,11 +207,6 @@ private struct MinimalNavigationDetailScopesPreferenceKey: PreferenceKey {
 }
 
 extension EnvironmentValues {
-    fileprivate var hiddenTabSettingsAction: (@MainActor () -> Void)? {
-        get { self[HiddenTabSettingsActionKey.self] }
-        set { self[HiddenTabSettingsActionKey.self] = newValue }
-    }
-
     fileprivate var supplementaryTabDismissAction: (@MainActor () -> Void)? {
         get { self[SupplementaryTabDismissActionKey.self] }
         set { self[SupplementaryTabDismissActionKey.self] = newValue }
@@ -1038,6 +1029,7 @@ struct ContentView: View {
     @AppStorage(AppTabConfiguration.storageKey) private var hiddenTabsMask = 0
     @AppStorage(AppTabConfiguration.joinsSearchTabStorageKey) private var joinsSearchTab = false
     @AppStorage(AppTabConfiguration.extraSectionStorageKey) private var extraSectionRaw = ""
+    @AppStorage(AppTabConfiguration.hidesSingleTabBarStorageKey) private var prefersHidingSingleTabBar = false
     @State var supplementaryTab: AppNavigationTab?
     @State private var pendingSupplementaryTab: AppNavigationTab?
     @AppStorage(PlayerAppearancePreferences.pinsMiniPlayerKey)
@@ -1157,10 +1149,13 @@ struct ContentView: View {
         return { selectMinimalPage(.settings) }
     }
 
+    private var hidesSingleTabBar: Bool {
+        AppNavigationChromePolicy.hidesSingleTabBar(isEnabled: prefersHidingSingleTabBar, layout: rootLayout, tabs: tabConfiguration)
+    }
+
     private var systemTabBarVisibility: Visibility {
-        AppNavigationChromePolicy.hidesSystemTabBar(
-            mode: navigationMode,
-            batchSelectionActive: batchSelectionActive
+        hidesSingleTabBar || AppNavigationChromePolicy.hidesSystemTabBar(
+            mode: navigationMode, batchSelectionActive: batchSelectionActive
         ) ? .hidden : .automatic
     }
 
@@ -1258,6 +1253,7 @@ struct ContentView: View {
     }
 
     private var searchTabRole: TabRole? {
+        if hidesSingleTabBar { return nil } // 底栏不在，搜索框不能交给它托管。
         #if compiler(>=6.4)
         // iOS 27 no longer separates a search tab unless it activates search.
         // 不连在一起:`.prominent` 保持右边单独一颗圆键，不改搜索的激活方式。
@@ -1396,6 +1392,7 @@ struct ContentView: View {
         let tabs = navigationTabs
         return TabSelectionHost { TabView(selection: searchAwareTabSelection) { tabs } }
             .environment(\.hiddenTabSettingsAction, hiddenSettingsAction)
+            .environment(\.hidesSingleTabBar, hidesSingleTabBar)
             .softNavigationScrollEdges()
             .tabSwitchFadeThroughAnchor()
             .environment(\.minimalNavigationDetailTransitionHandler) { transitionID, detailScope, event in
@@ -1493,17 +1490,17 @@ struct ContentView: View {
             // Without a player accessory that leaves a large empty gap at
             // the bottom and looks like the other tabs disappeared. Only
             // minimize when Now Playing can occupy that compact space.
-            // 多选期间整个标签栏已隐藏；保留滚动策略，让退出时接续原来的折叠状态。
+            // 多选期间整个标签栏已隐藏；保留滚动策略，让退出时接续原来的折叠状态。只剩一项收起时没有可折叠的。
             let minimizesOnScroll = TabBarStartupPolicy.minimizesTabBarOnScroll(
                 accessoryState: systemBottomAccessoryState(suppressedByOverlay: false),
-                pinsMiniPlayer: pinsMiniPlayer, carPlayEditorActive: carPlayEditorActive
+                pinsMiniPlayer: pinsMiniPlayer || hidesSingleTabBar, carPlayEditorActive: carPlayEditorActive
             )
             tabRoot
                 .tabViewSearchActivation(searchTabActivation)
                 .tabBarMinimizeBehavior(minimizesOnScroll ? .onScrollDown : .never)
                 .tabViewBottomAccessory(isEnabled: accessoryState.isEnabled) {
-                    NowPlayingAccessory(onTap: { if miniPlayerActive { presentNowPlaying() } },
-                                        accessoryState: accessoryState, isPlayerCovering: $isPlayerCoveringContent)
+                    NowPlayingAccessory(onTap: { if miniPlayerActive { presentNowPlaying() } }, accessoryState: accessoryState,
+                                        standsAlone: hidesSingleTabBar, isPlayerCovering: $isPlayerCoveringContent)
                 }
         } else if #available(iOS 26.0, *) {
             // 26.0 has no `isEnabled:` overload and an empty system accessory
@@ -1832,13 +1829,16 @@ struct ContentView: View {
                 // 跟着键盘的安全区走，键盘一弹，条子就悬在键盘上方一个标签栏高的地方压着列表。
                 ZStack(alignment: .bottom) {
                     if legacyBottomChromeOverlayActive {
-                        LegacyNowPlayingAccessory(onTap: presentNowPlaying, isPlayerCovering: $isPlayerCoveringContent)
+                        LegacyNowPlayingAccessory(onTap: presentNowPlaying, standsAlone: hidesSingleTabBar,
+                                                  isPlayerCovering: $isPlayerCoveringContent)
                             .onGeometryChange(for: CGFloat.self) { proxy in
                                 proxy.size.height
                             } action: { height in
                                 legacyAccessoryHeight = height
                             }
-                            .padding(.bottom, legacyTabBarClearance)
+                            .padding(.bottom, BottomChromeClearancePolicy.overlayBottomPadding(
+                                tabBarHidden: hidesSingleTabBar, tabBarClearance: legacyTabBarClearance
+                            ))
                             .pmSlideTransition(edge: .bottom, motion: .panel)
                     }
                 }
@@ -1894,7 +1894,7 @@ struct ContentView: View {
         // 跟页面无关的提示条(滑动入队、批量删除):浮在迷你条胶囊上面,没有迷你条时浮在标签栏上面。
         // 刮削结果保存后的写入进度：盖在播放页上面，收起后在顶部留一枚胶囊。
         // 补充标签页开着时这两样画在那一页里，这里不画，同一时刻只有一份。
-        .modifier(RootFeedbackLayer(coveringSheet: $supplementaryTab, toastClearance: rootLayout == .standardTabs ? 64 : 24))
+        .modifier(RootFeedbackLayer(coveringSheet: $supplementaryTab, toastClearance: rootLayout == .standardTabs && !hidesSingleTabBar ? 64 : 24))
         .serverCatalogRefreshFeedback()
         .smartNudges()
         .appleMusicSubscriptionOffer()

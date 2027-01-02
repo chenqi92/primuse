@@ -31,10 +31,12 @@ private struct MiniPlayerAccessibility: ViewModifier {
 struct NowPlayingAccessory: View {
     var onTap: () -> Void
     var accessoryState: TabBarStartupPolicy.SystemBottomAccessoryState = .live
+    /// 标签栏整条收起、底下只剩这一条。系统这时也报 `.inline`，但它占满整宽，仍按平时的样子摆。
+    var standsAlone = false
     var isPlayerCovering: Binding<Bool> = .constant(false)
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
-    private var isInline: Bool { placement == .inline }
+    private var isInline: Bool { placement == .inline && !standsAlone }
     private var isLive: Bool { accessoryState == .live }
 
     var body: some View {
@@ -104,6 +106,8 @@ struct NowPlayingAccessory: View {
 struct LegacyNowPlayingAccessory: View {
     var onTap: () -> Void
     var forcesLegacyStrip = LegacyBottomChromeDebug.isForced
+    /// 标签栏整条收起、底下只剩这一条：磨砂要自己铺到屏幕底边。
+    var standsAlone = false
     var isPlayerCovering: Binding<Bool> = .constant(false)
     @Environment(\.pmHeightClass) private var heightClass
     @ScaledMetric(relativeTo: .subheadline) private var contentHeight: CGFloat = 44
@@ -156,6 +160,11 @@ struct LegacyNowPlayingAccessory: View {
             .frame(height: contentHeight + heightClass.value(12, compact: 6))
             // 探针留在静止位置，条被播放页带着走的时候再次点开，仍从同一个底栏起步。
             .background(NowPlayingCapsuleProbe())
+            .overlay(alignment: .bottom) {
+                if standsAlone {
+                    Color.clear.frame(height: 0).background(.ultraThinMaterial, ignoresSafeAreaEdges: .bottom)
+                }
+            }
     }
 }
 

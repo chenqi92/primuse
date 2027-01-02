@@ -4513,6 +4513,8 @@
 "navigation_tabs_scroll_to_top" = "再点当前标签回到顶部";
 "navigation_tabs_join_search" = "搜索与其他标签连在一起";
 "navigation_tabs_join_search_footer" = "关闭时搜索单独放在右边；打开后和首页、资料库排在同一条里。";
+"navigation_tabs_hide_single" = "仅一个选项时隐藏底栏";
+"navigation_tabs_hide_single_footer" = "底栏只剩一个标签时整条收起，小播放器移到屏幕底部。设置没有放在底栏里时，点页面顶部的齿轮就能回到这里。";
 "navigation_standard_mode" = "标准模式";
 "navigation_home_only_mode" = "仅首页";
 "navigation_edit_home" = "编辑首页";

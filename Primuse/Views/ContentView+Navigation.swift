@@ -81,6 +81,8 @@ struct AppTabConfiguration: Equatable {
     static let extraTabValue = 4
     static let extraSectionStorageKey = "primuse.navigation.extraSection.v1"
     static let scrollToTopStorageKey = "primuse.navigation.scrollToTopOnReselect"
+    /// 底栏上只有一项时整条收起。默认关:照旧留着那一项。
+    static let hidesSingleTabBarStorageKey = "primuse.navigation.hidesSingleTabBar"
     let extraSection: LibrarySection?
     private(set) var hiddenMask: Int
 
@@ -153,6 +155,77 @@ enum AppNavigationChromePolicy {
             batchSelectionActive: batchSelectionActive
         ) != .systemTabBar
     }
+
+    /// 打开了「仅一个选项时隐藏底栏」，底栏上又真的只有一项：固定的四项里只开着一项，也没有附加标签。
+    /// 侧栏、极简、仅首页没有这条底栏，不受影响。
+    static func hidesSingleTabBar(
+        isEnabled: Bool, layout: AppNavigationRootLayout, tabs: AppTabConfiguration
+    ) -> Bool {
+        isEnabled && layout == .standardTabs && tabs.visibleTabs.count == 1 && tabs.extraSection == nil
+    }
+
+    /// 首页内容里自己带标题时导航栏整条收起。「设置」没有摆在底栏里时，导航栏上的齿轮是进设置的路，不能收。
+    static func hidesHomeNavigationBar(titleInContent: Bool, settingsButtonInBar: Bool) -> Bool {
+        titleInContent && !settingsButtonInBar
+    }
+}
+
+private struct HiddenTabSettingsActionKey: EnvironmentKey {
+    static let defaultValue: (@MainActor () -> Void)? = nil
+}
+
+private struct HidesSingleTabBarKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// 「设置」没有摆在底栏里时，各标签页右上角那颗齿轮的动作；摆着时为空。
+    var hiddenTabSettingsAction: (@MainActor () -> Void)? {
+        get { self[HiddenTabSettingsActionKey.self] }
+        set { self[HiddenTabSettingsActionKey.self] = newValue }
+    }
+
+    /// 只有一项的底栏此刻收起着，靠点标签触发的操作都用不上。
+    var hidesSingleTabBar: Bool {
+        get { self[HidesSingleTabBarKey.self] }
+        set { self[HidesSingleTabBarKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// 首页的标题。`titleInContent`：顶部切换的「标题行」样式自己带着「首页」两个字。
+    func homeNavigationTitle(titleInContent: Bool) -> some View {
+        modifier(HomeNavigationTitle(titleInContent: titleInContent))
+    }
+
+    func homeNavigationBar(titleInContent: Bool) -> some View {
+        modifier(HomeNavigationBar(titleInContent: titleInContent))
+    }
+}
+
+private struct HomeNavigationTitle: ViewModifier {
+    let titleInContent: Bool
+    @Environment(\.appNavigationMode) private var mode
+    @Environment(\.hiddenTabSettingsAction) private var openHiddenSettings
+
+    func body(content: Content) -> some View {
+        // 导航栏为了那颗齿轮留着时，不再重复一遍「首页」。
+        let isBlank = mode == .homeOnly || (titleInContent && openHiddenSettings != nil)
+        content
+            .navigationTitle(isBlank ? Text("") : Text("home_title"))
+            .toolbarTitleDisplayMode(isBlank ? .inline : .inlineLarge)
+    }
+}
+
+private struct HomeNavigationBar: ViewModifier {
+    let titleInContent: Bool
+    @Environment(\.hiddenTabSettingsAction) private var openHiddenSettings
+
+    func body(content: Content) -> some View {
+        content.toolbar(AppNavigationChromePolicy.hidesHomeNavigationBar(
+            titleInContent: titleInContent, settingsButtonInBar: openHiddenSettings != nil
+        ) ? .hidden : .automatic, for: .navigationBar)
+    }
 }
 
 /// 菜单跟随首页的导航项，推入详情后由详情自己的返回键和工具栏接管。
@@ -214,6 +287,9 @@ struct AppTabVisibilityEditor: View {
         rawValue: UserDefaults.standard.string(forKey: AppTabConfiguration.extraSectionStorageKey) ?? ""
     )
     @State private var scrollToTop = UserDefaults.standard.bool(forKey: AppTabConfiguration.scrollToTopStorageKey)
+    @State private var hidesSingleTabBar = UserDefaults.standard.bool(
+        forKey: AppTabConfiguration.hidesSingleTabBarStorageKey
+    )
 
     /// 只有系统会把搜索单独放成一颗键的版本才有这个选择。
     private var offersSearchTabJoining: Bool {
@@ -257,6 +333,12 @@ struct AppTabVisibilityEditor: View {
                         .accessibilityIdentifier("navigation.joinSearchTab")
                     }
                 }
+                Section {
+                    Toggle(isOn: $hidesSingleTabBar) {
+                        SettingsInfoLabel("navigation_tabs_hide_single") { Text("navigation_tabs_hide_single_footer") }
+                    }
+                    .accessibilityIdentifier("navigation.hidesSingleTabBar")
+                }
             }
             .navigationTitle("navigation_tabs_title")
             .navigationBarTitleDisplayMode(.inline)
@@ -276,6 +358,10 @@ struct AppTabVisibilityEditor: View {
                         UserDefaults.standard.set(
                             joinsSearchTab,
                             forKey: AppTabConfiguration.joinsSearchTabStorageKey
+                        )
+                        UserDefaults.standard.set(
+                            hidesSingleTabBar,
+                            forKey: AppTabConfiguration.hidesSingleTabBarStorageKey
                         )
                     }
                     .accessibilityIdentifier("navigation.applyTabs")

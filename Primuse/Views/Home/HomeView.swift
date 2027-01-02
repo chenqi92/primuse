@@ -1228,6 +1228,7 @@ struct HomeView: View {
     @Environment(RadioStationsStore.self) private var radioStationsStore
     #if os(iOS)
     @Environment(\.appNavigationMode) private var appNavigationMode
+    @Environment(\.hidesSingleTabBar) private var hidesSingleTabBar
     @Environment(\.openLibraryDestination) private var openLibraryDestination
     @Environment(\.minimalPageSwitchMotion) private var pageSwitchMotion
     #endif
@@ -1616,12 +1617,11 @@ struct HomeView: View {
         NavigationStack(path: $homeNavigationPath) {
             observedHomeContent
             #if os(iOS)
-            .navigationTitle(appNavigationMode == .homeOnly ? Text("") : Text("home_title"))
-            .toolbarTitleDisplayMode(appNavigationMode == .homeOnly ? .inline : .inlineLarge)
+            .homeNavigationTitle(titleInContent: showsTitleInFilterBar)
             // iPhone Duo 竖栏时标题带很薄，滚上去的卡片不能和「首页」叠字。
             .pmVerticalBarTitleEdge()
             .minimalNavigationRoot(page: .home)
-            .toolbar(homeFilterConfiguration.appearance == .inlineTitle && !homeFilterSpaces.isEmpty ? .hidden : .automatic, for: .navigationBar)
+            .homeNavigationBar(titleInContent: showsTitleInFilterBar)
             .background {
                 ActiveTabTapObserver(enabled: canPresentSubtabs && subtabDoubleTap && isHomeVisible) {
                     let expanded = !subtabsAreVisible
@@ -2682,14 +2682,12 @@ struct HomeView: View {
 
     private var subtabPresentation: HomeSubtabPresentation {
         #if os(iOS)
-        let hasBottomTabs = AppNavigationLayoutPolicy.rootLayout(
+        let hasBottomTabs = !hidesSingleTabBar && AppNavigationLayoutPolicy.rootLayout(
             mode: appNavigationMode, usesRegularWidth: sizeClass == .regular,
             allowsSidebar: UIDevice.current.userInterfaceIdiom == .pad
         ) == .standardTabs
-        return HomeSubtabPresentation(
-            pullDown: subtabPullDown && !homeFilterSpaces.isEmpty,
-            doubleTap: subtabDoubleTap && hasBottomTabs
-        )
+        return HomeSubtabPresentation(pullDown: subtabPullDown && !homeFilterSpaces.isEmpty,
+                                      doubleTap: subtabDoubleTap && hasBottomTabs)
         #else
         return HomeSubtabPresentation()
         #endif
@@ -2705,6 +2703,8 @@ struct HomeView: View {
     }
 
     #if os(iOS)
+    private var showsTitleInFilterBar: Bool { homeFilterConfiguration.appearance == .inlineTitle && !homeFilterSpaces.isEmpty }
+
     private var canPresentSubtabs: Bool {
         !editorMode && showsLibrarySections && appNavigationMode == .standard
             && activeHomeFilter != .podcast && activeHomeFilter != .ambient

@@ -293,6 +293,45 @@ final class TabVisibilityUITests: XCTestCase {
         close.tap()
     }
 
+    func testSingleTabHidesTheBarAndTheGearBringsItBack() throws {
+        continueAfterFailure = false
+        let app = configuredApp()
+        app.launchEnvironment["PRIMUSE_OPEN_SETTINGS"] = "appearance.tabs"
+        launch(app)
+        addTeardownBlock { @MainActor in self.restoreHome(app) }
+        let editor = app.buttons["navigation.editTabs"]
+        let hidesBar = app.switches["navigation.hidesSingleTabBar"]
+        let gear = app.buttons["navigation.hiddenSettings"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 30))
+        editor.tap()
+        XCTAssertTrue(hidesBar.waitForExistence(timeout: 5))
+        XCTAssertEqual(hidesBar.value as? String, "0")
+        for tab in [1, 2, 3] { setTab(tab, visible: false, in: app) }
+        setSwitch(hidesBar, on: true)
+        app.buttons["navigation.applyTabs"].tap()
+        XCTAssertTrue(gear.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "PRIMUSE_OPEN_SETTINGS")
+        launch(app)
+        XCTAssertTrue(gear.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        attach(app, "tabs-single-hidden")
+        gear.tap()
+        openAppearance(app)
+        editor.tap()
+        XCTAssertTrue(hidesBar.waitForExistence(timeout: 5))
+        setSwitch(hidesBar, on: false)
+        app.buttons["navigation.applyTabs"].tap()
+        let close = app.buttons["navigation.closeHiddenTab"]
+        if !close.waitForExistence(timeout: 2) { app.navigationBars.buttons.firstMatch.tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(app.tabBars.buttons["首页"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.tabBars.buttons.count, 1)
+    }
+
     func testHiddenSearchOpensFromQuickActionAndCloses() throws {
         continueAfterFailure = false
         let app = configuredApp()
@@ -379,10 +418,14 @@ final class TabVisibilityUITests: XCTestCase {
     private func setTab(_ tab: Int, visible: Bool, in app: XCUIApplication) {
         let toggle = app.switches["navigation.tab.\(tab)"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        if (toggle.value as? String == "1") != visible {
+        setSwitch(toggle, on: visible)
+    }
+
+    private func setSwitch(_ toggle: XCUIElement, on: Bool) {
+        if (toggle.value as? String == "1") != on {
             toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         }
-        let expected = visible ? "1" : "0"
+        let expected = on ? "1" : "0"
         let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: toggle)
         XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 3), .completed)
         XCTAssertEqual(toggle.value as? String, expected)
@@ -399,6 +442,7 @@ final class TabVisibilityUITests: XCTestCase {
         if editor.waitForExistence(timeout: 25) {
             editor.tap()
             for tab in 0...3 { setTab(tab, visible: true, in: app) }
+            setSwitch(app.switches["navigation.hidesSingleTabBar"], on: false)
             app.buttons["navigation.applyTabs"].tap()
         } else {
             XCTFail("Could not restore tab visibility")

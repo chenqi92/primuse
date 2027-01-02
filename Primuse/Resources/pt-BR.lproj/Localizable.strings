@@ -2564,6 +2564,8 @@
 "navigation_tabs_scroll_to_top" = "Tocar novamente na aba ativa para voltar ao topo";
 "navigation_tabs_join_search" = "Manter Buscar junto às outras abas";
 "navigation_tabs_join_search_footer" = "Desativado, Buscar fica separado à direita. Ativado, fica na mesma barra de Início e Biblioteca.";
+"navigation_tabs_hide_single" = "Ocultar a barra quando houver só uma aba";
+"navigation_tabs_hide_single_footer" = "Quando resta apenas uma aba, a barra é ocultada e o miniplayer vai para a parte inferior da tela. Se Ajustes não estiver na barra, toque na engrenagem no topo da página para voltar aqui.";
 "network" = "Rede";
 "new" = "Novo";
 "new_ai_smart_playlist" = "Nova lista de reprodução inteligente de IA";

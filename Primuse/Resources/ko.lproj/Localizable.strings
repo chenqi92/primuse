@@ -4407,6 +4407,8 @@
 "navigation_tabs_scroll_to_top" = "현재 탭을 다시 탭하여 맨 위로 이동";
 "navigation_tabs_join_search" = "검색을 다른 탭과 함께 두기";
 "navigation_tabs_join_search_footer" = "끄면 검색이 오른쪽에 따로 표시됩니다. 켜면 홈, 보관함과 같은 막대에 나란히 놓입니다.";
+"navigation_tabs_hide_single" = "탭이 하나뿐이면 탭 막대 숨기기";
+"navigation_tabs_hide_single_footer" = "탭이 하나만 남으면 막대를 숨기고 미니 플레이어를 화면 하단으로 옮깁니다. 설정이 막대에 없으면 페이지 상단의 톱니바퀴를 탭하여 여기로 돌아올 수 있습니다.";
 "navigation_standard_mode" = "표준 모드";
 "navigation_home_only_mode" = "홈만 보기";
 "navigation_edit_home" = "홈 편집";

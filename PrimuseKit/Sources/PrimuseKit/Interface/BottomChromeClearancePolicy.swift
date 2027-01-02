@@ -25,6 +25,11 @@ public enum BottomChromeClearancePolicy {
         legacyOverlayActive ? max(0, accessoryHeight) : 0
     }
 
+    /// 叠加式 accessory 离安全区下沿多高：贴着标签栏顶边；标签栏收起着时落到安全区下沿。
+    public static func overlayBottomPadding(tabBarHidden: Bool, tabBarClearance: CGFloat) -> CGFloat {
+        tabBarHidden ? 0 : max(0, tabBarClearance)
+    }
+
     /// 键盘升起时，挂在安全区边上的停靠条（极简模式的迷你条胶囊）要不要收起。
     ///
     /// 停靠在窗口底边的键盘会算进安全区，`safeAreaInset` / `safeAreaBar` 里的条子随之被顶到

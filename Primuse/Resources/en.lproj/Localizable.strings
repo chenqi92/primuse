@@ -4189,6 +4189,8 @@
 "navigation_tabs_scroll_to_top" = "Tap Active Tab to Scroll to Top";
 "navigation_tabs_join_search" = "Keep Search with Other Tabs";
 "navigation_tabs_join_search_footer" = "When off, Search sits on its own at the right. Turn on to place it in the same bar as Home and Library.";
+"navigation_tabs_hide_single" = "Hide Tab Bar When Only One Tab Is Shown";
+"navigation_tabs_hide_single_footer" = "With a single tab left, the bar is hidden and the mini player moves to the bottom of the screen. If Settings isn’t in the bar, tap the gear at the top of the page to come back here.";
 "navigation_standard_mode" = "Standard Mode";
 "navigation_home_only_mode" = "Home Only";
 "navigation_edit_home" = "Edit Home";

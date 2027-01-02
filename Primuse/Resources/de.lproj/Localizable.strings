@@ -4407,6 +4407,8 @@
 "navigation_tabs_scroll_to_top" = "Durch erneutes Tippen auf den aktiven Tab nach oben scrollen";
 "navigation_tabs_join_search" = "Suche bei den anderen Tabs anzeigen";
 "navigation_tabs_join_search_footer" = "Wenn aus, steht die Suche einzeln rechts. Wenn an, liegt sie in derselben Leiste wie Start und Mediathek.";
+"navigation_tabs_hide_single" = "Tableiste bei nur einem Tab ausblenden";
+"navigation_tabs_hide_single_footer" = "Ist nur noch ein Tab übrig, wird die Leiste ausgeblendet und der Miniplayer rückt an den unteren Bildschirmrand. Fehlt „Einstellungen“ in der Leiste, führt das Zahnrad oben auf der Seite hierher zurück.";
 "navigation_standard_mode" = "Standardmodus";
 "navigation_home_only_mode" = "Nur Startseite";
 "navigation_edit_home" = "Startseite bearbeiten";

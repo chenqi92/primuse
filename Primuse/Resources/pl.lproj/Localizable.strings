@@ -2564,6 +2564,8 @@
 "navigation_tabs_scroll_to_top" = "Stuknij aktywną kartę ponownie, aby wrócić na górę";
 "navigation_tabs_join_search" = "Wyszukiwanie razem z innymi kartami";
 "navigation_tabs_join_search_footer" = "Gdy wyłączone, wyszukiwanie jest osobno po prawej. Po włączeniu znajduje się na tym samym pasku co Start i Biblioteka.";
+"navigation_tabs_hide_single" = "Ukryj pasek, gdy jest tylko jedna karta";
+"navigation_tabs_hide_single_footer" = "Gdy zostaje jedna karta, pasek znika, a miniodtwarzacz przesuwa się na dół ekranu. Jeśli na pasku nie ma Ustawień, stuknij koło zębate u góry strony, aby tu wrócić.";
 "network" = "Sieć";
 "new" = "Nowość";
 "new_ai_smart_playlist" = "Nowa inteligentna lista odtwarzania AI";

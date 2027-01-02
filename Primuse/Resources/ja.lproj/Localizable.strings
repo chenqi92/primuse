@@ -4408,6 +4408,8 @@
 "navigation_tabs_scroll_to_top" = "選択中のタブをもう一度タップして先頭に戻る";
 "navigation_tabs_join_search" = "検索をほかのタブと並べる";
 "navigation_tabs_join_search_footer" = "オフのときは検索が右側に独立して表示されます。オンにするとホームやライブラリと同じバーに並びます。";
+"navigation_tabs_hide_single" = "タブが1つだけのときはタブバーを隠す";
+"navigation_tabs_hide_single_footer" = "タブが1つだけになるとバーを隠し、ミニプレーヤーを画面の下端に移します。「設定」がバーにないときは、ページ上部の歯車をタップするとここに戻れます。";
 "navigation_standard_mode" = "標準モード";
 "navigation_home_only_mode" = "ホームのみ";
 "navigation_edit_home" = "ホームを編集";

@@ -44,6 +44,7 @@ final class OfflineSettingsBackupTests: XCTestCase {
     func testSnapshotRoundTripRestoresSettingsAndResetsAbsentPreferencesOnly() throws {
         let navigation = "primuse.navigation.hiddenTabs.v1"
         defaults.set("[\"library\",\"settings\",\"search\"]", forKey: navigation)
+        defaults.set(true, forKey: "primuse.navigation.hidesSingleTabBar")
         defaults.set(1.4, forKey: "primuse.player.artworkLyricsFontScale")
         defaults.set("private-account", forKey: "musicSources")
         defaults.set("private-key", forKey: "ai.apiKey")
@@ -54,6 +55,7 @@ final class OfflineSettingsBackupTests: XCTestCase {
         XCTAssertNil(backup.standard.values["ai.apiKey"])
         XCTAssertNil(backup.standard.values[navigation + "__updatedAt"])
         defaults.set("[]", forKey: navigation)
+        defaults.set(false, forKey: "primuse.navigation.hidesSingleTabBar")
         defaults.set(true, forKey: "library.hideSingleSongAlbums")
         defaults.set("keep", forKey: "unrelated.newer.setting")
         shared.set(true, forKey: PrimuseConstants.widgetSyncEnabledKey)
@@ -61,6 +63,7 @@ final class OfflineSettingsBackupTests: XCTestCase {
         let cloud = CloudKVSSync(store: nil, defaults: defaults, observing: nil)
         try OfflineSettingsBackupService.restorePreferences(backup, defaults: defaults, cloud: cloud, sharedDefaults: shared)
         XCTAssertEqual(defaults.string(forKey: navigation), "[\"library\",\"settings\",\"search\"]")
+        XCTAssertTrue(defaults.bool(forKey: "primuse.navigation.hidesSingleTabBar"))
         XCTAssertEqual(defaults.double(forKey: "primuse.player.artworkLyricsFontScale"), 1.4)
         XCTAssertNil(defaults.object(forKey: "library.hideSingleSongAlbums"))
         XCTAssertEqual(defaults.string(forKey: "musicSources"), "private-account")

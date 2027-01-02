@@ -2564,6 +2564,8 @@
 "navigation_tabs_scroll_to_top" = "Tocar de nuevo la pestaña activa para volver arriba";
 "navigation_tabs_join_search" = "Mantener Buscar junto a las demás pestañas";
 "navigation_tabs_join_search_footer" = "Si está desactivado, Buscar aparece aparte a la derecha. Al activarlo queda en la misma barra que Inicio y Biblioteca.";
+"navigation_tabs_hide_single" = "Ocultar la barra si solo hay una pestaña";
+"navigation_tabs_hide_single_footer" = "Cuando queda una sola pestaña, la barra se oculta y el minirreproductor baja al borde inferior de la pantalla. Si Configuración no está en la barra, toca el engrane en la parte superior de la página para volver aquí.";
 "network" = "Red";
 "new" = "Nuevo";
 "new_ai_smart_playlist" = "Nueva lista inteligente con IA";

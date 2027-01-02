@@ -2096,6 +2096,8 @@
 "navigation_tabs_scroll_to_top" = "En üste dönmek için etkin sekmeye tekrar dokun";
 "navigation_tabs_join_search" = "Arama’yı diğer sekmelerle birlikte tut";
 "navigation_tabs_join_search_footer" = "Kapalıyken Arama sağda ayrı durur. Açıldığında Ana Sayfa ve Arşiv ile aynı çubukta yer alır.";
+"navigation_tabs_hide_single" = "Tek sekme varken çubuğu gizle";
+"navigation_tabs_hide_single_footer" = "Yalnızca bir sekme kaldığında çubuk gizlenir ve mini oynatıcı ekranın altına iner. Ayarlar çubukta değilse buraya dönmek için sayfanın üstündeki dişliye dokunun.";
 "ai_recommendation_intent_catalogRewind_detail" = "Arşivinizdeki eski yayınlara öncelik verir";
 "Capabilities" = "Yetenekler";
 "source_diag_config_title" = "Yapılandırma";

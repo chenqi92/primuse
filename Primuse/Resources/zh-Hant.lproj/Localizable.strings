@@ -4397,6 +4397,8 @@
 "navigation_tabs_scroll_to_top" = "再點一下目前的標籤頁回到頂端";
 "navigation_tabs_join_search" = "搜尋與其他標籤連在一起";
 "navigation_tabs_join_search_footer" = "關閉時搜尋單獨放在右邊；打開後和首頁、資料庫排在同一條裡。";
+"navigation_tabs_hide_single" = "僅一個選項時隱藏底部分頁列";
+"navigation_tabs_hide_single_footer" = "底部分頁列只剩一個標籤頁時整條收起，迷你播放器移到螢幕底部。設定沒有放在分頁列裡時，點一下頁面頂端的齒輪就能回到這裡。";
 "navigation_standard_mode" = "標準模式";
 "navigation_home_only_mode" = "僅首頁";
 "navigation_edit_home" = "編輯首頁";

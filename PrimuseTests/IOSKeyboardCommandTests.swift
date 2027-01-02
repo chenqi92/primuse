@@ -675,4 +675,62 @@ final class SearchAndSettingsEntryTests: SidebarChoiceTestCase {
         defaults.set(tab.rawValue, forKey: AppTabSelection.key)
     }
 }
+
+/// 「仅一个选项时隐藏底栏」：默认不收；收起以后，设置没有摆在底栏里也还进得去。
+@MainActor
+final class SingleTabBarTests: XCTestCase {
+    private func hides(_ tabs: AppTabConfiguration, isEnabled: Bool = true, in layout: AppNavigationRootLayout = .standardTabs) -> Bool {
+        AppNavigationChromePolicy.hidesSingleTabBar(isEnabled: isEnabled, layout: layout, tabs: tabs)
+    }
+
+    func testTheBarHidesOnlyWhenTurnedOnAndOnlyForOneTab() {
+        for mask in 0..<16 {
+            for extra in [nil, LibrarySection.playlists] {
+                for layout in [AppNavigationRootLayout.standardTabs, .standardSidebar, .minimal, .homeOnly] {
+                    let tabs = layout.tabConfiguration(hiddenMask: mask, extraSection: extra)
+                    let count = tabs.visibleTabs.count + (tabs.extraSection == nil ? 0 : 1)
+                    XCTAssertFalse(hides(tabs, isEnabled: false, in: layout))
+                    XCTAssertEqual(hides(tabs, in: layout), layout == .standardTabs && count == 1, "\(layout) \(mask)")
+                }
+            }
+        }
+    }
+
+    func testTheBarComesBackWithASecondTab() {
+        for remaining in AppNavigationTab.allCases {
+            var tabs = AppTabConfiguration()
+            for tab in AppNavigationTab.allCases where tab != remaining { tabs.setVisible(false, for: tab) }
+            XCTAssertTrue(hides(tabs))
+            XCTAssertFalse(hides(AppTabConfiguration(hiddenMask: tabs.hiddenMask, extraSection: .albums)))
+            for added in AppNavigationTab.allCases where added != remaining {
+                var restored = tabs
+                restored.setVisible(true, for: added)
+                XCTAssertFalse(hides(restored))
+            }
+        }
+    }
+
+    /// 顶部切换的「标题行」样式平时收起首页的导航栏，齿轮就在那条栏上。
+    func testHomeKeepsTheNavigationBarThatHoldsTheSettingsButton() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let noop: @MainActor () -> Void = {}
+        for hasSettingsTab in [true, false] {
+            let openSettings: (@MainActor () -> Void)? = hasSettingsTab ? nil : noop
+            let host = UIHostingController(rootView: NavigationStack {
+                Color.clear
+                    .homeNavigationTitle(titleInContent: true)
+                    .minimalNavigationRoot(page: .home)
+                    .homeNavigationBar(titleInContent: true)
+            }.environment(\.hiddenTabSettingsAction, openSettings))
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            window.rootViewController = host
+            window.isHidden = false
+            defer { window.isHidden = true; window.rootViewController = nil }
+            try await Task.sleep(for: .milliseconds(500))
+            let stack = try XCTUnwrap(IOSKeyboardNavigationHierarchy.firstNavigationController(in: host))
+            XCTAssertEqual(stack.isNavigationBarHidden, hasSettingsTab)
+        }
+    }
+}
 #endif

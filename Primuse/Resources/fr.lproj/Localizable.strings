@@ -4407,6 +4407,8 @@
 "navigation_tabs_scroll_to_top" = "Retoucher l’onglet actif pour revenir en haut";
 "navigation_tabs_join_search" = "Regrouper Recherche avec les autres onglets";
 "navigation_tabs_join_search_footer" = "Désactivé, Recherche est isolée à droite. Activé, elle rejoint la même barre qu’Accueil et Bibliothèque.";
+"navigation_tabs_hide_single" = "Masquer la barre s’il n’y a qu’un onglet";
+"navigation_tabs_hide_single_footer" = "Lorsqu’il ne reste qu’un onglet, la barre est masquée et le mini-lecteur descend en bas de l’écran. Si Réglages n’est pas dans la barre, touchez la roue dentée en haut de la page pour revenir ici.";
 "navigation_standard_mode" = "Mode standard";
 "navigation_home_only_mode" = "Accueil uniquement";
 "navigation_edit_home" = "Modifier l’accueil";
