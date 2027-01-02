@@ -3398,7 +3398,7 @@
 "player_year_genre_title" = "Show Year and Genre";
 "player_year_genre_description" = "Shown below the artist in the music player. Tap the genre to open its page in Library.";
 "player_title_centered_title" = "Center Title and Artist";
-"player_title_centered_description" = "Buttons beside the title move to either side of it. Applies to iPhone in portrait and to iPad.";
+"player_title_centered_description" = "Buttons beside the title move to either side of it. When year and genre are shown, they sit at the end of that line instead. Applies to iPhone in portrait and to iPad.";
 "player_title_enlarged_title" = "Larger Song Title";
 "player_volume_style_title" = "Volume Slider Style";
 "player_volume_style_system" = "System";

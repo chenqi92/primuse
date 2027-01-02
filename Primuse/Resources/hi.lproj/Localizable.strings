@@ -2883,7 +2883,7 @@
 "player_year_genre_title" = "वर्ष और शैली दिखाएँ";
 "player_year_genre_description" = "संगीत प्लेयर में कलाकार के नीचे दिखते हैं। लाइब्रेरी में उस शैली का पेज खोलने के लिए शैली पर टैप करें।";
 "player_title_centered_title" = "शीर्षक और कलाकार बीच में रखें";
-"player_title_centered_description" = "शीर्षक के पास के बटन उसके दोनों ओर आ जाते हैं। यह iPhone के पोर्ट्रेट मोड और iPad पर लागू होता है।";
+"player_title_centered_description" = "शीर्षक के पास के बटन उसके दोनों ओर आ जाते हैं। वर्ष और शैली दिखने पर वे उस पंक्ति के अंत में रहते हैं। यह iPhone के पोर्ट्रेट मोड और iPad पर लागू होता है।";
 "player_title_enlarged_title" = "गाने का बड़ा शीर्षक";
 "player_volume_style_title" = "वॉल्यूम स्लाइडर की शैली";
 "player_volume_style_system" = "सिस्टम";

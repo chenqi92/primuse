@@ -2883,7 +2883,7 @@
 "player_year_genre_title" = "แสดงปีและแนวเพลง";
 "player_year_genre_description" = "แสดงใต้ชื่อศิลปินในหน้าเล่นเพลง แตะแนวเพลงเพื่อเปิดหน้าของแนวนั้นในคลัง";
 "player_title_centered_title" = "จัดชื่อเพลงและศิลปินไว้ตรงกลาง";
-"player_title_centered_description" = "ปุ่มข้างชื่อเพลงจะแยกไปอยู่สองข้าง ใช้กับ iPhone แนวตั้งและ iPad";
+"player_title_centered_description" = "ปุ่มข้างชื่อเพลงจะแยกไปอยู่สองข้าง เมื่อแสดงปีและแนวเพลง ปุ่มจะอยู่ท้ายบรรทัดนั้น ใช้กับ iPhone แนวตั้งและ iPad";
 "player_title_enlarged_title" = "ชื่อเพลงใหญ่ขึ้น";
 "player_volume_style_title" = "รูปแบบแถบระดับเสียง";
 "player_volume_style_system" = "ระบบ";

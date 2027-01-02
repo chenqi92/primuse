@@ -3607,7 +3607,7 @@
 "player_year_genre_title" = "顯示年份和曲風";
 "player_year_genre_description" = "寫在音樂播放頁的演出者下方。點一下曲風可以打開資料庫裡這個曲風的頁面。";
 "player_title_centered_title" = "歌名和演出者置中";
-"player_title_centered_description" = "歌名旁邊的按鈕分到歌名兩側。用於 iPhone 直向和 iPad。";
+"player_title_centered_description" = "歌名旁邊的按鈕分到歌名兩側；顯示年份和曲風時，改放在那一行的右邊。用於 iPhone 直向和 iPad。";
 "player_title_enlarged_title" = "歌名大一號";
 "player_volume_style_title" = "音量列樣式";
 "player_volume_style_system" = "系統樣式";

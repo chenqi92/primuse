@@ -3723,7 +3723,7 @@
 "player_year_genre_title" = "显示年份和流派";
 "player_year_genre_description" = "写在音乐播放页的艺人下面。点流派可以打开资料库里这个流派的页面。";
 "player_title_centered_title" = "歌名和艺人居中";
-"player_title_centered_description" = "歌名旁边的按钮分到歌名两边。用于 iPhone 竖屏和 iPad。";
+"player_title_centered_description" = "歌名旁边的按钮分到歌名两边；显示年份和流派时，改放在那一行的右边。用于 iPhone 竖屏和 iPad。";
 "player_title_enlarged_title" = "歌名大一号";
 "player_volume_style_title" = "音量条样式";
 "player_volume_style_system" = "系统样式";

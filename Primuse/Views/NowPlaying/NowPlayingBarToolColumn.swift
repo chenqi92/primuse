@@ -430,12 +430,17 @@ struct PlayerCenteredTitleLayout: Layout {
 
 /// 艺人下面的「年份 · 流派」。点流派收起播放页、打开资料库里这个流派的页面;有几个流派时先让人选。
 /// 打开这一项以后,没有这两样标签的歌也留着这一行的高度,切歌时封面不会忽大忽小。
-struct PlayerYearGenreRow: View {
+///
+/// 歌名居中时歌名旁的按钮排到这一行右边,字靠前(#732 的示意图):歌名和艺人才真正占满整行。
+struct PlayerYearGenreRow<Controls: View>: View {
     let line: PlayerYearGenreLine?
     /// 预览里、不在资料库里的歌只写字,点不开。
     let opensGenre: Bool
     let appearance: NowPlayingAppearance
     let style: PlayerTitleAreaStyle
+    /// 歌名旁的按钮这会儿排在这一行。
+    let holdsControls: Bool
+    @ViewBuilder let controls: Controls
     #if os(iOS)
     @Environment(\.playerNavigationAction) private var openAppPage
     #endif
@@ -450,6 +455,17 @@ struct PlayerYearGenreRow: View {
     }
 
     var body: some View {
+        if holdsControls {
+            HStack(spacing: 8) {
+                tags(alignment: .leading).layoutPriority(1)
+                HStack(spacing: 4) { controls }.fixedSize()
+            }
+        } else {
+            tags(alignment: style.alignment)
+        }
+    }
+
+    private func tags(alignment: Alignment) -> some View {
         HStack(spacing: 5) {
             if let year = line?.year {
                 Text(verbatim: year).fixedSize()
@@ -462,7 +478,7 @@ struct PlayerYearGenreRow: View {
         .font(.subheadline)
         .foregroundStyle(appearance.tertiary)
         .lineLimit(1)
-        .frame(maxWidth: .infinity, minHeight: 28, alignment: style.alignment)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: alignment)
         .pmAnimation(.trackChange, value: line)
     }
 

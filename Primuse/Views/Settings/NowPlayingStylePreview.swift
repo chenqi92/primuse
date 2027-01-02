@@ -903,28 +903,28 @@ struct MusicPortraitPreviewScreen: View {
 
     private var songHeader: some View {
         PlayerTitleArea { style in
+            let keysBelow = style.isCentered && style.showsYearAndGenre && !context.canvas.usesToolColumn
             VStack(alignment: style.horizontal, spacing: 4) {
                 PlayerTitleRow(isCentered: style.isCentered) {
                     Text(verbatim: title)
                         .font(style.titleFont(context.canvas.isPhone && context.canvas.policy.isRegularWidth ? .title2 : .title3).weight(.bold))
                         .foregroundStyle(appearance.primary).lineLimit(1)
-                } controls: { part in
-                    if context.canvas.usesToolColumn {
-                        if part.includesLeading { titleToolGroup(lyrics: nil) }
-                    } else {
-                        if part.includesTrailing { musicVideoIcon }
-                        if part.includesLeading { slot(.slot(.header), style: .header) }
-                        if part.includesTrailing { moreButton }
-                    }
-                }
-                Text(verbatim: subtitle)
-                    .font(.body).foregroundStyle(appearance.secondary).lineLimit(1)
+                } controls: { part in if !keysBelow { songHeaderKeys(part) } }
+                Text(verbatim: subtitle).font(.body).foregroundStyle(appearance.secondary).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: style.alignment)
                 if style.showsYearAndGenre {
-                    PlayerYearGenreRow(line: song.map(PlayerYearGenreLine.init(song:)) ?? .init(year: 2018, genreNames: ["Folk"]),
-                                       opensGenre: false, appearance: appearance, style: style)
+                    PlayerYearGenreRow(line: song.map(PlayerYearGenreLine.init(song:)) ?? .init(year: 2018, genreNames: ["Folk"]), opensGenre: false,
+                                       appearance: appearance, style: style, holdsControls: keysBelow) { songHeaderKeys(.all) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func songHeaderKeys(_ part: PlayerTitleRowPart) -> some View {
+        if context.canvas.usesToolColumn { if part.includesLeading { titleToolGroup(lyrics: nil) } } else {
+            if part.includesTrailing { musicVideoIcon }
+            if part.includesLeading { slot(.slot(.header), style: .header) }
+            if part.includesTrailing { moreButton }
         }
     }
 

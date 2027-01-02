@@ -3617,7 +3617,7 @@
 "player_year_genre_title" = "연도와 장르 표시";
 "player_year_genre_description" = "음악 재생 화면의 아티스트 아래에 표시합니다. 장르를 탭하면 보관함에서 해당 장르 페이지가 열립니다.";
 "player_title_centered_title" = "곡 제목과 아티스트 가운데 정렬";
-"player_title_centered_description" = "제목 옆 버튼은 양쪽으로 나뉩니다. iPhone 세로 화면과 iPad에 적용됩니다.";
+"player_title_centered_description" = "제목 옆 버튼은 양쪽으로 나뉩니다. 연도와 장르를 표시하면 그 줄의 오른쪽 끝에 놓입니다. iPhone 세로 화면과 iPad에 적용됩니다.";
 "player_title_enlarged_title" = "곡 제목 크게 표시";
 "player_volume_style_title" = "볼륨 막대 스타일";
 "player_volume_style_system" = "시스템";

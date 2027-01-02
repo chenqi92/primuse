@@ -2883,7 +2883,7 @@
 "player_year_genre_title" = "Mostrar ano e gênero";
 "player_year_genre_description" = "Aparecem abaixo do artista no reprodutor de música. Toque no gênero para abrir a página dele na biblioteca.";
 "player_title_centered_title" = "Centralizar título e artista";
-"player_title_centered_description" = "Os botões ao lado do título ficam um de cada lado. Vale para iPhone na vertical e iPad.";
+"player_title_centered_description" = "Os botões ao lado do título ficam um de cada lado. Quando o ano e o gênero aparecem, eles vão para o fim dessa linha. Vale para iPhone na vertical e iPad.";
 "player_title_enlarged_title" = "Título da música maior";
 "player_volume_style_title" = "Estilo da barra de volume";
 "player_volume_style_system" = "Sistema";

@@ -11174,21 +11174,21 @@ struct NowPlayingView: View {
         PlayerTitleArea { chosen in
             // 半折时下半屏高度是定好的,照默认样子摆。
             let style = foldPosture == .tabletop ? PlayerTitleAreaStyle() : chosen
+            let showsTags = style.showsYearAndGenre && !player.isLiveRadio && !player.currentItemIsAmbient
+            let keysBelow = style.isCentered && showsTags && inlineActions
             VStack(alignment: style.horizontal, spacing: 4) {
                 PlayerTitleRow(isCentered: style.isCentered) {
                     // 歌名与下面的艺人都只占一行,放不下时慢慢滚动(#192)。
                     playerMarquee(player.nowPlayingItemText.title, font: style.titleFont(titleFont).weight(.bold), isCentered: style.isCentered)
-                        .foregroundStyle(appearance.primary)
-                        .contentTransition(.opacity)
-                        .pmAnimation(.trackChange, value: player.currentSong?.id)
+                        .foregroundStyle(appearance.primary).contentTransition(.opacity).pmAnimation(.trackChange, value: player.currentSong?.id)
                 } controls: { part in
-                    songHeaderControls(part, inlineActions: inlineActions, controlSurface: controlSurface)
+                    if !keysBelow || part == .badge { songHeaderControls(part, inlineActions: inlineActions, controlSurface: controlSurface) }
                 }
                 nowPlayingMetadataLinks(font: metadataFont, scrolls: true, isCentered: style.isCentered)
-                if style.showsYearAndGenre, !player.isLiveRadio, !player.currentItemIsAmbient {
+                if showsTags {
                     let listed = player.currentSong.flatMap { library.visibleSong(id: $0.id) }
-                    PlayerYearGenreRow(line: (listed ?? player.currentSong).map(PlayerYearGenreLine.init(song:)),
-                                       opensGenre: listed != nil, appearance: appearance, style: style)
+                    PlayerYearGenreRow(line: (listed ?? player.currentSong).map(PlayerYearGenreLine.init(song:)), opensGenre: listed != nil,
+                                       appearance: appearance, style: style, holdsControls: keysBelow) { songHeaderControls(.all, inlineActions: inlineActions, controlSurface: controlSurface) }
                 }
                 nowPlayingChapterLink
                 nowPlayingMedleyBadge

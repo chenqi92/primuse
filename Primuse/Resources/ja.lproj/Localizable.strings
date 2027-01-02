@@ -3618,7 +3618,7 @@
 "player_year_genre_title" = "年とジャンルを表示";
 "player_year_genre_description" = "ミュージック再生画面のアーティスト名の下に表示します。ジャンルをタップすると、ライブラリのそのジャンルのページが開きます。";
 "player_title_centered_title" = "曲名とアーティストを中央に配置";
-"player_title_centered_description" = "曲名の横のボタンは左右に分かれます。iPhoneの縦向きとiPadに適用されます。";
+"player_title_centered_description" = "曲名の横のボタンは左右に分かれます。年とジャンルを表示しているときは、その行の右端に並びます。iPhoneの縦向きとiPadに適用されます。";
 "player_title_enlarged_title" = "曲名を大きく表示";
 "player_volume_style_title" = "音量バーのスタイル";
 "player_volume_style_system" = "システム";

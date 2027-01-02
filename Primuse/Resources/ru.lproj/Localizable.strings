@@ -4469,7 +4469,7 @@
 "player_year_genre_title" = "Показывать год и жанр";
 "player_year_genre_description" = "Под исполнителем в плеере. Нажмите на жанр, чтобы открыть его страницу в медиатеке.";
 "player_title_centered_title" = "Название и исполнитель по центру";
-"player_title_centered_description" = "Кнопки рядом с названием встают по обе стороны от него. Для iPhone в вертикальном положении и iPad.";
+"player_title_centered_description" = "Кнопки рядом с названием встают по обе стороны от него. Если показаны год и жанр, кнопки стоят в конце этой строки. Для iPhone в вертикальном положении и iPad.";
 "player_title_enlarged_title" = "Крупное название песни";
 "player_volume_style_title" = "Стиль регулятора громкости";
 "player_volume_style_system" = "Системный";

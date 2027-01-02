@@ -247,8 +247,9 @@ final class PlayerTitleAreaTests: XCTestCase {
     func testYearAndGenreRowKeepsItsHeight() {
         func height(_ line: PlayerYearGenreLine?) -> CGFloat {
             UIHostingController(rootView: PlayerYearGenreRow(
-                line: line, opensGenre: true, appearance: appearance, style: PlayerTitleAreaStyle(showsYearAndGenre: true)
-            )
+                line: line, opensGenre: true, appearance: appearance, style: PlayerTitleAreaStyle(showsYearAndGenre: true),
+                holdsControls: false
+            ) { EmptyView() }
             .environment(\.playerNavigationAction) { _ in })
             .sizeThatFits(in: CGSize(width: width, height: 200)).height
         }
@@ -258,6 +259,27 @@ final class PlayerTitleAreaTests: XCTestCase {
         XCTAssertEqual(height(PlayerYearGenreLine(year: 2018, genreNames: [])), full)
         XCTAssertEqual(height(PlayerYearGenreLine(year: nil, genreNames: [])), full)
         XCTAssertEqual(height(nil), full)
+    }
+
+    /// 示意图的排法(#732):歌名居中时按钮在这一行最右边,字靠前;没有标签的歌按钮也不挪位置。
+    func testCenteredHeaderPutsTheButtonsAtTheEndOfTheTagRow() throws {
+        func row(_ line: PlayerYearGenreLine?, inksKeys: Bool) -> some View {
+            PlayerYearGenreRow(
+                line: line, opensGenre: false, appearance: appearance,
+                style: PlayerTitleAreaStyle(isCentered: true, showsYearAndGenre: true), holdsControls: true
+            ) {
+                ForEach(0..<2, id: \.self) { _ in Color.white.opacity(inksKeys ? 1 : 0).frame(width: 44, height: 44) }
+            }
+        }
+        for line in [nil, PlayerYearGenreLine(year: nil, genreNames: [])] as [PlayerYearGenreLine?] {
+            let keys = try span(row(line, inksKeys: true))
+            XCTAssertEqual(keys.lowerBound, width - 44 * 2 - 4, accuracy: 0.5)
+            XCTAssertEqual(keys.upperBound, width, accuracy: 0.5)
+        }
+        let text = try span(row(PlayerYearGenreLine(year: 2018, genreNames: ["Folk"]), inksKeys: false))
+        XCTAssertEqual(text.lowerBound, 0, accuracy: 3)
+        let long = try span(row(PlayerYearGenreLine(year: 2018, genreNames: [String(repeating: "Ambient Folk ", count: 8)]), inksKeys: false))
+        XCTAssertLessThanOrEqual(long.upperBound, width - 44 * 2 - 4 - 8 + 0.5, "a long genre stays clear of the buttons")
     }
 
     /// 「简洁」「Primuse 默认」两套一键样式都把这三项关掉,恢复时放回原来的选择。
