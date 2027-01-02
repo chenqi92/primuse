@@ -252,6 +252,125 @@ struct AudiobookshelfServiceTests {
         #expect(rows.last?.title == "第2421集 灯下归人")
     }
 
+    /// 文件时长和章节起止各写各的书，章节号与文件号都从 1 起。
+    private func driftingBook(
+        durations: [Double], chapters: [(start: Double, end: Double, title: String)]
+    ) throws -> AudiobookshelfCatalogItem {
+        let files: [[String: Any]] = durations.enumerated().map { index, duration in
+            ["ino": "\(index + 1)", "index": index + 1, "duration": duration,
+             "metadata": ["filename": "\(index + 1).mp3"]]
+        }
+        let marks: [[String: Any]] = chapters.map { ["start": $0.start, "end": $0.end, "title": $0.title] }
+        let media: [String: Any] = ["metadata": ["title": "纸塔"], "audioFiles": files, "chapters": marks]
+        return try #require(AudiobookshelfCatalogItem(json: ["id": "drift", "mediaType": "book", "media": media]))
+    }
+
+    /// 一个接一个的章节，每章长度由 `lengths` 给。
+    private func consecutive(_ lengths: [Double]) -> [(start: Double, end: Double, title: String)] {
+        var start = 0.0
+        return lengths.enumerated().map { index, length in
+            defer { start += length }
+            return (start, start + length, "第\(index + 1)集")
+        }
+    }
+
+    @Test("一章一个文件的长书：累计时长差到几秒，每个文件仍只有自己那一章", arguments: [
+        0.5, 1, 2, -0.5, -1, -2, 60, -60,
+    ])
+    func oneChapterPerFileSurvivesDurationDrift(total: Double) throws {
+        let count = 158
+        let durations = (1...count).map { 1_900.0 + Double($0 % 7) * 31.25 }
+        let item = try driftingBook(durations: durations, chapters: consecutive(durations.map { $0 + total / Double(count) }))
+        let expected = (1...count).map { "第\($0)集" }
+        for n in 1...count {
+            let marks = item.chapters(forIno: "\(n)")
+            #expect(marks.map(\.title) == [expected[n - 1]], "file \(n)")
+            #expect(marks.first?.startTime == 0, "file \(n)")
+        }
+        #expect(item.makeSongs(sourceID: "src").map(\.title) == expected)
+        let server = item.playbackChapters(for: .file(ino: "108"), sourceID: "src")
+        #expect(server.fileTitles.count == count)
+        #expect(server.chapters.map(\.title) == ["第108集"])
+        // 听书进度仍按文件时长换算，和服务端的时间轴一致。
+        #expect(item.bookPosition(ino: "108", localPosition: 10) == durations.prefix(107).reduce(0, +) + 10)
+    }
+
+    @Test("章节按整秒记时、没有写结束时间，也按位置对应到文件")
+    func wholeSecondChapterTimes() throws {
+        let count = 130
+        let lengths = (1...count).map { 600.0 + Double($0 % 3) }
+        let chapters = consecutive(lengths).map { (start: $0.start, end: $0.start, title: $0.title) }
+        let item = try driftingBook(durations: lengths.map { $0 + 0.96 }, chapters: chapters)
+        #expect(item.makeSongs(sourceID: "src").map(\.title) == (1...count).map { "第\($0)集" })
+        #expect(item.chapters(forIno: "130").map(\.title) == ["第130集"])
+        #expect(item.chapters(forIno: "130").map(\.startTime) == [0])
+    }
+
+    @Test("每个文件几章的分卷书：累计差值不把上一卷的结尾带进来，卷内各章照旧", arguments: [2.0, -2.0])
+    func volumesKeepTheirOwnChaptersWhileDrifting(total: Double) throws {
+        let volumes = 124
+        let step = total / Double(volumes)
+        let item = try driftingBook(
+            durations: Array(repeating: 900, count: volumes),
+            chapters: consecutive((0..<volumes).flatMap { _ in [200, 300, 400 + step] })
+        )
+        for n in 1...volumes {
+            let marks = item.chapters(forIno: "\(n)")
+            let first = (n - 1) * 3
+            #expect(marks.map(\.title) == [1, 2, 3].map { "第\(first + $0)集" }, "volume \(n)")
+            for (mark, start) in zip(marks, [0.0, 200, 500]) {
+                #expect(abs(mark.startTime - start) < 0.001, "volume \(n)")
+            }
+        }
+        #expect(item.playbackChapters(for: .file(ino: "1"), sourceID: "src").fileTitles.isEmpty)
+    }
+
+    @Test("有差值的长书里真正跨文件的章节仍然保留，前后的文件照常对上章节名")
+    func spanningChapterInADriftingBook() throws {
+        let count = 130, step = 2.0 / 130
+        // 第 60 章占第 60、61 两个文件，并多出 45 秒到第 62 个文件里；之后各章又各占一个文件。
+        var lengths = Array(repeating: 600 + step, count: count)
+        lengths[59] = 2 * (600 + step) + 45
+        lengths[60] = 600 + step - 45
+        lengths.removeLast()
+        let item = try driftingBook(durations: Array(repeating: 600, count: count), chapters: consecutive(lengths))
+        #expect(item.chapters(forIno: "59").map(\.title) == ["第59集"])
+        #expect(item.chapters(forIno: "60").map(\.title) == ["第60集"])
+        #expect(item.chapters(forIno: "61").map(\.title) == ["第60集"])
+        let shared = item.chapters(forIno: "62")
+        #expect(shared.map(\.title) == ["第60集", "第61集"])
+        #expect(shared.first?.startTime == 0)
+        #expect(abs((shared.last?.startTime ?? 0) - 45) <= 0.5)
+        for n in 63...count { #expect(item.chapters(forIno: "\(n)").map(\.title) == ["第\(n - 1)集"], "file \(n)") }
+        let titles = item.makeSongs(sourceID: "src").map(\.title)
+        #expect(Array(titles[58...62]) == ["第59集", "60", "61", "62", "第62集"])
+    }
+
+    @Test("一章跨了好几个文件以后，差值走了几步也能重新对上后面的文件")
+    func alignmentReturnsAfterAChapterAcrossSeveralFiles() throws {
+        // 每个文件差 0.4 秒，第 2 章占三个文件：出来时已经差了 1.2 秒。
+        let item = try driftingBook(
+            durations: Array(repeating: 600, count: 9),
+            chapters: consecutive([600.4, 1_801.2, 600.4, 600.4, 600.4, 600.4, 600.4])
+        )
+        #expect((1...9).map { item.chapters(forIno: "\($0)").map(\.title) }
+            == [["第1集"], ["第2集"], ["第2集"], ["第2集"], ["第3集"], ["第4集"], ["第5集"], ["第6集"], ["第7集"]])
+        #expect(item.makeSongs(sourceID: "src").map(\.title)
+            == ["第1集", "2", "3", "4", "第3集", "第4集", "第5集", "第6集", "第7集"])
+    }
+
+    @Test("章节数和文件数相同、有一章多出半分钟时不按位置硬配")
+    func equalCountsWithARealOverlapStayOnTheTimeline() throws {
+        let item = try driftingBook(durations: [600, 600, 600], chapters: consecutive([630, 570, 600]))
+        let second = item.chapters(forIno: "2")
+        #expect(second.map(\.title) == ["第1集", "第2集"])
+        #expect(second.map(\.startTime) == [0, 30])
+        #expect(item.makeSongs(sourceID: "src").map(\.title) == ["1", "2", "第3集"])
+        // 单个文件的书没有累计差值，章节时间一点都不动。
+        let single = try driftingBook(durations: [900], chapters: [(0.3, 400, "上"), (400, 900, "下")])
+        #expect(single.chapters(forIno: "1").map(\.startTime) == [0.3, 400])
+    }
+
     @Test("Listening positions convert between a file and the whole book")
     func positions() throws {
         let item = try #require(AudiobookshelfCatalogItem(json: Self.bookJSON))

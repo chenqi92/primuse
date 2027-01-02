@@ -336,7 +336,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
 
     /// 服务端的章节是整本书的时间轴;Primuse 按文件记章节,所以切到文件自己的时间轴上。
     public func chapters(forIno ino: String) -> [MediaChapter] {
-        guard let track = track(forIno: ino) else { return [] }
+        guard let track = chapterTracks.first(where: { $0.ino == ino }) else { return [] }
         return Self.fileChapters(chapters, track: track)
     }
 

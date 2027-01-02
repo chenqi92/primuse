@@ -3,9 +3,9 @@ import SwiftUI
 
 /// The contents of the book that is playing, and its bookmarks.
 ///
-/// Contents are the book's files, or the chapter marks of a one-file book
-/// (`SpokenWordContentsPolicy`); the playing file's own marks are listed
-/// under it. Bookmarks are the whole book's, in reading order, so a mark
+/// Contents are the book's files, one row each, or the chapter marks of a
+/// one-file book (`SpokenWordContentsPolicy`); only a podcast episode's marks
+/// are listed under it. Bookmarks are the whole book's, in reading order, so a mark
 /// made three chapters ago is one tap away. Shown as a sheet on the iPhone
 /// and embedded beside the player on the iPad and the Mac.
 struct SpokenWordContentsView: View {

@@ -226,7 +226,7 @@ struct SpokenWordNowPlayingPolicyTests {
         #expect(rows[1].id == "item:b")
     }
 
-    @Test("无效章节标题不遮住标签名，多章文件仍显示文件标题和子章节")
+    @Test("无效章节标题不遮住标签名，多章文件只显示文件标题")
     func singleMarkFallbacks() {
         func rows(_ marks: [MediaChapter]) -> [SpokenWordContentsRow] {
             SpokenWordContentsPolicy.rows(
@@ -237,7 +237,7 @@ struct SpokenWordNowPlayingPolicyTests {
         #expect(rows([.init(startTime: 0, title: "  \n ")]).first?.title == "Part a")
         #expect(rows([.init(startTime: 60, title: "插曲")]).first?.title == "Part a")
         #expect(rows([.init(startTime: 0, title: "片头", endTime: 12)]).first?.title == "Part a")
-        #expect(rows(chapters).map(\.title) == ["Part a", "One", "Two", "Three", "Part b"])
+        #expect(rows(chapters).map(\.title) == ["Part a", "Part b"])
     }
 
     @Test("播放标签可以替换旧文件名，其他行读取已启用的本地章节，播客保留单集名")
@@ -278,15 +278,34 @@ struct SpokenWordNowPlayingPolicyTests {
         #expect(rows.allSatisfy { !$0.isNested })
     }
 
-    @Test("The playing file's own marks are listed under it")
-    func nestedChapters() {
+    @Test("A book of several files stays one row per file, whichever file with marks is playing")
+    func marksNeverExpandABook() {
+        let items = (1...158).map { item("\($0)", finished: $0 < 108) }
+        let rows = SpokenWordContentsPolicy.rows(
+            book: book(items), currentItemID: "108", position: 1_000, duration: 2_083,
+            chapters: [.init(startTime: 0, title: "第107集 纸船"), .init(startTime: 1, title: "第108集 归途")],
+            currentChapterIndex: 1
+        )
+        #expect(rows.map(\.itemID) == items.map(\.id))
+        #expect(rows.map(\.number) == Array(1...158))
+        #expect(rows.allSatisfy { $0.kind == .item && !$0.isNested })
+        #expect(rows.filter(\.isCurrent).map(\.id) == ["item:108"])
+        #expect(rows[107].state == .current(fraction: 1_000.0 / 2_083))
+        #expect(rows[107].duration == 2_083)
+        #expect(SpokenWordContentsPolicy.currentChapterLocatorID(in: rows) == "item:108")
+        #expect(SpokenWordContentsPolicy.initialRowIndex(in: rows, resumeItemID: "1") == 107)
+    }
+
+    @Test("A podcast of several episodes lists the playing episode's marks under it")
+    func nestedEpisodeChapters() {
         let rows = SpokenWordContentsPolicy.rows(
             book: book([item("a", duration: 400), item("b")]),
             currentItemID: "a",
             position: 120,
             duration: 400,
             chapters: chapters,
-            currentChapterIndex: 1
+            currentChapterIndex: 1,
+            isPodcast: true
         )
         #expect(rows.count == 5)
         #expect(rows[0].kind == .item)
@@ -353,8 +372,14 @@ struct SpokenWordNowPlayingPolicyTests {
             chapters: chapters,
             currentChapterIndex: 1
         )
-        // The innermost current row: the chapter, not the file above it.
-        #expect(SpokenWordContentsPolicy.initialRowIndex(in: playing, resumeItemID: "b") == 2)
+        #expect(SpokenWordContentsPolicy.initialRowIndex(in: playing, resumeItemID: "b") == 0)
+
+        // A one-file book opens on the mark being heard.
+        let single = SpokenWordContentsPolicy.rows(
+            book: book([item("a", duration: 400)]), currentItemID: "a", position: 120, duration: 400,
+            chapters: chapters, currentChapterIndex: 1
+        )
+        #expect(SpokenWordContentsPolicy.initialRowIndex(in: single, resumeItemID: "a") == 1)
     }
 
     // MARK: Bookmarks

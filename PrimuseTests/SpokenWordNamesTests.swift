@@ -202,6 +202,14 @@ final class SpokenWordNamesTests: XCTestCase {
         XCTAssertEqual(f.lockScreen, ["纸灯记", "第二卷 · 第一章 灯塔"])
         XCTAssertEqual(SpokenWordPlayerText.partTitle(f.player), "第二卷 · 第一章 灯塔")
         XCTAssertEqual(f.player.spokenWordQueueTitle(for: f.songs[1]), "第二卷")
+        // 目录只有两卷，卷里的章节不展开；循环锁在卷里的哪一章，都标在这一卷那一行上，也从那里取消。
+        let rows = f.player.spokenWordContentsRows(live: true)
+        XCTAssertEqual(rows.map(\.title), ["第一卷", "第二卷"])
+        f.player.setSpokenWordChapterRepeat(true)
+        XCTAssertEqual(f.player.spokenWordChapterRepeat?.chapterIndex, 1)
+        XCTAssertEqual(rows.map { f.player.isRepeatingSpokenWordRow($0) }, [false, true])
+        f.player.repeatSpokenWordContentsRow(rows[1])
+        XCTAssertFalse(f.player.isRepeatingCurrentSpokenWordChapter)
     }
 
     func testServerNamesThatArriveLateReachTheLockScreenOnce() async throws {

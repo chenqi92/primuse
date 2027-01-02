@@ -182,11 +182,11 @@ import Testing
         )
         let chapterRow1 = SpokenWordContentsRow(
             kind: .chapter(index: 1, startTime: 120), itemID: "vol-1", number: 2, title: "第一章",
-            duration: 240, state: .current(fraction: 0.2), isNested: true
+            duration: 240, state: .current(fraction: 0.2), isNested: false
         )
         let chapterRow2 = SpokenWordContentsRow(
             kind: .chapter(index: 2, startTime: 360), itemID: "vol-1", number: 3, title: "第二章",
-            duration: 360, state: .unplayed, isNested: true
+            duration: 360, state: .unplayed, isNested: false
         )
 
         let fileTarget = SpokenWordChapterRepeatTarget(songID: "vol-1", chapterIndex: nil, bookID: "book-a")
@@ -194,7 +194,11 @@ import Testing
         #expect(!SpokenWordChapterRepeatPolicy.matches(fileTarget, row: chapterRow1))
 
         let chapterTarget = SpokenWordChapterRepeatTarget(songID: "vol-1", chapterIndex: 1, bookID: "book-a")
-        #expect(!SpokenWordChapterRepeatPolicy.matches(chapterTarget, row: itemRow))
+        // 多个文件的书每个文件只有一行:标记读出来以后锁定带上了文件内的下标，这一行仍标着循环。
+        #expect(SpokenWordChapterRepeatPolicy.matches(chapterTarget, row: itemRow))
+        let otherFile = SpokenWordChapterRepeatTarget(songID: "vol-2", chapterIndex: 1, bookID: "book-a")
+        #expect(!SpokenWordChapterRepeatPolicy.matches(otherFile, row: itemRow))
+        #expect(!SpokenWordChapterRepeatPolicy.matches(nil, row: itemRow))
         #expect(SpokenWordChapterRepeatPolicy.matches(chapterTarget, row: chapterRow1))
         #expect(!SpokenWordChapterRepeatPolicy.matches(chapterTarget, row: chapterRow2))
     }

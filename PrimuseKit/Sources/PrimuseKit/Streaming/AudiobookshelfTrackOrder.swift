@@ -68,18 +68,77 @@ public enum AudiobookshelfTrackOrder {
 
 extension AudiobookshelfCatalogItem {
     static let chapterBoundaryTolerance: TimeInterval = 0.5
+    /// 一章和它那个文件的时长最多差多少还算同一段：整秒记时、重新探测时长都在这以内。
+    static let pairedChapterLengthTolerance: TimeInterval = 2
+
+    /// 各文件在**章节时间轴**上占的那一段，切章节和对章节名都用它。
+    ///
+    /// 章节的起点和文件的时长是服务端分别记下的，每个文件差几毫秒，累加一百多个文件就超过
+    /// `chapterBoundaryTolerance`：拿累加的时长去切，上一章的结尾会混进这个文件。所以逐个文件对齐，
+    /// 边界上有章节起点就以它为准，差值带到后面的文件。听书进度仍按 `tracks` 换算，服务端记进度用的是文件时长。
+    var chapterTracks: [AudiobookshelfTrack] {
+        let files = tracks
+        guard files.count > 1, !chapters.isEmpty else { return files }
+        let edges = pairedChapterEdges(files) ?? followedChapterEdges(files)
+        return files.enumerated().map { index, file in
+            AudiobookshelfTrack(
+                ino: file.ino, startOffset: edges[index],
+                duration: file.duration > 0 ? max(0, edges[index + 1] - edges[index]) : 0
+            )
+        }
+    }
+
+    /// 一章正好一个文件的书：条数相同，每一章都和同一位置的文件一样长，累计差多少都按位置对应。
+    private func pairedChapterEdges(_ files: [AudiobookshelfTrack]) -> [TimeInterval]? {
+        guard files.count == chapters.count, abs(chapters[0].start) <= Self.chapterBoundaryTolerance else { return nil }
+        var edges: [TimeInterval] = [0]
+        edges.reserveCapacity(files.count + 1)
+        for (index, file) in files.enumerated() {
+            let chapter = chapters[index]
+            let end = index + 1 < chapters.count ? chapters[index + 1].start
+                : (chapter.end > chapter.start ? chapter.end : chapter.start + file.duration)
+            guard file.duration > 0,
+                  abs(end - chapter.start - file.duration) <= Self.pairedChapterLengthTolerance else { return nil }
+            edges.append(end)
+        }
+        return edges
+    }
+
+    /// 其余的书（一个文件几章、一章跨几个文件）：从前往后走一遍，文件边界附近有章节起点就对齐到它，
+    /// 没有说明这一章跨了过去，沿用前面累计的差值。每跨过一个文件，差值就可能多走一步，找起点的范围跟着放宽，
+    /// 免得一章跨了几个文件以后再也对不回来。
+    private func followedChapterEdges(_ files: [AudiobookshelfTrack]) -> [TimeInterval] {
+        var edges: [TimeInterval] = [0]
+        edges.reserveCapacity(files.count + 1)
+        var drift: TimeInterval = 0
+        var reach = Self.chapterBoundaryTolerance
+        var next = 0
+        for file in files.dropLast() {
+            let end = file.startOffset + file.duration
+            while next < chapters.count, chapters[next].start < end + drift - reach { next += 1 }
+            let near = chapters[next...].prefix(while: { $0.start <= end + drift + reach })
+            if let edge = near.min(by: { abs($0.start - end - drift) < abs($1.start - end - drift) }) {
+                drift = edge.start - end
+                reach = Self.chapterBoundaryTolerance
+            } else {
+                reach = min(reach + Self.chapterBoundaryTolerance, Self.pairedChapterLengthTolerance)
+            }
+            edges.append(end + drift)
+        }
+        return edges + files.suffix(1).map { $0.startOffset + $0.duration + drift }
+    }
 
     /// 时间轴和文件都已按播放顺序排好。一次走完两者，跳过跨文件、一轨多章和未覆盖整轨的标记。
     func alignedChapterTitles(key: (String) -> String = { $0 }) -> [String: String] {
         guard !chapters.isEmpty else { return [:] }
         let tolerance = Self.chapterBoundaryTolerance
+        let files = chapterTracks
+        let bookEnd = files.last.map { $0.startOffset + $0.duration } ?? 0
         var titles: [String: String] = [:]
-        var offset: TimeInterval = 0
         var next = 0
-        for file in audioFiles {
+        for file in files {
             guard file.duration.isFinite, file.duration > 0, next < chapters.count else { break }
-            let start = offset
-            offset += file.duration
+            let start = file.startOffset, offset = start + file.duration
             while next < chapters.count, chapters[next].start < start - tolerance { next += 1 }
             let first = next
             while next < chapters.count, chapters[next].start < offset - tolerance { next += 1 }
@@ -88,7 +147,7 @@ extension AudiobookshelfCatalogItem {
             guard abs(chapter.start - start) <= tolerance, chapter.end >= chapter.start, !chapter.title.isEmpty,
                   first == 0 || chapters[first - 1].end <= start + tolerance else { continue }
             let end = chapter.end > chapter.start ? chapter.end
-                : (next < chapters.count ? chapters[next].start : bookDuration)
+                : (next < chapters.count ? chapters[next].start : bookEnd)
             guard abs(end - offset) <= tolerance else { continue }
             titles[key(file.ino)] = chapter.title
         }

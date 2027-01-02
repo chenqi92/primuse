@@ -177,9 +177,12 @@ struct HomeArtistStyleStorageTests {
         #expect(restored.showsPlayButton(for: restored.blocks[1]))
 
         // 老版本存档没有这两个字段时默认开启右侧播放键。
-        let legacyJSON = encoded
-            .replacingOccurrences(of: #""showsHeaderPlayButtons":false,"#, with: "")
-            .replacingOccurrences(of: #""headerPlayButton":"shown","#, with: "")
+        // 编码出来的字段先后不固定，这两个字段排在最后时后面没有逗号，两种位置都要去掉。
+        let legacyJSON = encoded.replacingOccurrences(
+            of: #",?"(showsHeaderPlayButtons":false|headerPlayButton":"shown")(?=\})|"(showsHeaderPlayButtons":false|headerPlayButton":"shown"),"#,
+            with: "", options: .regularExpression
+        )
+        #expect(!legacyJSON.contains("showsHeaderPlayButtons") && !legacyJSON.contains(#""headerPlayButton":"shown""#))
         let legacy = try #require(HomeFreeformWorkspace.decode(legacyJSON).activeFreeformScheme)
         #expect(legacy.showsHeaderPlayButtons)
         #expect(legacy.showsPlayButton(for: legacy.blocks[0]))

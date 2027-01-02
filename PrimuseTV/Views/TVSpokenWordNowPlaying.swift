@@ -311,7 +311,7 @@ struct TVSpokenWordContentsColumn: View {
             )
             .contentShape(Rectangle())
         }
-        // 文件自己的章节标记缩进排在它下面。
+        // 播客单集自己的章节标记缩进排在它下面;书只有一层。
         .padding(.leading, row.isNested ? 56 : 0)
         .contextMenu {
             if store.currentItemIsAudiobook {

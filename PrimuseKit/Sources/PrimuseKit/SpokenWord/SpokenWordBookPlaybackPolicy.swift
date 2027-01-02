@@ -246,6 +246,7 @@ public enum SpokenWordChapterRepeatPolicy {
     }
 
     /// 目录中的某一行是否正是当前单章循环锁定的章节。
+    /// 多个文件的书每个文件只有一行，锁在这个文件的哪一章都算这一行，否则这一行不标循环，也取消不了。
     public static func matches(
         _ target: SpokenWordChapterRepeatTarget?,
         row: SpokenWordContentsRow
@@ -253,7 +254,7 @@ public enum SpokenWordChapterRepeatPolicy {
         guard let target, target.songID == row.itemID else { return false }
         switch row.kind {
         case .item:
-            return target.chapterIndex == nil
+            return true
         case let .chapter(index, _):
             return target.chapterIndex == index
         }

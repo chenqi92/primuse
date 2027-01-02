@@ -250,6 +250,24 @@ struct ISOBaseMediaChapterParserTests {
         #expect(rows[0].imageURL == artURL)
         #expect(rows[1].url == nil)
         #expect(rows[1].imageURL == nil)
+
+        // The same marks in a show of several episodes stay under the episode,
+        // links and artwork included; volumes of a book list the volumes only.
+        let items = [SpokenWordBookItem(id: "ep-1", title: "Episode 1", duration: 600),
+                     SpokenWordBookItem(id: "ep-2", title: "Episode 2", duration: 600)]
+        let show = SpokenWordBook(id: "show", title: "Show", author: nil, items: items,
+                                  resumeItemID: nil, lastListenedAt: nil)
+        func contents(isPodcast: Bool) -> [SpokenWordContentsRow] {
+            SpokenWordContentsPolicy.rows(
+                book: show, currentItemID: "ep-1", position: 10, duration: 600,
+                chapters: [ch1, ch2], currentChapterIndex: 0, isPodcast: isPodcast
+            )
+        }
+        let episodes = contents(isPodcast: true)
+        #expect(episodes.map(\.title) == ["Episode 1", "Intro", "Unsafe Link", "Episode 2"])
+        #expect(episodes[1].url == webURL)
+        #expect(episodes[1].imageURL == artURL)
+        #expect(contents(isPodcast: false).map(\.id) == ["item:ep-1", "item:ep-2"])
     }
 
     @Test("embeddedChapters reads chapters from a local M4B file")

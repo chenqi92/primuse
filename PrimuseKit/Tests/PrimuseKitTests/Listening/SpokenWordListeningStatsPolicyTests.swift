@@ -10,7 +10,8 @@ struct SpokenWordListeningStatsPolicyTests {
         #expect(ChapterTimeFormatter.string(from: 1e30) == "0:00")
         #expect(ChapterTimeFormatter.string(from: 3_725) == "1:02:05")
         #expect(PlayerVisualizerGeometry.barCount(forWidth: 1e30) == 64)
-        #expect(AlbumFlowBrowsePolicy.detent(at: 1e30, before: 3, after: 3) == 0)
+        // 超出范围的位置停在最边上那张。
+        #expect(AlbumFlowBrowsePolicy.detent(at: 1e30, before: 3, after: 3) == 3)
     }
 
     @Test("Stats summary hides below threshold and sanitizes invalid inputs")

@@ -255,6 +255,12 @@ struct ServerPagedBookChapterTests {
             chapters: [], currentChapterIndex: nil
         )
         #expect(rows.first?.number == 201)
+        // 手里这一页只有一章，书却有 201 章：文件自带的标记不能当成整本书的目录。
+        let marked = SpokenWordContentsPolicy.rows(
+            book: projected, currentItemID: last.id, position: 20, duration: 200,
+            chapters: [.init(startTime: 0, title: "上"), .init(startTime: 90, title: "下")], currentChapterIndex: 0
+        )
+        #expect(marked.map(\.id) == rows.map(\.id))
         stored[last.id] = .init(finishedAt: Date())
         #expect(project().finishedCount == 2)
         stored[other] = nil

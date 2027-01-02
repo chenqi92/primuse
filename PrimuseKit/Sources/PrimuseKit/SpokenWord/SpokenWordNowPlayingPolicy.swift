@@ -310,11 +310,13 @@ public struct SpokenWordServerChapters: Sendable {
 public enum SpokenWordContentsPolicy {
     /// The contents list of the book being heard.
     ///
-    /// - A book of several files lists the files. When the playing file
-    ///   carries chapter marks of its own, they are listed under it, so a
-    ///   series of long m4b volumes can still be navigated inside a volume.
+    /// - A book of several files lists the files and nothing else, one row
+    ///   each, whatever marks the playing file carries. The player's
+    ///   previous / next part buttons still step through those marks.
     /// - A book that is one file lists that file's chapter marks.
     /// - One file without marks lists just itself.
+    /// - A podcast of several episodes lists the episodes; the marks of the
+    ///   one playing are indented under it.
     ///
     /// - Parameters:
     ///   - book: the book as the shelf builds it; nil treats the playing item
@@ -395,7 +397,7 @@ public enum SpokenWordContentsPolicy {
                 isNested: false,
                 strippedNumber: name.number
             ))
-            if isPlaying, chapters.count > 1 {
+            if isPodcast, isPlaying, chapters.count > 1 {
                 rows += chapterRows(
                     itemID: item.id,
                     position: livePosition,
@@ -443,7 +445,8 @@ public enum SpokenWordContentsPolicy {
         }
     }
 
-    /// A playing chapter follows its parent file. Never jump to an inactive resume point.
+    /// The playing file, or the playing mark of a one-file book or podcast episode.
+    /// Never jump to an inactive resume point.
     public static func currentChapterLocatorID(in rows: [SpokenWordContentsRow]) -> String? {
         guard rows.count > 6 else { return nil }
         return rows.last(where: \.isCurrent)?.id
