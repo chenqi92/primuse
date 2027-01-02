@@ -1,13 +1,11 @@
 import CoreText
 import SwiftUI
 import PrimuseKit
-#if os(macOS)
-import AppKit
-#endif
 
 // 歌词与有声内容文稿共用的字体:可选的几种、按需下载、导入自己的字体、字体块选择(#332)。
 // 歌词那一侧经环境值 `lyricsTypeface` 从各窗口的根注入,iOS / macOS / tvOS 三个 target 都编这个文件;
-// 导入字体的文件读写与注册在 PlayerTextFontImport.swift(只有 iPhone / iPad / Mac)。
+// 导入字体的文件读写与注册在 PlayerTextFontImport.swift(只有 iPhone / iPad / Mac);Mac 上哪些字体真在这台机器上、
+// 怎么点名才不会弹下载提示,在 PlayerTextFont+Mac.swift。
 
 /// 选中的字体:内置的一种,或用户导入的一种(按 PostScript 名认)。存进设置的是 `rawValue`,
 /// 内置字体与只有内置字体时存的一样,导入的是 `imported:<PostScript 名>`(规则在 Kit 的 `PlayerTextFontSelection`)。
@@ -44,8 +42,12 @@ enum PlayerTextFont: Hashable, Identifiable {
 
     /// `isAvailable` 为 false(还没下好、下载失败、导入的字体这台设备上没有或还没注册好)时用系统字体。
     /// 字号是定死的,和系统字体那几档一样不再跟着系统的「更大字体」放大(各处的字号由自己的字号设置管)。
+    /// Mac 上不管调用方怎么说,这台机器上没有的字体一律不按名字去画:画一次系统就弹一次下载提示。
     func font(size: CGFloat, weight: Font.Weight = .regular, isAvailable: Bool = true) -> Font {
         guard isAvailable else { return .system(size: size, weight: weight) }
+        #if os(macOS)
+        guard isOnThisMac(weight: weight) else { return .system(size: size, weight: weight) }
+        #endif
         switch self {
         case let .builtin(builtin):
             return builtin.font(size: size, weight: weight)
@@ -57,7 +59,12 @@ enum PlayerTextFont: Hashable, Identifiable {
             ) {
                 return Font(ctFont)
             }
+            #if os(macOS)
+            // 导入的文件不在这里:不拿它的名字去系统里找,撞上系统能下载的同名字体就会弹提示。
+            return .system(size: size, weight: weight)
+            #else
             return .custom(postScriptName, fixedSize: size)
+            #endif
         }
     }
 
@@ -190,6 +197,16 @@ extension PlayerTextFont {
             case .iowan: "Iowan Old Style"
             default: nil
             }
+        }
+
+        /// 查「有没有」和下载时认的名字,nil 是不用查的。Mac 上西文几种也要查(`macPostScriptName`);
+        /// iPhone 上它们都预装,电视另按家族查。
+        var lookupName: String? {
+            #if os(macOS)
+            macPostScriptName
+            #else
+            postScriptName
+            #endif
         }
 
         /// 只用这一面、不跟着字重换的。兰亭黑这一项就是「特粗」,同家族更细的几档不取。
@@ -421,18 +438,25 @@ extension PlayerTextFontLibrary {
     /// 字体预览先用系统字体占位，后台一次查好，避免列表测量时同步访问字体服务。
     func preparePreviews(probe: (@Sendable (String) -> Bool)? = nil) async {
         if previewPreparation == nil {
-            let names = PlayerTextFont.Builtin.allCases.compactMap(\.postScriptName)
+            #if os(macOS)
+            // 每次打开都重看一遍:用户可能刚在字体册里装上或删掉。
+            if probe == nil { installedCache.removeAll() }
+            #endif
+            let names = PlayerTextFont.Builtin.allCases.compactMap(\.lookupName)
                 .filter { installedCache[$0] == nil }
             guard !names.isEmpty else { return }
             previewPreparation = Task.detached(priority: .utility) {
-                let isInstalled = probe ?? Self.installedProbe()
+                #if os(macOS)
+                if probe == nil { MacFonts.current.refresh() }
+                #endif
+                let isInstalled = probe ?? { Self.isInstalled($0) }
                 return Dictionary(uniqueKeysWithValues: names.map { ($0, isInstalled($0)) })
             }
         }
         guard let task = previewPreparation else { return }
         let installed = await task.value
         // 等待期间点选的字体可能已经下载完成，不用较早的查询覆盖它。
-        for (name, available) in installed where installedCache[name] == nil {
+        for (name, available) in installed where !activatedNames.contains(name) {
             installedCache[name] = available
         }
         previewPreparation = nil
@@ -441,7 +465,7 @@ extension PlayerTextFontLibrary {
     func state(of font: PlayerTextFont) -> State {
         switch font {
         case let .builtin(builtin):
-            guard let name = builtin.postScriptName else { return .available }
+            guard let name = builtin.lookupName else { return .available }
             if let state = states[name] { return state }
             return isInstalledCached(name) ? .available : .needsDownload
         case let .imported(name):
@@ -455,7 +479,7 @@ extension PlayerTextFontLibrary {
     func isAvailable(_ font: PlayerTextFont) -> Bool {
         switch font {
         case let .builtin(builtin):
-            guard let name = builtin.postScriptName else { return true }
+            guard let name = builtin.lookupName else { return true }
             return activatedNames.contains(name) || isInstalledCached(name)
         case let .imported(name):
             return activatedNames.contains(name)
@@ -506,7 +530,11 @@ extension PlayerTextFontLibrary {
     /// 打开页面、随 iCloud 同步来的选中值都不下,先用系统字体,标着「要下载」等用户点。
     /// 导入的字体不在这里:启动时已经在后台注册。
     func prepare(_ font: PlayerTextFont, userRequested: Bool = false) {
-        guard case let .builtin(builtin) = font, let name = builtin.postScriptName else { return }
+        #if os(macOS)
+        // Mac 上下好的字体装在系统里,不用每次启动再激活;不是用户在这台 Mac 上点的,一个都不去要。
+        guard userRequested else { return }
+        #endif
+        guard case let .builtin(builtin) = font, let name = builtin.lookupName else { return }
         switch state(of: font) {
         case .available, .downloading, .unavailable:
             return
@@ -546,31 +574,23 @@ extension PlayerTextFontLibrary {
         return installed
     }
 
-    nonisolated static func isInstalled(_ postScriptName: String) -> Bool { installedProbe()(postScriptName) }
-
-    /// 查「这台设备上现在有没有」,只看不要。Mac 上按名字建一个没装的系统字体,系统会当成 App 要用它、弹窗问要不要下载,
-    /// 所以那边只对装着的名单;苹方是系统自带的,不在名单里也算有。
-    nonisolated static func installedProbe() -> @Sendable (String) -> Bool {
+    /// 这台设备上现在有没有。Mac 上按名字建一个没装的系统字体会弹窗问要不要下载,那边只问 `MacFonts`。
+    nonisolated static func isInstalled(_ postScriptName: String) -> Bool {
         #if os(macOS)
-        let installed = Set(CTFontManagerCopyAvailablePostScriptNames() as? [String] ?? [])
-        return { installed.contains($0) || $0 == PlayerTextFont.Builtin.pingFang.postScriptName }
+        MacFonts.current.contains(postScriptName)
         #else
-        return { resolves($0) }
+        let font = CTFontCreateWithName(postScriptName as CFString, 12, nil)
+        return (CTFontCopyPostScriptName(font) as String) == postScriptName
         #endif
     }
 
-    #if DEBUG
-    /// 测试:按名字去要过哪些字体(nil 时不记)。
-    nonisolated(unsafe) static var nameRequestsForTesting: [String]?
-    #endif
-
-    /// 按名字真去建一个。Mac 上会引出下载提示,那边只在用户点了下载之后用。
-    private nonisolated static func resolves(_ postScriptName: String) -> Bool {
-        #if DEBUG
-        nameRequestsForTesting?.append(postScriptName)
+    /// 用户点的下载(或别的平台上的激活)结束了,字体真的能用了没有。
+    private nonisolated static func isReadyAfterMatching(_ postScriptName: String) -> Bool {
+        #if os(macOS)
+        MacFonts.current.confirmDownload(of: postScriptName)
+        #else
+        isInstalled(postScriptName)
         #endif
-        let font = CTFontCreateWithName(postScriptName as CFString, 12, nil)
-        return (CTFontCopyPostScriptName(font) as String) == postScriptName
     }
 
     private nonisolated static func hasFamily(_ familyName: String) -> Bool {
@@ -610,9 +630,7 @@ extension PlayerTextFontLibrary {
                         progress(min(max(percent / 100, 0), 1))
                     }
                 case .didFinish:
-                    if once.claim() {
-                        continuation.resume(returning: isInstalled(primary) || (userRequested && resolves(primary)))
-                    }
+                    if once.claim() { continuation.resume(returning: isReadyAfterMatching(primary)) }
                 default:
                     break
                 }
@@ -691,7 +709,7 @@ extension EnvironmentValues {
 }
 
 /// 把设置里选的歌词字体放进环境。挂在每个窗口的根上:iPhone / iPad / Mac 主窗口、外接屏,
-/// Mac 的桌面歌词、歌词岛、迷你播放器这些独立窗口,以及电视。这台设备下过的字体在这里激活,
+/// Mac 的桌面歌词、歌词岛、迷你播放器这些独立窗口,以及电视。这台设备下过的字体在这里激活(Mac 上不用激活),
 /// 没下过的不下、环境里是系统字体,等用户在选择器里点;导入的字体同样等启动时注册好再换上。
 struct LyricsTypefaceProvider: ViewModifier {
     @AppStorage(PlayerAppearancePreferences.lyricsFontKey)
@@ -723,72 +741,6 @@ struct LyricsTypefaceProvider: ViewModifier {
             }
     }
 }
-
-#if os(macOS)
-extension LyricsTypeface {
-    @MainActor
-    func textWidth(_ text: String, size: CGFloat, weight: Font.Weight) -> CGFloat {
-        let attributed = NSMutableAttributedString(string: "")
-        for run in LyricsFontLanguage.runs(in: text) {
-            attributed.append(NSAttributedString(string: run.text, attributes: [
-                .font: resolved(for: run.language).nsFont(size: size, weight: weight)
-            ]))
-        }
-        return ceil(attributed.size().width)
-    }
-    /// 和 `font(size:weight:)` 画出来的同一种字体,给要先用 AppKit 量宽度的地方(歌词岛按字宽定外形)。
-    /// 要半粗以上时在家族里换粗的那一面;家族里没有(娃娃体、魏碑、Party LET 这类只有一档的)时
-    /// `NSFontManager` 原样返回这一面,不会退回系统字体。
-    @MainActor
-    func nsFont(size: CGFloat, weight: Font.Weight) -> NSFont {
-        let weight = weightSelection.resolve(weight)
-        let system = NSFont.systemFont(ofSize: size, weight: Self.appKitWeight(weight))
-        guard !drawsSystemFont else { return system }
-        let isBold = [Font.Weight.semibold, .bold, .heavy, .black].contains(weight)
-        switch family {
-        case .builtin(.system):
-            return system
-        case .builtin(.pingFang):
-            return NSFont(name: PlayerTextFont.pingFangPostScriptName(for: weight), size: size) ?? system
-        case .builtin(.serif), .builtin(.rounded):
-            let design: NSFontDescriptor.SystemDesign = family == .builtin(.serif) ? .serif : .rounded
-            return system.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: size) } ?? system
-        case let .builtin(builtin):
-            let name = builtin.postScriptName ?? builtin.familyName ?? ""
-            return Self.named(name, size: size, bold: isBold && !builtin.ignoresWeight) ?? system
-        case let .imported(postScriptName):
-            if let ctFont = ImportedFontDescriptorStore.shared.ctFont(
-                for: postScriptName,
-                size: size,
-                targetWeight: PlayerTextFont.coreTextWeight(for: weight)
-            ) {
-                return ctFont as NSFont
-            }
-            return Self.named(postScriptName, size: size, bold: false) ?? system
-        }
-    }
-
-    @MainActor
-    private static func named(_ name: String, size: CGFloat, bold: Bool) -> NSFont? {
-        guard let base = NSFont(name: name, size: size) else { return nil }
-        return bold ? NSFontManager.shared.convert(base, toHaveTrait: .boldFontMask) : base
-    }
-
-    private static func appKitWeight(_ weight: Font.Weight) -> NSFont.Weight {
-        switch weight {
-        case .ultraLight: .ultraLight
-        case .thin: .thin
-        case .light: .light
-        case .medium: .medium
-        case .semibold: .semibold
-        case .bold: .bold
-        case .heavy: .heavy
-        case .black: .black
-        default: .regular
-        }
-    }
-}
-#endif
 
 extension LyricsFontLanguage {
     var title: String {
