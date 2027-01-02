@@ -991,8 +991,6 @@ private struct NativeTableFixtureView: View {
         )
         MacSongNativeTableSurface(config: config, chromeModel: chromeModel) {
             Color.clear.frame(height: 180)
-        } stickyChrome: {
-            Color.clear.frame(height: 44)
         } emptyState: {
             EmptyView()
         }

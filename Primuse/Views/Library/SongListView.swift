@@ -440,11 +440,9 @@ struct MacWindowedSongScrollView<Header: View, RowContent: View>: View {
 
 /// Keeps the macOS song scroll surface alive across layout switches without a
 /// pinned LazyVStack. The large hero scrolls away naturally while the toolbar
-/// and table column header dock smoothly at the top.
+/// (owned by `MacSongPageChrome`) docks smoothly at the top.
 private struct MacSongScrollSurface<
     HeroChrome: View,
-    StickyChrome: View,
-    TableHeader: View,
     EmptyState: View,
     Results: View
 >: View {
@@ -458,8 +456,6 @@ private struct MacSongScrollSurface<
     let chromeModel: MacSongScrollChromeModel
     let onVisibleRangeChange: (Range<Int>) -> Void
     @ViewBuilder let heroChrome: HeroChrome
-    @ViewBuilder let stickyChrome: StickyChrome
-    @ViewBuilder let tableHeader: TableHeader
     @ViewBuilder let emptyState: EmptyState
     @ViewBuilder let results: (Range<Int>, CGFloat) -> Results
 
@@ -476,19 +472,9 @@ private struct MacSongScrollSurface<
         GeometryReader { geometry in
             let width = geometry.size.width
             let height = geometry.size.height
-            ZStack(alignment: .topLeading) {
-                scrollContent(fallbackWidth: width, fallbackHeight: height)
-                    .frame(width: width, height: height)
-
-                MacSongStickyHeaderOverlay(
-                    chromeModel: chromeModel,
-                    viewportWidth: width,
-                    allowsHorizontalScrolling: allowsHorizontalScrolling,
-                    stickyChrome: { stickyChrome },
-                    tableHeader: { tableHeader }
-                )
-            }
-            .clipped()
+            scrollContent(fallbackWidth: width, fallbackHeight: height)
+                .frame(width: width, height: height)
+                .clipped()
         }
         .task {
             try? await Task.sleep(for: .milliseconds(350))
@@ -1810,6 +1796,10 @@ struct SongListView: View {
     /// 整页范围是空的(给整页空状态)。目录路径计数还没取到时不算空。
     private var showsEmptyLibrary: Bool {
         if showsFolderBrowser { return false }
+        #if os(macOS)
+        // 目录里打了字才换成平铺:平铺没有歌(全标了「其他」)也留着工具条,不然查找框没了,字清不掉,回不到目录。
+        if browseMode == .folder, folderBrowseBlocker == .search { return false }
+        #endif
         if usesCatalogList || showsCatalogList {
             return catalogList.baseCount == 0
         }
@@ -2061,7 +2051,12 @@ struct SongListView: View {
             .libraryPageFind(text: $searchText, prompt: "filter_songs_placeholder")
             .minimalPageHeader { minimalHeader }
             #else
-            preparedContent
+            let isPreparing = isPreparingList
+            MacSongPageChrome(
+                chromeModel: macScrollChrome,
+                showsToolbar: !isPreparing || macScrollChrome.stickyBarHeight > 0,
+                toolbarFollowsContent: showsFolderBrowser && !isPreparing
+            ) { macStickyToolbarChrome } surface: { preparedContent }
             #endif
         }
     }
@@ -2080,12 +2075,16 @@ struct SongListView: View {
     @ViewBuilder
     private var preparedContent: some View {
         if isPreparingList {
+            #if os(macOS)
+            MacSongPageLoading(chromeModel: macScrollChrome) { macHeroChrome }
+            #else
             MascotLoadingView(.page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .pmAppearFade(.contentAppear)
-                #if os(iOS) && DEBUG
+                #if DEBUG
                 .onAppear { LibrarySectionSwitchTrace.mark("songs loading") }
                 #endif
+            #endif
         } else {
             // 成对分支各自淡入，不做交叉淡入：转圈与整张表要是在过渡期同时留在布局里，
             // 会先把彼此顶开再弹回。切换点也不包动画事务。
@@ -2521,8 +2520,6 @@ struct SongListView: View {
             )
             MacSongNativeTableSurface(config: config, chromeModel: macScrollChrome) {
                 macHeroChrome
-            } stickyChrome: {
-                macStickyToolbarChrome
             } emptyState: {
                 macSongListEmptyState
                     .padding(.horizontal, PMSpace.xxxl)
@@ -2537,10 +2534,6 @@ struct SongListView: View {
                 onVisibleRangeChange: { _ in }
             ) {
                 macHeroChrome
-            } stickyChrome: {
-                macStickyToolbarChrome
-            } tableHeader: {
-                EmptyView()
             } emptyState: {
                 macSongListEmptyState
                     .padding(.horizontal, PMSpace.xxxl)
@@ -2575,8 +2568,6 @@ struct SongListView: View {
             )
             MacSongNativeTableSurface(config: config, chromeModel: macScrollChrome) {
                 macHeroChrome
-            } stickyChrome: {
-                macStickyToolbarChrome
             } emptyState: {
                 macSongListEmptyState
                     .padding(.horizontal, PMSpace.xxxl)
@@ -2593,10 +2584,6 @@ struct SongListView: View {
                 }
             ) {
                 macHeroChrome
-            } stickyChrome: {
-                macStickyToolbarChrome
-            } tableHeader: {
-                EmptyView()
             } emptyState: {
                 macSongListEmptyState
                     .padding(.horizontal, PMSpace.xxxl)
@@ -2660,11 +2647,14 @@ struct SongListView: View {
         }
     }
 
+    /// 转圈时各源的歌数还没有,来源筛选条等列表出来再放,页头先和目录版式一样高。
+    private var showsMacSourceChips: Bool { !showsFolderBrowser && scope == .library && !isPreparingList }
+
     private var macHeroChrome: some View {
         VStack(alignment: .leading, spacing: 0) {
             macSongListHeader
 
-            if !showsFolderBrowser, case .library = scope {
+            if showsMacSourceChips {
                 sourceFilterChips
                     .padding(.horizontal, PMSpace.xxxl)
                     .padding(.top, PMSpace.m14)
@@ -2676,7 +2666,7 @@ struct SongListView: View {
     private var macStickyToolbarChrome: some View {
         macToolbarRow
             .padding(.horizontal, PMSpace.xxxl)
-            .padding(.top, (!showsFolderBrowser && scope == .library) ? PMSpace.xs : PMSpace.m14)
+            .padding(.top, showsMacSourceChips ? PMSpace.xs : PMSpace.m14)
             .padding(.bottom, PMSpace.m)
     }
 
@@ -2704,8 +2694,7 @@ struct SongListView: View {
     private var macFolderSongList: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
-                macHeroChrome
-                macStickyToolbarChrome
+                MacSongInlineHero(chromeModel: macScrollChrome) { macHeroChrome }
 
                 VStack(alignment: .leading, spacing: PMSpace.l) {
                     if macFolderPath.isEmpty {
@@ -2731,7 +2720,9 @@ struct SongListView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 112)
             }
+            .background { MacSongScrollViewAnchor(chromeModel: macScrollChrome, allowsHorizontal: false, followsContent: true) }
         }
+        .onAppear { macScrollChrome.startAtTop() }
         .macDetailBack(macFolderPath.isEmpty ? nil : { navigateMacFolder(to: macFolderPath.dropLast().last) })
         .scrollIndicators(.visible, axes: .vertical)
         .songLocationReader(songLocation, revision: FolderSongLocationRevision(
@@ -2864,7 +2855,7 @@ struct SongListView: View {
             )
             .macSongToolbarRole(.flexibleLeading)
 
-            if !showsFolderBrowser && hasActiveMacFilter {
+            if !showsFolderBrowser && !isPreparingList && hasActiveMacFilter {
                 Text(verbatim: LibraryCountText.results(macDisplayedRowCount))
                     .font(.system(size: 11.5, weight: .medium))
                     .monospacedDigit()

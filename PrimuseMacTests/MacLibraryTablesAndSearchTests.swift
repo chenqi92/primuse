@@ -622,3 +622,379 @@ final class MacLibraryTablesAndSearchTests: XCTestCase {
         XCTAssertEqual(combined.total, 28)
     }
 }
+
+/// 「歌曲」页工具条里的查找框:打字会让页面从目录换成平铺、清空又换回目录,查找框自己始终是同一个,焦点和光标不丢。
+@MainActor
+final class MacSongsFilterFocusTests: XCTestCase {
+    private static let sourceID = "filter-focus-shelf"
+    private var restoresDefaults: [(key: String, value: Any?)] = []
+
+    override func tearDown() async throws {
+        for saved in restoresDefaults { UserDefaults.standard.set(saved.value, forKey: saved.key) }
+        restoresDefaults.removeAll()
+        try await super.tearDown()
+    }
+
+    func testTypingInAFolderKeepsTheSameFieldFocusedIntoTheFlatListAndBack() async throws {
+        let untouched = try await openFolderPage()
+        let depth = try await levelsToTheTop(of: untouched)
+        untouched.close()
+        XCTAssertGreaterThan(depth, 0, "the page has to start inside a folder")
+
+        let page = try await openFolderPage()
+        defer { page.close() }
+        let (field, editor) = try focusFilter(in: page)
+
+        for (typed, text, matches) in [("r", "r", 7), ("iver", "river", 7), (" 3", "river 3", 1)] {
+            for character in typed { insert(String(character), into: editor) }
+            try await waitUntil("\(matches) songs match \(text)", in: page) { page.flatRowCount == matches }
+            try assertEditing(page, field, editor, text: text, caret: text.utf16.count)
+        }
+        // 光标在中间时接着打,也还在原来的位置上。
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        insert("x", into: editor)
+        try await waitUntil("nothing matches", in: page) { page.flatRowCount == nil }
+        try assertEditing(page, field, editor, text: "rxiver 3", caret: 2)
+        editor.deleteBackward(nil)
+        try await waitUntil("the match is back", in: page) { page.flatRowCount == 1 }
+        editor.setSelectedRange(NSRange(location: 7, length: 0))
+
+        // 一个字一个字删到空:回到目录,焦点还在。
+        for _ in 0..<7 { editor.deleteBackward(nil) }
+        try await waitUntil("back in the folder", in: page) { page.showsFolder }
+        try assertEditing(page, field, editor, text: "", caret: 0)
+
+        // 不用再点一次就能接着打;Esc 清空也一样。
+        insert("r", into: editor)
+        try await waitUntil("flat again", in: page) { page.flatRowCount == 7 }
+        try assertEditing(page, field, editor, text: "r", caret: 1)
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        try await waitUntil("Escape goes back to the folder", in: page) { page.showsFolder }
+        try assertEditing(page, field, editor, text: "", caret: 0)
+
+        let depthAfter = try await levelsToTheTop(of: page)
+        XCTAssertEqual(depthAfter, depth, "the same folder is open as before the search")
+    }
+
+    func testTheClearButtonGoesBackToTheFolderAndKeepsTheFieldFocused() async throws {
+        let page = try await openFolderPage()
+        defer { page.close() }
+        let (field, editor) = try focusFilter(in: page)
+        insert("r", into: editor)
+        try await waitUntil("flat", in: page) { page.flatRowCount == 7 }
+        try clickClear(beside: field, in: page)
+        try await waitUntil("clearing goes back to the folder", in: page) { page.showsFolder }
+        try assertEditing(page, field, editor, text: "", caret: 0)
+    }
+
+    func testStartingInTheFlatListKeepsTheFieldToo() async throws {
+        let page = try await openPage(mode: .flat)
+        defer { page.close() }
+        try await waitUntil("the whole library is listed", in: page) { page.flatRowCount == 127 }
+        let (field, editor) = try focusFilter(in: page)
+        insert("r", into: editor)
+        try await waitUntil("filtered", in: page) { page.flatRowCount == 7 }
+        try assertEditing(page, field, editor, text: "r", caret: 1)
+        editor.deleteBackward(nil)
+        try await waitUntil("everything again", in: page) { page.flatRowCount == 127 }
+        try assertEditing(page, field, editor, text: "", caret: 0)
+    }
+
+    /// 组字时不筛选,页面不动;上一个字刚上屏、列表还在取,下一个字已经在组了,这时换成平铺也不打断它。
+    func testAnInputMethodCompositionSurvivesTheSwitch() async throws {
+        let page = try await openFolderPage()
+        defer { page.close() }
+        let (field, editor) = try focusFilter(in: page)
+        let anywhere = NSRange(location: NSNotFound, length: 0)
+
+        editor.setMarkedText("r", selectedRange: NSRange(location: 1, length: 0), replacementRange: anywhere)
+        for _ in 0..<10 { try await settle(page) }
+        XCTAssertTrue(page.showsFolder, "letters that are still being composed do not filter")
+        XCTAssertEqual(editor.markedRange(), NSRange(location: 0, length: 1))
+        editor.insertText("r", replacementRange: anywhere)
+        editor.setMarkedText("ri", selectedRange: NSRange(location: 2, length: 0), replacementRange: anywhere)
+        try await waitUntil("flat", in: page) { page.flatRowCount == 7 }
+        try assertEditing(page, field, editor, text: "rri", caret: 3)
+        XCTAssertEqual(editor.markedRange(), NSRange(location: 1, length: 2), "the composition is still open")
+        editor.insertText(" 日", replacementRange: anywhere)
+        try await waitUntil("the chosen character filters", in: page) { page.flatRowCount == 1 }
+        XCTAssertFalse(editor.hasMarkedText())
+        try assertEditing(page, field, editor, text: "r 日", caret: 3)
+    }
+
+    func testAFieldLeftOnPurposeIsNotFocusedAgain() async throws {
+        let page = try await openFolderPage()
+        defer { page.close() }
+        let (field, editor) = try focusFilter(in: page)
+        insert("r", into: editor)
+        // 页面还没换完就离开查找框。
+        XCTAssertTrue(page.window.makeFirstResponder(nil))
+        try await waitUntil("flat", in: page) { page.flatRowCount == 7 }
+        for _ in 0..<10 { try await settle(page) }
+        XCTAssertNil(field.currentEditor(), "switching to the flat list must not take the focus back")
+        XCTAssertTrue(page.window.firstResponder === page.window)
+        XCTAssertEqual(field.stringValue, "r")
+
+        // 不在框里时点清空,回到目录也不抢。
+        try clickClear(beside: field, in: page)
+        try await waitUntil("back in the folder", in: page) { page.showsFolder }
+        for _ in 0..<10 { try await settle(page) }
+        XCTAssertNil(field.currentEditor(), "going back to the folder must not take the focus back")
+        XCTAssertTrue(page.filterField === field)
+    }
+
+    /// 整个库都标了「其他」,平铺里一首也没有:打了字查找框也还在,清得掉,回得去。
+    func testALibraryThatOnlyShowsInFoldersKeepsTheFieldToo() async throws {
+        let page = try await openFolderPage()
+        defer { page.close() }
+        // 标签表是宿主 App 共用的,它会按自己的源重登一遍:打完标签马上归类。
+        let tags = SpokenWordStore.shared
+        defer { tags.setSpokenWordFolder(false, sourceID: Self.sourceID, path: "/music") }
+        tags.updateFolderTagSources([MusicSource(id: Self.sourceID, name: "Attic Shelf", type: .webdav)], pruningStaleTags: false)
+        tags.setFolderKind(.folderOnly, sourceID: Self.sourceID, path: "/music")
+        page.library.refreshContentClassification()
+        XCTAssertEqual(page.library.folderOnlySongIDs.count, 127, "no song is left in the music lists")
+        let (field, editor) = try focusFilter(in: page)
+        let inFolders = page.distanceFromTop(of: field)
+        insert("r", into: editor)
+        // 平铺的页头多一行来源筛选,工具条低一截。
+        try await waitUntil("the empty flat list", in: page) { page.distanceFromTop(of: field) > inFolders + 10 }
+        try assertEditing(page, field, editor, text: "r", caret: 1)
+        editor.deleteBackward(nil)
+        try await waitUntil("back in the folders", in: page) { abs(page.distanceFromTop(of: field) - inFolders) < 0.75 }
+        try assertEditing(page, field, editor, text: "", caret: 0)
+    }
+
+    // MARK: - 工具条的位置
+
+    func testTheToolbarScrollsWithTheFolderAndDocksAboveTheFlatList() async throws {
+        let page = try await openFolderPage()
+        defer { page.close() }
+        let (field, editor) = try focusFilter(in: page)
+        let folder = try XCTUnwrap(page.longestScrollView)
+        XCTAssertFalse(folder is MacSongNativeScrollView)
+        let resting = page.distanceFromTop(of: field)
+        XCTAssertGreaterThan(resting, 60, "the toolbar sits below the page header")
+
+        // 目录里工具条跟着内容走,一点不差,滚过顶边就没了。
+        for offset in [CGFloat(37), 90.5, 600, 0] {
+            page.scroll(folder, to: offset)
+            try await waitUntil("the toolbar moves with the folder to \(offset)", in: page) {
+                abs(page.distanceFromTop(of: field) - (resting - folder.contentView.bounds.minY)) < 0.75
+            }
+        }
+
+        // 滚到看不见工具条的地方接着打字:换成平铺,工具条回到页头下面。
+        page.scroll(folder, to: 600)
+        try await settle(page)
+        insert("take", into: editor)
+        try await waitUntil("flat", in: page) { page.flatRowCount == 120 }
+        try await waitUntil("the toolbar is under the header", in: page) { page.distanceFromTop(of: field) > 60 }
+
+        // 平铺里滚下去,工具条停在顶边不再动。
+        let table = try XCTUnwrap(page.table?.enclosingScrollView)
+        page.scroll(table, to: 900)
+        try await waitUntil("the toolbar docks at the top", in: page) { page.distanceFromTop(of: field) < 40 }
+        let docked = page.distanceFromTop(of: field)
+        XCTAssertGreaterThanOrEqual(docked, 0)
+        page.scroll(table, to: 1_800)
+        for _ in 0..<5 { try await settle(page) }
+        XCTAssertEqual(page.distanceFromTop(of: field), docked, accuracy: 0.5)
+        try assertEditing(page, field, editor, text: "take", caret: 4)
+
+        // 清空回到目录:从最上面开始,工具条在页头下面。
+        editor.selectAll(nil)
+        editor.deleteBackward(nil)
+        try await waitUntil("back in the folder", in: page) { page.showsFolder }
+        try await waitUntil("the toolbar is where it started", in: page) { abs(page.distanceFromTop(of: field) - resting) < 0.75 }
+        try assertEditing(page, field, editor, text: "", caret: 0)
+    }
+
+    func testToolbarOffsetFollowsTheFolderButStopsAtTheTopElsewhere() {
+        let model = MacSongScrollChromeModel()
+        (model.heroHeight, model.inlineScrollOffset, model.clampedVerticalOffset) = (200, 320, 200)
+        XCTAssertEqual(model.toolbarOffset(followsContent: true), -120)
+        XCTAssertEqual(model.toolbarOffset(followsContent: false), 0)
+        model.inlineScrollOffset = -15
+        XCTAssertEqual(model.toolbarOffset(followsContent: true), 215, "the bounce at the top moves it down with the page")
+        model.startAtTop()
+        XCTAssertEqual([true, false].map(model.toolbarOffset), [200, 200])
+    }
+
+    // MARK: - 页面
+    @MainActor
+    private struct Page {
+        let window: NSWindow
+        let routeSwitch: MacRouteSwitch
+        let library: MusicLibrary
+
+        func close() {
+            window.orderOut(nil)
+            window.contentView = nil
+            window.close()
+        }
+
+        private func views<T: NSView>(_ type: T.Type) -> [T] {
+            func walk(_ view: NSView) -> [T] { ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap(walk) }
+            return window.contentView.map(walk) ?? []
+        }
+
+        var filterField: NSTextField? { views(NSTextField.self).first { $0.isEditable } }
+        var table: MacSongNativeTableNSView? { views(MacSongNativeTableNSView.self).first }
+        /// 平铺列表的行数;眼前不是列表(目录、转圈、没有结果)时为 nil。
+        var flatRowCount: Int? { table?.numberOfRows }
+        /// 眼前是打开着的文件夹:只有这时页面登记了「退一层」。
+        var showsFolder: Bool { table == nil && routeSwitch.canPopDetail }
+        var longestScrollView: NSScrollView? {
+            views(NSScrollView.self).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+        }
+
+        func distanceFromTop(of view: NSView) -> CGFloat {
+            (window.contentView.map { $0.convert($0.bounds, to: nil).maxY } ?? 0) - view.convert(view.bounds, to: nil).maxY
+        }
+
+        func scroll(_ scrollView: NSScrollView, to y: CGFloat) {
+            scrollView.contentView.scroll(to: CGPoint(x: 0, y: y))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
+    }
+
+    private func openFolderPage() async throws -> Page {
+        let page = try await openPage(mode: .folder)
+        try await waitUntil("the folder of the located song is open", in: page) { page.showsFolder && page.filterField != nil }
+        // 打开时会滚到要定位的那首;等它滚完再回到最上面,后面量位置才有准头。
+        try await waitUntil("the page scrolled to the located song", in: page) { (page.longestScrollView?.contentView.bounds.minY ?? 0) > 1 }
+        for _ in 0..<5 { try await settle(page) }
+        page.longestScrollView.map { page.scroll($0, to: 0) }
+        try await settle(page)
+        return page
+    }
+
+    private func openPage(mode: LibrarySongBrowseMode) async throws -> Page {
+        setDefault(mode.rawValue, forKey: LibrarySongBrowseModePreference.storageKey)
+        setDefault("all", forKey: "library.songFilter.v1")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SongsFilterFocus-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: folder.appendingPathComponent("library")))
+        await library.whenReady()
+        let sources = SourcesStore(storageDirectoryURL: folder.appendingPathComponent("sources"))
+        sources.add(MusicSource(id: Self.sourceID, name: "Attic Shelf", type: .webdav,
+                                extraConfig: MusicSource.encodeScannedDirectories(["/music"], into: nil, type: .webdav)))
+        let takes = (1...120).map { song("take-\($0)", "Take \($0)", "/music/Tides/Night/\($0).flac") }
+        let others = (1...6).map { song("river-\($0)", "River \($0)", "/music/Hills/\($0).flac") }
+            + [song("sun", "River 日", "/music/Hills/7.flac")]
+        await library.addSongsAndWaitForCatalog(takes + others)
+
+        let routeSwitch = MacRouteSwitch()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1_100, height: 560),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = FirstClickHostingView(rootView: AnyView(
+            FilteredSongsPage(locates: mode == .folder ? "take-1" : nil)
+                .environment(library).environment(sources)
+                .applyPrimuseEnvironments()
+                .environment(\.macDetailBackRouter, routeSwitch)
+        ))
+        window.orderFront(nil)
+        return Page(window: window, routeSwitch: routeSwitch, library: library)
+    }
+
+    private func song(_ id: String, _ title: String, _ path: String) -> Song {
+        Song(id: id, title: title, albumTitle: "Low Tide", artistName: "Mina Holt", duration: 180,
+             fileFormat: .flac, filePath: path, sourceID: Self.sourceID)
+    }
+
+    private func setDefault(_ value: Any, forKey key: String) {
+        if !restoresDefaults.contains(where: { $0.key == key }) {
+            restoresDefaults.append((key, UserDefaults.standard.object(forKey: key)))
+        }
+        UserDefaults.standard.set(value, forKey: key)
+    }
+
+    private func levelsToTheTop(of page: Page) async throws -> Int {
+        var levels = 0
+        while levels < 8, page.routeSwitch.popDetailIfPossible() {
+            levels += 1
+            for _ in 0..<20 { try await settle(page) }
+        }
+        return levels
+    }
+
+    // MARK: - 查找框
+
+    /// 前面已经报了失败,后面的步骤没有意义。
+    private struct Stopped: Error {}
+
+    private func focusFilter(in page: Page) throws -> (NSTextField, NSTextView) {
+        let field = try XCTUnwrap(page.filterField)
+        XCTAssertTrue(page.window.makeFirstResponder(field))
+        return (field, try XCTUnwrap(field.currentEditor() as? NSTextView))
+    }
+
+    private func insert(_ text: String, into editor: NSTextView) {
+        editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    private func assertEditing(_ page: Page, _ field: NSTextField, _ editor: NSTextView, text: String, caret: Int,
+                               file: StaticString = #filePath, line: UInt = #line) throws {
+        var problems: [String] = []
+        if page.filterField !== field { problems.append("the filter field was replaced") }
+        if field.currentEditor() !== editor { problems.append("editing stopped") }
+        if page.window.firstResponder !== editor { problems.append("the keyboard focus moved away") }
+        if editor.string != text { problems.append("the text is \"\(editor.string)\", not \"\(text)\"") }
+        if editor.selectedRange() != NSRange(location: caret, length: 0) { problems.append("the caret is at \(editor.selectedRange())") }
+        guard !problems.isEmpty else { return }
+        XCTFail(problems.joined(separator: "; "), file: file, line: line)
+        throw Stopped()
+    }
+
+    /// 清空键紧挨在输入框右边(间隔 6,图标 11 宽)。
+    private func clickClear(beside field: NSTextField, in page: Page) throws {
+        XCTAssertTrue(field.window === page.window, "the filter field was replaced")
+        let frame = field.convert(field.bounds, to: nil)
+        let point = NSPoint(x: frame.maxX + 12, y: frame.midY)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            NSApp.postEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: page.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                pressure: type == .leftMouseDown ? 1 : 0
+            )), atStart: false)
+        }
+        let deadline = Date().addingTimeInterval(0.2)
+        while Date() < deadline {
+            if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.01), inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
+        }
+    }
+
+    private func settle(_ page: Page) async throws {
+        page.window.contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(20))
+    }
+
+    private func waitUntil(_ step: String, in page: Page, file: StaticString = #filePath, line: UInt = #line,
+                           _ condition: () -> Bool) async throws {
+        for _ in 0..<250 {
+            if condition() { return }
+            try await settle(page)
+        }
+        XCTFail("timed out: \(step)", file: file, line: line)
+        throw Stopped()
+    }
+}
+
+private struct FilteredSongsPage: View {
+    @State private var request: SongLibraryLocationRequest?
+
+    init(locates songID: String?) {
+        _request = State(initialValue: songID.map { SongLibraryLocationRequest(songID: $0) })
+    }
+
+    var body: some View { SongListView(locationRequest: $request) }
+}
+
+/// 测试窗口不是主窗口,第一下点击也交给内容。
+private final class FirstClickHostingView: NSHostingView<AnyView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}

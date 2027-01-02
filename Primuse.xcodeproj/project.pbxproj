@@ -1185,6 +1185,7 @@
 		3243274DB09C9CB39F093BA3 /* HomeArrangeOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9B1FC4740D38E02570A69A5 /* HomeArrangeOrder.swift */; };
 		32448BAE7784698C5AE9ABD7 /* PlayHistoryStore+BatchedClassification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F8C7AA501FF0CB2349A2606 /* PlayHistoryStore+BatchedClassification.swift */; };
 		32494CE5B879887CFA1C9DBF /* HomeSectionsLayouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = C58D668500D21B51CCF04523 /* HomeSectionsLayouts.swift */; };
+		324DA0F5F3E1AF10CF4FB35D /* Wave4RecordingConnector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 719FFFEB1C72C23ED25D124B /* Wave4RecordingConnector.swift */; };
 		3257478419BF3F996DE5BA3E /* PrimuseMCPBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE6634A4590A27DD4CCDD30D /* PrimuseMCPBridge.swift */; };
 		325ABA3DD06BA2FE77B7634E /* MacLazyStackAccessibilityGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8993EB01B647C223D06CA7AB /* MacLazyStackAccessibilityGuard.swift */; };
 		325C09DC9D9271795E966AAD /* SpokenWordStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D24D75902E225384315DFADB /* SpokenWordStore.swift */; };
@@ -18459,6 +18460,7 @@
 				A736C5A262A839A589FC2075 /* SwiftUIAccessibilityAvailability.swift in Sources */,
 				08FFA61CD6928478758E9DF8 /* TrackInspectionReaderTests.swift in Sources */,
 				7BF741D419812382894A5365 /* Wave1CloudWebDAVIncrementalScanTests.swift in Sources */,
+				324DA0F5F3E1AF10CF4FB35D /* Wave4RecordingConnector.swift in Sources */,
 				E6EF673E8231654A6E3CAC57 /* WaveB2MetadataIntegrityAndGatesTests.swift in Sources */,
 				1FE13C828350B9877252536E /* WaveC2BackgroundGPUAlertsUIOOMTests.swift in Sources */,
 				7039FE8FE1358470D8297FD6 /* WaveF3AIScrobbleMetadataRegressionTests.swift in Sources */,

@@ -625,14 +625,6 @@ struct CatalogDownloadedColumnProbe: Equatable {
 }
 
 #if os(macOS)
-struct MacSongVerticalDockModifier: ViewModifier {
-    let chromeModel: MacSongScrollChromeModel
-
-    func body(content: Content) -> some View {
-        content.offset(y: max(0, chromeModel.heroHeight - chromeModel.clampedVerticalOffset))
-    }
-}
-
 private struct MacSongHorizontalOffsetModifier: ViewModifier {
     let chromeModel: MacSongScrollChromeModel
     let multiplier: CGFloat
@@ -645,23 +637,28 @@ private struct MacSongHorizontalOffsetModifier: ViewModifier {
 struct MacSongScrollViewAnchor: NSViewRepresentable {
     let chromeModel: MacSongScrollChromeModel
     let allowsHorizontal: Bool
+    /// 目录版式:工具条跟着内容走,记没截过的滚动量。
+    var followsContent = false
 
     func makeNSView(context: Context) -> AnchorNSView {
         let view = AnchorNSView()
         view.chromeModel = chromeModel
         view.allowsHorizontal = allowsHorizontal
+        view.followsContent = followsContent
         return view
     }
 
     func updateNSView(_ nsView: AnchorNSView, context: Context) {
         nsView.chromeModel = chromeModel
         nsView.allowsHorizontal = allowsHorizontal
+        nsView.followsContent = followsContent
         nsView.bindEnclosingScrollView()
     }
 
     final class AnchorNSView: NSView {
         weak var chromeModel: MacSongScrollChromeModel?
         var allowsHorizontal = false
+        var followsContent = false
         private weak var observedClipView: NSClipView?
         nonisolated(unsafe) private var boundsObserver: NSObjectProtocol?
 
@@ -709,11 +706,18 @@ struct MacSongScrollViewAnchor: NSViewRepresentable {
                 queue: nil
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.chromeModel?.syncFromScrollView(allowsHorizontal: self.allowsHorizontal)
+                    self?.syncScroll()
                 }
             }
-            chromeModel?.syncFromScrollView(allowsHorizontal: allowsHorizontal)
+            syncScroll()
+        }
+
+        private func syncScroll() {
+            if followsContent {
+                chromeModel?.syncInlineScroll()
+            } else {
+                chromeModel?.syncFromScrollView(allowsHorizontal: allowsHorizontal)
+            }
         }
 
         private func stopObserving() {
@@ -782,36 +786,6 @@ struct MacSongStickySpacer: View {
             .frame(height: chromeModel.stickyBarHeight)
             .frame(minWidth: viewportWidth, alignment: .leading)
             .accessibilityHidden(true)
-    }
-}
-
-struct MacSongStickyHeaderOverlay<StickyChrome: View, TableHeader: View>: View {
-    let chromeModel: MacSongScrollChromeModel
-    let viewportWidth: CGFloat
-    let allowsHorizontalScrolling: Bool
-    @ViewBuilder let stickyChrome: StickyChrome
-    @ViewBuilder let tableHeader: TableHeader
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            stickyChrome
-                .frame(width: max(0, viewportWidth), alignment: .leading)
-
-            tableHeader
-                .modifier(MacSongHorizontalOffsetModifier(
-                    chromeModel: chromeModel,
-                    multiplier: allowsHorizontalScrolling ? -1 : 0
-                ))
-                .frame(width: max(0, viewportWidth), alignment: .leading)
-                .clipped()
-        }
-        .background(PMColor.bg)
-        .overlay { MacSongStickyWheelForwarder(chromeModel: chromeModel) }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-            guard abs(chromeModel.stickyBarHeight - height) > 0.5 else { return }
-            chromeModel.stickyBarHeight = height
-        }
-        .modifier(MacSongVerticalDockModifier(chromeModel: chromeModel))
     }
 }
 

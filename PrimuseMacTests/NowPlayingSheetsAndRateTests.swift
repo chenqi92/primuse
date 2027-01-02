@@ -392,7 +392,7 @@ final class NowPlayingSheetsAndRateTests: XCTestCase {
         XCTAssertFalse(SpokenTranscriptImportPhase.reading.hidesCancelButton)
         XCTAssertFalse(SpokenTranscriptImportPhase.importing.hidesCancelButton)
         XCTAssertFalse(SpokenTranscriptImportPhase.review(.init(rows: [], skipped: [])).hidesCancelButton)
-        XCTAssertTrue(SpokenTranscriptImportPhase.done(3).hidesCancelButton)
+        XCTAssertTrue(SpokenTranscriptImportPhase.done(.init(imported: 3, failed: [])).hidesCancelButton)
     }
 
     // MARK: - AUD-P2-5: MacPlaybackRatePanel excludes DLNA casting mode

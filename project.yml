@@ -485,6 +485,7 @@ targets:
       - path: PrimuseTests/BaiduWriteReplayTests.swift
       - path: PrimuseTests/RemoteProviderWritePermissionTests.swift
       - path: PrimuseTests/RemoteWritebackReadOnlyProtectionTests.swift
+      - path: PrimuseTests/Wave4RecordingConnector.swift
       - path: PrimuseTests/SourceReadOnlyModeTests.swift
       - path: PrimuseTests/MediaRemoteCommandTests.swift
       - path: PrimuseTests/SongSpeedPitchTests.swift

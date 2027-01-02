@@ -559,6 +559,8 @@ final class MacSongScrollChromeModel {
     var stickyBarHeight: CGFloat = 0
     var clampedVerticalOffset: CGFloat = 0
     var horizontalOffset: CGFloat = 0
+    /// 目录版式此刻滚了多少。没有截过:顶上回弹时是负的,滚过页头以后接着变大。
+    var inlineScrollOffset: CGFloat = 0
 
     @ObservationIgnored weak var scrollView: NSScrollView?
     @ObservationIgnored var isScrolling = false

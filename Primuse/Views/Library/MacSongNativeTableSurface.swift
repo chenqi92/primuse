@@ -25,14 +25,126 @@ private struct MacSongTableTopInsetModifier: ViewModifier {
     }
 }
 
-/// Hosts the scrollable hero header, responsive docked toolbar, and native AppKit
-/// NSTableView (with cell reuse pool, preparedContentRect pre-preparation, and
-/// native pinned NSTableHeaderView + column resize/reorder).
-struct MacSongNativeTableSurface<HeroChrome: View, StickyChrome: View, EmptyState: View>: View {
+/// 「歌曲」页的工具条(查找框在里面)只有这一份,挂在各种版式外面。目录、表格、网格、转圈都在 `surface` 里换,
+/// 查找框不跟着重建:焦点、光标和输入法还没上屏的字都留着。各版式只按 `stickyBarHeight` 给它空出位置。
+struct MacSongPageChrome<Toolbar: View, Surface: View>: View {
+    let chromeModel: MacSongScrollChromeModel
+    let showsToolbar: Bool
+    /// 目录版式里工具条跟着内容滚走,别的版式里滚到顶就停住。
+    let toolbarFollowsContent: Bool
+    @ViewBuilder let toolbar: Toolbar
+    @ViewBuilder let surface: Surface
+
+    var body: some View {
+        // 先装进容器再挂工具条:直接挂在会换分支的内容上,SwiftUI 给每个分支各挂一份,查找框照样重建。
+        ZStack { surface }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topLeading) {
+                if showsToolbar {
+                    toolbar
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(PMColor.bg)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            guard abs(chromeModel.stickyBarHeight - height) > 0.5 else { return }
+                            chromeModel.stickyBarHeight = height
+                        }
+                        .overlay { MacSongStickyWheelForwarder(chromeModel: chromeModel) }
+                        .modifier(MacSongToolbarPlacementModifier(
+                            chromeModel: chromeModel, followsContent: toolbarFollowsContent
+                        ))
+                }
+            }
+    }
+}
+
+private struct MacSongToolbarPlacementModifier: ViewModifier {
+    let chromeModel: MacSongScrollChromeModel
+    let followsContent: Bool
+
+    /// 滚出页面顶边的那一段不画。
+    private struct VisiblePart: Shape {
+        let hiddenTop: CGFloat
+
+        func path(in rect: CGRect) -> Path {
+            Path(CGRect(x: rect.minX, y: rect.minY + hiddenTop,
+                        width: rect.width, height: max(0, rect.height - hiddenTop)))
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let y = chromeModel.toolbarOffset(followsContent: followsContent)
+        content
+            .clipShape(VisiblePart(hiddenTop: max(0, -y)))
+            .offset(y: y)
+    }
+}
+
+extension MacSongScrollChromeModel {
+    func toolbarOffset(followsContent: Bool) -> CGFloat {
+        followsContent ? heroHeight - inlineScrollOffset : max(0, heroHeight - clampedVerticalOffset)
+    }
+
+    /// 换上来的这一面从最上面开始。上一面收起过的页头不留着,工具条才不会突然跳到顶上。
+    func startAtTop() {
+        if clampedVerticalOffset != 0 { clampedVerticalOffset = 0 }
+        if inlineScrollOffset != 0 { inlineScrollOffset = 0 }
+    }
+
+    func syncInlineScroll() {
+        guard let scrollView else { return }
+        let offset = scrollView.contentView.bounds.minY + scrollView.contentInsets.top
+        guard abs(inlineScrollOffset - offset) > 0.01 else { return }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { inlineScrollOffset = offset }
+    }
+}
+
+/// 页头,下面空出工具条的位置。目录版式把它放在滚动内容的最上面。
+struct MacSongInlineHero<Hero: View>: View {
+    let chromeModel: MacSongScrollChromeModel
+    @ViewBuilder let hero: Hero
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            hero.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                guard abs(chromeModel.heroHeight - height) > 0.5 else { return }
+                chromeModel.heroHeight = height
+            }
+            Color.clear
+                .frame(height: chromeModel.stickyBarHeight)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// 列表还没排好。工具条已经在屏幕上时(在目录里打了第一个字、刚清空查找)页头和工具条都不动,
+/// 只有结果那一块转圈;第一次打开这一页才整页转圈。
+struct MacSongPageLoading<Hero: View>: View {
+    let chromeModel: MacSongScrollChromeModel
+    @ViewBuilder let hero: Hero
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if chromeModel.stickyBarHeight > 0 {
+                MacSongInlineHero(chromeModel: chromeModel) { hero }
+            }
+            MascotLoadingView(.page)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .pmAppearFade(.contentAppear)
+        }
+        .onAppear { chromeModel.startAtTop() }
+    }
+}
+
+/// Hosts the scrollable hero header and the native AppKit NSTableView (with cell
+/// reuse pool, preparedContentRect pre-preparation, and native pinned
+/// NSTableHeaderView + column resize/reorder). The toolbar docked between them
+/// belongs to `MacSongPageChrome`.
+struct MacSongNativeTableSurface<HeroChrome: View, EmptyState: View>: View {
     let config: MacSongNativeTableConfig
     let chromeModel: MacSongScrollChromeModel
     @ViewBuilder let heroChrome: HeroChrome
-    @ViewBuilder let stickyChrome: StickyChrome
     @ViewBuilder let emptyState: EmptyState
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -67,16 +179,6 @@ struct MacSongNativeTableSurface<HeroChrome: View, StickyChrome: View, EmptyStat
                     }
                     .overlay { MacSongStickyWheelForwarder(chromeModel: chromeModel) }
                     .modifier(MacSongHeroCollapseModifier(chromeModel: chromeModel))
-
-                stickyChrome
-                    .frame(width: max(0, width), alignment: .leading)
-                    .background(PMColor.bg)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        guard abs(chromeModel.stickyBarHeight - height) > 0.5 else { return }
-                        chromeModel.stickyBarHeight = height
-                    }
-                    .overlay { MacSongStickyWheelForwarder(chromeModel: chromeModel) }
-                    .modifier(MacSongVerticalDockModifier(chromeModel: chromeModel))
             }
             .clipped()
         }

@@ -256,8 +256,9 @@ private struct MacSongToolbarRoleKey: LayoutValueKey {
 }
 
 extension View {
+    /// 每一件按整件落位:选中、悬停的动画只在控件里面播。旁边多出或少掉一件时, 字不会从旧位置飘过来叠在一起。
     func macSongToolbarRole(_ role: MacSongToolbarRole) -> some View {
-        layoutValue(key: MacSongToolbarRoleKey.self, value: role)
+        geometryGroup().layoutValue(key: MacSongToolbarRoleKey.self, value: role)
     }
 }
 
