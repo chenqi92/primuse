@@ -355,14 +355,24 @@ struct TVPalveniConnectSettingsView: View {
                     text: nodeLine(node)
                 )
                 if onAddSource != nil {
-                    ForEach(node.services, id: \.id) { item in
+                    let compatible = node.services.compactMap { item -> (ConnectService, [MusicSourceType])? in
                         let candidates = PalveniConnectServiceKindPolicy.candidateTypes(
                             serviceID: item.id,
                             serviceName: item.name,
                             kind: item.kind,
                             among: TVStore.addableTypes
                         )
-                        if !candidates.isEmpty {
+                        return candidates.isEmpty ? nil : (item, candidates)
+                    }
+                    if compatible.isEmpty {
+                        TVAIDivider()
+                        TVAINoteRow(
+                            icon: "info.circle",
+                            tint: TVColor.textMuted,
+                            text: String(localized: "palveni_connect_source_no_matching_services")
+                        )
+                    } else {
+                        ForEach(compatible, id: \.0.id) { item, candidates in
                             TVAIDivider()
                             TVAIActionRow(
                                 icon: "plus.circle.fill",

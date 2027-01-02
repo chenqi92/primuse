@@ -367,8 +367,16 @@ struct PalveniConnectSettingsView: View {
                 }
                 .accessibilityElement(children: .combine)
                 if onAddSource != nil {
-                    ForEach(node.services, id: \.id) { item in
-                        iosNodeServiceRow(item, on: node)
+                    let compatible = node.services.filter { !candidateTypes(for: $0).isEmpty }
+                    if compatible.isEmpty {
+                        Text("palveni_connect_source_no_matching_services")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 14)
+                    } else {
+                        ForEach(compatible, id: \.id) { item in
+                            iosNodeServiceRow(item, on: node)
+                        }
                     }
                 }
             }
@@ -638,8 +646,16 @@ struct PalveniConnectSettingsView: View {
                         }
                     }
                     if onAddSource != nil {
-                        ForEach(node.services, id: \.id) { item in
-                            macNodeServiceRow(item, on: node)
+                        let compatible = node.services.filter { !candidateTypes(for: $0).isEmpty }
+                        if compatible.isEmpty {
+                            macNote(
+                                String(localized: "palveni_connect_source_no_matching_services"),
+                                tint: PMColor.textMuted
+                            )
+                        } else {
+                            ForEach(compatible, id: \.id) { item in
+                                macNodeServiceRow(item, on: node)
+                            }
                         }
                     }
                 }

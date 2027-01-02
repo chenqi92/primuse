@@ -243,4 +243,90 @@ struct PalveniConnectAccountPolicyTests {
         #expect(smbPrefill.name == "Home NAS")
         #expect(smbPrefill.binding.scheme == "http")
     }
+
+    @Test func nonMusicServicesAreExcludedFromCandidateTypes() {
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "fnvideo", serviceName: "飞牛影视", kind: "http"
+        ).isEmpty)
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "fnvideo", serviceName: "飞牛影视", kind: "fnvideo"
+        ).isEmpty)
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "immich", serviceName: "Immich", kind: "http"
+        ).isEmpty)
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "immich", serviceName: "Immich", kind: "immich"
+        ).isEmpty)
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "komga", serviceName: "Komga", kind: "http"
+        ).isEmpty)
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "komga", serviceName: "Komga", kind: "komga"
+        ).isEmpty)
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "fnmusic", serviceName: "飞牛音乐", kind: "http"
+        ) == [.fnMusic])
+        #expect(PalveniConnectServiceKindPolicy.candidateTypes(
+            serviceID: "fnos-audio", serviceName: "飞牛音乐", kind: "fnos"
+        ) == [.fnMusic])
+    }
+
+    @Test func deviceScopeSyncSendsExpectedRequestAndHandlesStatuses() async {
+        final class StubURLProtocol: URLProtocol, @unchecked Sendable {
+            nonisolated(unsafe) static var handler: ((URLRequest) throws -> (Int, Data))?
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                do {
+                    let (status, data) = try Self.handler!(request)
+                    let resp = HTTPURLResponse(
+                        url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil
+                    )!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                } catch {
+                    client?.urlProtocol(self, didFailWithError: error)
+                }
+            }
+            override func stopLoading() {}
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubURLProtocol.self]
+        let session = URLSession(configuration: config)
+
+        nonisolated(unsafe) var capturedURL: String?
+        nonisolated(unsafe) var capturedMethod: String?
+        nonisolated(unsafe) var capturedAuth: String?
+        StubURLProtocol.handler = { req in
+            capturedURL = req.url?.absoluteString
+            capturedMethod = req.httpMethod
+            capturedAuth = req.value(forHTTPHeaderField: "Authorization")
+            return (200, Data("{}".utf8))
+        }
+        let ok200 = await PalveniConnectDeviceScopeAPI.syncScopes(
+            ["app:primuse"],
+            controlURL: "https://connect.example.com/",
+            deviceID: "d_123",
+            sessionToken: "pcs_secret",
+            session: session
+        )
+        #expect(ok200)
+        #expect(capturedURL == "https://connect.example.com/v1/devices/d_123/scopes")
+        #expect(capturedMethod == "PUT")
+        #expect(capturedAuth == "Bearer pcs_secret")
+
+        StubURLProtocol.handler = { _ in (404, Data()) }
+        #expect(await PalveniConnectDeviceScopeAPI.syncScopes(
+            ["app:primuse"], controlURL: "https://connect.example.com",
+            deviceID: "d_123", sessionToken: "pcs_secret", session: session
+        ))
+
+        StubURLProtocol.handler = { _ in (500, Data()) }
+        #expect(!(await PalveniConnectDeviceScopeAPI.syncScopes(
+            ["app:primuse"], controlURL: "https://connect.example.com",
+            deviceID: "d_123", sessionToken: "pcs_secret", session: session
+        )))
+    }
 }

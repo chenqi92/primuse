@@ -258,10 +258,29 @@ extension PalveniConnectService {
         }
     }
 
+    private static var syncedAudienceKeys: Set<String> = []
+
+    func syncAppAudienceScopeIfNeeded(for client: ConnectClient) async {
+        guard let token = client.sessionToken(), !token.isEmpty,
+              let deviceID = try? keychain.deviceId(), !deviceID.isEmpty else { return }
+        let baseURL = client.currentControlUrl()
+        let key = "\(baseURL)|\(deviceID)|\(token)"
+        guard !Self.syncedAudienceKeys.contains(key) else { return }
+        if await PalveniConnectDeviceScopeAPI.syncScopes(
+            ["app:primuse"],
+            controlURL: baseURL,
+            deviceID: deviceID,
+            sessionToken: token
+        ) {
+            Self.syncedAudienceKeys.insert(key)
+        }
+    }
+
     func refreshNodes() async {
         guard let client, !isLoadingNodes else { return }
         isLoadingNodes = true
         defer { isLoadingNodes = false }
+        await syncAppAudienceScopeIfNeeded(for: client)
         do {
             nodes = try await client.nodes()
             nodesLoadedAt = Date()
@@ -507,6 +526,7 @@ extension PalveniConnectService {
         do {
             let device = try await client.registerDevice(name: trimmed, platform: Self.platform)
             try? keychain.setDeviceId(device.id)
+            await syncAppAudienceScopeIfNeeded(for: client)
         } catch {
             lastError = PalveniConnectEndpointPool.message(for: error)
         }

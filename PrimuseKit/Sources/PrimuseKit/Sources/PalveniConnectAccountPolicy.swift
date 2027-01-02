@@ -170,7 +170,7 @@ public enum PalveniConnectServiceKindPolicy {
         case "synology", "dsm": return keep([.synology, .synologyAudioStation])
         case "qnap": return keep([.qnap])
         case "ugreen": return keep([.ugreen])
-        case "fnmusic": return keep([.fnMusic])
+        case "fnmusic", "fnos": return keep([.fnMusic])
         case "daoliyu": return keep([.daoliyu])
         case "songloft": return keep([.songloft])
         case "audiobookshelf", "abs": return keep([.audiobookshelf])
@@ -189,6 +189,7 @@ public enum PalveniConnectServiceKindPolicy {
             let inferred = inferredProductTypes(in: haystack)
             let kept = keep(inferred)
             if !kept.isEmpty { return kept }
+            if isKnownNonMusicProduct(in: haystack) { return [] }
         }
 
         return allowed.filter { matches(kind: normalized, for: $0) }
@@ -264,8 +265,59 @@ public enum PalveniConnectServiceKindPolicy {
         return []
     }
 
+    private static func isKnownNonMusicProduct(in haystack: String) -> Bool {
+        haystack.contains("\u{98DE}\u{725B}\u{5F71}\u{89C6}")
+            || haystack.contains("fnvideo")
+            || haystack.contains("immich")
+            || haystack.contains("photoprism")
+            || haystack.contains("komga")
+            || haystack.contains("calibre-web")
+            || haystack.contains("calibre")
+    }
+
     private static func normalizedKind(_ kind: String) -> String {
         kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
+/// 向 Palveni Connect 控制端同步本机所属的应用分组(`PUT /v1/devices/{id}/scopes`)。
+public enum PalveniConnectDeviceScopeAPI {
+    private struct Body: Encodable {
+        let scopes: [String]
+    }
+
+    /// 返回 `true` 表示当前会话无需再试:更新成功(2xx)、旧控制端未实现(404),或票据会话已由服务端固定(403)。
+    @discardableResult
+    public static func syncScopes(
+        _ scopes: [String],
+        controlURL: String,
+        deviceID: String,
+        sessionToken: String,
+        session: URLSession = .shared
+    ) async -> Bool {
+        guard let base = PalveniConnectServerAddress.normalizedOrNil(controlURL),
+              !deviceID.isEmpty,
+              !sessionToken.isEmpty,
+              let encodedID = deviceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(base)/v1/devices/\(encodedID)/scopes"),
+              let payload = try? JSONEncoder().encode(Body(scopes: scopes)) else {
+            return false
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 5
+        request.setValue("Bearer \(sessionToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = payload
+        do {
+            let (_, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return false }
+            return (200..<300).contains(http.statusCode)
+                || http.statusCode == 404
+                || http.statusCode == 403
+        } catch {
+            return false
+        }
     }
 }
 

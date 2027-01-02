@@ -177,7 +177,9 @@ struct PalveniConnectPickerDiscoverySection: View {
                                 Image(systemName: PalveniConnectSourcesEntry.systemImage)
                                     .foregroundStyle(.teal)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("palveni_connect_nodes_empty")
+                                    Text(service.nodes.isEmpty
+                                        ? "palveni_connect_nodes_empty"
+                                        : "palveni_connect_source_no_matching_services")
                                     Text("palveni_connect_manage")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
@@ -241,6 +243,7 @@ struct PalveniConnectPickerDiscoverySection: View {
             } label: {
                 iosServiceLabel(entry, subtitle: "\(entry.node.name) · \(entry.item.kind)")
             }
+            .buttonStyle(.plain)
             .disabled(service.controlURL == nil)
         }
     }
@@ -327,7 +330,9 @@ struct PalveniConnectPickerDiscoverySection: View {
                             Image(systemName: PalveniConnectSourcesEntry.systemImage)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(PMColor.textMuted)
-                            Text("palveni_connect_nodes_empty")
+                            Text(service.nodes.isEmpty
+                                ? "palveni_connect_nodes_empty"
+                                : "palveni_connect_source_no_matching_services")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(PMColor.textMuted)
                         }

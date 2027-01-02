@@ -207,12 +207,19 @@ struct TVPalveniConnectTypePickerSection: View {
                 Spacer(minLength: 16)
                 Text(String(localized: "palveni_connect_sources_header")).tvFont(.rowTitle, weight: .bold)
                     .foregroundStyle(TVColor.text).lineLimit(1)
-                Text(verbatim: TVPalveniConnectSettingsView.summary).tvFont(.meta)
+                Text(verbatim: manageCardSubtitle).tvFont(.meta)
                     .foregroundStyle(TVColor.textMuted).lineLimit(1)
             }
             .padding(22).frame(height: 178, alignment: .topLeading).frame(maxWidth: .infinity, alignment: .leading)
             .background(focused ? TVColor.cardElev : TVColor.card)
         }
+    }
+
+    private var manageCardSubtitle: String {
+        if service.isSignedIn, entries.isEmpty, !service.nodes.isEmpty {
+            return String(localized: "palveni_connect_source_no_matching_services")
+        }
+        return TVPalveniConnectSettingsView.summary
     }
 
     private func select(_ entry: ServiceEntry, type: MusicSourceType) {
