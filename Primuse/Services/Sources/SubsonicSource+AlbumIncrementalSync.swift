@@ -1,5 +1,6 @@
 import Foundation
 import PrimuseKit
+import os
 
 /// Navidrome 先按原生变化记录逐张确认。变化不足以对账时，用专辑分页和本地账本找差异。
 /// 只有专辑比对也不能完成校验时，才把本轮交回完整歌曲走查。
@@ -54,9 +55,10 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
         // 同一轮里既有修改/新增线索又有删除时，总数净变化可能互相抵消（净变 0），也退回全专辑签名比对。
         if base.countComparable, let serverCount, libraryScope?.soleLibraryID != nil,
            excludedLibraryIDs.isEmpty, !targets.isEmpty, targets.count <= Self.maxDeltaAlbums {
+            var targeted: [LedgerFetchedAlbum] = []
             let candidate = try await ledgerDelta(
                 ledger: ledger, base: base, affected: targets.sorted(), missing: missing,
-                listing: nil, progress: progress
+                listing: nil, fetched: &targeted, progress: progress
             )
             let mixedAddAndDelete = !hinted.isEmpty && !candidate.outcome.removedSongIDs.isEmpty
             if candidate.outcome.songCount == serverCount, !mixedAddAndDelete {
@@ -64,25 +66,8 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
             }
         }
         if result == nil {
-            let check = UUID().uuidString
-            guard let listing = try await ledgerAlbumListing(
-                ledger: ledger, generation: check, committed: generation, serverCount: serverCount,
-                comparing: true, hinted: targets
-            ) else { throw ledgerFallback("album listing incomplete") }
-            let budget = min(Self.maxDeltaAlbums, SubsonicAlbumLedgerPlanner.refetchBudget(albumCount: listing.count))
-            guard listing.signatures.count <= budget else {
-                throw ledgerFallback("\(listing.signatures.count) of \(listing.count) album(s) changed, over the budget of \(budget)")
-            }
-            let vanished = try await Task.detached(priority: .utility) {
-                try ledger.vanishedAlbums(sourceID: sourceID, generation: check, limit: budget + 1)
-            }.value
-            let affected = Set(listing.signatures.keys).union(vanished).union(targets)
-            guard affected.count <= budget else {
-                throw ledgerFallback("\(affected.count) album(s) to refetch, over the budget of \(budget)")
-            }
-            result = try await ledgerDelta(
-                ledger: ledger, base: base, affected: affected.sorted(), missing: missing,
-                listing: listing, progress: progress
+            result = try await comparedDelta(
+                ledger: ledger, base: base, revision: revision, hinted: targets, missing: missing, progress: progress
             )
         }
         guard let result else { throw PagedSongCatalogError.unavailable }
@@ -157,11 +142,101 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
         let outcome: SubsonicAlbumLedgerPlanner.Outcome
     }
 
+    /// 一轮整份专辑比对做到哪了。切到后台、断线打断之后,服务端没再扫过就从这里接着比、接着拉,不从第一页重来。
+    /// 只在内存里:读到过哪些专辑记在账本那份打开的比对里,两边要对得上才接着用。
+    private struct AlbumComparison: Sendable {
+        let generation: String
+        let base: String
+        let revision: String?
+        let scopes: [String]
+        let hinted: Set<String>
+        var listing = LedgerListingProgress()
+        var isListed = false
+        var fetched: [LedgerFetchedAlbum] = []
+    }
+
+    /// 被打断的比对,按音乐源留着(换线路会换连接,所以不放在连接上);下一轮取走,用不上就丢。
+    private static let interruptedComparisons = OSAllocatedUnfairLock<[String: AlbumComparison]>(initialState: [:])
+    /// 留着等下一轮用的专辑至多带这么多首歌,再多的下一轮重拉。
+    private static let maxInterruptedSongs = 10_000
+
+    private func comparedDelta(
+        ledger: SubsonicAlbumLedgerStore, base: SubsonicAlbumLedgerStore.Committed, revision: String?,
+        hinted: Set<String>, missing: Set<String>, progress: SongCatalogChangeProgress?
+    ) async throws -> LedgerDelta {
+        if organizesByLibrary, libraryScope == nil { try await prepareLibraryScope(refreshing: false) }
+        var work = try await openComparison(ledger: ledger, base: base.generation, revision: revision, hinted: hinted)
+        do {
+            return try await comparedDelta(&work, ledger: ledger, base: base, missing: missing, progress: progress)
+        } catch {
+            if revision != nil, OperationCancellationPolicy.isCancellation(error) || SourceNetworkFailurePolicy.isNetworkFailure(error) {
+                var songs = 0
+                work.fetched = Array(work.fetched.prefix { album in
+                    songs += album.children?.count ?? 0
+                    return songs <= Self.maxInterruptedSongs
+                })
+                let interrupted = work, sourceID = self.sourceID
+                Self.interruptedComparisons.withLock { $0[sourceID] = interrupted }
+            }
+            throw error
+        }
+    }
+
+    private func openComparison(
+        ledger: SubsonicAlbumLedgerStore, base: String, revision: String?, hinted: Set<String>
+    ) async throws -> AlbumComparison {
+        let sourceID = self.sourceID, scopes = albumScopes
+        if let saved = Self.interruptedComparisons.withLock({ $0.removeValue(forKey: sourceID) }),
+           let revision, saved.revision == revision, saved.base == base, saved.scopes == scopes, hinted.isSubset(of: saved.hinted),
+           ledger.canResumeComparison(sourceID: sourceID, generation: saved.generation, base: base) {
+            plog("⚡️ Subsonic album ledger source=\(sourceID.prefix(8)): resuming after \(saved.listing.albums.count) album(s), "
+                 + "\(saved.fetched.count) already checked")
+            return saved
+        }
+        let generation = UUID().uuidString
+        try await Task.detached(priority: .utility) {
+            try ledger.beginComparison(sourceID: sourceID, generation: generation, base: base)
+        }.value
+        return AlbumComparison(generation: generation, base: base, revision: revision, scopes: scopes, hinted: hinted)
+    }
+
+    private func comparedDelta(
+        _ work: inout AlbumComparison, ledger: SubsonicAlbumLedgerStore, base: SubsonicAlbumLedgerStore.Committed,
+        missing: Set<String>, progress: SongCatalogChangeProgress?
+    ) async throws -> LedgerDelta {
+        let sourceID = self.sourceID, generation = work.generation
+        if !work.isListed {
+            guard try await readAlbumListing(
+                ledger: ledger, generation: generation, progress: &work.listing, comparing: true, hinted: work.hinted
+            ) else { throw ledgerFallback("album listing incomplete") }
+            work.isListed = true
+        }
+        let listing = work.listing.albums
+        let budget = min(Self.maxDeltaAlbums, SubsonicAlbumLedgerPlanner.refetchBudget(albumCount: listing.count))
+        guard listing.signatures.count <= budget else {
+            throw ledgerFallback("\(listing.signatures.count) of \(listing.count) album(s) changed, over the budget of \(budget)")
+        }
+        let vanished = try await Task.detached(priority: .utility) {
+            try ledger.vanishedAlbums(sourceID: sourceID, generation: generation, limit: budget + 1)
+        }.value
+        let affected = Set(listing.signatures.keys).union(vanished).union(work.hinted)
+        guard affected.count <= budget else {
+            throw ledgerFallback("\(affected.count) album(s) to refetch, over the budget of \(budget)")
+        }
+        return try await ledgerDelta(
+            ledger: ledger, base: base, affected: affected.sorted(), missing: missing,
+            listing: listing, fetched: &work.fetched, progress: progress
+        )
+    }
+
+    /// `fetched`:这一轮已经拉过的专辑,拉到的接着往里加,中途抛错时留给下一轮。
     private func ledgerDelta(
         ledger: SubsonicAlbumLedgerStore, base: SubsonicAlbumLedgerStore.Committed,
-        affected: [String], missing: Set<String>, listing: LedgerAlbumListing?, progress: SongCatalogChangeProgress?
+        affected: [String], missing: Set<String>, listing: LedgerAlbumListing?,
+        fetched partial: inout [LedgerFetchedAlbum], progress: SongCatalogChangeProgress?
     ) async throws -> LedgerDelta {
-        let fetched = try await ledgerFetchAlbums(affected, progress: progress)
+        try await ledgerFetchAlbums(affected, into: &partial, progress: progress)
+        let fetched = partial.sorted { $0.albumID < $1.albumID }
         let seen = fetched.flatMap { $0.children?.map(\.id) ?? [] }
         guard Set(seen).count == seen.count else { throw PagedSongCatalogError.snapshotChangedDuringPagination }
         let sourceID = self.sourceID
@@ -188,11 +263,17 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
         serverCount: Int?, onPage: AlbumLedgerPageHandler? = nil
     ) async throws -> Int? {
         try await connect()
-        guard let listing = try await ledgerAlbumListing(
-            ledger: ledger, generation: generation, committed: committed, serverCount: serverCount,
-            comparing: false, onPage: onPage
-        ) else { return nil }
+        if organizesByLibrary, libraryScope == nil { try await prepareLibraryScope(refreshing: false) }
         let sourceID = self.sourceID
+        try await Task.detached(priority: .utility) {
+            try ledger.beginListing(sourceID: sourceID, generation: generation,
+                                    committedGeneration: committed, serverItemCount: serverCount)
+        }.value
+        var read = LedgerListingProgress()
+        guard try await readAlbumListing(
+            ledger: ledger, generation: generation, progress: &read, comparing: false, onPage: onPage
+        ) else { return nil }
+        let listing = read.albums
         try Task.checkCancellation()
         try await Task.detached(priority: .utility) {
             try ledger.finishListing(sourceID: sourceID, generation: generation)
@@ -242,64 +323,76 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
     private static let maxDeltaAlbums = 5_000
     private static let cachedAlbumCount = 8_000
 
-    private struct LedgerAlbumListing {
+    private struct LedgerAlbumListing: Sendable {
         var count = 0
         var signatures: [String: String] = [:]
         var metadata: [String: ServerCatalogAlbumMetadata] = [:]
     }
 
-    private func ledgerAlbumListing(
-        ledger: SubsonicAlbumLedgerStore, generation: String, committed: String?, serverCount: Int?,
+    /// 专辑列表读到哪个库的哪一页。
+    private struct LedgerListingProgress: Sendable {
+        var scopeIndex = 0
+        var offset = 0
+        /// 这个库的 search3 不给专辑,改用 getAlbumList2。
+        var usesAlbumList = false
+        var albums = LedgerAlbumListing()
+    }
+
+    /// 从 `progress` 记着的那一页往下读到最后一页;每处理完一页才往前记。返回 false:列表读不全或前后对不上,用不了。
+    private func readAlbumListing(
+        ledger: SubsonicAlbumLedgerStore, generation: String, progress: inout LedgerListingProgress,
         comparing: Bool, hinted: Set<String> = [], onPage: AlbumLedgerPageHandler? = nil
-    ) async throws -> LedgerAlbumListing? {
-        if organizesByLibrary, libraryScope == nil { try await prepareLibraryScope(refreshing: false) }
+    ) async throws -> Bool {
         let sourceID = self.sourceID
-        try await Task.detached(priority: .utility) {
-            try ledger.beginListing(sourceID: sourceID, generation: generation,
-                                    committedGeneration: committed, serverItemCount: serverCount)
-        }.value
         let wide = SubsonicSearch3Policy.supportsWideAlbumSearch(isOpenSubsonic: isOpenSubsonic, serverType: serverType)
-        var listing = LedgerAlbumListing()
-        for scope in albumScopes {
-            var offset = 0
-            var usesSearch = wide
+        let scopes = albumScopes
+        while progress.scopeIndex < scopes.count {
+            let scope = scopes[progress.scopeIndex]
             while true {
                 try Task.checkCancellation()
-                guard let page = try await ledgerAlbumPage(offset: offset, scope: scope, search: usesSearch) else {
-                    guard usesSearch, offset == 0 else { return nil }
-                    usesSearch = false
+                let usesSearch = wide && !progress.usesAlbumList
+                guard let page = try await ledgerAlbumPage(offset: progress.offset, scope: scope, search: usesSearch) else {
+                    guard usesSearch, progress.offset == 0 else { return false }
+                    progress.usesAlbumList = true
                     continue
                 }
                 if page.isEmpty { break }
-                guard SubsonicCatalogPagingPolicy.isWithinSongLimit(listing.count + page.count) else { return nil }
-                let spill = !comparing && listing.count + page.count > Self.cachedAlbumCount
+                let count = progress.albums.count + page.count
+                guard SubsonicCatalogPagingPolicy.isWithinSongLimit(count) else { return false }
                 var signatures: [String: String] = [:]
                 var metadata: [String: ServerCatalogAlbumMetadata] = [:]
                 for entry in page {
                     let id = entry.summary.id
-                    guard !id.isEmpty, signatures[id] == nil else { return nil }
+                    guard !id.isEmpty, signatures[id] == nil else { return false }
                     signatures[id] = SubsonicAlbumSignature.signature(scope: scope, album: entry.raw)
                     metadata[id] = catalogAlbumMetadata(from: entry.summary, scope: scope)
                 }
-                let changed = try await Task.detached(priority: .utility) { [signatures, metadata] in
-                    try ledger.appendListing(sourceID: sourceID, generation: generation, signatures: signatures,
-                                             metadata: spill ? metadata : [:], comparing: comparing)
-                }.value
                 if comparing {
+                    let changed = try await Task.detached(priority: .utility) { [signatures] in
+                        try ledger.compareListing(sourceID: sourceID, generation: generation, signatures: signatures)
+                    }.value
                     for (id, signature) in signatures where changed.contains(id) || hinted.contains(id) {
-                        guard listing.signatures.count < Self.maxDeltaAlbums else { return nil }
-                        listing.signatures[id] = signature
-                        listing.metadata[id] = metadata[id]
+                        guard progress.albums.signatures.count < Self.maxDeltaAlbums else { return false }
+                        progress.albums.signatures[id] = signature
+                        progress.albums.metadata[id] = metadata[id]
                     }
-                } else if !spill {
-                    listing.metadata.merge(metadata) { _, new in new }
+                } else {
+                    let spill = count > Self.cachedAlbumCount
+                    try await Task.detached(priority: .utility) { [signatures, metadata] in
+                        try ledger.appendListing(sourceID: sourceID, generation: generation, signatures: signatures,
+                                                 metadata: spill ? metadata : [:])
+                    }.value
+                    if !spill { progress.albums.metadata.merge(metadata) { _, new in new } }
                 }
-                listing.count += page.count
-                offset += page.count
+                progress.albums.count = count
+                progress.offset += page.count
                 await onPage?()
             }
+            progress.scopeIndex += 1
+            progress.offset = 0
+            progress.usesAlbumList = false
         }
-        return listing
+        return true
     }
 
     /// 一页专辑;search3 的结果里压根没有 album 时返回 nil(调用方换 getAlbumList2)。
@@ -332,28 +425,34 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
         var signature: String? = nil
     }
 
-    private func ledgerFetchAlbums(_ albumIDs: [String], progress: SongCatalogChangeProgress?) async throws -> [LedgerFetchedAlbum] {
-        guard !albumIDs.isEmpty else { return [] }
+    /// 已经在 `results` 里的不再拉;拉到一张加一张,中途抛错时已拉到的都在。
+    private func ledgerFetchAlbums(
+        _ albumIDs: [String], into results: inout [LedgerFetchedAlbum], progress: SongCatalogChangeProgress?
+    ) async throws {
+        let wanted = Set(albumIDs)
+        results.removeAll { !wanted.contains($0.albumID) }
+        let done = Set(results.map(\.albumID))
+        let pending = albumIDs.filter { !done.contains($0) }
+        guard !albumIDs.isEmpty else { return }
         let total = albumIDs.count
-        progress?(0, total)
-        return try await withThrowingTaskGroup(of: LedgerFetchedAlbum.self) { group in
-            let initialCount = min(SubsonicCatalogPagingPolicy.legacyAlbumConcurrency, total)
-            for albumID in albumIDs.prefix(initialCount) {
+        progress?(results.count, total)
+        guard !pending.isEmpty else { return }
+        results.reserveCapacity(total)
+        try await withThrowingTaskGroup(of: LedgerFetchedAlbum.self) { group in
+            let initialCount = min(SubsonicCatalogPagingPolicy.legacyAlbumConcurrency, pending.count)
+            for albumID in pending.prefix(initialCount) {
                 group.addTask { [self] in try await ledgerFetchAlbum(albumID) }
             }
             var nextIndex = initialCount
-            var results: [LedgerFetchedAlbum] = []
-            results.reserveCapacity(total)
             while let result = try await group.next() {
                 results.append(result)
                 progress?(results.count, total)
-                if nextIndex < total {
-                    let albumID = albumIDs[nextIndex]
+                if nextIndex < pending.count {
+                    let albumID = pending[nextIndex]
                     nextIndex += 1
                     group.addTask { [self] in try await ledgerFetchAlbum(albumID) }
                 }
             }
-            return results.sorted { $0.albumID < $1.albumID }
         }
     }
 

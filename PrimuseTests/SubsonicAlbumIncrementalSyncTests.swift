@@ -444,6 +444,68 @@ final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
         XCTAssertEqual(server.albumListRequests, 102)
     }
 
+    /// 切到后台、断线打断之后再扫,从停下的那一页接着比、已经拉过的专辑不再拉;服务端又扫过就从头比。
+    func testInterruptedAlbumCheckContinuesUntilTheServerRescans() async throws {
+        server.extraAlbums = 10_000
+        let scanID = UUID()
+        try await source.beginCatalogEnrichment(scanID: scanID, revision: nil)
+        let count = try await source.recordAlbumListing(ledger: ledger, generation: "base", committed: nil, serverCount: 3)
+        XCTAssertEqual(count, 10_002)
+        let library = try await source.songCatalogPage(from: "/", offset: 0).songs.map(\.song)
+        await source.endCatalogEnrichment(scanID: scanID)
+        try ledger.recordWalk(sourceID: sourceID, generation: "base", members: library.map {
+            (SubsonicSongIdentityCarryPolicy.serverSongID(fromPath: $0.filePath) ?? "", $0.serverCatalogAlbum?.id)
+        })
+        let revision = try await source.stableSongCatalogRevision()
+        let marker = ServerCatalogSyncMarker(catalogRevision: try XCTUnwrap(revision), modifiedSince: server.now,
+                                             itemCount: library.count, albumLedgerGeneration: "base")
+        server.nativeEnabled = false
+        server.addAlbum("C", tracks: ["c1"])
+        server.addAlbum("D", tracks: ["d1", "d2"])
+        server.rescan()
+
+        // 读到第四页断线:前三页比过了,下一轮只读剩下的三页。
+        server.failingAlbumOffset = 6_000
+        var lists = server.albumListRequests
+        await assertNetworkFailure { _ = try await self.incremental(marker, library) }
+        XCTAssertEqual(server.albumListRequests, lists + 3)
+        server.failingAlbumOffset = nil
+        lists = server.albumListRequests
+        // 比完之后在拉专辑 D 时断线:列表和专辑 C 都留着。
+        server.failingAlbumID = "D"
+        await assertNetworkFailure { _ = try await self.incremental(marker, library) }
+        XCTAssertEqual(server.albumListRequests, lists + 3)
+        server.failingAlbumID = nil
+        lists = server.albumListRequests
+        let changes = try await incremental(marker, library)
+        XCTAssertEqual(server.albumListRequests, lists, "the finished listing is not read again")
+        XCTAssertTrue(server.getAlbumCalls.contains("D"))
+        XCTAssertEqual(Set(changes.upserts.map(\.song.title)), ["Track c1", "Track d1", "Track d2"])
+        XCTAssertEqual(changes.verifiedDeletedSongIDs, [])
+        XCTAssertEqual(changes.marker.itemCount, library.count + 3)
+
+        // 断在半路之后服务端又扫过:旧的进度不能用。
+        server.addAlbum("E", tracks: ["e1"])
+        server.rescan()
+        server.failingAlbumOffset = 2_000
+        await assertNetworkFailure { _ = try await self.incremental(changes.marker, library + changes.upserts.map(\.song)) }
+        server.failingAlbumOffset = nil
+        server.rescan()
+        lists = server.albumListRequests
+        let fresh = try await incremental(changes.marker, library + changes.upserts.map(\.song))
+        XCTAssertEqual(server.albumListRequests, lists + 6)
+        XCTAssertEqual(fresh.upserts.map(\.song.title), ["Track e1"])
+    }
+
+    private func assertNetworkFailure(line: UInt = #line, _ work: () async throws -> Void) async {
+        do {
+            try await work()
+            XCTFail("the interrupted check must report the lost connection", line: line)
+        } catch {
+            XCTAssertTrue(SourceNetworkFailurePolicy.isNetworkFailure(error), "\(error)", line: line)
+        }
+    }
+
     func testIncrementalRefusesWithoutTheCommittedLedger() async throws {
         let (library, marker) = try await walk(generation: "walk-1")
         server.rescan()
@@ -536,6 +598,17 @@ final class FakeNavidrome: @unchecked Sendable {
     private var _getAlbumCalls: [String] = []
     private var _albumListRequests = 0
     private var reportedMissing: String?
+    private var _failingAlbumOffset: Int?
+    private var _failingAlbumID: String?
+    /// 读专辑列表的这一页、拉这张专辑时断线,直到清掉。
+    var failingAlbumOffset: Int? {
+        get { lock.withLock { _failingAlbumOffset } }
+        set { lock.withLock { _failingAlbumOffset = newValue } }
+    }
+    var failingAlbumID: String? {
+        get { lock.withLock { _failingAlbumID } }
+        set { lock.withLock { _failingAlbumID = newValue } }
+    }
     private var _extraAlbums = 0
     var extraAlbums: Int {
         get { lock.withLock { _extraAlbums } }
@@ -707,16 +780,23 @@ final class FakeNavidromeURLProtocol: URLProtocol {
         case "getScanStatus.view": subsonic(server.scanStatus())
         case "search3.view":
             if value("songCount") == "0" {
-                subsonic(server.albumList(offset: Int(value("albumOffset") ?? "0") ?? 0))
+                let offset = Int(value("albumOffset") ?? "0") ?? 0
+                guard server.failingAlbumOffset != offset else { return loseConnection() }
+                subsonic(server.albumList(offset: offset))
             } else {
                 subsonic(server.songList(offset: Int(value("songOffset") ?? "0") ?? 0))
             }
         case "getAlbum.view":
             let id = value("id") ?? ""
+            guard server.failingAlbumID != id else { return loseConnection() }
             server.noteGetAlbum(id)
             subsonic(server.getAlbum(id))
         default: subsonic(["error": ["code": 70, "message": "Unsupported fixture"]])
         }
+    }
+
+    private func loseConnection() {
+        client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
     }
 
     private func subsonic(_ body: [String: Any]) {

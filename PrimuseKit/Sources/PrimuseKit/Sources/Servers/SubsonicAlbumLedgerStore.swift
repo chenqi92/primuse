@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SQLite3
 
 /// Subsonic 系按专辑增量同步的账本:每张专辑的指纹,与每首歌在哪张专辑(都按服务端 id 记)。
 ///
@@ -18,6 +19,8 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
     public enum Failure: Error, Equatable {
         /// 待写的增量不是基于当前转正的那一版。
         case staleBase
+        /// 同一张专辑在专辑列表里出现了两次(跨页重复、忽略偏移、不同库里的同名 id)。
+        case duplicateAlbum
     }
 
     public static let fileName = "subsonic-album-ledger.sqlite"
@@ -34,7 +37,18 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
         }
     }()
 
+    /// 一份正在读的专辑列表。只记读到过哪些专辑的 64 位指纹:十万张约 2–4 MB,读完、作废或换成下一份时放掉。
+    /// 进程没了它也没了,列表从头读(完整走查的列表本来就是这样)。
+    private struct OpenListing {
+        let generation: String
+        /// 增量比对的是哪一版账本;完整走查记列表时为 nil。
+        let base: String?
+        var seen: Set<Int> = []
+    }
+
     private let database: DatabaseQueue
+    private let listingsLock = NSLock()
+    private var openListings: [String: OpenListing] = [:]
     private static let walkKind = "walk"
     private static let listingKind = "listing"
     private static let deltaKind = "delta"
@@ -76,6 +90,16 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
         migrator.registerMigration("v2_paged_album_metadata") { db in
             try db.execute(sql: "ALTER TABLE ledgerPendingAlbums ADD COLUMN metadata BLOB")
         }
+        migrator.registerMigration("v3_appended_listing_pages") { db in
+            // 专辑 id 是随机串:一页两千张直接插进按 id 排的表,几乎每张都落在不同的页上,十万张专辑要写 1 GB。
+            // 先按读到的顺序追加在这里,读完再按 id 顺序一次写进待定区。
+            try db.execute(sql: """
+                CREATE TABLE ledgerListedAlbums (
+                    sourceID TEXT NOT NULL, albumID TEXT NOT NULL, signature TEXT NOT NULL, metadata BLOB
+                );
+                DROP INDEX ledgerPendingSongs_source;
+                """)
+        }
         try migrator.migrate(database)
     }
 
@@ -100,6 +124,20 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
     public func beginListing(sourceID: String, generation: String, committedGeneration: String?, serverItemCount: Int?) throws {
         try begin(sourceID: sourceID, generation: generation, committedGeneration: committedGeneration,
                   serverItemCount: serverItemCount, signatures: nil, kind: Self.listingKind)
+        setOpenListing(OpenListing(generation: generation, base: nil), sourceID: sourceID)
+    }
+
+    /// 增量比对:把服务端此刻的专辑列表一页页和 `base` 这一版账本比。全程只读,列表一行都不落盘;
+    /// 服务端常常重扫而专辑没变,以前每一轮都把整份列表写一遍再删掉。
+    public func beginComparison(sourceID: String, generation: String, base: String) throws {
+        guard try committed(sourceID: sourceID, generation: base) != nil else { throw Failure.staleBase }
+        setOpenListing(OpenListing(generation: generation, base: base), sourceID: sourceID)
+    }
+
+    /// 被打断的比对还能不能接着比:这一份还开着,基于的那一版账本也没换过。
+    public func canResumeComparison(sourceID: String, generation: String, base: String) -> Bool {
+        guard let open = openListing(sourceID: sourceID), open.generation == generation, open.base == base else { return false }
+        return ((try? database.read { try Self.committedHead($0, sourceID: sourceID) }) ?? nil)?.generation == base
     }
 
     private func begin(sourceID: String, generation: String, committedGeneration: String?, serverItemCount: Int?,
@@ -133,35 +171,92 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
             """, arguments: [sourceID, generation, listingKind]) == true else { throw Failure.staleBase }
     }
 
-    /// 一页一个事务。主键同时拦住跨页重复、忽略偏移和不同库的同名 ID。
-    /// 增量只返回本页指纹不同的 ID，完整走查把内存缓存以外的补全信息同页落盘。
+    private static func checkComparison(_ db: Database, sourceID: String, base: String) throws {
+        guard try committedHead(db, sourceID: sourceID)?.generation == base else { throw Failure.staleBase }
+    }
+
+    private func openListing(sourceID: String) -> OpenListing? {
+        listingsLock.withLock { openListings[sourceID] }
+    }
+
+    private func setOpenListing(_ listing: OpenListing?, sourceID: String) {
+        listingsLock.withLock { openListings[sourceID] = listing }
+    }
+
+    /// 这一页写完(或比完)才记;中途换成了别的一份就不再记。
+    private func noteListed(_ prints: [Int], sourceID: String, generation: String) {
+        listingsLock.withLock {
+            guard openListings[sourceID]?.generation == generation else { return }
+            openListings[sourceID]?.seen.formUnion(prints)
+        }
+    }
+
+    private static func fingerprint(_ id: String) -> Int {
+        var id = id
+        var hasher = Hasher()
+        id.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+        return hasher.finalize()
+    }
+
+    /// 读到过的专辑里有没有这一页的。同时拦住跨页重复、忽略偏移和不同库的同名 ID。
+    private func newPrints(_ ids: some Collection<String>, sourceID: String, generation: String) throws -> (prints: [Int], base: String?) {
+        let prints = ids.map(Self.fingerprint)
+        return try listingsLock.withLock {
+            guard let open = openListings[sourceID], open.generation == generation else { throw Failure.staleBase }
+            guard !prints.contains(where: open.seen.contains) else { throw Failure.duplicateAlbum }
+            return (prints, open.base)
+        }
+    }
+
+    /// 完整走查读到的一页专辑:一页一个事务,按读到的顺序追加。内存缓存以外的补全信息同页落盘。
     public func appendListing(
         sourceID: String, generation: String, signatures: [String: String],
-        metadata: [String: ServerCatalogAlbumMetadata] = [:], comparing: Bool
-    ) throws -> Set<String> {
+        metadata: [String: ServerCatalogAlbumMetadata] = [:]
+    ) throws {
+        let (prints, base) = try newPrints(signatures.keys, sourceID: sourceID, generation: generation)
+        guard base == nil else { throw Failure.staleBase }
         try database.write { db in
             try Self.checkListing(db, sourceID: sourceID, generation: generation)
             let insert = try db.cachedStatement(sql: """
-                INSERT INTO ledgerPendingAlbums (sourceID, albumID, signature, metadata) VALUES (?, ?, ?, ?)
+                INSERT INTO ledgerListedAlbums (sourceID, albumID, signature, metadata) VALUES (?, ?, ?, ?)
                 """)
-            let compare = try db.cachedStatement(sql: "SELECT signature FROM ledgerAlbums WHERE sourceID = ? AND albumID = ?")
-            var changed = Set<String>()
             let encoder = JSONEncoder()
             for (id, signature) in signatures {
                 let detail = try metadata[id].map { try encoder.encode($0) }
                 try insert.execute(arguments: [sourceID, id, signature, detail])
-                if comparing, try String.fetchOne(compare, arguments: [sourceID, id]) != signature { changed.insert(id) }
             }
+        }
+        noteListed(prints, sourceID: sourceID, generation: generation)
+    }
+
+    /// 增量比对的一页:返回本页里指纹和账本不同(或账本里没有)的专辑,不写盘。
+    public func compareListing(sourceID: String, generation: String, signatures: [String: String]) throws -> Set<String> {
+        let (prints, base) = try newPrints(signatures.keys, sourceID: sourceID, generation: generation)
+        guard let base else { throw Failure.staleBase }
+        let changed = try database.read { db in
+            try Self.checkComparison(db, sourceID: sourceID, base: base)
+            let compare = try db.cachedStatement(sql: "SELECT signature FROM ledgerAlbums WHERE sourceID = ? AND albumID = ?")
+            var changed = Set<String>()
+            for (id, signature) in signatures
+            where try String.fetchOne(compare, arguments: [sourceID, id]) != signature { changed.insert(id) }
             return changed
         }
+        noteListed(prints, sourceID: sourceID, generation: generation)
+        return changed
     }
 
     public func finishListing(sourceID: String, generation: String) throws {
         try database.write { db in
             try Self.checkListing(db, sourceID: sourceID, generation: generation)
+            try db.execute(sql: """
+                INSERT INTO ledgerPendingAlbums (sourceID, albumID, signature, metadata)
+                SELECT sourceID, albumID, signature, metadata FROM ledgerListedAlbums WHERE sourceID = ? ORDER BY albumID
+                """, arguments: [sourceID])
+            try db.execute(sql: "DELETE FROM ledgerListedAlbums WHERE sourceID = ?", arguments: [sourceID])
             try db.execute(sql: "UPDATE ledgerPendingHeads SET kind = ?, valid = 1 WHERE sourceID = ?",
                            arguments: [Self.walkKind, sourceID])
         }
+        setOpenListing(nil, sourceID: sourceID)
     }
 
     public func walkMetadata(sourceID: String, generation: String, albumIDs: Set<String>) throws -> [String: ServerCatalogAlbumMetadata] {
@@ -179,16 +274,21 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
         }
     }
 
-    /// 仅在所有专辑页都读完后查旧账本里消失的专辑。多读一条便可判断是否超出逐张确认的预算。
+    /// 仅在所有专辑页都比完后查旧账本里消失的专辑。多读一条便可判断是否超出逐张确认的预算。
     public func vanishedAlbums(sourceID: String, generation: String, limit: Int) throws -> [String] {
-        try database.read { db in
-            try Self.checkListing(db, sourceID: sourceID, generation: generation)
-            return try String.fetchAll(db, sql: """
-                SELECT a.albumID FROM ledgerAlbums a WHERE a.sourceID = ?
-                AND NOT EXISTS (SELECT 1 FROM ledgerPendingAlbums p
-                    WHERE p.sourceID = a.sourceID AND p.albumID = a.albumID)
-                ORDER BY a.albumID LIMIT ?
-                """, arguments: [sourceID, max(0, limit)])
+        guard let open = openListing(sourceID: sourceID), open.generation == generation, let base = open.base else {
+            throw Failure.staleBase
+        }
+        return try database.read { db in
+            try Self.checkComparison(db, sourceID: sourceID, base: base)
+            var vanished: [String] = []
+            let ids = try String.fetchCursor(
+                db, sql: "SELECT albumID FROM ledgerAlbums WHERE sourceID = ? ORDER BY albumID", arguments: [sourceID]
+            )
+            while vanished.count < limit, let id = try ids.next() {
+                if !open.seen.contains(Self.fingerprint(id)) { vanished.append(id) }
+            }
+            return vanished
         }
     }
 
@@ -234,12 +334,13 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
                       arguments: [sourceID, generation]
                   ),
                   serverItemCount == itemCount else { return false }
-            let recorded = try Int.fetchOne(
-                db,
-                sql: "SELECT COUNT(DISTINCT songID) FROM ledgerPendingSongs WHERE sourceID = ? AND albumID IS NOT NULL",
-                arguments: [sourceID]
-            ) ?? 0
-            return recorded == itemCount
+            // 不用 COUNT(DISTINCT):几十万个随机 id 会让 SQLite 在临时文件里建一棵树。
+            var songs = Set<Int>(minimumCapacity: itemCount)
+            let ids = try String.fetchCursor(
+                db, sql: "SELECT songID FROM ledgerPendingSongs WHERE sourceID = ? AND albumID IS NOT NULL", arguments: [sourceID]
+            )
+            while let id = try ids.next() { songs.insert(Self.fingerprint(id)) }
+            return songs.count == itemCount
         }
     }
 
@@ -330,10 +431,13 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
                 )
             }
         }
+        // 这一轮比完了:读到过哪些专辑不用再留。
+        setOpenListing(nil, sourceID: sourceID)
     }
 
     /// 源删掉了、或者账本不再可信时整源清掉。
     public func discard(sourceID: String) throws {
+        setOpenListing(nil, sourceID: sourceID)
         try database.write { db in
             try Self.clearPending(db, sourceID: sourceID)
             for table in ["ledgerSources", "ledgerAlbums", "ledgerSongs"] {
@@ -343,6 +447,17 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
     }
 
     // MARK: - 内部
+
+    /// 到现在往库文件写了多少页(不含回滚日志和排序的临时文件)。测试拿它守写入量:只算这条连接,不受别的用例影响。
+    func databasePagesWritten() throws -> Int {
+        try database.read { db in
+            var current: Int32 = 0, highest: Int32 = 0
+            guard sqlite3_db_status(db.sqliteConnection, SQLITE_DBSTATUS_CACHE_WRITE, &current, &highest, 0) == SQLITE_OK else {
+                throw DatabaseError(message: "cache statistics unavailable")
+            }
+            return Int(current)
+        }
+    }
 
     private func lookup(sourceID: String, keys: [String], column: String) throws -> [String: String] {
         guard !keys.isEmpty else { return [:] }
@@ -383,7 +498,7 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
     }
 
     private static func clearPending(_ db: Database, sourceID: String) throws {
-        for table in ["ledgerPendingHeads", "ledgerPendingAlbums", "ledgerPendingSongs"] {
+        for table in ["ledgerPendingHeads", "ledgerPendingAlbums", "ledgerPendingSongs", "ledgerListedAlbums"] {
             try db.execute(sql: "DELETE FROM \(table) WHERE sourceID = ?", arguments: [sourceID])
         }
     }
@@ -402,25 +517,8 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
         let kind: String = head["kind"]
         let countComparable: Bool
         if kind == walkKind {
-            for table in ["ledgerAlbums", "ledgerSongs"] {
-                try db.execute(sql: "DELETE FROM \(table) WHERE sourceID = ?", arguments: [sourceID])
-            }
-            try db.execute(
-                sql: """
-                    INSERT INTO ledgerAlbums (sourceID, albumID, signature)
-                    SELECT sourceID, albumID, signature FROM ledgerPendingAlbums
-                    WHERE sourceID = ? AND signature IS NOT NULL
-                    """,
-                arguments: [sourceID]
-            )
-            try db.execute(
-                sql: """
-                    INSERT OR REPLACE INTO ledgerSongs (sourceID, songID, albumID)
-                    SELECT sourceID, songID, albumID FROM ledgerPendingSongs
-                    WHERE sourceID = ? AND albumID IS NOT NULL ORDER BY rowid
-                    """,
-                arguments: [sourceID]
-            )
+            try replaceAlbums(db, sourceID: sourceID)
+            try replaceSongs(db, sourceID: sourceID)
             let songCount = try Int.fetchOne(
                 db, sql: "SELECT COUNT(*) FROM ledgerSongs WHERE sourceID = ?", arguments: [sourceID]
             ) ?? 0
@@ -475,5 +573,105 @@ public final class SubsonicAlbumLedgerStore: @unchecked Sendable {
         )
         try clearPending(db, sourceID: sourceID)
         return true
+    }
+
+    /// 走查版的专辑指纹换进正式表:只动不同的行。两张表都按专辑 id 排,逐行对照、按顺序写。
+    private static func replaceAlbums(_ db: Database, sourceID: String) throws {
+        try db.execute(
+            sql: """
+                DELETE FROM ledgerAlbums WHERE sourceID = ? AND NOT EXISTS (
+                    SELECT 1 FROM ledgerPendingAlbums p WHERE p.sourceID = ledgerAlbums.sourceID
+                    AND p.albumID = ledgerAlbums.albumID AND p.signature IS NOT NULL
+                )
+                """,
+            arguments: [sourceID]
+        )
+        try db.execute(
+            sql: """
+                INSERT OR REPLACE INTO ledgerAlbums (sourceID, albumID, signature)
+                SELECT p.sourceID, p.albumID, p.signature FROM ledgerPendingAlbums p
+                WHERE p.sourceID = ? AND p.signature IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM ledgerAlbums a WHERE a.sourceID = p.sourceID
+                    AND a.albumID = p.albumID AND a.signature = p.signature
+                )
+                ORDER BY p.albumID
+                """,
+            arguments: [sourceID]
+        )
+    }
+
+    /// 走查版的歌曲归属换进正式表。多数完整走查里几乎没有歌换专辑:先和正式表逐行比,变得不多就只写变了的;
+    /// 第一次建账本、或者变得太多时按 id 顺序整批换。歌曲 id 是随机串,照读到的顺序插,三十多万首要写 2 GB。
+    private static func replaceSongs(_ db: Database, sourceID: String) throws {
+        if let changes = try songChanges(db, sourceID: sourceID) {
+            let remove = try db.cachedStatement(sql: "DELETE FROM ledgerSongs WHERE sourceID = ? AND songID = ?")
+            for songID in changes.removed.sorted() { try remove.execute(arguments: [sourceID, songID]) }
+            let insert = try db.cachedStatement(
+                sql: "INSERT OR REPLACE INTO ledgerSongs (sourceID, songID, albumID) VALUES (?, ?, ?)"
+            )
+            for (songID, albumID) in changes.updated.sorted(by: { $0.key < $1.key }) {
+                try insert.execute(arguments: [sourceID, songID, albumID])
+            }
+            return
+        }
+        // 按专辑查的索引最后整个重建:它的顺序和歌曲 id 无关,边插边维护又是随机写。
+        try db.execute(sql: "DROP INDEX IF EXISTS ledgerSongs_album")
+        try db.execute(sql: "DELETE FROM ledgerSongs WHERE sourceID = ?", arguments: [sourceID])
+        // 漂移重读过的同一首歌以最后读到的为准。
+        try db.execute(
+            sql: """
+                INSERT OR REPLACE INTO ledgerSongs (sourceID, songID, albumID)
+                SELECT sourceID, songID, albumID FROM ledgerPendingSongs
+                WHERE sourceID = ? AND albumID IS NOT NULL ORDER BY songID, rowid
+                """,
+            arguments: [sourceID]
+        )
+        try db.execute(sql: "CREATE INDEX ledgerSongs_album ON ledgerSongs (sourceID, albumID)")
+    }
+
+    private struct SongChanges {
+        var updated: [String: String] = [:]
+        // crash-pattern: allow song-id-collection-property 至多 songChangeLimit 首(再多就整批换),一次转正里用完即丢
+        var removed: [String] = []
+    }
+
+    /// 逐行改一首约写几十 KB,整批换约写一两百 MB;变化超过这么多就整批换。
+    private static func songChangeLimit(recorded: Int) -> Int { max(500, recorded / 100) }
+
+    /// 走查记下的和正式表差在哪;还没有正式账本、或者差得太多时为 nil。
+    private static func songChanges(_ db: Database, sourceID: String) throws -> SongChanges? {
+        guard let recorded = try committedHead(db, sourceID: sourceID)?.songCount, recorded > 0 else { return nil }
+        let limit = songChangeLimit(recorded: recorded)
+        var changes = SongChanges()
+        var walked = Set<Int>(minimumCapacity: recorded)
+        let rows = try Row.fetchCursor(
+            db,
+            sql: """
+                SELECT p.songID, p.albumID, s.albumID FROM ledgerPendingSongs p
+                LEFT JOIN ledgerSongs s ON s.sourceID = p.sourceID AND s.songID = p.songID
+                WHERE p.sourceID = ? AND p.albumID IS NOT NULL ORDER BY p.rowid
+                """,
+            arguments: [sourceID]
+        )
+        while let row = try rows.next() {
+            let songID: String = row[0], albumID: String = row[1], previous: String? = row[2]
+            walked.insert(fingerprint(songID))
+            if previous == albumID {
+                // 同一首重读过:后读到的又和账本一致了。
+                if !changes.updated.isEmpty { changes.updated[songID] = nil }
+            } else {
+                changes.updated[songID] = albumID
+                guard changes.updated.count <= limit else { return nil }
+            }
+        }
+        let known = try String.fetchCursor(
+            db, sql: "SELECT songID FROM ledgerSongs WHERE sourceID = ?", arguments: [sourceID]
+        )
+        while let songID = try known.next() {
+            if walked.contains(fingerprint(songID)) { continue }
+            changes.removed.append(songID)
+            guard changes.updated.count + changes.removed.count <= limit else { return nil }
+        }
+        return changes
     }
 }

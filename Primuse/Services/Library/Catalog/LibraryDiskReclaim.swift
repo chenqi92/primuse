@@ -63,11 +63,12 @@ enum LibraryDiskReclaim {
         return "\(sizes.database)/\(sizes.wal)"
     }
 
-    /// 每次启动一行:三个库的文件大小/日志大小(只 stat,字节)。
+    /// 每次启动一行:这几个库的文件大小/日志大小(只 stat,字节)。
     nonisolated static func launchSizesLine(directory: URL) -> String {
         "🗄️ disk reclaim launch (bytes db/wal) catalog=\(describe(directory.appendingPathComponent("library-catalog.sqlite").path))"
             + " search=\(describe(directory.appendingPathComponent("library-search.sqlite").path))"
             + " staging=\(describe(directory.appendingPathComponent("paged-catalog-staging.sqlite").path))"
+            + " albumLedger=\(describe(directory.appendingPathComponent(SubsonicAlbumLedgerStore.fileName).path))"
     }
 
     nonisolated static func runLaunchPass(directory: URL = LibraryDiskReclaim.directory) async {
