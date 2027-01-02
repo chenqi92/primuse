@@ -591,6 +591,90 @@ final class SongFileRenameTests: XCTestCase {
         XCTAssertEqual(paths, Set(["/new.flac", "/new.lrc"]))
     }
 
+    // One name in its two Unicode spellings. Swift `==` cannot tell them apart; a byte-preserving server can.
+    private static let siblingNames = ["/caf\u{E9}.flac", "/cafe\u{301}.flac"]
+
+    private func siblingRename(_ connector: SiblingRenameFixture, stem: String) async -> (partial: Song?, files: [String], moves: Int) {
+        var partial: Song?
+        do {
+            _ = try await connector.renameSongFile(connector.song, stem: stem)
+            XCTFail("Expected the lost reply to surface")
+        } catch SongFileRenameError.partial(let result, _) { partial = result.song } catch { }
+        return await (partial, connector.listed, connector.moveCount)
+    }
+
+    func testSiblingOfTheSongDoesNotHideACommittedMove() async throws {
+        for (own, sibling) in zip(Self.siblingNames, Self.siblingNames.reversed()) {
+            for usesListing in [false, true] {
+                let connector = SiblingRenameFixture([(own, "audio"), (sibling, "other")], usesListing: usesListing,
+                    steps: [.init(replies: false), .init()])
+                let outcome = await siblingRename(connector, stem: "new")
+                XCTAssertNil(outcome.partial)
+                XCTAssertEqual(outcome.files, SiblingRenameFixture.describe([(own, "audio"), (sibling, "other")]))
+                XCTAssertEqual(outcome.moves, 2)
+            }
+        }
+    }
+
+    func testSiblingOfTheNewNameDoesNotHideACommittedRollback() async throws {
+        for (target, sibling) in zip(Self.siblingNames, Self.siblingNames.reversed()) {
+            let connector = SiblingRenameFixture([("/old.flac", "audio")],
+                steps: [.init(replies: false, after: [.add(sibling, "other")]), .init(replies: false)])
+            let outcome = await siblingRename(connector, stem: String(target.dropFirst().dropLast(5)))
+            XCTAssertNil(outcome.partial, "The library must not follow a name that now belongs to another file")
+            XCTAssertEqual(outcome.files, SiblingRenameFixture.describe([("/old.flac", "audio"), (sibling, "other")]))
+        }
+    }
+
+    func testSiblingOfTheNewNameIsNotTakenForTheMovedFile() async throws {
+        // The move never happened: another client took the file away and left a copy under the other spelling.
+        for (target, sibling) in zip(Self.siblingNames, Self.siblingNames.reversed()) {
+            for usesListing in [false, true] {
+                let connector = SiblingRenameFixture([("/old.flac", "audio")], usesListing: usesListing,
+                    steps: [.init(commits: false, after: [.rename("/old.flac", "/elsewhere.flac"), .add(sibling, "audio")])])
+                let outcome = await siblingRename(connector, stem: String(target.dropFirst().dropLast(5)))
+                XCTAssertNil(outcome.partial)
+                XCTAssertEqual(outcome.moves, 1)
+                XCTAssertEqual(outcome.files, SiblingRenameFixture.describe([("/elsewhere.flac", "audio"), (sibling, "audio")]))
+            }
+        }
+    }
+
+    func testSiblingOfTheSongIsNotTakenForTheRestoredFile() async throws {
+        for (own, sibling) in zip(Self.siblingNames, Self.siblingNames.reversed()) {
+            for usesListing in [false, true] {
+                let connector = SiblingRenameFixture([(own, "audio")], usesListing: usesListing, steps: [.init(replies: false),
+                    .init(commits: false, after: [.rename("/new.flac", "/elsewhere.flac"), .add(sibling, "audio")])])
+                let outcome = await siblingRename(connector, stem: "new")
+                XCTAssertNotNil(outcome.partial, "The song's own file was not restored")
+                XCTAssertEqual(outcome.partial.map { Array($0.filePath.utf8) }, Array(own.utf8), "Nothing is left at the new name")
+            }
+        }
+    }
+
+    func testSiblingDoesNotWeakenTheGuardAgainstChangedContents() async throws {
+        let (own, sibling) = (Self.siblingNames[0], Self.siblingNames[1])
+        // Edited right after the lost move: unconfirmed, so it is not moved back.
+        var connector = SiblingRenameFixture([(own, "audio"), (sibling, "other")],
+            steps: [.init(replies: false, after: [.change("/new.flac", "edited")])])
+        var outcome = await siblingRename(connector, stem: "new")
+        XCTAssertNil(outcome.partial)
+        XCTAssertEqual(outcome.moves, 1)
+        XCTAssertEqual(outcome.files, SiblingRenameFixture.describe([("/new.flac", "edited"), (sibling, "other")]))
+        // Edited just before the rollback: refused, and the library follows the listed file.
+        connector = SiblingRenameFixture([(own, "audio"), (sibling, "other")],
+            steps: [.init(replies: false), .init(before: [.change("/new.flac", "edited")])])
+        outcome = await siblingRename(connector, stem: "new")
+        XCTAssertEqual(outcome.partial?.filePath, "/new.flac")
+        XCTAssertEqual(outcome.files, SiblingRenameFixture.describe([("/new.flac", "edited"), (sibling, "other")]))
+        // Edited after a rollback whose reply was lost: not confirmed as restored, and the empty new name is not used.
+        connector = SiblingRenameFixture([(own, "audio"), (sibling, "other")],
+            steps: [.init(replies: false), .init(replies: false, after: [.change(own, "edited")])])
+        outcome = await siblingRename(connector, stem: "new")
+        XCTAssertEqual(outcome.partial.map { Array($0.filePath.utf8) }, Array(own.utf8))
+        XCTAssertEqual(outcome.files, SiblingRenameFixture.describe([(own, "edited"), (sibling, "other")]))
+    }
+
     @MainActor
     func testLibraryReplacementKeepsPlaylistAndLikedState() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -829,6 +913,74 @@ private actor RenameFixture: PathFileRenameConnector {
         files[to] = files.removeValue(forKey: from)
         if from == "/old.flac", failure == .lostReply { throw URLError(.networkConnectionLost) }
         if from == "/new.lrc", failure == .lostRollbackReply { throw URLError(.networkConnectionLost) }
+    }
+}
+
+/// An in-memory folder that compares names byte for byte. Each move call takes the next step;
+/// `before` and `after` are what other clients do around it.
+private actor SiblingRenameFixture: PathFileRenameConnector {
+    enum Edit: Sendable { case add(String, String), change(String, String), rename(String, String) }
+    struct Step: Sendable { var before: [Edit] = [], commits = true, replies = true, after: [Edit] = [] }
+    nonisolated let sourceID = "sibling-rename-fixture"
+    nonisolated let supportsSidecarWriting = true
+    nonisolated let song: Song
+    /// Looks a path up in the folder listing, as Synology does, instead of asking for that exact path.
+    let usesListing: Bool
+    private var files: [(path: String, revision: String)]
+    private var steps: [Step]
+    private(set) var moveCount = 0
+    var listed: [String] { Self.describe(files) }
+    /// Scalars rather than `String` equality, so that the two spellings compare as different.
+    static func describe(_ files: [(String, String)]) -> [String] {
+        files.map { "\($0.0.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")) = \($0.1)" }.sorted()
+    }
+    init(_ files: [(String, String)], usesListing: Bool = false, steps: [Step]) {
+        self.files = files.map { (path: $0.0, revision: $0.1) }
+        self.usesListing = usesListing
+        self.steps = steps
+        var song = Song(id: "stable-id", title: "Title", fileFormat: .flac, filePath: files[0].0, sourceID: sourceID, fileSize: 8)
+        song.revision = files[0].1
+        self.song = song
+    }
+    private func index(of path: String) -> Int? { files.firstIndex { $0.path.utf8.elementsEqual(path.utf8) } }
+    private func apply(_ edits: [Edit]) {
+        for edit in edits {
+            switch edit {
+            case .add(let path, let revision): files.append((path: path, revision: revision))
+            case .change(let path, let revision): if let index = index(of: path) { files[index].revision = revision }
+            case .rename(let path, let new): if let index = index(of: path) { files[index].path = new }
+            }
+        }
+    }
+    func connect() async throws {}
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] {
+        files.map { .init(name: ($0.path as NSString).lastPathComponent, path: $0.path,
+            isDirectory: false, size: 8, modifiedDate: Date(timeIntervalSince1970: 100), revision: $0.revision) }
+    }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+    func metadataWritebackState(for path: String) async throws -> EmbeddedMetadataRemoteFileState {
+        if usesListing { return try await listedMetadataWritebackState(for: path) }
+        guard let index = index(of: path) else { throw SourceError.fileNotFound(path) }
+        return .init(fileSize: 8, modifiedDate: Date(timeIntervalSince1970: 100), revision: files[index].revision)
+    }
+    func replaceMetadataFile(at path: String, with localURL: URL, expected: EmbeddedMetadataRemoteFileState) async throws {
+        throw SongFileRenameError.unsupported
+    }
+    func moveFileWithoutReplacing(from: String, to: String, expected: EmbeddedMetadataRemoteFileState) async throws {
+        moveCount += 1
+        let step = steps.isEmpty ? Step() : steps.removeFirst()
+        apply(step.before)
+        defer { apply(step.after) }
+        guard step.commits else { throw URLError(.networkConnectionLost) }
+        guard index(of: to) == nil else { throw POSIXError(.EEXIST) }
+        guard let index = index(of: from), files[index].revision == expected.revision else {
+            throw EmbeddedMetadataWritebackSourceError.conflict
+        }
+        files[index].path = to
+        if !step.replies { throw URLError(.networkConnectionLost) }
     }
 }
 

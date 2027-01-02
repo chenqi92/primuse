@@ -415,3 +415,112 @@ final class M4ATagWritebackTests: XCTestCase {
         XCTAssertTrue(onPlayback.isEmpty)
     }
 }
+
+/// Sources without a per-file lookup (Synology, QNAP, FTP) read a file's state from its folder listing,
+/// and replace the file only when that state still matches.
+final class ListedWritebackStateTests: XCTestCase {
+    /// One name in its two Unicode spellings. Swift `==` cannot tell them apart; a server can hold both.
+    private static let spellings = ["/Music/caf\u{E9}.flac", "/Music/cafe\u{301}.flac"]
+
+    func testReadsTheRequestedSpellingWhicheverIsListedFirst() async throws {
+        for (own, twin) in zip(Self.spellings, Self.spellings.reversed()) {
+            for listing in [[(own, "own"), (twin, "twin")], [(twin, "twin"), (own, "own")]] {
+                let state = try await ListedStateFixture(listing).metadataWritebackState(for: own)
+                XCTAssertEqual(state.revision, "own")
+            }
+        }
+    }
+
+    func testDoesNotBorrowAnotherEntryForAMissingFile() async {
+        let own = Self.spellings[0]
+        let others = [
+            ListedStateFixture([(Self.spellings[1], "same")]),
+            ListedStateFixture([(own, "same")], isDirectory: true),
+            ListedStateFixture([("/Other/caf\u{E9}.flac", "same")]),
+            ListedStateFixture([("/Music/Music/caf\u{E9}.flac", "same")]),
+            ListedStateFixture([("/Music/Caf\u{E9}.flac", "same")]),
+        ]
+        for fixture in others {
+            let state = try? await fixture.metadataWritebackState(for: own)
+            XCTAssertNil(state)
+        }
+    }
+
+    func testConflictingRevisionsForTheSamePathBlockWriteback() async {
+        let fixture = ListedStateFixture([("/Music/a.flac", "old"), ("//Music/a.flac", "new")])
+        do {
+            _ = try await fixture.metadataWritebackState(for: "/Music/a.flac")
+            XCTFail("Ambiguous revisions cannot authorize replacement")
+        } catch EmbeddedMetadataWritebackSourceError.conflict {
+        } catch {
+            XCTFail("Expected a conflict, got \(error)")
+        }
+    }
+
+    func testATwinInTheSameStateDoesNotApproveOverwritingAChangedFile() async throws {
+        for (own, twin) in zip(Self.spellings, Self.spellings.reversed()) {
+            let expected = ListedStateFixture.state("same")
+            // Another client replaced the file, or took it away, while the twin stayed as it was.
+            for listing in [[(twin, "same"), (own, "changed")], [(twin, "same")]] {
+                let fixture = ListedStateFixture(listing)
+                do {
+                    try await fixture.replaceMetadataFile(at: own, with: URL(fileURLWithPath: "/unused"), expected: expected)
+                    XCTFail("Overwrote a file that no longer matches")
+                } catch { }
+                let replaced = await fixture.replaced
+                XCTAssertEqual(replaced, [])
+            }
+            // An unrelated change to the twin does not block the write.
+            let fixture = ListedStateFixture([(twin, "changed"), (own, "same")])
+            try await fixture.replaceMetadataFile(at: own, with: URL(fileURLWithPath: "/unused"), expected: expected)
+            let replaced = await fixture.replaced
+            XCTAssertEqual(replaced, [own])
+        }
+    }
+
+    func testAcceptsTheSlashFormsThatConnectorsStoreAndList() async throws {
+        for (stored, listed) in [
+            ("/Music/a.flac", "/Music/a.flac"),
+            ("//Music/a.flac", "/Music/a.flac"), // QNAP: a share picked from the root listing
+            ("/Music/a.flac", "//Music/a.flac"),
+            ("/Music//a.flac", "/Music/a.flac"), // QNAP: a folder entered with a trailing slash
+            ("Music/a.flac", "/Music/a.flac"),
+            ("a.flac", "/a.flac"),
+        ] {
+            let state = try await ListedStateFixture([(listed, "own")]).metadataWritebackState(for: stored)
+            XCTAssertEqual(state.revision, "own", stored)
+        }
+    }
+}
+
+/// An in-memory folder listing, and a replace that checks the state first, as the three sources do.
+private actor ListedStateFixture: EmbeddedMetadataWritebackAdapter {
+    nonisolated let sourceID = "listed-state-fixture"
+    nonisolated let supportsSidecarWriting = true
+    private let listing: [(path: String, revision: String)]
+    private let isDirectory: Bool
+    private(set) var replaced: [String] = []
+    init(_ listing: [(String, String)], isDirectory: Bool = false) {
+        self.listing = listing.map { (path: $0.0, revision: $0.1) }
+        self.isDirectory = isDirectory
+    }
+    static func state(_ revision: String) -> EmbeddedMetadataRemoteFileState {
+        .init(fileSize: 8, modifiedDate: Date(timeIntervalSince1970: 100), revision: revision)
+    }
+    func connect() async throws {}
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] {
+        listing.map { .init(name: ($0.path as NSString).lastPathComponent, path: $0.path, isDirectory: isDirectory,
+            size: 8, modifiedDate: Date(timeIntervalSince1970: 100), revision: $0.revision) }
+    }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+    func metadataWritebackState(for path: String) async throws -> EmbeddedMetadataRemoteFileState {
+        try await listedMetadataWritebackState(for: path)
+    }
+    func replaceMetadataFile(at path: String, with localURL: URL, expected: EmbeddedMetadataRemoteFileState) async throws {
+        guard expected.matches(try await metadataWritebackState(for: path)) else { throw EmbeddedMetadataWritebackSourceError.conflict }
+        replaced.append(path)
+    }
+}

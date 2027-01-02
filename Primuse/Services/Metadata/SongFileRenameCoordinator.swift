@@ -125,8 +125,7 @@ enum SongFileRenameCoordinator {
                     // A server may commit MOVE and lose its reply. Reconcile
                     // the same directory before deciding which moves to undo.
                     if let listing = try? await connector.listFiles(at: directory),
-                       !listing.contains(where: { $0.path == move.from }),
-                       listing.contains(where: { $0.path == move.to }),
+                       !lists(listing, move.from), lists(listing, move.to),
                        let state = try? await connector.renameFileState(at: move.to),
                        state.matches(states[move.from]!) {
                         completed.append(move)
@@ -137,26 +136,29 @@ enum SongFileRenameCoordinator {
         } catch {
             let rollbackMoves = completed
             let rollbackStates = states
-            let remaining = await Task {
+            let (remaining, located) = await Task {
                 var remaining = rollbackMoves
+                // Moves whose new name can still be published: nothing has shown it to be empty.
+                var located = rollbackMoves
                 for move in rollbackMoves.reversed() {
                     do {
                         try await connector.moveFileWithoutReplacing(from: move.to, to: move.from, expected: rollbackStates[move.from]!)
                         remaining.removeAll { $0 == move }
                     } catch {
-                        if let listing = try? await connector.listFiles(at: directory),
-                           listing.contains(where: { $0.path == move.from }),
-                           !listing.contains(where: { $0.path == move.to }),
+                        guard let listing = try? await connector.listFiles(at: directory),
+                              !lists(listing, move.to) else { continue }
+                        located.removeAll { $0 == move }
+                        if lists(listing, move.from),
                            let state = try? await connector.renameFileState(at: move.from),
                            state.matches(rollbackStates[move.from]!) {
                             remaining.removeAll { $0 == move }
                         }
                     }
                 }
-                return remaining
+                return (remaining, located)
             }.value
             if remaining.isEmpty { throw error }
-            var result = result(for: song, moves: remaining)
+            var result = result(for: song, moves: remaining.filter(located.contains))
             result.notice = String(localized: "song_file_rename_partial") + "\n" + error.localizedDescription
             throw SongFileRenameError.partial(result, result.notice!)
         }
@@ -173,6 +175,12 @@ enum SongFileRenameCoordinator {
             result.notice = String(localized: "song_file_rename_readback")
         }
         return result
+    }
+
+    /// Byte for byte: `==` also matches the other Unicode spelling (NFC, NFD) of a path,
+    /// which on many servers is a different file.
+    private static func lists(_ listing: [RemoteFileItem], _ path: String) -> Bool {
+        listing.contains { $0.path.utf8.elementsEqual(path.utf8) }
     }
 
     private static func result(for song: Song, moves: [AudioFileRenamePlan.Move]) -> SongFileRenameResult {

@@ -548,12 +548,21 @@ extension EmbeddedMetadataWritebackAdapter {
     ) async throws -> EmbeddedMetadataRemoteFileState {
         let parent = (path as NSString).deletingLastPathComponent
         let directory = parent.isEmpty ? rootPath : parent
-        let name = (path as NSString).lastPathComponent
-        guard let item = try await listFiles(at: directory).first(where: {
-            $0.path == path || ($0.name == name && !$0.isDirectory)
-        }) else {
-            throw SourceError.fileNotFound(path)
+        // Compared as bytes: `==` also matches the other Unicode spelling (NFC, NFD) of a name, and
+        // that file's state would approve replacing this one. Only slashes may differ: QNAP lists a
+        // share picked from the root as `//Share`, and the stored path keeps that form.
+        func components(_ path: String) -> [[UInt8]] {
+            path.utf8.split(separator: UInt8(ascii: "/")).map(Array.init)
         }
+        let target = components(parent.isEmpty ? rootPath + "/" + path : path)
+        var match: RemoteFileItem?
+        for entry in try await listFiles(at: directory) where !entry.isDirectory {
+            guard let name = target.last, entry.name.utf8.elementsEqual(name),
+                  components(entry.path) == target else { continue }
+            guard match == nil else { throw EmbeddedMetadataWritebackSourceError.conflict }
+            match = entry
+        }
+        guard let item = match else { throw SourceError.fileNotFound(path) }
         return EmbeddedMetadataRemoteFileState(
             fileSize: item.size,
             modifiedDate: item.modifiedDate,
