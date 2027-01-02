@@ -16875,7 +16875,7 @@ extension SourceManager {
         lyrics: EmbeddedLyricsEdit,
         policy: EmbeddedAssetWritePolicy,
         for song: Song
-    ) async throws -> (song: Song, unchanged: Bool, lyricsHandling: EmbeddedAssetLyricsHandling) {
+    ) async throws -> (song: Song, unchanged: Bool, lyricsHandling: EmbeddedAssetLyricsHandling, previousTags: EmbeddedMetadataVerification?) {
         let outcome = try await replaceEmbeddedAssetsReporting(
             of: song, coverData: coverData, lyrics: lyrics, policy: policy
         )
@@ -17048,7 +17048,7 @@ extension SourceManager {
         comment: EmbeddedLyricsEdit = .keep,
         policy: EmbeddedAssetWritePolicy?,
         pictureEdits: [String: Data] = [:]
-    ) async throws -> (song: Song, unchanged: Bool, lyricsHandling: EmbeddedAssetLyricsHandling) {
+    ) async throws -> (song: Song, unchanged: Bool, lyricsHandling: EmbeddedAssetLyricsHandling, previousTags: EmbeddedMetadataVerification?) {
         guard !(await isReadOnlySource(id: song.sourceID)) else { throw SourceFileMutationError.readOnly }
         let connector = try await connectorForSong(song)
         // The file may already have reached the replace stage when a later
@@ -17089,7 +17089,7 @@ extension SourceManager {
                 // 歌词编辑器接着保存时，这次换掉的文件身份算 Primuse 自己写的，不当成「编辑期间被改过」。
                 LyricsWriteback.recordOwnAudioWrite(updated)
             }
-            return (updated, result.assetsUnchanged, result.assetLyrics)
+            return (updated, result.assetsUnchanged, result.assetLyrics, result.previousTags)
         } catch let error as EmbeddedMetadataReplacementReadbackError {
             var relocated = song
             relocated.filePath = error.filePath

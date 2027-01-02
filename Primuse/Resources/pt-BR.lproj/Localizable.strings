@@ -6065,7 +6065,7 @@
 
 "restore_file_tags" = "Restaurar tags do arquivo";
 "restore_file_tags_confirm" = "Restaurar";
-"restore_file_tags_message" = "Títulos, artistas, álbuns, anos e outras tags que você editou ou buscou para este álbum voltam às tags dos arquivos de música. Músicas de fontes de servidor são restauradas na próxima sincronização.";
+"restore_file_tags_message" = "Títulos, artistas, álbuns, anos e outras tags que você editou ou buscou para este álbum voltam às tags dos arquivos de música. Músicas de fontes de servidor são restauradas na próxima sincronização. As capas que você escolheu ou buscou voltam à capa do arquivo, se ele tiver uma.";
 "search_prompt_with_apple_music" = "Pesquisar na sua biblioteca e no Apple Music";
 "search_placeholder_library" = "Pesquisar na biblioteca";
 
@@ -8444,6 +8444,17 @@
 "scrape_progress_title_writing" = "Gravando resultados";
 "scrape_progress_title_searching" = "Buscando dados";
 "scrape_progress_title_done" = "Tudo gravado";
+"scrape_undo" = "Desfazer busca de metadados";
+"scrape_undo_confirm_message" = "A capa, as tags e a letra voltam a ser como eram antes da busca, inclusive o que foi gravado na fonte de música. O que você mudou depois continua como está.";
+"scrape_undo_tv_confirm_message" = "A capa, as tags e a letra voltam a ser como eram antes da busca neste Apple TV. O que foi mudado depois continua como está.";
+"scrape_undo_title_running" = "Desfazendo a busca";
+"scrape_undo_title_done" = "Busca desfeita";
+"scrape_undo_state_done" = "Restaurado";
+"scrape_undo_state_kept" = "Alterado depois da busca; mantido como está";
+"scrape_undo_source_changed" = "O arquivo na fonte de música pode ter mudado desde a busca, por isso não foi alterado.";
+"scrape_undo_source_left" = "Parte do que foi gravado não pode ser removida automaticamente da fonte de música.";
+"scrape_undo_cover_missing" = "A capa anterior não está mais neste dispositivo.";
+"scrape_undo_unavailable" = "Não há busca de metadados para desfazer nesta música.";
 "scrape_progress_title_found" = "Busca concluída";
 "scrape_progress_title_failed" = "Alguns itens não foram gravados";
 "scrape_progress_title_nothing" = "Nada novo encontrado";

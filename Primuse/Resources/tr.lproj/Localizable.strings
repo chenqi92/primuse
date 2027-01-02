@@ -6065,7 +6065,7 @@
 
 "restore_file_tags" = "Dosya etiketlerini geri yükle";
 "restore_file_tags_confirm" = "Geri yükle";
-"restore_file_tags_message" = "Bu albüm için düzenlediğin veya çektiğin başlık, sanatçı, albüm, yıl ve diğer etiketler müzik dosyalarındaki etiketlere döner. Sunucu kaynaklarındaki şarkılar bir sonraki eşitlemede geri yüklenir.";
+"restore_file_tags_message" = "Bu albüm için düzenlediğin veya çektiğin başlık, sanatçı, albüm, yıl ve diğer etiketler müzik dosyalarındaki etiketlere döner. Sunucu kaynaklarındaki şarkılar bir sonraki eşitlemede geri yüklenir. Seçtiğin veya bulduğun kapaklar, dosyada kapak varsa ona döner.";
 "search_prompt_with_apple_music" = "Arşivinde ve Apple Music'te ara";
 "search_placeholder_library" = "Arşivde ara";
 
@@ -8444,6 +8444,17 @@
 "scrape_progress_title_writing" = "Sonuçlar yazılıyor";
 "scrape_progress_title_searching" = "Veriler bulunuyor";
 "scrape_progress_title_done" = "Tümü yazıldı";
+"scrape_undo" = "Üst veri aramasını geri al";
+"scrape_undo_confirm_message" = "Kapak, etiketler ve şarkı sözleri, müzik kaynağına yazılanlar dahil, aramadan önceki hâline döner. Sonradan değiştirdiklerin olduğu gibi kalır.";
+"scrape_undo_tv_confirm_message" = "Bu Apple TV’deki kapak, etiketler ve şarkı sözleri aramadan önceki hâline döner. Sonradan yapılan değişiklikler olduğu gibi kalır.";
+"scrape_undo_title_running" = "Arama geri alınıyor";
+"scrape_undo_title_done" = "Arama geri alındı";
+"scrape_undo_state_done" = "Geri yüklendi";
+"scrape_undo_state_kept" = "Aramadan sonra değiştirildi, olduğu gibi bırakıldı";
+"scrape_undo_source_changed" = "Müzik kaynağındaki dosya aramadan sonra değişmiş olabilir; bu yüzden dokunulmadı.";
+"scrape_undo_source_left" = "Yazılanların bir kısmı müzik kaynağından otomatik olarak kaldırılamıyor.";
+"scrape_undo_cover_missing" = "Önceki kapak artık bu aygıtta değil.";
+"scrape_undo_unavailable" = "Bu şarkı için geri alınacak bir arama yok.";
 "scrape_progress_title_found" = "Arama tamamlandı";
 "scrape_progress_title_failed" = "Bazı öğeler yazılamadı";
 "scrape_progress_title_nothing" = "Yeni bir şey bulunamadı";

@@ -6160,7 +6160,7 @@
 
 "restore_file_tags" = "ファイルのタグに戻す";
 "restore_file_tags_confirm" = "戻す";
-"restore_file_tags_message" = "このアルバムで手動編集やスクレイピングで変更したタイトル・アーティスト・アルバム・年などを、音楽ファイルのタグに戻します。サーバーソースの曲は次回の同期で戻ります。";
+"restore_file_tags_message" = "このアルバムで手動編集やスクレイピングで変更したタイトル・アーティスト・アルバム・年などを、音楽ファイルのタグに戻します。サーバーソースの曲は次回の同期で戻ります。ファイルにアートワークがある場合は、選んだアートワークや取得したアートワークもファイルのものに戻ります。";
 "search_prompt_with_apple_music" = "ライブラリと Apple Music を検索";
 "search_placeholder_library" = "ライブラリを検索";
 
@@ -8539,6 +8539,17 @@
 "scrape_progress_title_writing" = "取得結果を書き込み中";
 "scrape_progress_title_searching" = "取得中";
 "scrape_progress_title_done" = "書き込み完了";
+"scrape_undo" = "取得を取り消す";
+"scrape_undo_confirm_message" = "アートワーク・タグ・歌詞を、取得する前の状態に戻します。音楽ソースに書き込んだ内容も元に戻します。その後に自分で変更した内容はそのまま残ります。";
+"scrape_undo_tv_confirm_message" = "この Apple TV のアートワーク・タグ・歌詞を、取得する前の状態に戻します。その後に変更した内容はそのまま残ります。";
+"scrape_undo_title_running" = "取得を取り消し中";
+"scrape_undo_title_done" = "取得を取り消しました";
+"scrape_undo_state_done" = "元に戻しました";
+"scrape_undo_state_kept" = "取得後に変更されているため、そのままにしました";
+"scrape_undo_source_changed" = "音楽ソースのファイルは取得後に変更された可能性があるため、そのままにしました。";
+"scrape_undo_source_left" = "音楽ソースに書き込んだ内容の一部は、自動では取り除けません。";
+"scrape_undo_cover_missing" = "以前のアートワークはこのデバイスに残っていません。";
+"scrape_undo_unavailable" = "この曲には取り消せる取得がありません。";
 "scrape_progress_title_found" = "取得完了";
 "scrape_progress_title_failed" = "一部を書き込めませんでした";
 "scrape_progress_title_nothing" = "新しい情報は見つかりませんでした";

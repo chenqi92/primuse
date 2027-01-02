@@ -5929,7 +5929,7 @@
 
 "restore_file_tags" = "Restore File Tags";
 "restore_file_tags_confirm" = "Restore";
-"restore_file_tags_message" = "Titles, artists, albums, years and other tags you edited or scraped for this album go back to the tags in the music files. Songs from server sources are restored at the next sync.";
+"restore_file_tags_message" = "Titles, artists, albums, years and other tags you edited or scraped for this album go back to the tags in the music files. Songs from server sources are restored at the next sync. Covers you picked or scraped go back to the cover in the file, if it has one.";
 "search_prompt_with_apple_music" = "Search your library and Apple Music";
 "search_placeholder_library" = "Search your library";
 
@@ -8307,6 +8307,17 @@
 "scrape_progress_title_writing" = "Writing Scrape Results";
 "scrape_progress_title_searching" = "Scraping";
 "scrape_progress_title_done" = "All Written";
+"scrape_undo" = "Undo Scrape";
+"scrape_undo_confirm_message" = "The cover, tags and lyrics go back to how they were before the scrape, including what was written to the music source. Anything you changed afterwards stays as it is.";
+"scrape_undo_tv_confirm_message" = "The cover, tags and lyrics go back to how they were before the scrape on this Apple TV. Anything changed afterwards stays as it is.";
+"scrape_undo_title_running" = "Undoing Scrape";
+"scrape_undo_title_done" = "Scrape Undone";
+"scrape_undo_state_done" = "Restored";
+"scrape_undo_state_kept" = "Changed after the scrape, left as it is";
+"scrape_undo_source_changed" = "The file in the music source may have changed since the scrape, so it was left alone.";
+"scrape_undo_source_left" = "Some of what the scrape wrote can’t be taken back out of the music source automatically.";
+"scrape_undo_cover_missing" = "The earlier cover is no longer on this device.";
+"scrape_undo_unavailable" = "There is no scrape left to undo for this song.";
 "scrape_progress_title_found" = "Scrape Complete";
 "scrape_progress_title_failed" = "Some Items Weren’t Written";
 "scrape_progress_title_nothing" = "Nothing New Found";

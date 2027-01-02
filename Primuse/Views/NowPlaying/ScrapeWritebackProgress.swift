@@ -72,6 +72,8 @@ extension ScrapeWritebackCenter {
         case manual
         /// 播放页「暂无歌词」那颗按钮：查找并直接写入。
         case automatic
+        /// 「撤销刮削」：放回刮削之前的样子（`ScrapeWritebackProgress+Undo.swift`）。
+        case undo
     }
 
     struct Job: Identifiable, Sendable {
@@ -132,15 +134,20 @@ extension ScrapeWritebackCenter {
         if draft.selected.keys.contains(where: { ScrapeField.tags.contains($0) }) {
             steps.append(Step(kind: .metadata, state: .waiting))
         }
-        let job = Job(kind: .manual, song: draft.original, steps: steps)
+        enqueue(Job(kind: .manual, song: draft.original, steps: steps)) { [weak self] jobID in
+            await self?.runManual(jobID: jobID, write: write)
+        }
+    }
+
+    /// 排到队尾，前一个写完才开始。`run` 自己负责 `finish`。
+    func enqueue(_ job: Job, run: @escaping @MainActor (UUID) async -> Void) {
         cleanupTask?.cancel()
         jobs.append(job)
         isExpanded = true
-        let jobID = job.id
         let previous = tail
-        tail = Task { @MainActor [weak self] in
+        tail = Task { @MainActor in
             await previous?.value
-            await self?.runManual(jobID: jobID, write: write)
+            await run(job.id)
         }
     }
 
@@ -153,6 +160,7 @@ extension ScrapeWritebackCenter {
         // 排队期间前一个任务可能改过这一行（比如嵌入过歌词换了文件身份），从最新的那一行开始。
         let song = lib.storedSong(id: draft.original.id) ?? draft.original
         let songID = song.id
+        let undo = await ScrapeUndoCapture.begin(for: song)
         let selectedTags = Set(draft.selected.keys).intersection(ScrapeField.tags)
         let tagsSelected = !selectedTags.isEmpty
         var localTags: Set<ScrapeField> = []
@@ -178,7 +186,7 @@ extension ScrapeWritebackCenter {
             setState(.running, for: .lyrics, in: jobID)
             let wordLevel = lines.filter { $0.isWordLevel }.count
             plog("👉 ScrapeWriteback lyrics=\(lines.count) wordLevelLines=\(wordLevel) firstSyllables=\(lines.first?.syllables?.count ?? -1)")
-            switch await Self.writeLyrics(lines, for: song, write: write) {
+            switch await Self.writeLyrics(lines, for: song, write: write, undo: undo) {
             case .success(let saved):
                 savedLyricsSong = saved.song
                 if matchesOpenedFile, let savedSong = saved.song { tagTarget = LyricsWriteback.EditTarget(savedSong) }
@@ -249,6 +257,8 @@ extension ScrapeWritebackCenter {
         if tagsSelected { setState(.done, for: .metadata, in: jobID) }
         update(jobID) { $0.song = appliedFinal }
         write.onApplied(appliedFinal)
+        // 本机这部分已经改完：先留底，写音乐源中途被打断也撤得回来；写完再补上音乐源原来的样子。
+        await ScrapeUndoStore.shared.finish(undo, after: appliedFinal)
 
         guard hasSourceStep else { return }
         let needsCover = coverData != nil
@@ -260,13 +270,15 @@ extension ScrapeWritebackCenter {
                 cover: coverData
             )
             await Self.writeMediaServer(request, state: { setState($0, for: .source, in: jobID) }) { payload in
-                await sm.writeScrapedMetadataToMediaServer(original: current, updated: updated, coverData: payload, lyricsLines: nil)
+                let result = await sm.writeScrapedMetadataToMediaServer(original: current, updated: updated, coverData: payload, lyricsLines: nil)
+                await undo.noteServer(tags: result.metadataWritten, cover: result.coverWritten)
+                return result
             }
         } else if (supportsSidecarCover && needsCover) || !localTags.isEmpty {
             setState(.running, for: .source, in: jobID)
             let outcome = await Self.writeFileMetadata(
                 coverData: supportsSidecarCover ? coverData : nil, selectedTags: localTags, tagTarget: tagTarget,
-                for: appliedFinal, sourceManager: sm, library: lib
+                for: appliedFinal, sourceManager: sm, library: lib, undo: undo
             )
             switch outcome {
             case .written:
@@ -280,6 +292,7 @@ extension ScrapeWritebackCenter {
             // 封面没准备好、标签也没变：没有要写回的东西。
             update(jobID) { $0.steps.removeAll { $0.kind == .source } }
         }
+        await ScrapeUndoStore.shared.finish(undo, after: lib.storedSong(id: songID) ?? appliedFinal)
     }
 
     static func writeMediaServer(
@@ -305,7 +318,7 @@ extension ScrapeWritebackCenter {
     }
 
     private static func writeLyrics(
-        _ lines: [LyricLine], for song: Song, write: ManualWrite
+        _ lines: [LyricLine], for song: Song, write: ManualWrite, undo: ScrapeUndoCapture
     ) async -> Result<(song: Song?, embedFailure: String?), WriteFailure> {
         let sm = write.sourceManager
         let store = write.sourcesStore
@@ -335,6 +348,10 @@ extension ScrapeWritebackCenter {
         )
         guard outcome.succeeded else {
             return .failure(WriteFailure(state: lyricsFailureState(outcome)))
+        }
+        if outcome.persistence != .localOnly {
+            let embedded = await sm.lyricsEmbeddingMode(for: song) != .off && outcome.persistence != .mediaServer
+            await undo.noteLyrics(LyricsWriteback.sourceBefore(payload.sourceSnapshot), embedded: embedded)
         }
         if let embeddedCopyError = outcome.embeddedCopyError {
             // 歌词文件与缓存都已落地，随身副本失败不回滚，但要让用户看到。
@@ -460,12 +477,12 @@ extension ScrapeWritebackCenter {
 
     // MARK: - 状态
 
-    private func update(_ jobID: UUID, _ change: (inout Job) -> Void) {
+    func update(_ jobID: UUID, _ change: (inout Job) -> Void) {
         guard let index = jobs.firstIndex(where: { $0.id == jobID }) else { return }
         change(&jobs[index])
     }
 
-    private func setState(_ state: StepState, for kind: StepKind, in jobID: UUID, detail: String? = nil) {
+    func setState(_ state: StepState, for kind: StepKind, in jobID: UUID, detail: String? = nil) {
         update(jobID) { job in
             guard let index = job.steps.firstIndex(where: { $0.kind == kind }) else { return }
             job.steps[index].state = state
@@ -473,7 +490,7 @@ extension ScrapeWritebackCenter {
         }
     }
 
-    private func finish(_ jobID: UUID) {
+    func finish(_ jobID: UUID) {
         update(jobID) { job in
             // 走到这里还没定下来的（前面提早结束）一律算没写成，不留一直转圈的行。
             for index in job.steps.indices where !job.steps[index].state.isSettled {
@@ -702,6 +719,7 @@ private struct ScrapeWritebackJobSection: View {
     }
 
     private var title: LocalizedStringKey {
+        if job.kind == .undo, !job.hasFailure { return job.isFinished ? "scrape_undo_title_done" : "scrape_undo_title_running" }
         if !job.isFinished { return job.kind == .automatic ? "scrape_progress_title_searching" : "scrape_progress_title_writing" }
         if job.hasFailure { return "scrape_progress_title_failed" }
         if job.foundNothing { return "scrape_progress_title_nothing" }
@@ -807,8 +825,9 @@ private struct ScrapeWritebackStepRow: View {
         case .running:
             kind == .automatic ? String(localized: "scrape_state_searching") : String(localized: "scrape_state_writing")
         case .done:
-            step.detail ?? (kind == .automatic ? String(localized: "scrape_metadata_updated") : String(localized: "scrape_state_written"))
-        case .unchanged: String(localized: "unchanged")
+            step.detail ?? (kind == .automatic ? String(localized: "scrape_metadata_updated")
+                : kind == .undo ? String(localized: "scrape_undo_state_done") : String(localized: "scrape_state_written"))
+        case .unchanged: step.detail ?? String(localized: "unchanged")
         case .notFound: String(localized: "no_results")
         case .partial(let message): message
         case .failed(let message): message.isEmpty ? String(localized: "scrape_state_failed") : message
@@ -883,6 +902,7 @@ private struct ScrapeWritebackCapsule: View {
             return String(format: String(localized: "scrape_progress_capsule_format"), settled, max(total, 1))
         }
         if center.jobs.contains(where: \.hasFailure) { return String(localized: "scrape_progress_capsule_failed") }
+        if center.jobs.allSatisfy({ $0.kind == .undo }) { return String(localized: "scrape_undo_title_done") }
         return String(localized: "scrape_progress_capsule_done")
     }
 }

@@ -6065,7 +6065,7 @@
 
 "restore_file_tags" = "استعادة وسوم الملفات";
 "restore_file_tags_confirm" = "استعادة";
-"restore_file_tags_message" = "ستعود العناوين والفنانون والألبومات والسنوات وغيرها من الوسوم التي عدّلتها يدويًا أو جلبتها لهذا الألبوم إلى الوسوم الموجودة في ملفات الموسيقى. تُستعاد أغاني مصادر الخادم عند المزامنة التالية.";
+"restore_file_tags_message" = "ستعود العناوين والفنانون والألبومات والسنوات وغيرها من الوسوم التي عدّلتها يدويًا أو جلبتها لهذا الألبوم إلى الوسوم الموجودة في ملفات الموسيقى. تُستعاد أغاني مصادر الخادم عند المزامنة التالية. وتعود الأغلفة التي اخترتها أو جلبتها إلى غلاف الملف إن وُجد فيه.";
 "search_prompt_with_apple_music" = "ابحث في مكتبتك وApple Music";
 "search_placeholder_library" = "البحث في المكتبة";
 
@@ -8444,6 +8444,17 @@
 "scrape_progress_title_writing" = "جارٍ كتابة النتائج";
 "scrape_progress_title_searching" = "جارٍ جلب البيانات";
 "scrape_progress_title_done" = "تمت كتابة كل شيء";
+"scrape_undo" = "التراجع عن جلب البيانات";
+"scrape_undo_confirm_message" = "يعود الغلاف والوسوم وكلمات الأغنية إلى ما كانت عليه قبل الجلب، بما في ذلك ما كُتب في مصدر الموسيقى. ويبقى ما غيّرته بعد ذلك كما هو.";
+"scrape_undo_tv_confirm_message" = "يعود الغلاف والوسوم وكلمات الأغنية على جهاز Apple TV هذا إلى ما كانت عليه قبل الجلب. ويبقى ما تغيّر بعد ذلك كما هو.";
+"scrape_undo_title_running" = "جارٍ التراجع عن الجلب";
+"scrape_undo_title_done" = "تم التراجع عن الجلب";
+"scrape_undo_state_done" = "تمت الاستعادة";
+"scrape_undo_state_kept" = "تغيّر بعد الجلب، فتُرك كما هو";
+"scrape_undo_source_changed" = "ربما تغيّر الملف في مصدر الموسيقى بعد الجلب، لذلك لم يُمَس.";
+"scrape_undo_source_left" = "لا يمكن إزالة بعض ما كُتب من مصدر الموسيقى تلقائيًا.";
+"scrape_undo_cover_missing" = "لم يعد الغلاف السابق موجودًا على هذا الجهاز.";
+"scrape_undo_unavailable" = "لا يوجد جلب يمكن التراجع عنه لهذه الأغنية.";
 "scrape_progress_title_found" = "اكتمل الجلب";
 "scrape_progress_title_failed" = "لم تتم كتابة بعض العناصر";
 "scrape_progress_title_nothing" = "لم يُعثر على جديد";

@@ -43,9 +43,9 @@ struct TVRestoreFileTagsProgress: Sendable, Equatable {
 
 @MainActor
 final class TVMetadataScrapeService {
-    private weak var store: TVStore?
+    weak var store: TVStore?
     private let scraperManager = ScraperManager()
-    private let overrides: TVMetadataOverrideStore
+    let overrides: TVMetadataOverrideStore
     private var artworkRestoreObserver: NSObjectProtocol?
     private var artworkReplayTask: Task<Void, Never>?
 
@@ -117,6 +117,7 @@ final class TVMetadataScrapeService {
         let editedAt = Self.editTimestamp()
         var request = ScraperSettings.load().reviewFields(for: original, parts: .all)
         request.fields.formIntersection(draft.selected.keys)
+        let undo = await ScrapeUndoCapture.begin(for: original)
         var appliedCover: Data?
         var coverReference: String?
         var appliedLyrics: [LyricLine]?
@@ -151,6 +152,7 @@ final class TVMetadataScrapeService {
             lyrics: appliedLyrics,
             fieldRequest: request, originalFields: current
         )
+        await ScrapeUndoStore.shared.finish(undo, after: song)
         store.refreshNowPlayingAfterMetadataEdit(song, lyrics: appliedLyrics)
         Self.postArtworkChanged(songs: [song])
         return true
@@ -738,7 +740,7 @@ final class TVMetadataScrapeService {
     // MARK: - 小工具
 
     /// 写进曲库的时间戳取整到秒:曲库 JSON 按 ISO 8601 存到秒,台账与曲库行才比得齐。
-    private static func editTimestamp() -> Date {
+    static func editTimestamp() -> Date {
         Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
     }
 
@@ -747,7 +749,7 @@ final class TVMetadataScrapeService {
         return (reference, MetadataAssetStore.shared.readCoverData(named: reference) ?? data)
     }
 
-    private static func postArtworkChanged(songs: [Song]) {
+    static func postArtworkChanged(songs: [Song]) {
         let ids = songs.map(\.id)
         let albumIDs = songs.compactMap(\.albumID).filter { !$0.isEmpty }
         NotificationCenter.default.post(
@@ -771,8 +773,6 @@ final class TVMetadataScrapeService {
             && lhs.trackNumber == rhs.trackNumber
             && lhs.discNumber == rhs.discNumber
     }
-
-
 }
 
 // MARK: - 本机改动台账

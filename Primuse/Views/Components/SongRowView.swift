@@ -89,6 +89,7 @@ struct SongRowView: View {
     var catalogOnlyPresentation: CatalogOnlySongRowPresentation?
 
     @State private var showScrapeOptions = false
+    @State private var showScrapeUndo = false
     @State private var showNoScraperSourceAlert = false
     @State private var showAddToPlaylist = false
     @State private var showSongInfo = false
@@ -222,7 +223,7 @@ struct SongRowView: View {
             || showLyricsEditor || showSimilarSongs || showsOfflineFailureAlert
             || cueRemovalTarget != nil || showLocalRemovalConfirm || localRemovalErrorMessage != nil
             || sourceCheckMessage != nil || tagReadMessage != nil || presentedShareSong != nil
-            || unreachableSourceNoticeTitle != nil || appleMusicNotice != nil
+            || unreachableSourceNoticeTitle != nil || appleMusicNotice != nil || showScrapeUndo
     }
 
     // Untouched rows avoid building every presentation host during scrolling.
@@ -249,6 +250,7 @@ struct SongRowView: View {
             // 搜索数量 picker 挤到下方,用户不知道要上滑会以为功能消失。
             .presentationDetents([.large])
         }
+        .scrapeUndoConfirmation(isPresented: $showScrapeUndo, song: song)
         .sheet(isPresented: $showTagEditor, onDismiss: { tagEditorSongID = nil }) {
             // 翻页队列(同源同目录的歌)在打开、翻页时取;歌曲模型不在内存里时从曲库目录取(6c 单元 4 U9b)。
             TagEditorQueueSheet(song: tagEditorSong, anchor: song, onNavigate: { tagEditorSongID = $0.id })
@@ -927,7 +929,7 @@ struct SongRowView: View {
                     spokenWordClassificationButton
 
                     SongRowTagRecoveryItems(
-                        song: song, offersSourceCheck: showsDetailsStatus && detailsState != .reading,
+                        song: song, offersSourceCheck: showsDetailsStatus && detailsState != .reading, onUndoScrape: { showScrapeUndo = true },
                         onReread: rereadTags, onRestore: restoreFileTags, onCheckSource: checkSource
                     )
                 } label: {
@@ -1047,9 +1049,7 @@ struct SongRowView: View {
         Task {
             let result = await backfill.restoreFileTags(songIDs: [songID])
             CachedArtworkView.invalidateCache(for: songID)
-            if let updated = library.song(id: songID) {
-                player.syncSongMetadata(updated)
-            }
+            if let updated = library.song(id: songID) { player.syncSongMetadata(updated) }
             // 服务端曲库源与 CUE 分轨没有能单独重读的文件:标记已清掉,下次同步跟随源里的值。
             guard result.total > 0, result.failed > 0 else { return }
             tagReadMessage = String(localized: "reread_song_tags_failed")

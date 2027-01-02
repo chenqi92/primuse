@@ -28,7 +28,8 @@ extension ScrapeWritebackCenter {
         for song: Song,
         sourceManager sm: SourceManager,
         library lib: MusicLibrary,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        undo: ScrapeUndoCapture? = nil
     ) async -> FileMetadataOutcome {
         let songID = song.id
         let coverEmbeddingMode = await sm.coverEmbeddingMode(for: song)
@@ -46,7 +47,7 @@ extension ScrapeWritebackCenter {
                 policy.tagTarget = selectedTags.isEmpty ? nil : tagTarget
                 let outcome = await MusicScraperService.embedScrapedAssets(
                     coverData: embeddedCover, lyricsText: nil, policy: policy,
-                    for: song, sourceManager: sm, library: lib
+                    for: song, sourceManager: sm, library: lib, undo: undo
                 )
                 embeddedSnapshot = outcome.updatedSong
                 if outcome.writeDenied {
@@ -73,7 +74,8 @@ extension ScrapeWritebackCenter {
                     song: sidecarSnapshot,
                     coverData: coverData,
                     lyricsLines: nil,
-                    createsCoverFile: createsCoverFile
+                    createsCoverFile: createsCoverFile,
+                    undo: undo
                 )
                 plog("📝 Sidecar: result cover=\(writeResult.coverWritten) lyrics=\(writeResult.lyricsWritten) denied=\(writeResult.coverWriteDenied)")
                 if writeResult.coverWritten {
@@ -132,7 +134,8 @@ extension ScrapeWritebackCenter {
         song: Song,
         coverData: Data?,
         lyricsLines: [LyricLine]?,
-        createsCoverFile: Bool
+        createsCoverFile: Bool,
+        undo: ScrapeUndoCapture?
     ) async throws -> SidecarWriteService.WriteResult {
         try await withThrowingTaskGroup(of: SidecarWriteService.WriteResult.self) { group in
             defer { group.cancelAll() }
@@ -144,7 +147,8 @@ extension ScrapeWritebackCenter {
                     using: connector,
                     coverData: coverData,
                     lyricsLines: lyricsLines,
-                    createsCoverFile: createsCoverFile
+                    createsCoverFile: createsCoverFile,
+                    undo: undo
                 )
                 await sourceManager.invalidateReadCachesAfterSidecarWrite(
                     for: song,

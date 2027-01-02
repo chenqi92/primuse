@@ -6136,7 +6136,7 @@
 
 "restore_file_tags" = "恢復檔案標籤";
 "restore_file_tags_confirm" = "恢復";
-"restore_file_tags_message" = "這張專輯裡手動編輯和刮削改過的標題、藝人、專輯、年份等會換回音樂檔案裡的標籤。伺服器音樂來源的歌曲在下次同步時恢復。";
+"restore_file_tags_message" = "這張專輯裡手動編輯和刮削改過的標題、藝人、專輯、年份等會換回音樂檔案裡的標籤。伺服器音樂來源的歌曲在下次同步時恢復。檔案裡有封面的，你挑選或刮取來的封面也會換回檔案裡那張。";
 "search_prompt_with_apple_music" = "在已入庫的曲庫和 Apple Music 中檢索";
 "search_placeholder_library" = "檢索已入庫曲庫";
 
@@ -8515,6 +8515,17 @@
 "scrape_progress_title_writing" = "正在寫入刮削結果";
 "scrape_progress_title_searching" = "正在刮削";
 "scrape_progress_title_done" = "寫入完成";
+"scrape_undo" = "復原刮取";
+"scrape_undo_confirm_message" = "封面、標籤和歌詞會回到刮取之前的樣子，寫進音樂來源的也一併改回。刮取之後你又改過的內容保持不變。";
+"scrape_undo_tv_confirm_message" = "這部 Apple TV 上的封面、標籤和歌詞會回到刮取之前的樣子。刮取之後又改過的內容保持不變。";
+"scrape_undo_title_running" = "正在復原刮取";
+"scrape_undo_title_done" = "已復原刮取";
+"scrape_undo_state_done" = "已恢復";
+"scrape_undo_state_kept" = "刮取之後又改過，保持不變";
+"scrape_undo_source_changed" = "音樂來源裡的檔案在刮取之後可能又改過，沒有動它。";
+"scrape_undo_source_left" = "這次刮取寫進音樂來源的內容有一部分無法自動移除。";
+"scrape_undo_cover_missing" = "原來的封面已經不在這部裝置上。";
+"scrape_undo_unavailable" = "這首歌沒有可以復原的刮取。";
 "scrape_progress_title_found" = "刮削完成";
 "scrape_progress_title_failed" = "有內容沒有寫入";
 "scrape_progress_title_nothing" = "沒有刮削到新內容";

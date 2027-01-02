@@ -791,3 +791,37 @@ extension MetadataBackfillService {
         #endif
     }
 }
+
+// MARK: - 恢复文件标签时的封面
+
+extension MetadataBackfillService {
+    /// 「恢复文件标签」之前先放开单曲刮削、手动挑的封面：这种封面撤了「用户编辑」标记也一直留着，文件里自己那张
+    /// 就永远换不回来，刮错的封面也去不掉（#746）。只放开能按文件重读的歌，交回放开的那几张。
+    func releaseChosenCovers(songIDs: [String]) -> [String: String] {
+        var released: [String: String] = [:]
+        var rows: [Song] = []
+        for songID in songIDs {
+            guard var song = library.storedSong(id: songID), let cover = song.coverArtFileName,
+                  StoredArtworkOrigin.resolve(cover) == .selected, canRereadTags(for: song) else { continue }
+            released[songID] = cover
+            song.coverArtFileName = nil
+            rows.append(song)
+        }
+        if !rows.isEmpty { library.replaceSongs(rows) }
+        return released
+    }
+
+    /// 读完了：文件里没有封面、或者没读成的，放回刚才那张，和别的字段一样「文件里没有就留着现在的」。
+    /// 文件里有、要等露面再读的不放回去。
+    func returnReleasedCovers(_ released: [String: String]) {
+        var rows: [Song] = []
+        for (songID, cover) in released {
+            guard var song = library.storedSong(id: songID), song.coverArtFileName?.isEmpty != false,
+                  deferredArtworkState(for: song) != .awaitingDisplay else { continue }
+            song.coverArtFileName = cover
+            rows.append(song)
+        }
+        if !rows.isEmpty { library.replaceSongs(rows) }
+        if !released.isEmpty { plog("🔁 restore file tags: chosen covers released=\(released.count) kept=\(rows.count)") }
+    }
+}

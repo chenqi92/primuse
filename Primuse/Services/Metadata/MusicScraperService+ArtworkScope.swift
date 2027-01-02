@@ -466,3 +466,27 @@ struct ReplacedAlbumCovers: Sendable {
         return true
     }
 }
+
+// MARK: - 写回音乐源的结果
+
+extension MusicScraperService {
+    struct ScrapedAssetWritebackResult: Sendable {
+        var outcome: ScrapeWritebackOutcome = .notAttempted
+        var failureDetail: String?
+        /// 本机已有的那份封面 / 歌词这次真的写进了音乐源（源上本来就有、只补缺失没动的不算）。
+        var copiedCover = false
+        var copiedLyrics = false
+
+        mutating func record(_ next: ScrapeWritebackOutcome, detail: String? = nil) {
+            if case .failed = next, failureDetail == nil, outcome == .written || outcome == .notAttempted {
+                failureDetail = detail
+            }
+            outcome = outcome.combined(with: next)
+        }
+    }
+
+    actor ScrapedAssetWritebackBox {
+        private(set) var result: ScrapedAssetWritebackResult?
+        func store(_ result: ScrapedAssetWritebackResult) { self.result = result }
+    }
+}

@@ -115,18 +115,20 @@ struct SongRowStableMenuContent<Content: View>: View {
     }
 }
 
-/// 单曲菜单「编辑」里跟读标签有关的三项。音乐源的计数、别的歌正在重读都会让这里重算,
-/// 单独一个视图,显示的没变就不带着菜单重建;这一行换了资料,三项带着的歌也换成新的。
+/// 单曲菜单「编辑」里跟读标签、撤销刮削有关的几项。音乐源的计数、别的歌正在重读都会让这里重算,
+/// 单独一个视图,显示的没变就不带着菜单重建;这一行换了资料,几项带着的歌也换成新的。
 struct SongRowTagRecoveryItems: View {
     @Environment(MetadataBackfillService.self) private var backfill
     let song: Song
     let offersSourceCheck: Bool
+    let onUndoScrape: () -> Void
     let onReread: () -> Void
     let onRestore: () -> Void
     let onCheckSource: () -> Void
 
     private struct Shown: Equatable {
         let song: Song
+        let canUndoScrape: Bool
         let canReread: Bool
         let isReading: Bool
         let canRestore: Bool
@@ -136,6 +138,7 @@ struct SongRowTagRecoveryItems: View {
     private var shown: Shown {
         Shown(
             song: song,
+            canUndoScrape: ScrapeUndoStore.shared.records[song.id] != nil,
             canReread: backfill.canRereadTags(for: song),
             isReading: backfill.isRereadingTags(songID: song.id),
             // 手动编辑或刮削改过的歌才有可恢复的东西。
@@ -146,6 +149,12 @@ struct SongRowTagRecoveryItems: View {
 
     var body: some View {
         StableMenuContent(shown) { shown in
+            if shown.canUndoScrape {
+                Button(action: onUndoScrape) {
+                    Label(String(localized: "scrape_undo"), systemImage: "arrow.uturn.backward.circle")
+                }
+            }
+
             if shown.canReread {
                 Button(action: onReread) {
                     Label(

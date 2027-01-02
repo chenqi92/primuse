@@ -6159,7 +6159,7 @@
 
 "restore_file_tags" = "Datei-Tags wiederherstellen";
 "restore_file_tags_confirm" = "Wiederherstellen";
-"restore_file_tags_message" = "Titel, Künstler, Alben, Jahre und andere Tags, die du für dieses Album bearbeitet oder abgerufen hast, werden auf die Tags in den Musikdateien zurückgesetzt. Titel von Serverquellen werden bei der nächsten Synchronisierung wiederhergestellt.";
+"restore_file_tags_message" = "Titel, Künstler, Alben, Jahre und andere Tags, die du für dieses Album bearbeitet oder abgerufen hast, werden auf die Tags in den Musikdateien zurückgesetzt. Titel von Serverquellen werden bei der nächsten Synchronisierung wiederhergestellt. Ausgewählte oder abgerufene Cover werden durch das Cover in der Datei ersetzt, sofern sie eines enthält.";
 "search_prompt_with_apple_music" = "In deiner Mediathek und Apple Music suchen";
 "search_placeholder_library" = "Mediathek durchsuchen";
 
@@ -8538,6 +8538,17 @@
 "scrape_progress_title_writing" = "Ergebnisse werden geschrieben";
 "scrape_progress_title_searching" = "Daten werden abgerufen";
 "scrape_progress_title_done" = "Alles geschrieben";
+"scrape_undo" = "Abruf rückgängig machen";
+"scrape_undo_confirm_message" = "Cover, Tags und Songtext werden auf den Stand vor dem Abruf zurückgesetzt, auch das, was in die Musikquelle geschrieben wurde. Was du danach geändert hast, bleibt erhalten.";
+"scrape_undo_tv_confirm_message" = "Cover, Tags und Songtext auf diesem Apple TV werden auf den Stand vor dem Abruf zurückgesetzt. Spätere Änderungen bleiben erhalten.";
+"scrape_undo_title_running" = "Abruf wird rückgängig gemacht";
+"scrape_undo_title_done" = "Abruf rückgängig gemacht";
+"scrape_undo_state_done" = "Wiederhergestellt";
+"scrape_undo_state_kept" = "Nach dem Abruf geändert, bleibt unverändert";
+"scrape_undo_source_changed" = "Die Datei in der Musikquelle wurde seit dem Abruf möglicherweise geändert und blieb daher unverändert.";
+"scrape_undo_source_left" = "Ein Teil des Abrufs lässt sich nicht automatisch aus der Musikquelle entfernen.";
+"scrape_undo_cover_missing" = "Das frühere Cover ist auf diesem Gerät nicht mehr vorhanden.";
+"scrape_undo_unavailable" = "Für diesen Titel gibt es keinen Abruf, der rückgängig gemacht werden kann.";
 "scrape_progress_title_found" = "Abruf abgeschlossen";
 "scrape_progress_title_failed" = "Einiges wurde nicht geschrieben";
 "scrape_progress_title_nothing" = "Nichts Neues gefunden";

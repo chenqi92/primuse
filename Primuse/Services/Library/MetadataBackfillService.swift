@@ -4244,24 +4244,24 @@ extension MetadataBackfillService {
                 settled.insert(id)
                 continue
             }
+            let covers = releaseChosenCovers(songIDs: [id])
             switch await rereadTags(songID: id, expectedSourceID: song.sourceID) {
             case .completed, .unsupported: settled.insert(id)
             case .failed, .alreadyReading: break
             }
+            returnReleasedCovers(covers)
         }
         return settled
     }
 
     /// 恢复文件标签:清掉这些歌的「用户编辑」标记,再按文件重新读一遍 —— 手动编辑与刮削
-    /// 改过的标题、艺术家、专辑、年份等换回文件里的标签。服务端曲库源和 CUE 分轨没有能单独
+    /// 改过的标题、艺术家、专辑、年份等换回文件里的标签,文件里有封面的也换回来。服务端曲库源和 CUE 分轨没有能单独
     /// 重读的文件,清掉标记后下一次同步 / 扫描跟随源里的值。返回实际重读的结果。
     func restoreFileTags(songIDs: [String]) async -> MetadataTagRereadProgress {
+        let covers = releaseChosenCovers(songIDs: songIDs); defer { returnReleasedCovers(covers) }
         let songs = songIDs.compactMap { library.storedSong(id: $0) }
-        let cleared = songs.filter { $0.userMetadataEditedAt != nil }.map { song -> Song in
-            var song = song
-            song.userMetadataEditedAt = nil
-            return song
-        }
+        var cleared = songs.filter { $0.userMetadataEditedAt != nil }
+        for index in cleared.indices { cleared[index].userMetadataEditedAt = nil }
         // 其它设备上的手改(连只换过的封面)一起作废;要在撤掉标记之前记,没记过的老改动靠标记认。
         SongTagEditStore.shared.recordRestore(songIDs: songs.map(\.id))
         if !cleared.isEmpty { library.replaceSongs(cleared) }

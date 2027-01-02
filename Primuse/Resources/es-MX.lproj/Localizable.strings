@@ -6065,7 +6065,7 @@
 
 "restore_file_tags" = "Restaurar etiquetas del archivo";
 "restore_file_tags_confirm" = "Restaurar";
-"restore_file_tags_message" = "Los títulos, artistas, álbumes, años y otras etiquetas que editaste u obtuviste para este álbum vuelven a las etiquetas de los archivos de música. Las canciones de fuentes de servidor se restauran en la próxima sincronización.";
+"restore_file_tags_message" = "Los títulos, artistas, álbumes, años y otras etiquetas que editaste u obtuviste para este álbum vuelven a las etiquetas de los archivos de música. Las canciones de fuentes de servidor se restauran en la próxima sincronización. Las portadas que elegiste u obtuviste vuelven a la del archivo, si tiene una.";
 "search_prompt_with_apple_music" = "Buscar en tu biblioteca y Apple Music";
 "search_placeholder_library" = "Buscar en la biblioteca";
 
@@ -8444,6 +8444,17 @@
 "scrape_progress_title_writing" = "Escribiendo resultados";
 "scrape_progress_title_searching" = "Obteniendo datos";
 "scrape_progress_title_done" = "Todo escrito";
+"scrape_undo" = "Deshacer la búsqueda de metadatos";
+"scrape_undo_confirm_message" = "La portada, las etiquetas y la letra vuelven a como estaban antes de obtener los metadatos, incluido lo que se escribió en la fuente de música. Lo que hayas cambiado después se conserva.";
+"scrape_undo_tv_confirm_message" = "La portada, las etiquetas y la letra vuelven a como estaban antes de obtener los metadatos en este Apple TV. Lo que se haya cambiado después se conserva.";
+"scrape_undo_title_running" = "Deshaciendo los cambios";
+"scrape_undo_title_done" = "Cambios deshechos";
+"scrape_undo_state_done" = "Restaurado";
+"scrape_undo_state_kept" = "Se cambió después; se dejó como está";
+"scrape_undo_source_changed" = "Es posible que el archivo de la fuente de música haya cambiado desde entonces, así que no se modificó.";
+"scrape_undo_source_left" = "Parte de lo que se escribió no se puede quitar automáticamente de la fuente de música.";
+"scrape_undo_cover_missing" = "La portada anterior ya no está en este dispositivo.";
+"scrape_undo_unavailable" = "Esta canción no tiene metadatos obtenidos que se puedan deshacer.";
 "scrape_progress_title_found" = "Búsqueda completa";
 "scrape_progress_title_failed" = "Algunos elementos no se escribieron";
 "scrape_progress_title_nothing" = "No se encontró nada nuevo";

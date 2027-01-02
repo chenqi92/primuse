@@ -785,6 +785,7 @@ extension MusicScraperService {
         // 单曲重新刮削是用户亲手点的：选中的封面按用户挑的记，在其它设备上也换；刮到的歌词算用户选的版本，
         // 之前清空过歌词的这次照写。文件型源刮到的值只存在资料库,不记用户编辑的话下次读标签就被换回(#173)。
         let isServerLibrary = await sourceManager.isServerLibrarySource(for: song)
+        let undo = await ScrapeUndoCapture.begin(for: library.storedSong(id: song.id) ?? song)
         let applied = await applyScrapedResult(
             processed, scope: scope, to: song, parts: parts, coverOrigin: .selected,
             stampsUserEdit: !isServerLibrary, lyricsOrigin: .user
@@ -809,6 +810,7 @@ extension MusicScraperService {
             updatedSong.revision = stored.revision
         }
         library.replaceSong(Self.rebasedOntoLatestUserEdits([updatedSong], in: library)[0])
+        await ScrapeUndoStore.shared.finish(undo, after: library.storedSong(id: updatedSong.id) ?? updatedSong)
         // 失效的本机引用不在上面那一行里清（可能带着用户编辑标记），另外摘。
         if let stale = applied.staleReferences {
             await clearStaleAssetReferences([stale], in: library)
@@ -821,6 +823,8 @@ extension MusicScraperService {
 
         // 写回音乐源：媒体服务器走它的接口；文件型源按「封面保存到」「歌词保存到」写封面、歌词文件
         // 或嵌进音频文件，和刮削结果页的保存同一套规则。
+        var serverLyrics = ScrapeUndoCapture.SourceBefore.unknown
+        if applied.cachedLyrics != nil, await sourceManager.supportsMediaServerWriteback(for: updatedSong) { serverLyrics = await LyricsWriteback.sourceBefore(for: song, sourceManager: sourceManager) }
         let serverWriteback = await writeBackToMediaServerIfSupported(
             original: song,
             updated: updatedSong,
@@ -829,13 +833,17 @@ extension MusicScraperService {
         )
         outcome.writeback = serverWriteback.outcome
         outcome.writebackDetail = serverWriteback.detail
+        if let wrote = serverWriteback.result {
+            await undo.noteServer(tags: wrote.metadataWritten, cover: wrote.coverWritten)
+            if wrote.lyricsWritten { await undo.noteLyrics(serverLyrics, embedded: false) }
+        }
         if let job = await scrapedAssetWritebackJob(for: updatedSong, applied: applied) {
             let sourceManager = self.sourceManager
             let circuitBreaker = self.sidecarCircuitBreaker
             let box = ScrapedAssetWritebackBox()
             let task = startSidecarWriteTask {
                 let result = await MusicScraperService.performScrapedAssetWriteback(
-                    job, sourceManager: sourceManager, library: library, circuitBreaker: circuitBreaker
+                    job, sourceManager: sourceManager, library: library, circuitBreaker: circuitBreaker, undo: undo
                 )
                 await box.store(result)
             }
@@ -852,6 +860,7 @@ extension MusicScraperService {
         }
         // 写回之后封面引用、文件身份、歌词来源标记可能都换了：交回库里和缓存里最新的那份。
         library.flushPendingAssetReferencePatches()
+        await ScrapeUndoStore.shared.finish(undo, after: library.storedSong(id: updatedSong.id) ?? updatedSong)
         var finalLyrics = applied.cachedLyrics
         if finalLyrics != nil, let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: song.id), !cached.isEmpty {
             finalLyrics = cached
@@ -983,6 +992,7 @@ extension MusicScraperService {
         }
 
         var updated = library.storedSong(id: song.id) ?? song
+        let undo = await ScrapeUndoCapture.begin(for: updated)
         // 用户点名要的歌词：算用户选的版本，自动路径不再换掉它；之前清空过的这次照写（写进去即解除清空）。
         guard request.overwrites.contains(.lyrics) || updated.lyricsFileName?.isEmpty != false,
               await MetadataAssetStore.shared.cacheLyrics(
@@ -991,6 +1001,7 @@ extension MusicScraperService {
         else { return unchanged }
         updated.lyricsFileName = MetadataAssetStore.shared.expectedLyricsFileName(for: song.id)
         library.replaceSong(updated)
+        await ScrapeUndoStore.shared.finish(undo, after: updated)
         return SingleScrapeResult(
             originalSong: song,
             song: updated,
@@ -2676,7 +2687,7 @@ extension MusicScraperService {
         expectedLyricsTarget: SidecarWriteService.LyricsPreflightResult? = nil,
         createsLyricsFile: Bool = true,
         createsCoverFile: Bool = true,
-        keepsExistingFiles: Bool = false
+        keepsExistingFiles: Bool = false, undo: ScrapeUndoCapture? = nil
     ) async throws -> SidecarWriteService.WriteResult {
         try await withThrowingTaskGroup(of: SidecarWriteService.WriteResult.self) { group in
             defer { group.cancelAll() }
@@ -2692,7 +2703,7 @@ extension MusicScraperService {
                     expectedLyricsTarget: expectedLyricsTarget,
                     createsLyricsFile: createsLyricsFile,
                     createsCoverFile: createsCoverFile,
-                    keepsExistingFiles: keepsExistingFiles
+                    keepsExistingFiles: keepsExistingFiles, undo: undo
                 )
                 await sourceManager.invalidateReadCachesAfterSidecarWrite(
                     for: song,
@@ -3325,26 +3336,6 @@ extension MusicScraperService {
         var copiesLocalLyrics = false
     }
 
-    struct ScrapedAssetWritebackResult: Sendable {
-        var outcome: ScrapeWritebackOutcome = .notAttempted
-        var failureDetail: String?
-        /// 本机已有的那份封面 / 歌词这次真的写进了音乐源（源上本来就有、只补缺失没动的不算）。
-        var copiedCover = false
-        var copiedLyrics = false
-
-        mutating func record(_ next: ScrapeWritebackOutcome, detail: String? = nil) {
-            if case .failed = next, failureDetail == nil, outcome == .written || outcome == .notAttempted {
-                failureDetail = detail
-            }
-            outcome = outcome.combined(with: next)
-        }
-    }
-
-    actor ScrapedAssetWritebackBox {
-        private(set) var result: ScrapedAssetWritebackResult?
-        func store(_ result: ScrapedAssetWritebackResult) { self.result = result }
-    }
-
     /// 刮削后要不要写回音乐源、写到哪。三个入口同一套规则：开关（刮削后写回封面 / 歌词）、
     /// 「封面保存到」「歌词保存到」，后两项已按来源、格式、CUE 分轨收窄过。从文件自己读出来的封面、
     /// 歌词不写回。`embedsLyrics`：批量刮削这一轮有没有同意把歌词写进音频文件；快捷单曲总是 true。
@@ -3409,7 +3400,7 @@ extension MusicScraperService {
         _ job: ScrapedAssetWriteback,
         sourceManager: SourceManager,
         library: MusicLibrary,
-        circuitBreaker: SidecarWriteCircuitBreaker
+        circuitBreaker: SidecarWriteCircuitBreaker, undo: ScrapeUndoCapture? = nil
     ) async -> ScrapedAssetWritebackResult {
         let song = job.song
         var result = ScrapedAssetWritebackResult()
@@ -3429,12 +3420,14 @@ extension MusicScraperService {
         var lyricsAlreadyInSource = false
         let embedsCover = job.coverEmbeddingMode != .off && job.coverData != nil
         let embedsLyrics = job.lyricsEmbeddingMode != .off && job.embeddedLyricsText != nil
+        var lyricsBefore = ScrapeUndoCapture.SourceBefore.unknown
+        if undo != nil, job.lyricsLines != nil { lyricsBefore = await LyricsWriteback.sourceBefore(for: song, sourceManager: sourceManager) }
         if embedsCover || embedsLyrics, !Task.isCancelled {
             let embedded = await embedScrapedAssets(
                 coverData: embedsCover ? job.coverData : nil,
                 lyricsText: embedsLyrics ? job.embeddedLyricsText : nil,
                 policy: job.embedPolicy,
-                for: song, sourceManager: sourceManager, library: library
+                for: song, sourceManager: sourceManager, library: library, undo: undo
             )
             if embedded.sourceUnavailable {
                 if await circuitBreaker.release(sourceID: song.sourceID, sourceUnavailable: true) {
@@ -3487,7 +3480,7 @@ extension MusicScraperService {
                     coverData: coverForSidecar, lyricsLines: lyricsForSidecar,
                     createsLyricsFile: job.lyricsEmbeddingMode != .embedOnly,
                     createsCoverFile: job.coverEmbeddingMode != .embedOnly,
-                    keepsExistingFiles: job.keepsExistingSourceFiles
+                    keepsExistingFiles: job.keepsExistingSourceFiles, undo: undo
                 )
                 if await circuitBreaker.release(sourceID: song.sourceID, sourceUnavailable: writeResult.sourceUnavailable) {
                     plog("⚠️ Sidecar: source \(song.sourceID) is read-only or unavailable; later writes are skipped")
@@ -3554,6 +3547,7 @@ extension MusicScraperService {
             _ = await circuitBreaker.release(sourceID: song.sourceID, sourceUnavailable: false)
         }
 
+        if lyricsFileName != nil || embeddedLyricsWritten != nil { await undo?.noteLyrics(lyricsBefore, embedded: embeddedLyricsWritten != nil) }
         // 存进了哪个文件,播放页的来源标签就照它写(#357)：歌词文件优先，只嵌入时标「内嵌」。
         // 只在缓存还是这次刮到的那份时改：写回可能排了很久，期间用户改过歌词、选了别的版本就不动。
         if let lines = job.lyricsLines, !Task.isCancelled {
@@ -3624,7 +3618,7 @@ extension MusicScraperService {
         policy: EmbeddedAssetWritePolicy = .replace,
         for song: Song,
         sourceManager: SourceManager,
-        library: MusicLibrary
+        library: MusicLibrary, undo: ScrapeUndoCapture? = nil
     ) async -> EmbeddedAssetsOutcome {
         var embeddableCover: Data?
         if let coverData {
@@ -3656,6 +3650,7 @@ extension MusicScraperService {
         let fieldRequest = policy.lyricsFieldReplacement
         do {
             let written = try await write.value
+            if !written.unchanged { await undo?.noteAudioFile(previous: written.previousTags, fields: policy.tagFields, wroteCover: cover != nil) }
             let fieldReport = fieldRequest.flatMap { EmbeddedLyricsFieldReports.take($0.id) }
             await recordEmbeddedFileIdentity(written.song, songID: song.id, library: library)
             var outcome = EmbeddedAssetsOutcome(updatedSong: written.song, unchanged: written.unchanged)
@@ -3806,9 +3801,9 @@ extension MusicScraperService {
         updated: Song,
         coverData: Data?,
         lyricsLines: [LyricLine]?
-    ) async -> (outcome: ScrapeWritebackOutcome, detail: String?) {
+    ) async -> (outcome: ScrapeWritebackOutcome, detail: String?, result: MediaServerWritebackResult?) {
         guard await sourceManager.supportsMediaServerWriteback(for: updated) else {
-            return (.notAttempted, nil)
+            return (.notAttempted, nil, nil)
         }
         let result = await sourceManager.writeScrapedMetadataToMediaServer(
             original: original,
@@ -3823,10 +3818,10 @@ extension MusicScraperService {
             plog("ℹ️ Media-server writeback limitations for '\(updated.title)': \(result.unsupported)")
         }
         if !result.errors.isEmpty {
-            return (.failed(.other), result.errors.first)
+            return (.failed(.other), result.errors.first, result)
         }
         let wrote = result.metadataWritten || result.coverWritten || result.lyricsWritten
-        return (wrote ? .written : .notAttempted, nil)
+        return (wrote ? .written : .notAttempted, nil, result)
     }
 
     nonisolated static func sidecarSettings() -> (coverEnabled: Bool, lyricsEnabled: Bool, timeout: TimeInterval) {

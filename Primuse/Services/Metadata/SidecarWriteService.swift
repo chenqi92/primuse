@@ -131,6 +131,7 @@ actor SidecarWriteService {
     ///   - createsCoverFile: the same for the cover file.
     ///   - keepsExistingFiles: 只补缺失、把本机已有的那份写回源时传 true：歌旁边已经有封面文件、
     ///     任何一种歌词文件（含读得出、写不进的 `.vtt` 之类）就不动它，记成 `coverKept` / `lyricsKept`。
+    ///   - undo: 单曲刮削传进来：换掉封面文件之前先看清原来有没有、是什么，报给它留底。
     func writeSidecars(
         for song: Song,
         using connector: any MusicSourceConnector,
@@ -140,7 +141,8 @@ actor SidecarWriteService {
         expectedLyricsTarget: LyricsPreflightResult? = nil,
         createsLyricsFile: Bool = true,
         createsCoverFile: Bool = true,
-        keepsExistingFiles: Bool = false
+        keepsExistingFiles: Bool = false,
+        undo: ScrapeUndoCapture? = nil
     ) async -> WriteResult {
         var result = WriteResult()
         guard await canWriteBeside(song, using: connector) else {
@@ -170,6 +172,8 @@ actor SidecarWriteService {
 
             let coverPath = (songDir as NSString).appendingPathComponent(coverFileName)
             var uploaded = false
+            var before = ScrapeUndoCapture.SourceBefore.unknown
+            if undo != nil { before = await coverFileBeforeWrite(named: coverFileName, beside: song, using: connector) }
             do {
                 result.touchedRemotePaths.append(coverPath)
                 try await connector.writeFile(
@@ -178,6 +182,7 @@ actor SidecarWriteService {
                     priority: .background
                 )
                 uploaded = true
+                await undo?.noteCoverFile(before, written: jpegData)
                 try await connector.verifySidecarWrite(data: jpegData, at: coverPath)
                 result.coverWritten = true
                 // 指着这个封面文件的歌按「音乐源 + 路径」存过封面缓存：换成刚写进去的这张，不然缓存还算新，
@@ -288,22 +293,122 @@ actor SidecarWriteService {
         beside song: Song,
         using connector: any MusicSourceConnector
     ) async -> Bool {
+        do {
+            return try await coverFile(named: fileName, beside: song, using: connector) != nil
+        } catch {
+            plog("⚠️ Sidecar: could not look for \(fileName): \(error)")
+            return false
+        }
+    }
+
+    /// 歌旁边现在的封面文件，没有为 nil。按文件 ID 寻址、又不能按名字找的源说不清，抛错。
+    private func coverFile(
+        named fileName: String,
+        beside song: Song,
+        using connector: any MusicSourceConnector
+    ) async throws -> RemoteFileItem? {
         if let locator = connector as? any RemoteCoverSidecarLocating {
-            return (try? await locator.existingCoverSidecar(for: song.filePath)) != nil
+            return try await locator.existingCoverSidecar(for: song.filePath)
         }
         guard MusicScraperService.sidecarReferencePath(for: song, suffix: "-cover.jpg") != nil else {
-            return false
+            throw SourceError.fileNotFound(fileName)
         }
         let directory = (song.filePath as NSString).deletingLastPathComponent
+        let items = try await connector.listFiles(at: directory.isEmpty ? "/" : directory)
+        return items.first { item in
+            !item.isDirectory
+                && item.name.compare(fileName, options: .caseInsensitive) == .orderedSame
+        }
+    }
+
+    // MARK: - 撤销刮削写的封面文件
+
+    private func coverFileBeforeWrite(
+        named fileName: String,
+        beside song: Song,
+        using connector: any MusicSourceConnector
+    ) async -> ScrapeUndoCapture.SourceBefore {
         do {
-            let items = try await connector.listFiles(at: directory.isEmpty ? "/" : directory)
-            return items.contains { item in
-                !item.isDirectory
-                    && item.name.compare(fileName, options: .caseInsensitive) == .orderedSame
-            }
+            guard let item = try await coverFile(named: fileName, beside: song, using: connector) else { return .absent }
+            return .content(try await coverFileData(item, using: connector))
         } catch {
-            plog("⚠️ Sidecar: could not list \(directory) to look for \(fileName): \(error)")
-            return false
+            plog("⚠️ Sidecar: could not read the previous \(fileName), undo will leave the file alone: \(error)")
+            return .unknown
+        }
+    }
+
+    /// 整个读进来；大得不像封面的不读。
+    private func coverFileData(_ item: RemoteFileItem, using connector: any MusicSourceConnector) async throws -> Data {
+        let limit = Int64(ScrapeUndoStore.maximumFileBytes)
+        guard item.size <= limit else { throw EmbeddedMetadataWritebackSourceError.invalidResponse }
+        let data = try await connector.fetchRange(
+            path: item.path,
+            offset: 0,
+            length: (item.size > 0 ? item.size : limit) + 1,
+            priority: .background
+        )
+        guard !data.isEmpty, data.count <= ScrapeUndoStore.maximumFileBytes, item.size <= 0 || Int64(data.count) == item.size else {
+            throw EmbeddedMetadataWritebackSourceError.invalidResponse
+        }
+        return data
+    }
+
+    enum CoverFileUndo: Sendable, Equatable {
+        case restored
+        /// 刮削之后别处又改过、或者说不清原来有没有：没有动它。
+        case leftAlone
+        case failed(String)
+    }
+
+    /// 把 `<歌名>-cover.jpg` 放回刮削之前：那次新建的删掉，换掉的写回原来那张。动手之前先读一遍，内容不再是
+    /// 刮削写进去的那份就不碰。
+    func undoCoverFile(
+        _ copy: ScrapeUndoRecord.SourceCopy,
+        previous: Data?,
+        for song: Song,
+        using connector: any MusicSourceConnector
+    ) async -> CoverFileUndo {
+        let written: String
+        let wasCreated: Bool
+        switch copy {
+        case .untouched: return .restored
+        case .unknown: return .leftAlone
+        case .created(let digest): (written, wasCreated) = (digest, true)
+        case .replaced(_, let digest): (written, wasCreated) = (digest, false)
+        }
+        guard wasCreated || previous != nil else { return .leftAlone }
+        let audioName = (song.filePath as NSString).lastPathComponent
+        let fileName = "\((audioName as NSString).deletingPathExtension)-cover.jpg"
+        do {
+            guard let item = try await coverFile(named: fileName, beside: song, using: connector) else {
+                return wasCreated ? .restored : .leftAlone
+            }
+            let current = try await coverFileData(item, using: connector)
+            guard MetadataAssetStore.sha256Hex(current) == written else {
+                plog("📁 Sidecar: \(fileName) changed since the scrape; left as it is")
+                return .leftAlone
+            }
+            if let previous, !wasCreated {
+                let directory = (song.filePath as NSString).deletingLastPathComponent
+                let path = (directory as NSString).appendingPathComponent(fileName)
+                try await connector.writeFile(data: previous, to: path, priority: .background)
+                try await connector.verifySidecarWrite(data: previous, at: path)
+            } else {
+                try await connector.deleteFile(at: item.path)
+            }
+            if let reference = MusicScraperService.sidecarReferencePath(for: song, suffix: "-cover.jpg") {
+                if let previous, !wasCreated {
+                    await MetadataAssetStore.shared.replaceCachedSourceCover(
+                        previous, sourceID: song.sourceID, reference: reference
+                    )
+                }
+                await MainActor.run { CachedArtworkView.invalidateCache(for: reference) }
+            }
+            plog("📁 Sidecar: \(fileName) \(wasCreated ? "removed" : "put back") by undoing the scrape")
+            return .restored
+        } catch {
+            plog("⚠️ Sidecar: could not undo \(fileName): \(error)")
+            return .failed(SourceErrorPresentation.userFacingDescription(error))
         }
     }
 

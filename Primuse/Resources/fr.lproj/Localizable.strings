@@ -6159,7 +6159,7 @@
 
 "restore_file_tags" = "Restaurer les tags du fichier";
 "restore_file_tags_confirm" = "Restaurer";
-"restore_file_tags_message" = "Les titres, artistes, albums, années et autres tags modifiés ou récupérés pour cet album reprennent les valeurs des fichiers musicaux. Les morceaux des sources serveur sont restaurés à la prochaine synchronisation.";
+"restore_file_tags_message" = "Les titres, artistes, albums, années et autres tags modifiés ou récupérés pour cet album reprennent les valeurs des fichiers musicaux. Les morceaux des sources serveur sont restaurés à la prochaine synchronisation. Les pochettes choisies ou récupérées reprennent celle du fichier, s’il en contient une.";
 "search_prompt_with_apple_music" = "Rechercher dans votre bibliothèque et Apple Music";
 "search_placeholder_library" = "Rechercher dans la bibliothèque";
 
@@ -8538,6 +8538,17 @@
 "scrape_progress_title_writing" = "Écriture des résultats";
 "scrape_progress_title_searching" = "Récupération en cours";
 "scrape_progress_title_done" = "Tout est écrit";
+"scrape_undo" = "Annuler la récupération";
+"scrape_undo_confirm_message" = "La pochette, les tags et les paroles reviennent à leur état d’avant la récupération, y compris ce qui a été écrit dans la source musicale. Ce que vous avez modifié ensuite est conservé.";
+"scrape_undo_tv_confirm_message" = "La pochette, les tags et les paroles reviennent à leur état d’avant la récupération sur cette Apple TV. Les modifications faites ensuite sont conservées.";
+"scrape_undo_title_running" = "Annulation de la récupération";
+"scrape_undo_title_done" = "Récupération annulée";
+"scrape_undo_state_done" = "Restauré";
+"scrape_undo_state_kept" = "Modifié après la récupération, laissé tel quel";
+"scrape_undo_source_changed" = "Le fichier de la source musicale a peut-être changé depuis la récupération ; il n’a pas été modifié.";
+"scrape_undo_source_left" = "Une partie de ce qui a été écrit ne peut pas être retirée automatiquement de la source musicale.";
+"scrape_undo_cover_missing" = "L’ancienne pochette n’est plus sur cet appareil.";
+"scrape_undo_unavailable" = "Aucune récupération à annuler pour ce morceau.";
 "scrape_progress_title_found" = "Récupération terminée";
 "scrape_progress_title_failed" = "Certains éléments n’ont pas été écrits";
 "scrape_progress_title_nothing" = "Rien de nouveau trouvé";

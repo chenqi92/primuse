@@ -6065,7 +6065,7 @@
 
 "restore_file_tags" = "फ़ाइल टैग पुनर्स्थापित करें";
 "restore_file_tags_confirm" = "पुनर्स्थापित करें";
-"restore_file_tags_message" = "इस एल्बम के लिए आपने जो शीर्षक, कलाकार, एल्बम, वर्ष आदि संपादित किए या खोजकर बदले, वे संगीत फ़ाइलों के टैग पर लौट आएँगे। सर्वर स्रोतों के गाने अगले सिंक पर पुनर्स्थापित होंगे।";
+"restore_file_tags_message" = "इस एल्बम के लिए आपने जो शीर्षक, कलाकार, एल्बम, वर्ष आदि संपादित किए या खोजकर बदले, वे संगीत फ़ाइलों के टैग पर लौट आएँगे। सर्वर स्रोतों के गाने अगले सिंक पर पुनर्स्थापित होंगे। आपके चुने या खोजे हुए कवर भी फ़ाइल के कवर पर लौट आएँगे, अगर फ़ाइल में कवर है।";
 "search_prompt_with_apple_music" = "अपनी लाइब्रेरी और Apple Music में खोजें";
 "search_placeholder_library" = "लाइब्रेरी में खोजें";
 
@@ -8444,6 +8444,17 @@
 "scrape_progress_title_writing" = "नतीजे लिखे जा रहे हैं";
 "scrape_progress_title_searching" = "डेटा खोजा जा रहा है";
 "scrape_progress_title_done" = "सब लिखा गया";
+"scrape_undo" = "मेटाडेटा खोज पूर्ववत करें";
+"scrape_undo_confirm_message" = "कवर, टैग और बोल खोज से पहले जैसे हो जाएँगे, संगीत स्रोत में लिखी गई चीज़ें भी। उसके बाद आपने जो बदला, वह वैसा ही रहेगा।";
+"scrape_undo_tv_confirm_message" = "इस Apple TV पर कवर, टैग और बोल खोज से पहले जैसे हो जाएँगे। उसके बाद जो बदला गया, वह वैसा ही रहेगा।";
+"scrape_undo_title_running" = "खोज पूर्ववत की जा रही है";
+"scrape_undo_title_done" = "खोज पूर्ववत की गई";
+"scrape_undo_state_done" = "पुनर्स्थापित किया गया";
+"scrape_undo_state_kept" = "खोज के बाद बदला गया, वैसा ही रखा गया";
+"scrape_undo_source_changed" = "संगीत स्रोत की फ़ाइल खोज के बाद बदली हो सकती है, इसलिए उसे नहीं छेड़ा गया।";
+"scrape_undo_source_left" = "लिखी गई कुछ चीज़ें संगीत स्रोत से अपने-आप नहीं हटाई जा सकतीं।";
+"scrape_undo_cover_missing" = "पिछला कवर अब इस डिवाइस पर नहीं है।";
+"scrape_undo_unavailable" = "इस गाने के लिए पूर्ववत करने लायक कोई खोज नहीं है।";
 "scrape_progress_title_found" = "खोज पूरी हुई";
 "scrape_progress_title_failed" = "कुछ चीज़ें लिखी नहीं जा सकीं";
 "scrape_progress_title_nothing" = "कुछ नया नहीं मिला";

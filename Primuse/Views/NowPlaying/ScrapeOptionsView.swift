@@ -195,6 +195,7 @@ struct ScrapeOptionsView: View {
     @State private var errorMessage: String?
     @State private var blocker: ScrapeEntryBlocker?
     @State private var showsRules = false
+    @State private var showsUndo = false
     @State private var manualMetadataSheet: ScrapeManualMetadataPresentation?
     @AppStorage(ScrapeReviewLayout.candidateListDefaultsKey) private var usesCandidateList = false
     /// 结果页这份草稿是按哪几项、每个来源几条搜的；回选项页改了再回来就按新设置重搜。
@@ -308,6 +309,7 @@ struct ScrapeOptionsView: View {
                 Text(reason.message)
             }
             .sheet(isPresented: $showsRules) { ScrapeRulesEditor(settings: scraperSettings) }
+            .scrapeUndoConfirmation(isPresented: $showsUndo, song: song, onStarted: closeView)
             .sheet(item: $manualMetadataSheet) { presentation in
                 ScrapeManualMetadataSheet(
                     song: song,
@@ -376,6 +378,7 @@ struct ScrapeOptionsView: View {
             Divider()
             HStack {
                 Button("cancel") { protect(closeView) }.keyboardShortcut(.cancelAction)
+                if canUndoScrape { undoButton }
                 Spacer()
                 saveButton.keyboardShortcut(Self.macSaveShortcut)
             }.padding(14)
@@ -403,6 +406,17 @@ struct ScrapeOptionsView: View {
                 }
         }
         #endif
+    }
+
+    /// 这首歌刮削过、还留着之前的样子：能一键放回去。
+    private var canUndoScrape: Bool { ScrapeUndoStore.shared.records[song.id] != nil }
+
+    private var undoButton: some View {
+        Button { protect { showsUndo = true } } label: {
+            Label("scrape_undo", systemImage: "arrow.uturn.backward.circle")
+        }
+        .disabled(busy)
+        .accessibilityIdentifier("scrape.options.undo")
     }
 
     private var saveButton: some View {
@@ -511,6 +525,7 @@ struct ScrapeOptionsView: View {
                     .accessibilityIdentifier("scrape.options.backToResults")
                 }
             }
+            if canUndoScrape { Section { undoButton } }
             Section("scrape_options") {
                 Toggle("scrape_metadata_toggle", isOn: contentPreferences.binding(for: .metadata))
                 Toggle("scrape_cover_toggle", isOn: contentPreferences.binding(for: .cover))

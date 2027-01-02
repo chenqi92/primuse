@@ -6159,7 +6159,7 @@
 
 "restore_file_tags" = "파일 태그로 되돌리기";
 "restore_file_tags_confirm" = "되돌리기";
-"restore_file_tags_message" = "이 앨범에서 직접 편집하거나 스크래핑으로 바꾼 제목, 아티스트, 앨범, 연도 등이 음악 파일의 태그로 되돌아갑니다. 서버 소스의 곡은 다음 동기화 때 복원됩니다.";
+"restore_file_tags_message" = "이 앨범에서 직접 편집하거나 스크래핑으로 바꾼 제목, 아티스트, 앨범, 연도 등이 음악 파일의 태그로 되돌아갑니다. 서버 소스의 곡은 다음 동기화 때 복원됩니다. 파일에 커버가 있으면 직접 고르거나 가져온 커버도 파일의 커버로 되돌아갑니다.";
 "search_prompt_with_apple_music" = "보관함과 Apple Music 검색";
 "search_placeholder_library" = "보관함 검색";
 
@@ -8538,6 +8538,17 @@
 "scrape_progress_title_writing" = "가져온 결과 기록 중";
 "scrape_progress_title_searching" = "가져오는 중";
 "scrape_progress_title_done" = "기록 완료";
+"scrape_undo" = "가져오기 취소";
+"scrape_undo_confirm_message" = "커버, 태그, 가사가 가져오기 전 상태로 돌아가며 음악 소스에 기록한 내용도 함께 되돌립니다. 그 뒤에 직접 바꾼 내용은 그대로 유지됩니다.";
+"scrape_undo_tv_confirm_message" = "이 Apple TV의 커버, 태그, 가사가 가져오기 전 상태로 돌아갑니다. 그 뒤에 바꾼 내용은 그대로 유지됩니다.";
+"scrape_undo_title_running" = "가져오기 취소 중";
+"scrape_undo_title_done" = "가져오기를 취소함";
+"scrape_undo_state_done" = "복원됨";
+"scrape_undo_state_kept" = "가져온 뒤에 바뀌어 그대로 둠";
+"scrape_undo_source_changed" = "음악 소스의 파일이 가져온 뒤에 바뀌었을 수 있어 그대로 두었습니다.";
+"scrape_undo_source_left" = "음악 소스에 기록한 내용 중 일부는 자동으로 제거할 수 없습니다.";
+"scrape_undo_cover_missing" = "이전 커버가 이 기기에 더 이상 없습니다.";
+"scrape_undo_unavailable" = "이 노래에는 취소할 가져오기가 없습니다.";
 "scrape_progress_title_found" = "가져오기 완료";
 "scrape_progress_title_failed" = "일부 항목을 기록하지 못했습니다";
 "scrape_progress_title_nothing" = "새로운 정보를 찾지 못했습니다";

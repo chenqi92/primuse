@@ -33,6 +33,7 @@ struct TVSongMatchView: View {
     @State private var needsScraperSource = false
     @State private var showsScraperSettings = false
     @State private var editingTags = false
+    @State private var confirmsUndo = false
 
     private var song: Song? { store.library.song(id: songID) }
 
@@ -51,6 +52,13 @@ struct TVSongMatchView: View {
                         }
                     }
                     Spacer()
+                    if ScrapeUndoStore.shared.records[songID] != nil {
+                        TVPillButton(title: String(localized: "scrape_undo"), systemImage: "arrow.uturn.backward") {
+                            protect { confirmsUndo = true }
+                        }
+                        .disabled(isSearching)
+                        .accessibilityIdentifier("scrape.review.undo")
+                    }
                     TVPillButton(title: String(localized: "edit"), systemImage: "pencil") { editingTags = true }
                         .disabled(isSearching || song == nil)
                         .accessibilityIdentifier("scrape.review.edit")
@@ -124,7 +132,23 @@ struct TVSongMatchView: View {
                 action?()
             }
         }
+        .alert("scrape_undo", isPresented: $confirmsUndo) {
+            Button("cancel", role: .cancel) {}
+            Button("scrape_undo", role: .destructive, action: undo)
+        } message: {
+            Text("scrape_undo_tv_confirm_message")
+        }
         .accessibilityIdentifier("tv.scrape.match")
+    }
+
+    private func undo() {
+        guard !isSaving else { return }
+        isSaving = true
+        notice = nil
+        Task { @MainActor in
+            defer { isSaving = false }
+            if await store.metadataScraper.undoScrape(songID: songID) { dismiss() } else { notice = String(localized: "scrape_undo_unavailable") }
+        }
     }
 
     private func protect(_ action: @escaping () -> Void) {

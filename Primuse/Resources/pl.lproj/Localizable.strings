@@ -6065,7 +6065,7 @@
 
 "restore_file_tags" = "Przywróć tagi z plików";
 "restore_file_tags_confirm" = "Przywróć";
-"restore_file_tags_message" = "Tytuły, wykonawcy, albumy, lata i inne tagi edytowane ręcznie lub pobrane dla tego albumu wrócą do tagów z plików muzycznych. Utwory ze źródeł serwerowych zostaną przywrócone przy następnej synchronizacji.";
+"restore_file_tags_message" = "Tytuły, wykonawcy, albumy, lata i inne tagi edytowane ręcznie lub pobrane dla tego albumu wrócą do tagów z plików muzycznych. Utwory ze źródeł serwerowych zostaną przywrócone przy następnej synchronizacji. Wybrane lub pobrane okładki wrócą do okładki z pliku, jeśli ją zawiera.";
 "search_prompt_with_apple_music" = "Szukaj w bibliotece i Apple Music";
 "search_placeholder_library" = "Szukaj w bibliotece";
 
@@ -8444,6 +8444,17 @@
 "scrape_progress_title_writing" = "Zapisywanie wyników";
 "scrape_progress_title_searching" = "Pobieranie danych";
 "scrape_progress_title_done" = "Wszystko zapisano";
+"scrape_undo" = "Cofnij pobranie metadanych";
+"scrape_undo_confirm_message" = "Okładka, tagi i tekst utworu wrócą do stanu sprzed pobrania, łącznie z tym, co zapisano w źródle muzyki. Późniejsze zmiany pozostaną.";
+"scrape_undo_tv_confirm_message" = "Okładka, tagi i tekst utworu na tym Apple TV wrócą do stanu sprzed pobrania. Późniejsze zmiany pozostaną.";
+"scrape_undo_title_running" = "Cofanie pobrania metadanych";
+"scrape_undo_title_done" = "Cofnięto pobranie metadanych";
+"scrape_undo_state_done" = "Przywrócono";
+"scrape_undo_state_kept" = "Zmieniono po pobraniu, pozostawiono bez zmian";
+"scrape_undo_source_changed" = "Plik w źródle muzyki mógł się zmienić od czasu pobrania, dlatego pozostał nietknięty.";
+"scrape_undo_source_left" = "Części zapisanych danych nie da się automatycznie usunąć ze źródła muzyki.";
+"scrape_undo_cover_missing" = "Poprzedniej okładki nie ma już na tym urządzeniu.";
+"scrape_undo_unavailable" = "Dla tego utworu nie ma pobrania, które można cofnąć.";
 "scrape_progress_title_found" = "Pobieranie zakończone";
 "scrape_progress_title_failed" = "Części elementów nie zapisano";
 "scrape_progress_title_nothing" = "Nie znaleziono nic nowego";
