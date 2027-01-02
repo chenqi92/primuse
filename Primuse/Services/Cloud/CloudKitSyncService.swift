@@ -54,10 +54,11 @@ final class CloudKitSyncService {
     private let scraperConfigStore: ScraperConfigStore
     private let scraperSettingsStore: ScraperSettingsStore
     private let libraryFavoritesStore: LibraryFavoritesStore
-    private let lyricLineCommentsStore: LyricLineCommentStore
+    let lyricLineCommentsStore: LyricLineCommentStore
     let userLyricsSyncStore: UserLyricsSyncStore
-    private var pendingLyricCommentMerges: [String: LyricLineCommentSyncRecord] = [:]
+    var pendingLyricCommentMerges: [String: LyricLineCommentSyncRecord] = [:]
     var pendingUserLyricsMerges: [String: UserLyricsSyncRecord] = [:]
+    @ObservationIgnored var libraryInsightSync = LibraryInsightSyncState()
 
     // MARK: - State
 
@@ -654,6 +655,7 @@ extension CloudKitSyncService {
         flushDeferredRadioStationChanges()
         enqueueLyricLineComments(pendingOnly: true)
         enqueueUserLyricsEdits(pendingOnly: true)
+        enqueueAllLibraryInsights()
         seedRecordTypesAddedAfterInitialUpload()
         flushDeferredRecordChanges()
 
@@ -672,6 +674,7 @@ extension CloudKitSyncService {
             // 停在这里,不能再把本地数据推上去。
             guard self.engine === engine, startAttemptID == attemptID else { return }
             await prepareListeningHistory(in: engine)
+            await reconcileLibraryInsights()
             guard self.engine === engine else { return }
             uploadDeferredRadioSnapshotIfNeeded()
             #if !os(tvOS)
@@ -1087,6 +1090,7 @@ extension CloudKitSyncService {
             // 状态改回来。
             guard self.engine === engine else { return }
             await prepareListeningHistory(in: engine)
+            await reconcileLibraryInsights()
             guard self.engine === engine else { return }
             uploadDeferredRadioSnapshotIfNeeded()
             #if !os(tvOS)
@@ -1435,6 +1439,10 @@ extension CloudKitSyncService {
         observerTokens.append(nc.addObserver(forName: .primuseLibraryReviewsDidChange, object: nil, queue: .main) { [weak self] note in
             let keys = (note.userInfo?["keys"] as? [String]) ?? []
             Task { @MainActor in self?.libraryReviewsChanged(keys: keys) }
+        })
+        observerTokens.append(nc.addObserver(forName: .primuseLibraryInsightsDidChange, object: library, queue: .main) { [weak self] note in
+            let ids = (note.userInfo?["ids"] as? [String]) ?? []
+            Task { @MainActor in self?.libraryInsightsChanged(ids: ids) }
         })
         observerTokens.append(nc.addObserver(forName: .primuseLyricLineCommentsDidChange, object: lyricLineCommentsStore, queue: .main) { [weak self] note in
             let keys = (note.userInfo?["keys"] as? [String]) ?? []
@@ -2198,6 +2206,7 @@ extension CloudKitSyncService {
         scraperConfigsChanged(ids: scraperConfigStore.allConfigsIncludingDeleted.map(\.id))
         libraryFavoritesChanged(ids: libraryFavoritesStore.allEntriesIncludingDeleted.map(\.id))
         libraryReviewsChanged(keys: library.libraryReviewStorageKeysForSync)
+        enqueueAllLibraryInsights()
         enqueueLyricLineComments(pendingOnly: false)
         #if !os(tvOS)
         enqueueAllSongTagEdits()
@@ -2729,6 +2738,7 @@ extension CloudKitSyncService {
         resetListeningHistorySync()
         pendingLyricCommentMerges.removeAll()
         pendingUserLyricsMerges.removeAll()
+        libraryInsightLedger = LibraryInsightSyncLedger()
         // 服务器那边的状态不再可信(退出登录/换账号/zone 被删), 墓碑确认记录一并作废,
         // 下次启动全部补传。
         acknowledgedSourceTombstones = [:]
@@ -2813,7 +2823,7 @@ extension CloudKitSyncService {
         }
     }
 
-    fileprivate func applyRemoteRecord(_ record: CKRecord, decodedListeningStats: [PlayHistoryStore.Entry]? = nil) {
+    func applyRemoteRecord(_ record: CKRecord, decodedListeningStats: [PlayHistoryStore.Entry]? = nil) {
         #if os(tvOS)
         // 手改标签由手机的整库快照带到电视上,这两类记录电视不收,也不必记它们的 changeTag。
         if record.recordType == RecordType.songTagEdit || record.recordType == RecordType.songTagEditCover {
@@ -3150,7 +3160,8 @@ extension CloudKitSyncService {
             // 评分清掉也是存一条墓碑，正常不会删记录；云端那条没了而本机还有，就传回去。
             if (library.libraryReviewStorageKey(forCloudRecordKey: id) != nil
                 || (try? lyricLineCommentsStore.syncRecord(for: id)) != nil
-                || (try? userLyricsSyncStore.syncRecord(for: id)) != nil),
+                || (try? userLyricsSyncStore.syncRecord(for: id)) != nil
+                || forgetLibraryInsight(recordID)),
                let target = engine(for: recordID.zoneID) {
                 addCoalescedRecordZoneChanges([.saveRecord(recordID)], to: target)
             }
@@ -3709,14 +3720,7 @@ extension CloudKitSyncService {
     // MARK: - Library review mapping
 
     private func populateLibraryReviewRecord(_ record: CKRecord, cloudKey: String) -> Bool {
-        if cloudKey.hasPrefix(UserLyricsSyncRecord.prefix) {
-            guard pendingUserLyricsMerges[cloudKey] == nil else { identityLookupWasUnanswered = true; return false }
-            return Self.populateUserLyricsRecord(record, cloudKey: cloudKey, store: userLyricsSyncStore)
-        }
-        if cloudKey.hasPrefix(LyricLineCommentSyncRecord.prefix) {
-            guard pendingLyricCommentMerges[cloudKey] == nil else { identityLookupWasUnanswered = true; return false }
-            return Self.populateLyricLineCommentRecord(record, cloudKey: cloudKey, store: lyricLineCommentsStore)
-        }
+        if let built = populateBorrowedReviewRecord(record, cloudKey: cloudKey) { return built }
         guard let storageKey = library.libraryReviewStorageKey(forCloudRecordKey: cloudKey),
               let review = library.libraryReviewForSync(storageKey: storageKey) else { return false }
         do {
@@ -3730,14 +3734,7 @@ extension CloudKitSyncService {
     }
 
     private func applyLibraryReviewRecord(_ record: CKRecord) {
-        if let remote = Self.decodedUserLyricsRecord(record) {
-            mergeUserLyricsRecord(remote)
-            return
-        }
-        if let remote = Self.decodedLyricLineComment(record) {
-            mergeLyricLineComment(remote)
-            return
-        }
+        if applyBorrowedReviewRecord(record) { return }
         guard let data = record["payload"] as? Data,
               let review = try? JSONDecoder().decode(LibraryReview.self, from: data),
               let cloudKey = parseLocalID(from: record.recordID, recordType: RecordType.libraryReview),
@@ -3775,7 +3772,7 @@ extension CloudKitSyncService {
         return entry
     }
 
-    private func mergeLyricLineComment(_ remote: LyricLineCommentSyncRecord) {
+    func mergeLyricLineComment(_ remote: LyricLineCommentSyncRecord) {
         let candidate = pendingLyricCommentMerges[remote.id].map { previous in
             LyricLineComment.winner(previous.comment, remote.comment) == previous.comment ? previous : remote
         } ?? remote
@@ -4005,6 +4002,7 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
                         do { try self.lyricLineCommentsStore.acknowledgeUpload(comment) }
                         catch { plog("CloudKitSync: acknowledge lyric comment failed: \(error.localizedDescription)") }
                     }
+                    self.acknowledgeLibraryInsight(saved)
                     if saved.recordType == RecordType.listeningStats {
                         self.acknowledgeListeningStats(saved, in: syncEngine)
                     }

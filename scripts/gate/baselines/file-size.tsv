@@ -18,7 +18,7 @@ Primuse/Services/Audio/AudioPlayerService.swift	9204
 Primuse/Services/Audio/CloudPlaybackSource.swift	3072
 Primuse/Services/Audio/KaraokeSession.swift	1288
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1431
-Primuse/Services/Cloud/CloudKitSyncService.swift	4623
+Primuse/Services/Cloud/CloudKitSyncService.swift	4621
 Primuse/Services/Cloud/LibrarySnapshotSync.swift	1753
 Primuse/Services/DLNA/DLNARendererService.swift	3077
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2081

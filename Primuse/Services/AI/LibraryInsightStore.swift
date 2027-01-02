@@ -6,7 +6,8 @@ import PrimuseKit
 typealias LibraryInsightDraft = (answer: LibraryInsightAIExchange.Answer, providerName: String, languageCode: String)
 
 /// 专辑与艺人简介的读写入口,以及 AI 正在填写、最近一次失败这些界面状态。
-/// 简介本身存在曲库快照里(`MusicLibrary.saveLibraryInsightRecord`),随曲库同步到别的设备。
+/// 简介本身存在曲库快照里(`MusicLibrary.saveLibraryInsightRecord`)。手写的和删掉的另外一份一条传 iCloud,各设备互相收得到
+/// (`CloudKitSyncService.reconcileLibraryInsights`);AI 批量补的、自动导入的只随整库快照到 Apple TV。
 @MainActor
 @Observable
 final class LibraryInsightStore {
@@ -56,6 +57,39 @@ final class LibraryInsightStore {
         Task.detached(priority: .utility) {
             try? FileManager.default.removeItem(at: legacy)
         }
+    }
+}
+
+extension Notification.Name {
+    /// 存下、换掉或删掉了几份简介,`userInfo["ids"]` 是记录 id。
+    static let primuseLibraryInsightsDidChange = Notification.Name("primuse.libraryInsightsDidChange")
+}
+
+extension MusicLibrary {
+    /// 只有电视、只有 App 自己的曲库要这份备份:别的平台快照放在 Application Support,系统不会清。
+    static func insightRecovery(snapshotURL: URL) -> LibraryInsightRecovery? {
+        #if os(tvOS)
+        let directory = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
+            .appendingPathComponent("Primuse", isDirectory: true)
+        guard snapshotURL.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path,
+              let domain = Bundle.main.bundleIdentifier else { return nil }
+        return LibraryInsightRecovery(defaults: .standard, domain: domain, key: "primuse.library-insight-recovery.v1")
+        #else
+        return nil
+        #endif
+    }
+
+    /// 刚存下一份:记进备份,告诉 iCloud 同步。iCloud 送来的也走这里,账本对得上就不会再传回去。
+    func libraryInsightDidSave(_ record: LibraryInsightRecord) {
+        libraryInsightRecovery?.note(record)
+        NotificationCenter.default.post(name: .primuseLibraryInsightsDidChange, object: self, userInfo: ["ids": [record.id]])
+    }
+
+    /// 曲库每次装好(启动、装手机快照、重载)都和备份对一遍:快照里没有的、比备份旧的放回来。
+    func reconcileLibraryInsightRecovery() {
+        guard let restored = libraryInsightRecovery?.reconcile(with: allLibraryInsightRecords), !restored.isEmpty else { return }
+        for record in restored { saveLibraryInsightRecord(record) }
+        plog("📥 Library insight recovery restored=\(restored.count) deletions=\(restored.filter(\.isDeleted).count)")
     }
 }
 

@@ -1,3 +1,4 @@
+import CloudKit
 import SwiftUI
 import UIKit
 import XCTest
@@ -102,6 +103,151 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
             MusicLibrary(storageDirectory: newerDirectory).libraryInsightRecord(id: "album-intro-test")?.summary,
             "Rewritten elsewhere"
         )
+    }
+
+    // MARK: - iCloud 逐条同步
+
+    private struct SyncedDevice {
+        let library: MusicLibrary
+        let sync: CloudKitSyncService
+
+        /// 这台设备上传一份:拼出要发的记录,服务器收下。
+        @MainActor
+        func upload(_ id: String) throws -> CKRecord {
+            let key = try XCTUnwrap(LibraryInsightCloudRecord.key(for: id))
+            let outcome = sync.recordBuildOutcomeForTesting(
+                recordType: CloudKitSyncService.RecordType.libraryReview, localID: key
+            )
+            guard case .built(let record) = outcome else { throw CocoaError(.fileNoSuchFile) }
+            sync.acknowledgeLibraryInsight(record)
+            return record
+        }
+
+        @MainActor
+        func uploads(among ids: [String]) -> [String] { sync.libraryInsightSyncPlan().uploads.filter(ids.contains) }
+    }
+
+    private func makeDevice() async throws -> SyncedDevice {
+        let directory = try Self.makeIsolatedStorageDirectory()
+        let suite = "library-insight-sync-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+        let sync = CloudKitSyncService(
+            library: library,
+            sourcesStore: SourcesStore(storageDirectoryURL: directory),
+            radioStationsStore: RadioStationsStore(storeURL: directory.appendingPathComponent("radio.json")),
+            scraperSettingsStore: ScraperSettingsStore(defaults: defaults)
+        )
+        sync.libraryInsightSync = LibraryInsightSyncState(
+            ledger: LibraryInsightSyncLedger(), ledgerURL: directory.appendingPathComponent("insight-ledger.json")
+        )
+        return SyncedDevice(library: library, sync: sync)
+    }
+
+    private func synced(
+        _ id: String, _ summary: String, at offset: TimeInterval, edited: Bool = true, deleted: Bool = false
+    ) -> LibraryInsightRecord {
+        LibraryInsightRecord(
+            id: id, kind: .album, albumTitle: "First Sample", artistName: "Tameshi", summary: summary, tags: [],
+            isUserEdited: edited, updatedAt: t0.addingTimeInterval(offset), deletedAt: deleted ? t0.addingTimeInterval(offset) : nil
+        )
+    }
+
+    func testHandwrittenIntrosTravelAsTheirOwnCloudRecords() async throws {
+        let id = "album-\(UUID().uuidString.lowercased())"
+        let (first, second) = (try await makeDevice(), try await makeDevice())
+        first.library.saveLibraryInsightRecord(synced(id, "Written here", at: 10.5))
+        XCTAssertEqual(first.uploads(among: [id]), [id])
+
+        let record = try first.upload(id)
+        XCTAssertEqual(record.recordType, CloudKitSyncService.RecordType.libraryReview)
+        XCTAssertEqual(record.recordID.zoneID, CloudKitSyncService.zoneID)
+        XCTAssertTrue(first.uploads(among: [id]).isEmpty, "a confirmed upload is no longer owed")
+        await second.sync.receiveFetchedRecordsForTesting([record])
+        XCTAssertEqual(second.library.libraryInsightRecord(id: id)?.summary, "Written here")
+        XCTAssertTrue(second.uploads(among: [id]).isEmpty, "what arrived is not sent back")
+
+        // 另一台删掉,这边也没了;旧的再送来也不回来。
+        second.library.saveLibraryInsightRecord(synced(id, "", at: 20, deleted: true))
+        XCTAssertEqual(second.uploads(among: [id]), [id])
+        await first.sync.receiveFetchedRecordsForTesting([try second.upload(id)])
+        XCTAssertNil(first.library.libraryInsightRecord(id: id))
+        await first.sync.receiveFetchedRecordsForTesting([record])
+        XCTAssertNil(first.library.libraryInsightRecord(id: id))
+        XCTAssertEqual(first.uploads(among: [id]), [id], "the deletion goes back up over the stale copy")
+    }
+
+    func testUnseenAutomaticTextYieldsAndAutomaticTextAloneIsNotUploaded() async throws {
+        let id = "album-\(UUID().uuidString.lowercased())"
+        let (tv, phone) = (try await makeDevice(), try await makeDevice())
+        phone.library.saveLibraryInsightRecord(synced(id, "Generated later", at: 900, edited: false))
+        XCTAssertTrue(phone.uploads(among: [id]).isEmpty)
+        tv.library.saveLibraryInsightRecord(synced(id, "Written on the TV", at: 10))
+        await phone.sync.receiveFetchedRecordsForTesting([try tv.upload(id)])
+        XCTAssertEqual(phone.library.libraryInsightRecord(id: id)?.summary, "Written on the TV")
+        XCTAssertEqual(phone.uploads(among: [id]), [id])
+        await tv.sync.receiveFetchedRecordsForTesting([try phone.upload(id)])
+        XCTAssertEqual(tv.library.libraryInsightRecord(id: id)?.summary, "Written on the TV")
+        XCTAssertTrue(tv.uploads(among: [id]).isEmpty)
+    }
+
+    func testAMissingLibraryIsRefilledFromICloudAndALostRecordIsSentAgain() async throws {
+        let id = "album-\(UUID().uuidString.lowercased())"
+        let (first, emptied) = (try await makeDevice(), try await makeDevice())
+        first.library.saveLibraryInsightRecord(synced(id, "Still in iCloud", at: 10))
+        let record = try first.upload(id)
+        // 账本还在、曲库空了:去取,不传也不删。
+        emptied.sync.libraryInsightLedger.note(synced(id, "Still in iCloud", at: 10))
+        XCTAssertTrue(emptied.sync.libraryInsightSyncPlan().fetches.contains(id))
+        XCTAssertTrue(emptied.uploads(among: [id]).isEmpty)
+        emptied.sync.applyFetchedLibraryInsights([record.recordID: .success(record)])
+        XCTAssertEqual(emptied.library.libraryInsightRecord(id: id)?.summary, "Still in iCloud")
+        XCTAssertFalse(emptied.sync.libraryInsightSyncPlan().fetches.contains(id))
+
+        emptied.sync.applyFetchedLibraryInsights([record.recordID: .failure(CKError(.networkUnavailable))])
+        XCTAssertTrue(emptied.uploads(among: [id]).isEmpty)
+        emptied.sync.applyFetchedLibraryInsights([record.recordID: .failure(CKError(.unknownItem))])
+        XCTAssertEqual(emptied.uploads(among: [id]), [id])
+    }
+
+    func testIntrosFollowThePlaylistSyncSwitchAndAccountChanges() async throws {
+        let id = "album-\(UUID().uuidString.lowercased())"
+        let (sender, receiver) = (try await makeDevice(), try await makeDevice())
+        sender.library.saveLibraryInsightRecord(synced(id, "Written here", at: 10))
+        let record = try sender.upload(id)
+
+        let key = CloudSyncChannel.playlists.defaultsKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        UserDefaults.standard.set(false, forKey: key)
+        await receiver.sync.receiveFetchedRecordsForTesting([record])
+        XCTAssertNil(receiver.library.libraryInsightRecord(id: id))
+        UserDefaults.standard.set(true, forKey: key)
+        XCTAssertTrue(receiver.sync.libraryInsightSyncPlan().fetches.contains(id), "skipped while off, still known to be there")
+
+        // 换账号:上一个账号确认过的不算数。
+        sender.sync.clearSystemFieldsCache()
+        XCTAssertEqual(sender.uploads(among: [id]), [id])
+    }
+
+    func testRatingsStillUseTheirOwnPayloadInTheSharedRecordType() async throws {
+        let (first, second) = (try await makeDevice(), try await makeDevice())
+        let album = UUID().uuidString.lowercased()
+        first.library.updateLibraryReview(for: .album(album), rating: 4, comment: "Good")
+        let storageKey = try XCTUnwrap(first.library.libraryReviewStorageKeysForSync.first { $0.contains(album) })
+        let outcome = first.sync.recordBuildOutcomeForTesting(
+            recordType: CloudKitSyncService.RecordType.libraryReview,
+            localID: CloudRecordNameEncoding.recordName(for: storageKey)
+        )
+        guard case .built(let record) = outcome else { return XCTFail("The rating record was not built") }
+        await second.sync.receiveFetchedRecordsForTesting([record])
+        XCTAssertEqual(second.library.libraryReviewForSync(storageKey: storageKey)?.rating, 4)
+        XCTAssertNil(second.sync.decodedLibraryInsight(record))
     }
 
     func testArtistIntroImportWaitsForAsyncSongsInsteadOfLockingEmptyAttempt() async throws {

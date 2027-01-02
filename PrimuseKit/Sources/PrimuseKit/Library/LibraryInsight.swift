@@ -154,6 +154,10 @@ public struct LibraryInsightRecord: Codable, Hashable, Sendable, Identifiable {
     }
 
     public var isDeleted: Bool { deletedAt != nil }
+    /// 用户写的或改过的,而且还在。
+    public var isHandwritten: Bool { isUserEdited && !isDeleted }
+    /// AI 生成或导入的。
+    var isAutomatic: Bool { !isUserEdited && !isDeleted }
     public var hasContent: Bool { !summary.isEmpty || !tags.isEmpty }
     /// 用户写的、改过的或从音乐源读回来的:用 AI 重新生成前要先问一句。
     public var isWorthKeeping: Bool { hasContent && (isUserEdited || importedFrom != nil) }
@@ -342,22 +346,206 @@ public enum LibraryInsightEditing {
         return left >= right ? lhs : rhs
     }
 
-    /// 把两份记录表按 id 合并。
+    /// 把另一份快照按 id 并进来。那边的 AI、导入内容再新也不替换这边手写的和删掉的:那台设备多半没见过;
+    /// 真是用户在那边换掉的,由 iCloud 上的那条记录带过来(`mergingCloud`)。
     public static func merged(
         _ local: [LibraryInsightRecord],
         _ incoming: [LibraryInsightRecord]
     ) -> [LibraryInsightRecord] {
         var byID: [String: LibraryInsightRecord] = [:]
-        for record in local + incoming {
+        for record in local { byID[record.id] = byID[record.id].map { winner($0, record) } ?? record }
+        for record in incoming {
+            if let mine = byID[record.id], record.isAutomatic, !mine.isAutomatic { continue }
             byID[record.id] = byID[record.id].map { winner($0, record) } ?? record
         }
         return byID.values.sorted { $0.id < $1.id }
+    }
+
+    /// iCloud 上的一版和本机的并成一份。平时后改的赢;AI、导入的内容没见过那边手写的或删掉的那一版时,再晚也不算数。
+    /// `knowsRemote`:本机见过云端这一版(本机的是照着它换的);`localIsUnsent`:本机这一版是这台设备写的、还没传上去过。
+    public static func mergingCloud(
+        _ remote: LibraryInsightRecord, into local: LibraryInsightRecord?, knowsRemote: Bool, localIsUnsent: Bool
+    ) -> LibraryInsightRecord {
+        guard let local else { return remote }
+        if isSameVersion(local, remote) { return remote.updatedAt > local.updatedAt ? remote : local }
+        if !knowsRemote, remote.isHandwritten ? !local.isUserEdited : (remote.isDeleted && local.isAutomatic) {
+            return outranking(remote, local)
+        }
+        if localIsUnsent, local.isHandwritten, !remote.isUserEdited { return outranking(local, remote) }
+        return winner(local, remote)
+    }
+
+    /// `record` 要留下而时间不比 `other` 晚时,往后挪到它后面一秒:快照里的时间只到秒。
+    static func outranking(_ record: LibraryInsightRecord, _ other: LibraryInsightRecord) -> LibraryInsightRecord {
+        guard !(record.updatedAt > other.updatedAt) else { return record }
+        var later = record
+        later.updatedAt = other.updatedAt.addingTimeInterval(1)
+        if record.isDeleted { later.deletedAt = later.updatedAt }
+        return later
+    }
+
+    /// 快照里的时间只到秒,内存、备份和 iCloud 上留着小数:只差这一点的是同一版。
+    public static func isSameVersion(_ lhs: LibraryInsightRecord, _ rhs: LibraryInsightRecord) -> Bool {
+        guard abs(lhs.updatedAt.timeIntervalSince(rhs.updatedAt)) < 1, lhs.isDeleted == rhs.isDeleted else { return false }
+        var aligned = lhs
+        aligned.updatedAt = rhs.updatedAt
+        aligned.deletedAt = rhs.deletedAt
+        return aligned == rhs
     }
 
     /// 新版本时间一定晚于上一版,哪怕两台设备的钟不太准。
     static func nextVersion(after previous: LibraryInsightRecord?, now: Date) -> Date {
         guard let previous, previous.updatedAt.timeIntervalSinceReferenceDate >= now.timeIntervalSinceReferenceDate else { return now }
         return previous.updatedAt.addingTimeInterval(0.001)
+    }
+}
+
+/// 手写简介的本机备份。Apple TV 的曲库快照只能放在 Caches,系统腾空间时会整份删掉,而电视上写的
+/// 简介要等 iCloud 同步完才有第二份(没开同步就一直没有);这里在偏好设置里另存一小份,快照没了还能放回来。
+///
+/// 每个 id 只留最新一版:手写的被删掉、被 AI 或导入的换掉、或别的设备同步来更新的一版时,这里跟着换,
+/// 旧的手写内容不会再冒出来。超出上限就不留最旧的,先保这台设备上写的。
+public struct LibraryInsightRecovery {
+    public static let maximumEntries = 256
+    public static let maximumRecordBytes = 64 * 1024
+    public static let maximumRawBytes = 512 * 1024
+    public static let maximumStoredBytes = 96 * 1024
+    /// tvOS 的偏好设置到 512 KB 会警告、到 1 MB 会结束 App。连同别的设置一起不超过这个数。
+    public static let maximumDefaultsBytes = 448 * 1024
+
+    private struct Entry: Codable, Equatable {
+        var record: LibraryInsightRecord
+        /// 在这台设备上写的;从快照里认领来的(别的设备上多半还有)为 false。
+        var isLocal: Bool
+    }
+
+    private struct Stored: Codable {
+        var entries: [Entry]
+        var isFull: Bool
+    }
+
+    private let defaults: UserDefaults
+    private let domain: String
+    private let key: String
+    private var entries: [String: Entry]
+    /// 上次有放不下的。排在最后一条后面的不再重试,免得每次启动都重新压缩一遍。
+    private var isFull: Bool
+    private var needsStore = false
+
+    /// `domain` 是 `defaults` 对应的域名,用来算别的设置已经占了多少。
+    public init(defaults: UserDefaults, domain: String, key: String) {
+        self.defaults = defaults
+        self.domain = domain
+        self.key = key
+        let saved = defaults.data(forKey: key).flatMap(Self.decode)
+        entries = Dictionary((saved?.entries ?? []).map { ($0.record.id, $0) }, uniquingKeysWith: { first, _ in first })
+        isFull = saved?.isFull ?? false
+    }
+
+    public var records: [LibraryInsightRecord] { entries.values.map(\.record).sorted { $0.id < $1.id } }
+    public func isLocal(_ id: String) -> Bool { entries[id]?.isLocal ?? false }
+
+    /// 这台设备刚存下的一版。手写的记下来;已经记着的,换成什么(AI、导入、墓碑)都跟着换。
+    /// 这台设备写的当场存;`isLocal` 为 false 是 iCloud 送来的,一批一批来,由 `flush()` 合成一次存。
+    public mutating func note(_ record: LibraryInsightRecord, isLocal: Bool = true) {
+        if let saved = entries[record.id]?.record {
+            guard saved != record, LibraryInsightEditing.winner(saved, record) == record else { return }
+        } else if !record.isUserEdited {
+            return
+        }
+        entries[record.id] = Entry(record: record, isLocal: isLocal)
+        if isLocal { store(Self.bounded(entries)) } else { needsStore = true }
+    }
+
+    public mutating func flush() {
+        if needsStore { store(Self.bounded(entries)) }
+    }
+
+    /// 曲库装好后对一遍,返回要放回曲库的那些(连墓碑一起)。曲库里更新的换进来,还没记着的手写简介也认领。
+    public mutating func reconcile(with library: [LibraryInsightRecord]) -> [LibraryInsightRecord] {
+        var missing = entries
+        var restored: [LibraryInsightRecord] = []
+        var updated = entries
+        let last = isFull ? entries.values.max(by: Self.isKeptBefore) : nil
+        for record in library {
+            guard let saved = missing.removeValue(forKey: record.id)?.record else {
+                let adopted = Entry(record: record, isLocal: false)
+                if record.isUserEdited, last.map({ Self.isKeptBefore(adopted, $0) }) ?? true { updated[record.id] = adopted }
+                continue
+            }
+            if LibraryInsightEditing.isSameVersion(saved, record) { continue }
+            if LibraryInsightEditing.winner(saved, record) == saved {
+                restored.append(saved)
+            } else if record.isAutomatic, !saved.isAutomatic {
+                restored.append(LibraryInsightEditing.outranking(saved, record))
+            } else {
+                updated[record.id] = Entry(record: record, isLocal: false)
+            }
+        }
+        restored += missing.values.map(\.record)
+        let kept = Self.bounded(updated)
+        if Dictionary(uniqueKeysWithValues: kept.map { ($0.record.id, $0) }) != entries { store(kept) }
+        return restored.sorted { $0.id < $1.id }
+    }
+
+    /// 先这台设备上写的,再按新旧。
+    private static func isKeptBefore(_ lhs: Entry, _ rhs: Entry) -> Bool {
+        if lhs.isLocal != rhs.isLocal { return lhs.isLocal }
+        let (left, right) = (lhs.record.updatedAt, rhs.record.updatedAt)
+        return left == right ? lhs.record.id < rhs.record.id : left > right
+    }
+
+    /// 条数和大致字节都有上限。单条太长的不留,也不留它的旧版本。
+    private static func bounded(_ entries: [String: Entry]) -> [Entry] {
+        func bytes(_ record: LibraryInsightRecord) -> Int {
+            256 + record.summary.utf8.count + record.albumTitle.utf8.count + record.artistName.utf8.count
+                + record.tags.reduce(0) { $0 + $1.utf8.count + 3 }
+        }
+        var total = 0
+        let ordered = entries.values.filter { bytes($0.record) <= maximumRecordBytes }.sorted(by: isKeptBefore)
+        return Array(ordered.prefix(maximumEntries).prefix { entry in
+            total += bytes(entry.record)
+            return total <= maximumRawBytes
+        })
+    }
+
+    /// 压缩后放不下就从末尾减到放得下;一条都放不下就把旧的那份也删掉,免得以后拿过时的内容放回去。
+    private mutating func store(_ bounded: [Entry]) {
+        needsStore = false
+        let budget = max(0, min(Self.maximumStoredBytes, Self.maximumDefaultsBytes - otherDefaultsBytes()))
+        var kept = budget > 0 ? bounded : []
+        var data = Self.encode(Stored(entries: kept, isFull: false))
+        while !kept.isEmpty, (data?.count ?? .max) > budget {
+            let estimate = data.map { kept.count * budget / $0.count } ?? 0
+            kept.removeLast(kept.count - min(kept.count - 1, estimate))
+            data = Self.encode(Stored(entries: kept, isFull: true))
+        }
+        isFull = kept.count < bounded.count
+        entries = Dictionary(uniqueKeysWithValues: kept.map { ($0.record.id, $0) })
+        if kept.isEmpty {
+            defaults.removeObject(forKey: key)
+        } else if defaults.data(forKey: key) != data {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    private func otherDefaultsBytes() -> Int {
+        var values = defaults.persistentDomain(forName: domain) ?? [:]
+        values[key] = nil
+        let data = try? PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+        return data?.count ?? Self.maximumDefaultsBytes
+    }
+
+    private static func encode(_ stored: Stored) -> Data? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let raw = try? encoder.encode(stored) else { return nil }
+        return try? (raw as NSData).compressed(using: .zlib) as Data
+    }
+
+    private static func decode(_ data: Data) -> Stored? {
+        guard let raw = try? (data as NSData).decompressed(using: .zlib) as Data else { return nil }
+        return try? JSONDecoder().decode(Stored.self, from: raw)
     }
 }
 

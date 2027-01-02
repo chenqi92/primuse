@@ -1,4 +1,5 @@
 #if os(tvOS)
+import CloudKit
 import Foundation
 import PrimuseKit
 import SwiftUI
@@ -337,6 +338,143 @@ final class TVLibraryInsightEditingTests: XCTestCase {
         for subject in subjects {
             XCTAssertNil(store.record(for: subject, in: reopened))
         }
+    }
+
+    /// 和电视冷启动走同一条路。`suite` 是系统清 Caches 时不会动的偏好设置;换一个空目录就是清过之后的样子。
+    private func launch(_ directory: URL, suite: String) async throws -> MusicLibrary {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let library = MusicLibrary.makePreparing(storageDirectory: directory)
+        library.libraryInsightRecovery = LibraryInsightRecovery(defaults: defaults, domain: suite, key: "insights")
+        await library.publishAsync(await MusicLibrary.prepareStartup(storageDirectory: directory))
+        XCTAssertTrue(library.isReady)
+        return library
+    }
+
+    private func makeDefaultsSuite() -> String {
+        let suite = "TVLibraryInsightEditingTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        return suite
+    }
+
+    func testManualIntrosAndDeletionsSurviveASystemCachePurge() async throws {
+        let suite = makeDefaultsSuite()
+        let store = LibraryInsightStore()
+        let (album, artist) = (subjects[0], subjects[1])
+        let before = try await launch(makeDirectory(), suite: suite)
+        for subject in subjects {
+            store.saveEdit(subject, summary: "Written on the TV.", tags: ["Jazz"], aiDraft: nil, library: before)
+        }
+        store.remove(artist, library: before)
+        _ = await before.persistNowAndWait()
+
+        let purged = try makeDirectory()
+        let after = try await launch(purged, suite: suite)
+        let restored = try XCTUnwrap(store.record(for: album, in: after))
+        XCTAssertEqual(restored.summary, "Written on the TV.")
+        XCTAssertEqual(restored.tags, ["Jazz"])
+        XCTAssertTrue(restored.isUserEdited)
+        XCTAssertNil(store.record(for: artist, in: after))
+        XCTAssertTrue(try XCTUnwrap(after.storedLibraryInsightRecord(id: store.recordID(for: artist))).isDeleted)
+
+        // 放回来的也重新写进了曲库快照,不是每次都靠备份。
+        guard case .success = await after.persistNowAndWait() else { return XCTFail("Restored introductions did not persist") }
+        XCTAssertEqual(store.record(for: album, in: MusicLibrary(storageDirectory: purged))?.summary, "Written on the TV.")
+    }
+
+    func testRestoredIntrosNeverOverrideANewerSyncedVersion() async throws {
+        let suite = makeDefaultsSuite()
+        let store = LibraryInsightStore()
+        let (album, artist) = (subjects[0], subjects[1])
+        func version(_ subject: LibraryInsightSubject, _ summary: String, _ offset: TimeInterval) -> LibraryInsightRecord {
+            LibraryInsightRecord(id: store.recordID(for: subject), kind: subject.kind, albumTitle: subject.albumTitle,
+                                 artistName: subject.artistName, summary: summary, tags: [], isUserEdited: true,
+                                 updatedAt: Date(timeIntervalSinceReferenceDate: 800_000_000 + offset))
+        }
+        let tv = try await launch(makeDirectory(), suite: suite)
+        tv.saveLibraryInsightRecord(version(album, "TV words", 100))
+        tv.saveLibraryInsightRecord(version(artist, "TV words", 100))
+
+        // 手机快照里:专辑的更新,艺人的更旧。
+        let synced = try makeDirectory()
+        let phone = MusicLibrary(storageDirectory: synced)
+        phone.saveLibraryInsightRecord(version(album, "Newer phone words", 200))
+        phone.saveLibraryInsightRecord(version(artist, "Older phone words", 50))
+        guard case .success = await phone.persistNowAndWait() else { return XCTFail("Phone fixture did not persist") }
+        let merged = try await launch(synced, suite: suite)
+        XCTAssertEqual(store.record(for: album, in: merged)?.summary, "Newer phone words")
+        XCTAssertEqual(store.record(for: artist, in: merged)?.summary, "TV words")
+
+        // 之后再被清一次,回来的是两边合并后的结果。
+        let after = try await launch(makeDirectory(), suite: suite)
+        XCTAssertEqual(store.record(for: album, in: after)?.summary, "Newer phone words")
+        XCTAssertEqual(store.record(for: artist, in: after)?.summary, "TV words")
+    }
+
+    /// Caches 清掉之后,备份放回来的和 iCloud 送来的并在一起:别的设备后来改的、删的算数,电视上写的照样传得上去。
+    func testIntrosFromThisTVAndFromICloudMeetAfterACachePurge() async throws {
+        let suite = makeDefaultsSuite()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let insights = LibraryInsightStore()
+        func makeSync(_ library: MusicLibrary, _ directory: URL) -> CloudKitSyncService {
+            let sync = CloudKitSyncService(
+                library: library, sourcesStore: SourcesStore(storageDirectoryURL: directory),
+                radioStationsStore: RadioStationsStore(storeURL: directory.appendingPathComponent("radio.json")),
+                scraperSettingsStore: ScraperSettingsStore(defaults: defaults)
+            )
+            sync.libraryInsightSync = LibraryInsightSyncState(
+                ledger: LibraryInsightSyncLedger(), ledgerURL: directory.appendingPathComponent("insight-ledger.json")
+            )
+            return sync
+        }
+        func record(_ id: String, from sync: CloudKitSyncService) throws -> CKRecord {
+            let outcome = sync.recordBuildOutcomeForTesting(
+                recordType: CloudKitSyncService.RecordType.libraryReview,
+                localID: try XCTUnwrap(LibraryInsightCloudRecord.key(for: id))
+            )
+            guard case .built(let record) = outcome else { throw CocoaError(.fileNoSuchFile) }
+            sync.acknowledgeLibraryInsight(record)
+            return record
+        }
+        let albums = (0..<3).map {
+            LibraryInsightSubject.album(title: "Placeholder \($0) \(suite)", artist: "Kieran Vale", year: nil, genres: [], tracks: [])
+        }
+        let ids = albums.map { insights.recordID(for: $0) }
+        let first = try await launch(makeDirectory(), suite: suite)
+        for album in albums { insights.saveEdit(album, summary: "Written on the TV", tags: [], aiDraft: nil, library: first) }
+
+        // 手机收到前两份,改了一份、删了一份;第三份还没传成电视就被清了。
+        let phoneDirectory = try makeDirectory()
+        let phone = MusicLibrary(storageDirectory: phoneDirectory)
+        let phoneSync = makeSync(phone, phoneDirectory)
+        let firstSync = makeSync(first, try makeDirectory())
+        await phoneSync.receiveFetchedRecordsForTesting([try record(ids[0], from: firstSync), try record(ids[1], from: firstSync)])
+        insights.saveEdit(albums[0], summary: "Edited on the phone", tags: [], aiDraft: nil, library: phone)
+        insights.remove(albums[1], library: phone)
+        let fromPhone = [try record(ids[0], from: phoneSync), try record(ids[1], from: phoneSync)]
+
+        let purged = try makeDirectory()
+        let after = try await launch(purged, suite: suite)
+        let sync = makeSync(after, purged)
+        XCTAssertEqual(insights.record(for: albums[1], in: after)?.summary, "Written on the TV")
+        await sync.receiveFetchedRecordsForTesting(fromPhone)
+        XCTAssertEqual(insights.record(for: albums[0], in: after)?.summary, "Edited on the phone")
+        XCTAssertNil(insights.record(for: albums[1], in: after))
+        XCTAssertEqual(insights.record(for: albums[2], in: after)?.summary, "Written on the TV")
+        XCTAssertEqual(sync.libraryInsightSyncPlan().uploads.filter(ids.contains), [ids[2]])
+    }
+
+    func testIntrosWrittenBeforeTheUpdateAreProtectedOnFirstLaunch() async throws {
+        let suite = makeDefaultsSuite()
+        let store = LibraryInsightStore()
+        let directory = try makeDirectory()
+        let old = MusicLibrary(storageDirectory: directory)
+        store.saveEdit(subjects[0], summary: "From the older version.", tags: [], aiDraft: nil, library: old)
+        guard case .success = await old.persistNowAndWait() else { return XCTFail("Legacy fixture did not persist") }
+
+        let updated = try await launch(directory, suite: suite)
+        XCTAssertEqual(store.record(for: subjects[0], in: updated)?.summary, "From the older version.")
+        let after = try await launch(makeDirectory(), suite: suite)
+        XCTAssertEqual(store.record(for: subjects[0], in: after)?.summary, "From the older version.")
     }
 
     func testEditorPrefillsBothFieldsAndKeepsUnsavedTypingLocal() async throws {

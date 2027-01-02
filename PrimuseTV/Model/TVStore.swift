@@ -923,9 +923,9 @@ final class TVStore {
             let target = self.library
             let knownSourceIDs = Set(initialSources.allSources.map(\.id))
             let initialClassification = SpokenWordStore.shared.classificationSnapshot
-            let sourceIdentityPrefixes = initialSources.allSources.reduce(into: [String: String]()) { map, src in
-                if let accountID = src.cloudAccountID { map[src.id] = accountID }
-            }
+            let sourceIdentityPrefixes = initialSources.allSources.reduce(into: [String: String]()) { $0[$1.id] = $1.cloudAccountID }
+            // 从旧版曲库升级的这次启动不经过 `finishSnapshot`:就绪时补一遍,旧版留下的手写简介当场就有备份。
+            target.onReady { [weak target] in target?.reconcileLibraryInsightRecovery() }
             Task {
                 let prepared = await MusicLibrary.prepareStartup(
                     preferExternalSnapshot: pendingSnapshotImport, disabledSourceIDs: initiallyHidden,

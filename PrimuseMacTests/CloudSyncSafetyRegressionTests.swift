@@ -7,6 +7,57 @@ import XCTest
 
 @MainActor
 final class CloudSyncSafetyRegressionTests: XCTestCase {
+    /// Mac 上写的专辑简介自己成一条 iCloud 记录,别的设备送来的收得下,不靠整库快照(Mac 不装别人的快照)。
+    func testHandwrittenAlbumIntroductionsSyncOnMac() async throws {
+        func makeSync(_ name: String) async throws -> (MusicLibrary, CloudKitSyncService) {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("MacInsightSync-\(name)-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let suite = "mac-insight-sync-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            addTeardownBlock {
+                defaults.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: directory)
+            }
+            let library = MusicLibrary(storageDirectory: directory)
+            await library.whenReady()
+            let sync = CloudKitSyncService(
+                library: library,
+                sourcesStore: SourcesStore(storageDirectoryURL: directory),
+                radioStationsStore: RadioStationsStore(storeURL: directory.appendingPathComponent("radio.json")),
+                scraperSettingsStore: ScraperSettingsStore(defaults: defaults)
+            )
+            sync.libraryInsightSync = LibraryInsightSyncState(
+                ledger: LibraryInsightSyncLedger(), ledgerURL: directory.appendingPathComponent("insight-ledger.json")
+            )
+            return (library, sync)
+        }
+        let (macLibrary, macSync) = try await makeSync("mac")
+        let (otherLibrary, otherSync) = try await makeSync("other")
+        let store = LibraryInsightStore()
+        let subject = LibraryInsightSubject.album(
+            title: "Paper Skies \(UUID().uuidString)", artist: "Paper Lantern", year: nil, genres: [], tracks: []
+        )
+        let id = store.recordID(for: subject)
+        func deliver(from sender: CloudKitSyncService, to receiver: CloudKitSyncService) async throws {
+            let outcome = sender.recordBuildOutcomeForTesting(
+                recordType: CloudKitSyncService.RecordType.libraryReview,
+                localID: try XCTUnwrap(LibraryInsightCloudRecord.key(for: id))
+            )
+            guard case .built(let record) = outcome else { return XCTFail("The introduction record was not built") }
+            sender.acknowledgeLibraryInsight(record)
+            await receiver.receiveFetchedRecordsForTesting([record])
+        }
+        store.saveEdit(subject, summary: "Written on the Mac", tags: ["Folk"], aiDraft: nil, library: macLibrary)
+        XCTAssertTrue(macSync.libraryInsightSyncPlan().uploads.contains(id))
+        try await deliver(from: macSync, to: otherSync)
+        XCTAssertEqual(store.record(for: subject, in: otherLibrary)?.summary, "Written on the Mac")
+        store.saveEdit(subject, summary: "Edited elsewhere", tags: [], aiDraft: nil, library: otherLibrary)
+        try await deliver(from: otherSync, to: macSync)
+        XCTAssertEqual(store.record(for: subject, in: macLibrary)?.summary, "Edited elsewhere")
+        XCTAssertFalse(macSync.libraryInsightSyncPlan().uploads.contains(id))
+    }
+
     // MARK: - 01:P0-1 CloudAccountMigrationService
 
     func testCloudAccountMigrationNeverMergesUnidentifiedSourcesSharingRootOrPathSignature() async throws {

@@ -3199,6 +3199,7 @@ final class MusicLibrary {
         didSet { libraryReviewCloudKeyMap = nil }
     }
     private var libraryInsightRecordsByID: [String: LibraryInsightRecord] = [:]
+    @ObservationIgnored lazy var libraryInsightRecovery: LibraryInsightRecovery? = Self.insightRecovery(snapshotURL: snapshotURL)
     private var generatedChaptersByID: [String: SpokenChapterRecord] = [:]
     private(set) var generatedChaptersRevision = 0
     @ObservationIgnored private var didMigrateLegacyArtistIdentities = false
@@ -6712,12 +6713,11 @@ extension MusicLibrary {
     /// 保存一份简介(删除就是保存墓碑)。比现有的旧才落盘,和同步合并用同一条规则。
     /// 每次落盘都是整库快照:批量补简介传更长的 `persistAfter`,把连着存的几十份并成一次写。
     func saveLibraryInsightRecord(_ record: LibraryInsightRecord, persistAfter delay: TimeInterval = 0.2) {
-        // S2: 发布时存储里的值会整体覆盖内存,必须排队重放。
-        if deferringSmallStateMutation({ [weak self] in self?.saveLibraryInsightRecord(record, persistAfter: delay) }) { return }
-        if let existing = libraryInsightRecordsByID[record.id] {
-            guard existing != record, LibraryInsightEditing.winner(existing, record) == record else { return }
-        }
+        // S2: 发布时存储里的值会整体覆盖内存,必须排队重放。备份不等:排着队时 App 被结束也不丢。
+        if deferringSmallStateMutation({ [weak self] in self?.saveLibraryInsightRecord(record, persistAfter: delay) }) { libraryInsightRecovery?.note(record); return }
+        if let existing = libraryInsightRecordsByID[record.id], existing == record || LibraryInsightEditing.winner(existing, record) != record { return }
         libraryInsightRecordsByID[record.id] = record
+        libraryInsightDidSave(record)
         libraryInsightRevision &+= 1
         persistSnapshot(after: delay)
     }
@@ -11873,7 +11873,7 @@ extension MusicLibrary {
         PlayHistoryStore.shared.refreshClassification(library: self)
 
         markReadyBeforeDurableWrites()
-
+        reconcileLibraryInsightRecovery()
         if let corruptSnapshotToArchive = storage.corruptSnapshotToArchive {
             try? FileManager.default.copyItem(at: snapshotURL, to: corruptSnapshotToArchive)
         }

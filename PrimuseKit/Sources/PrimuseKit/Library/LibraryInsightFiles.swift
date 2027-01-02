@@ -839,3 +839,91 @@ enum XMLTree {
         }
     }
 }
+
+/// 手写简介在 iCloud 里一份一条,借用已部署的评分评论记录(`LibraryReview`)的 payload 字段,和逐句评论、自定义歌词一样;
+/// 旧版本解不开会略过,不会改也不会删。
+public enum LibraryInsightCloudRecord {
+    public static let prefix = "__library_insight__:"
+    /// CloudKit 一条记录最多 1 MB,留出余量。
+    public static let maximumPayloadBytes = 700_000
+
+    public static func key(for id: String) -> String? { CloudRecordNameEncoding.isPlain(id) ? prefix + id : nil }
+
+    public static func id(fromKey key: String) -> String? {
+        key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : nil
+    }
+
+    /// 太长放不进一条记录时返回 nil。
+    public static func payload(for record: LibraryInsightRecord) -> Data? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(record), data.count <= maximumPayloadBytes else { return nil }
+        return data
+    }
+
+    public static func record(from payload: Data, key: String) -> LibraryInsightRecord? {
+        guard let record = try? JSONDecoder().decode(LibraryInsightRecord.self, from: payload),
+              record.id == id(fromKey: key) else { return nil }
+        return record
+    }
+}
+
+/// iCloud 上每份简介现在是哪一版(上次传成功的或收到的)。拿它和曲库比,就知道哪些要传、哪些要取:离线或没开同步时改的、
+/// 没传成的、升级前就有的都还欠着传;曲库被清掉、退回旧快照、或旧版本跳过没收的,从云端取回来,不当成删除。
+/// 丢了也不要紧:全部重新核对一遍。
+public struct LibraryInsightSyncLedger: Codable, Equatable, Sendable {
+    private struct Version: Codable, Equatable, Sendable {
+        var at: TimeInterval
+        var digest: String
+
+        init(_ record: LibraryInsightRecord) {
+            at = record.updatedAt.timeIntervalSinceReferenceDate
+            let fields = [record.isDeleted ? "-" : "+", record.isUserEdited ? "1" : "0", record.summary] + record.tags
+            digest = CloudRecordNameEncoding.hashHex(fields.joined(separator: "\u{1F}"))
+        }
+    }
+
+    private var versions: [String: Version] = [:]
+
+    public init() {}
+
+    /// iCloud 上现在是这一版。
+    public mutating func note(_ record: LibraryInsightRecord) { versions[record.id] = Version(record) }
+    /// iCloud 上没有这一条了。
+    public mutating func forget(_ id: String) { versions[id] = nil }
+
+    /// iCloud 上的就是这一版。快照里的时间只到秒,差不到一秒算同一版。
+    public func holds(_ record: LibraryInsightRecord) -> Bool {
+        guard let known = versions[record.id] else { return false }
+        let version = Version(record)
+        return known.digest == version.digest && abs(known.at - version.at) < 1
+    }
+
+    /// 本机这一版还没传上去过。比云端那版还旧的不算:那是退回去的旧快照。
+    public func isUnsent(_ record: LibraryInsightRecord) -> Bool {
+        guard let known = versions[record.id] else { return true }
+        return !holds(record) && record.updatedAt.timeIntervalSinceReferenceDate > known.at - 1
+    }
+
+    /// 要传的和要取的。只传手写的、删掉的,以及 iCloud 上已经有的那些后来换成的一版;AI 批量补的、自动导入的不传。
+    /// `cloudIDs`:本机知道 iCloud 上有记录的简介(旧版本收到过、没认出来的也在里面)。
+    public func plan(
+        library: [LibraryInsightRecord], cloudIDs: Set<String>
+    ) -> (uploads: [String], fetches: [String]) {
+        var uploads: [String] = []
+        var fetches: [String] = []
+        var missing = cloudIDs.union(versions.keys)
+        for record in library {
+            missing.remove(record.id)
+            if holds(record) { continue }
+            if versions[record.id] != nil {
+                if isUnsent(record) { uploads.append(record.id) } else { fetches.append(record.id) }
+            } else if cloudIDs.contains(record.id) {
+                fetches.append(record.id)
+            } else if record.isUserEdited || record.isDeleted {
+                uploads.append(record.id)
+            }
+        }
+        return (uploads.sorted(), (fetches + missing).sorted())
+    }
+}
