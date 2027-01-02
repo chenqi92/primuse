@@ -1,0 +1,951 @@
+{
+  "version": "1.15.3",
+  "build": "162",
+  "previousBuild": "161",
+  "date": "2027-01-02",
+  "changes": [
+    {
+      "id": "undo-scrape",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "تراجع عن بيانات جُلبت خطأً",
+          "اختر «التراجع عن جلب البيانات» من قائمة الأغنية فتعود الصورة والوسوم والكلمات إلى ما كانت عليه، بما فيها ما كُتب في المصدر. يبقى ما عدّلته بنفسك بعدها. يعمل مع عمليات الجلب بعد هذا التحديث."
+        ],
+        "de": [
+          "Falschen Abruf rückgängig machen",
+          "„Abruf rückgängig machen“ im Titelmenü stellt Cover, Tags und Liedtext wieder her, auch das in die Quelle Geschriebene. Spätere eigene Änderungen bleiben. Gilt für Abrufe ab dieser Version."
+        ],
+        "en": [
+          "Undo a wrong scrape",
+          "Choose Undo Scrape in the song menu. The cover, tags and lyrics return to how they were, including what was written to the source. Your later edits stay. Works for scrapes made after this update."
+        ],
+        "es-MX": [
+          "Deshaz metadatos equivocados",
+          "Elige “Deshacer la búsqueda de metadatos” en el menú de la canción. Portada, etiquetas y letra vuelven a como estaban, también lo escrito en la fuente. Se conserva lo que editaste después. Vale para búsquedas hechas tras actualizar."
+        ],
+        "fr": [
+          "Annuler une mauvaise récupération",
+          "« Annuler la récupération », dans le menu du morceau, rétablit pochette, tags et paroles, y compris ce qui a été écrit dans la source. Vos modifications ultérieures restent. Valable pour les récupérations faites après cette mise à jour."
+        ],
+        "hi": [
+          "गलत मेटाडेटा वापस लें",
+          "गाने के मेनू में ‘मेटाडेटा खोज पूर्ववत करें’ चुनें। कवर, टैग और बोल पहले जैसे हो जाएँगे, सोर्स में लिखी चीज़ें भी। बाद में किए आपके बदलाव बने रहेंगे। यह इस अपडेट के बाद की खोजों पर लागू है।"
+        ],
+        "ja": [
+          "間違って取得した情報を元に戻す",
+          "曲のメニューで「取得を取り消す」を選ぶと、ジャケット、タグ、歌詞が取得前に戻ります。音源に書き込んだ分も戻し、その後の自分の編集は残します。このアップデート後に取得したものが対象です。"
+        ],
+        "ko": [
+          "잘못 가져온 정보 되돌리기",
+          "노래 메뉴에서 ‘가져오기 취소’를 선택하면 커버, 태그, 가사가 가져오기 전으로 돌아갑니다. 소스에 기록한 내용도 되돌리고, 이후 직접 고친 내용은 유지합니다. 이번 업데이트 이후 가져온 항목에 적용됩니다."
+        ],
+        "pl": [
+          "Cofnij błędnie pobrane metadane",
+          "Wybierz „Cofnij pobranie metadanych” w menu utworu. Okładka, tagi i tekst wrócą do poprzedniego stanu, także zapisane w źródle. Późniejsze własne zmiany zostają. Dotyczy pobrań po tej aktualizacji."
+        ],
+        "pt-BR": [
+          "Desfaça metadados errados",
+          "Escolha “Desfazer busca de metadados” no menu da música. Capa, tags e letra voltam ao que eram, inclusive o que foi gravado na fonte. Suas edições posteriores ficam. Vale para buscas feitas após esta atualização."
+        ],
+        "ru": [
+          "Отмена неверных метаданных",
+          "Выберите «Отменить найденные метаданные» в меню песни. Обложка, теги и текст вернутся к прежним, в том числе записанные в источник. Ваши более поздние правки останутся. Работает для поиска после этого обновления."
+        ],
+        "th": [
+          "ย้อนข้อมูลที่ค้นหามาผิด",
+          "เลือก “เลิกทำการค้นหาเมทาดาทา” ในเมนูเพลง ปก แท็ก และเนื้อเพลงจะกลับเป็นเหมือนเดิม รวมถึงส่วนที่เขียนลงแหล่งเพลง สิ่งที่คุณแก้เองภายหลังยังคงอยู่ ใช้ได้กับการค้นหาหลังอัปเดตนี้"
+        ],
+        "tr": [
+          "Yanlış üst veriyi geri alın",
+          "Şarkı menüsünde “Üst veri aramasını geri al”ı seçin. Kapak, etiketler ve sözler, kaynağa yazılanlar dahil eski hâline döner. Sonradan yaptığınız düzenlemeler kalır. Bu güncellemeden sonraki aramalar için geçerlidir."
+        ],
+        "uk": [
+          "Скасування хибних метаданих",
+          "Виберіть «Скасувати знайдені метадані» в меню пісні. Обкладинка, теги й текст повернуться до попередніх, зокрема записані в джерело. Ваші пізніші правки залишаться. Діє для пошуку після цього оновлення."
+        ],
+        "zh-Hans": [
+          "刮错了可以撤销",
+          "在歌曲菜单中选「撤销刮削」，封面、标签和歌词会回到刮削之前，写进音乐源的也一起改回，之后自己改过的保持不变。对更新后的刮削有效。"
+        ],
+        "zh-Hant": [
+          "刮錯了可以復原",
+          "在歌曲選單中選「復原刮取」，封面、標籤和歌詞會回到刮取之前，寫進音樂來源的也一併改回，之後自己改過的維持不變。適用於更新後的刮取。"
+        ]
+      }
+    },
+    {
+      "id": "tv-undo-scrape",
+      "kind": "feature",
+      "platforms": [
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "تراجع عن بيانات جُلبت خطأً",
+          "افتح «جلب البيانات الوصفية» لأغنية جُلبت بياناتها على هذا الجهاز واختر «التراجع عن جلب البيانات». تعود الصورة والوسوم والكلمات إلى ما كانت عليه. يبقى ما عدّلته بعدها."
+        ],
+        "de": [
+          "Falschen Abruf rückgängig machen",
+          "Öffne bei einem hier abgerufenen Titel „Metadaten abrufen“ und wähle „Abruf rückgängig machen“. Cover, Tags und Liedtext auf diesem Apple TV sind wieder wie vorher. Spätere Änderungen bleiben."
+        ],
+        "en": [
+          "Undo a wrong scrape",
+          "Open Scrape Metadata for a song scraped on this Apple TV and choose Undo Scrape. Its cover, tags and lyrics here return to how they were. Later edits stay."
+        ],
+        "es-MX": [
+          "Deshaz metadatos equivocados",
+          "En una canción con metadatos obtenidos en este Apple TV, abre “Obtener metadatos” y elige “Deshacer la búsqueda de metadatos”. Portada, etiquetas y letra vuelven a como estaban aquí. Lo editado después se conserva."
+        ],
+        "fr": [
+          "Annuler une mauvaise récupération",
+          "Pour un morceau récupéré sur cette Apple TV, ouvrez « Récupérer les métadonnées » puis « Annuler la récupération ». Pochette, tags et paroles reviennent ici à leur état d’avant. Les modifications ultérieures restent."
+        ],
+        "hi": [
+          "गलत मेटाडेटा वापस लें",
+          "इस Apple TV पर खोजे गए गाने में ‘मेटाडेटा खोजें’ खोलें और ‘मेटाडेटा खोज पूर्ववत करें’ चुनें। यहाँ कवर, टैग और बोल पहले जैसे हो जाएँगे। बाद के बदलाव बने रहेंगे।"
+        ],
+        "ja": [
+          "間違って取得した情報を元に戻す",
+          "この Apple TV で取得した曲の「メタデータを取得」を開き、「取得を取り消す」を選ぶと、ジャケット、タグ、歌詞がこの端末で取得前に戻ります。その後の編集は残ります。"
+        ],
+        "ko": [
+          "잘못 가져온 정보 되돌리기",
+          "이 Apple TV에서 가져온 노래의 ‘메타데이터 가져오기’를 열고 ‘가져오기 취소’를 선택하면 커버, 태그, 가사가 이 기기에서 이전 상태로 돌아갑니다. 이후 수정한 내용은 유지됩니다."
+        ],
+        "pl": [
+          "Cofnij błędnie pobrane metadane",
+          "Otwórz „Pobierz metadane” dla utworu uzupełnionego na tym Apple TV i wybierz „Cofnij pobranie metadanych”. Okładka, tagi i tekst wrócą tu do poprzedniego stanu. Późniejsze zmiany zostają."
+        ],
+        "pt-BR": [
+          "Desfaça metadados errados",
+          "Em uma música com metadados buscados nesta Apple TV, abra “Buscar metadados” e escolha “Desfazer busca de metadados”. Capa, tags e letra voltam aqui ao que eram. Edições posteriores ficam."
+        ],
+        "ru": [
+          "Отмена неверных метаданных",
+          "Откройте «Найти метаданные» для песни, обработанной на этом Apple TV, и выберите «Отменить найденные метаданные». Обложка, теги и текст здесь станут прежними. Более поздние правки останутся."
+        ],
+        "th": [
+          "ย้อนข้อมูลที่ค้นหามาผิด",
+          "เปิด “ค้นหาเมทาดาทา” ของเพลงที่ค้นหาบน Apple TV เครื่องนี้ แล้วเลือก “เลิกทำการค้นหาเมทาดาทา” ปก แท็ก และเนื้อเพลงในเครื่องนี้จะกลับเป็นเหมือนเดิม สิ่งที่แก้ภายหลังยังอยู่"
+        ],
+        "tr": [
+          "Yanlış üst veriyi geri alın",
+          "Bu Apple TV’de araması yapılmış bir şarkıda “Üst verileri bul”u açıp “Üst veri aramasını geri al”ı seçin. Kapak, etiketler ve sözler burada eski hâline döner. Sonraki düzenlemeler kalır."
+        ],
+        "uk": [
+          "Скасування хибних метаданих",
+          "Відкрийте «Знайти метадані» для пісні, обробленої на цьому Apple TV, і виберіть «Скасувати знайдені метадані». Обкладинка, теги й текст тут стануть попередніми. Пізніші правки залишаться."
+        ],
+        "zh-Hans": [
+          "刮错了可以撤销",
+          "打开在这台 Apple TV 上刮削过的歌的「刮削数据」，选「撤销刮削」，本机的封面、标签和歌词会回到刮削之前。之后又改过的保持不变。"
+        ],
+        "zh-Hant": [
+          "刮錯了可以復原",
+          "開啟在這台 Apple TV 上刮取過的歌的「刮取資料」，選「復原刮取」，本機的封面、標籤和歌詞會回到刮取之前。之後又改過的維持不變。"
+        ]
+      }
+    },
+    {
+      "id": "album-artist",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "تعديل فنان الألبوم على حدة",
+          "يتضمن تعديل الوسوم خانة «فنان الألبوم» منفصلة عن فنان الأغنية، وكذلك التعديل الجماعي. تُكتب في الملف حيث يسمح المصدر بالكتابة، وينتقل الألبوم إلى الاسم الجديد."
+        ],
+        "de": [
+          "Albuminterpret getrennt bearbeiten",
+          "Der Tag-Editor hat ein eigenes Feld „Albuminterpret“, auch beim Bearbeiten mehrerer Titel. Es wird in die Datei geschrieben, wenn die Quelle das erlaubt, und das Album erscheint unter dem neuen Namen."
+        ],
+        "en": [
+          "Edit Album Artist on its own",
+          "Edit Tags now has an Album Artist field separate from the song’s artist, in batch editing too. It is written to the file where the source allows, and the album moves under the new name."
+        ],
+        "es-MX": [
+          "Edita el artista del álbum por separado",
+          "El editor de etiquetas tiene el campo “Artista del álbum”, aparte del artista de la canción, también al editar varias. Se escribe en el archivo si la fuente lo permite y el álbum pasa al nuevo nombre."
+        ],
+        "fr": [
+          "Modifier l’artiste de l’album à part",
+          "L’éditeur de tags a un champ « Artiste de l’album » distinct de l’artiste du morceau, y compris par lot. Il est écrit dans le fichier si la source le permet, et l’album passe sous le nouveau nom."
+        ],
+        "hi": [
+          "एल्बम कलाकार अलग से बदलें",
+          "टैग एडिटर में अब गाने के कलाकार से अलग ‘एल्बम कलाकार’ है, एक साथ कई गाने बदलते समय भी। सोर्स अनुमति दे तो यह फ़ाइल में लिखा जाता है और एल्बम नए नाम के नीचे आ जाता है।"
+        ],
+        "ja": [
+          "アルバムアーティストだけを編集",
+          "タグ編集に、曲のアーティストとは別の「アルバムアーティスト」欄を追加しました。一括編集にも対応します。書き込める音源ではファイルに保存し、アルバムは新しい名前の下に移ります。"
+        ],
+        "ko": [
+          "앨범 아티스트만 따로 편집",
+          "태그 편집에 곡 아티스트와 별개인 ‘앨범 아티스트’ 항목이 생겼고 일괄 편집에서도 쓸 수 있습니다. 쓰기가 가능한 소스에서는 파일에 저장되며 앨범은 새 이름 아래로 옮겨집니다."
+        ],
+        "pl": [
+          "Osobna edycja wykonawcy albumu",
+          "Edytor tagów ma pole „Wykonawca albumu”, niezależne od wykonawcy utworu, także w edycji zbiorczej. Trafia do pliku, jeśli źródło na to pozwala, a album przechodzi pod nową nazwę."
+        ],
+        "pt-BR": [
+          "Edite o artista do álbum à parte",
+          "O editor de tags tem o campo “Artista do álbum”, separado do artista da música, também na edição em lote. Ele é gravado no arquivo quando a fonte permite, e o álbum passa para o novo nome."
+        ],
+        "ru": [
+          "Отдельная правка исполнителя альбома",
+          "В редакторе тегов появилось поле «Исполнитель альбома», независимое от исполнителя песни, в том числе при правке нескольких. Оно пишется в файл, если источник это разрешает, и альбом переходит под новое имя."
+        ],
+        "th": [
+          "แก้ศิลปินอัลบั้มแยกต่างหาก",
+          "หน้าแก้ไขแท็กมีช่อง “ศิลปินอัลบั้ม” แยกจากศิลปินของเพลง ใช้ได้ทั้งแบบเดี่ยวและหลายเพลง จะเขียนลงไฟล์เมื่อแหล่งเพลงอนุญาต และอัลบั้มจะย้ายไปอยู่ใต้ชื่อใหม่"
+        ],
+        "tr": [
+          "Albüm sanatçısını ayrı düzenleyin",
+          "Etiket düzenleyicide şarkı sanatçısından ayrı bir “Albüm sanatçısı” alanı var, toplu düzenlemede de. Kaynak izin veriyorsa dosyaya yazılır ve albüm yeni adın altına geçer."
+        ],
+        "uk": [
+          "Окреме редагування виконавця альбому",
+          "У редакторі тегів з’явилося поле «Виконавець альбому», незалежне від виконавця пісні, зокрема для групового редагування. Воно записується у файл, якщо джерело дозволяє, і альбом переходить під нове ім’я."
+        ],
+        "zh-Hans": [
+          "单独修改专辑艺术家",
+          "标签编辑里新增「专辑艺术家」，和歌曲艺术家分开改，批量编辑也有。音乐源允许写入时会写进文件，专辑归到新的名下。"
+        ],
+        "zh-Hant": [
+          "單獨修改專輯藝人",
+          "標籤編輯新增「專輯藝人」，和歌曲藝人分開修改，批次編輯也有。音樂來源允許寫入時會寫進檔案，專輯歸到新的名下。"
+        ]
+      }
+    },
+    {
+      "id": "player-title",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "ar": [
+          "رتّب عنوان الأغنية كما تحب",
+          "في «أزرار المشغّل» يمكنك توسيط العنوان والفنان، وتكبير العنوان، وإظهار السنة والنوع تحت الفنان. المس النوع لفتح صفحته. كلها معطّلة افتراضيًا."
+        ],
+        "de": [
+          "Titelbereich im Player anpassen",
+          "Unter „Player-Tasten“ kannst du Titel und Künstler zentrieren, den Titel vergrößern und Jahr und Genre anzeigen. Ein Tipp auf das Genre öffnet dessen Seite. Alles ist standardmäßig aus."
+        ],
+        "en": [
+          "Arrange the title in the player",
+          "In Player Buttons settings you can center the title and artist, enlarge the title, and show year and genre below the artist. Tap the genre to open its page. All are off by default."
+        ],
+        "es-MX": [
+          "Acomoda el título en el reproductor",
+          "En “Botones del reproductor” puedes centrar título y artista, agrandar el título y mostrar año y género. Toca el género para abrir su página. Las opciones vienen desactivadas."
+        ],
+        "fr": [
+          "Disposez le titre dans le lecteur",
+          "Dans « Boutons du lecteur », centrez titre et artiste, agrandissez le titre et affichez année et genre. Touchez le genre pour ouvrir sa page. Tout est désactivé par défaut."
+        ],
+        "hi": [
+          "प्लेयर में शीर्षक अपने ढंग से",
+          "‘प्लेयर बटन’ में शीर्षक और कलाकार को बीच में रखें, शीर्षक बड़ा करें और वर्ष व शैली दिखाएँ। शैली पर टैप करने से उसका पेज खुलता है। शुरू में सब बंद हैं।"
+        ],
+        "ja": [
+          "再生画面の曲名まわりを調整",
+          "「再生画面のボタン」の設定で、曲名とアーティストの中央配置、曲名の拡大、年とジャンルの表示を選べます。ジャンルをタップするとそのページが開きます。初期設定はすべてオフです。"
+        ],
+        "ko": [
+          "재생 화면의 제목 배치 바꾸기",
+          "‘재생 화면 버튼’ 설정에서 제목과 아티스트 가운데 정렬, 제목 크게, 연도와 장르 표시를 고를 수 있습니다. 장르를 탭하면 해당 페이지가 열립니다. 기본은 모두 꺼짐입니다."
+        ],
+        "pl": [
+          "Dopasuj tytuł w odtwarzaczu",
+          "W „Przyciski odtwarzacza” wyśrodkujesz tytuł i wykonawcę, powiększysz tytuł oraz pokażesz rok i gatunek. Stuknięcie gatunku otwiera jego stronę. Domyślnie wszystko wyłączone."
+        ],
+        "pt-BR": [
+          "Ajuste o título no player",
+          "Em “Botões do player” dá para centralizar título e artista, aumentar o título e mostrar ano e gênero. Toque no gênero para abrir a página dele. Tudo vem desativado."
+        ],
+        "ru": [
+          "Настройка названия в плеере",
+          "В разделе «Кнопки плеера» можно выровнять название и исполнителя по центру, увеличить название и показать год и жанр. Нажмите жанр, чтобы открыть его страницу. По умолчанию всё выключено."
+        ],
+        "th": [
+          "จัดชื่อเพลงในหน้าเล่นได้เอง",
+          "ใน “ปุ่มบนหน้าเล่น” จัดชื่อเพลงและศิลปินไว้ตรงกลาง ขยายชื่อเพลง และแสดงปีกับแนวเพลงได้ แตะแนวเพลงเพื่อเปิดหน้านั้น ค่าเริ่มต้นปิดทั้งหมด"
+        ],
+        "tr": [
+          "Çalarda başlığı düzenleyin",
+          "“Çalar Düğmeleri”nde başlığı ve sanatçıyı ortalayabilir, şarkı adını büyütebilir, yıl ve türü gösterebilirsiniz. Türe dokununca sayfası açılır. Varsayılan olarak hepsi kapalıdır."
+        ],
+        "uk": [
+          "Розташування назви у програвачі",
+          "У розділі «Кнопки програвача» можна вирівняти назву й виконавця по центру, збільшити назву та показати рік і жанр. Торкніться жанру, щоб відкрити його сторінку. Типово все вимкнено."
+        ],
+        "zh-Hans": [
+          "播放页歌名可以自己排",
+          "在「播放页按钮」设置中，可以让歌名和艺人居中、放大歌名，并在艺人下面显示年份和流派。点流派打开它的页面。默认都关闭。"
+        ],
+        "zh-Hant": [
+          "播放頁歌名可以自己排",
+          "在「播放頁按鈕」設定中，可以讓歌名和演出者置中、放大歌名，並在演出者下面顯示年份和曲風。點曲風開啟它的頁面。預設都關閉。"
+        ]
+      }
+    },
+    {
+      "id": "intro-sync",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "نبذاتك على كل أجهزتك",
+          "تنتقل النبذة التي تكتبها لألبوم أو فنان عبر iCloud إلى أجهزتك الأخرى. ويستعيدها Apple TV بعد أن يمسح النظام ذاكرته المؤقتة."
+        ],
+        "de": [
+          "Eigene Einführungen auf allen Geräten",
+          "Selbst geschriebene Texte zu Alben und Künstlern erscheinen über iCloud auf deinen anderen Geräten. Apple TV stellt sie auch nach dem Leeren des Caches wieder her."
+        ],
+        "en": [
+          "Your intros on every device",
+          "Album and artist intros you write yourself now reach your other devices through iCloud. Apple TV also restores them after the system clears its cache."
+        ],
+        "es-MX": [
+          "Tus presentaciones en todos tus dispositivos",
+          "Las presentaciones de álbumes y artistas que escribes llegan por iCloud a tus otros dispositivos. El Apple TV también las recupera cuando el sistema borra su caché."
+        ],
+        "fr": [
+          "Vos présentations sur tous vos appareils",
+          "Les présentations d’albums et d’artistes que vous rédigez arrivent par iCloud sur vos autres appareils. L’Apple TV les retrouve aussi quand le système vide son cache."
+        ],
+        "hi": [
+          "आपके लिखे परिचय हर डिवाइस पर",
+          "एल्बम और कलाकार के आपके लिखे परिचय iCloud से आपके दूसरे डिवाइस पर पहुँचेंगे। सिस्टम के कैश साफ़ करने पर Apple TV भी उन्हें वापस ले आएगा।"
+        ],
+        "ja": [
+          "自分で書いた紹介文を全デバイスで表示",
+          "自分で書いたアルバムやアーティストの紹介文が、iCloud 経由でほかのデバイスにも届きます。Apple TV ではキャッシュが消されても元に戻ります。"
+        ],
+        "ko": [
+          "직접 쓴 소개를 모든 기기에서",
+          "직접 쓴 앨범과 아티스트 소개가 iCloud를 통해 다른 기기에도 나타납니다. Apple TV에서는 시스템이 캐시를 지운 뒤에도 다시 불러옵니다."
+        ],
+        "pl": [
+          "Twoje opisy na wszystkich urządzeniach",
+          "Napisane przez ciebie opisy albumów i artystów trafiają przez iCloud na inne twoje urządzenia. Apple TV przywraca je także po wyczyszczeniu pamięci podręcznej."
+        ],
+        "pt-BR": [
+          "Suas apresentações em todos os aparelhos",
+          "As apresentações de álbuns e artistas que você escreve chegam aos seus outros aparelhos pelo iCloud. A Apple TV também as recupera quando o sistema limpa o cache."
+        ],
+        "ru": [
+          "Ваши описания на всех устройствах",
+          "Написанные вами описания альбомов и артистов появятся на других ваших устройствах через iCloud. Apple TV восстановит их и после очистки кэша системой."
+        ],
+        "th": [
+          "คำอธิบายที่เขียนเองบนทุกอุปกรณ์",
+          "คำอธิบายอัลบั้มและศิลปินที่คุณเขียนเองจะไปถึงอุปกรณ์อื่นผ่าน iCloud และ Apple TV จะกู้คืนได้แม้ระบบล้างแคชไปแล้ว"
+        ],
+        "tr": [
+          "Yazdığınız tanıtımlar tüm cihazlarda",
+          "Albümler ve sanatçılar için yazdığınız tanıtımlar iCloud ile diğer cihazlarınıza ulaşır. Apple TV, sistem önbelleği temizledikten sonra da bunları geri getirir."
+        ],
+        "uk": [
+          "Ваші описи на всіх пристроях",
+          "Написані вами описи альбомів і виконавців з’являться на інших ваших пристроях через iCloud. Apple TV відновить їх і після очищення кешу системою."
+        ],
+        "zh-Hans": [
+          "自己写的简介多设备同步",
+          "你写的专辑简介和艺人简介会通过 iCloud 出现在其他设备上。Apple TV 被系统清理缓存后也能恢复。"
+        ],
+        "zh-Hant": [
+          "自己寫的簡介多裝置同步",
+          "你寫的專輯簡介和藝人簡介會透過 iCloud 出現在其他裝置上。Apple TV 被系統清除快取後也能還原。"
+        ]
+      }
+    },
+    {
+      "id": "mac-mcp",
+      "kind": "feature",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "اربط مساعدك الذكي بـ Primuse",
+          "فعّل MCP في الإعدادات ليتمكن تطبيق يدعم MCP على هذا الـ Mac من تصفح مكتبتك والتحكم بالتشغيل. معطّل افتراضيًا، وتحدد أنت الصلاحيات. لا يمكنه حذف ملفات أو كتابة وسوم صوتية."
+        ],
+        "de": [
+          "KI-Assistenten mit Primuse verbinden",
+          "Aktiviere in den Einstellungen MCP. Dann können MCP-fähige Apps auf diesem Mac deine Mediathek abfragen und die Wiedergabe steuern. Standardmäßig aus, Rechte einzeln wählbar. Dateien löschen oder Audio-Tags schreiben geht nicht."
+        ],
+        "en": [
+          "Connect an AI assistant to Primuse",
+          "Turn on MCP in Settings to let an MCP app on this Mac look up your library and control playback. Off by default, and you choose what it may do. It cannot delete files or write audio tags."
+        ],
+        "es-MX": [
+          "Conecta un asistente de IA con Primuse",
+          "Activa MCP en Configuración para que una app compatible en esta Mac consulte tu biblioteca y controle la reproducción. Viene desactivado y tú eliges los permisos. No puede borrar archivos ni escribir etiquetas de audio."
+        ],
+        "fr": [
+          "Reliez un assistant IA à Primuse",
+          "Activez MCP dans les réglages pour qu’une app compatible sur ce Mac consulte votre bibliothèque et pilote la lecture. Désactivé par défaut, avec des droits au choix. Impossible de supprimer des fichiers ou d’écrire des tags audio."
+        ],
+        "hi": [
+          "AI असिस्टेंट को Primuse से जोड़ें",
+          "सेटिंग्स में MCP चालू करें, ताकि इस Mac का MCP ऐप आपकी लाइब्रेरी देख सके और प्लेबैक नियंत्रित कर सके। शुरू में बंद रहता है और अनुमतियाँ आप चुनते हैं। यह फ़ाइलें नहीं हटा सकता और ऑडियो टैग नहीं लिख सकता।"
+        ],
+        "ja": [
+          "AI アシスタントから Primuse を操作",
+          "設定の「MCP」をオンにすると、この Mac の MCP 対応アプリからライブラリの検索や再生操作ができます。初期設定はオフで、許可する範囲を選べます。ファイルの削除や音声タグの書き込みはできません。"
+        ],
+        "ko": [
+          "AI 도우미를 Primuse에 연결",
+          "설정에서 MCP를 켜면 이 Mac의 MCP 지원 앱이 보관함을 조회하고 재생을 제어할 수 있습니다. 기본은 꺼짐이며 허용 범위를 직접 고릅니다. 파일 삭제나 오디오 태그 기록은 할 수 없습니다."
+        ],
+        "pl": [
+          "Połącz asystenta AI z Primuse",
+          "Włącz MCP w ustawieniach, aby aplikacja z obsługą MCP na tym Macu mogła przeglądać bibliotekę i sterować odtwarzaniem. Domyślnie wyłączone, uprawnienia wybierasz sam. Nie usunie plików ani nie zapisze tagów audio."
+        ],
+        "pt-BR": [
+          "Conecte um assistente de IA ao Primuse",
+          "Ative o MCP em Ajustes para que um app compatível neste Mac consulte sua biblioteca e controle a reprodução. Vem desativado e você escolhe as permissões. Ele não apaga arquivos nem grava tags de áudio."
+        ],
+        "ru": [
+          "Подключите ИИ-помощника к Primuse",
+          "Включите MCP в настройках, и приложение с поддержкой MCP на этом Mac сможет искать в медиатеке и управлять воспроизведением. По умолчанию выключено, права выбираете вы. Удалять файлы и записывать аудиотеги нельзя."
+        ],
+        "th": [
+          "เชื่อมผู้ช่วย AI กับ Primuse",
+          "เปิด MCP ในการตั้งค่า เพื่อให้แอปที่รองรับ MCP บน Mac เครื่องนี้ค้นคลังเพลงและควบคุมการเล่นได้ ค่าเริ่มต้นปิดอยู่ และคุณเลือกสิทธิ์เอง ลบไฟล์หรือเขียนแท็กเสียงไม่ได้"
+        ],
+        "tr": [
+          "Yapay zekâ asistanını Primuse’a bağlayın",
+          "Ayarlar’da MCP’yi açın, bu Mac’teki MCP destekli bir uygulama arşivinizi sorgulayıp çalmayı yönetebilsin. Varsayılan olarak kapalıdır, izinleri siz seçersiniz. Dosya silemez, ses etiketi yazamaz."
+        ],
+        "uk": [
+          "Під’єднайте ШІ-помічника до Primuse",
+          "Увімкніть MCP у параметрах, і застосунок із підтримкою MCP на цьому Mac зможе шукати в медіатеці та керувати відтворенням. Типово вимкнено, дозволи обираєте ви. Видаляти файли й записувати аудіотеги не можна."
+        ],
+        "zh-Hans": [
+          "让 AI 助手操作 Primuse",
+          "在设置的「MCP」中启用后，这台 Mac 上支持 MCP 的应用可以查询曲库、控制播放。默认关闭，开放哪些权限由你选，不能删除文件或写回音频标签。"
+        ],
+        "zh-Hant": [
+          "讓 AI 助理操作 Primuse",
+          "在設定的「MCP」中啟用後，這台 Mac 上支援 MCP 的 App 可以查詢資料庫、控制播放。預設關閉，開放哪些權限由你選，不能刪除檔案或寫回音訊標籤。"
+        ]
+      }
+    },
+    {
+      "id": "hide-single-tab",
+      "kind": "feature",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "ar": [
+          "إخفاء الشريط السفلي ذي العلامة الواحدة",
+          "في إعداد «شريط علامات التبويب السفلي» فعّل «إخفاء الشريط عند وجود علامة تبويب واحدة»، فينتقل المشغّل المصغّر إلى أسفل الشاشة."
+        ],
+        "de": [
+          "Tableiste mit nur einem Tab ausblenden",
+          "Aktiviere unter „Untere Tableiste“ die Option „Tableiste bei nur einem Tab ausblenden“. Der Mini-Player rückt dann an den unteren Bildschirmrand."
+        ],
+        "en": [
+          "Hide a tab bar with only one tab",
+          "In the Bottom Tab Bar settings, turn on Hide Tab Bar When Only One Tab Is Shown. The mini player moves to the bottom of the screen."
+        ],
+        "es-MX": [
+          "Oculta la barra con una sola pestaña",
+          "En “Barra inferior de pestañas”, activa “Ocultar la barra si solo hay una pestaña”. El minirreproductor baja hasta el borde de la pantalla."
+        ],
+        "fr": [
+          "Masquer la barre à un seul onglet",
+          "Dans « Barre d’onglets inférieure », activez « Masquer la barre s’il n’y a qu’un onglet ». Le mini-lecteur descend en bas de l’écran."
+        ],
+        "hi": [
+          "एक ही टैब हो तो टैब बार छिपाएँ",
+          "‘नीचे का टैब बार’ में ‘केवल एक टैब होने पर टैब बार छिपाएँ’ चालू करें। मिनी प्लेयर स्क्रीन के नीचे आ जाएगा।"
+        ],
+        "ja": [
+          "タブが1つのときにタブバーを隠す",
+          "「下部タブバー」の設定で「タブが1つだけのときはタブバーを隠す」をオンにすると、ミニプレーヤーが画面下端に移ります。"
+        ],
+        "ko": [
+          "탭이 하나일 때 탭 막대 숨기기",
+          "‘하단 탭 막대’ 설정에서 ‘탭이 하나뿐이면 탭 막대 숨기기’를 켜면 미니 플레이어가 화면 맨 아래로 내려갑니다."
+        ],
+        "pl": [
+          "Ukryj pasek z jedną kartą",
+          "W ustawieniu „Dolny pasek kart” włącz „Ukryj pasek, gdy jest tylko jedna karta”. Miniodtwarzacz przesunie się na dół ekranu."
+        ],
+        "pt-BR": [
+          "Oculte a barra com uma só aba",
+          "Em “Barra inferior de abas”, ative “Ocultar a barra quando houver só uma aba”. O miniplayer desce até a base da tela."
+        ],
+        "ru": [
+          "Скрытие панели с одной вкладкой",
+          "В разделе «Нижняя панель вкладок» включите «Скрывать панель, если вкладка одна». Мини-плеер опустится к нижнему краю экрана."
+        ],
+        "th": [
+          "ซ่อนแถบเมื่อเหลือแท็บเดียว",
+          "ใน “แถบแท็บด้านล่าง” ให้เปิด “ซ่อนแถบเมื่อมีแท็บเดียว” แล้วเครื่องเล่นขนาดเล็กจะเลื่อนลงไปอยู่ล่างสุดของหน้าจอ"
+        ],
+        "tr": [
+          "Tek sekmeli çubuğu gizleyin",
+          "“Alt Sekme Çubuğu” ayarında “Tek sekme varken çubuğu gizle”yi açın. Mini oynatıcı ekranın en altına iner."
+        ],
+        "uk": [
+          "Приховування панелі з однією вкладкою",
+          "У розділі «Нижня панель вкладок» увімкніть «Ховати панель, якщо вкладка одна». Мініпрогравач опуститься до нижнього краю екрана."
+        ],
+        "zh-Hans": [
+          "底栏只剩一个时可隐藏",
+          "在「底部标签栏」设置中打开「仅一个选项时隐藏底栏」，小播放器会移到屏幕底部。"
+        ],
+        "zh-Hant": [
+          "底部分頁列只剩一個時可隱藏",
+          "在「底部分頁列」設定中開啟「僅一個選項時隱藏底部分頁列」，迷你播放器會移到螢幕底部。"
+        ]
+      }
+    },
+    {
+      "id": "airplay-icon",
+      "kind": "improvement",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "ar": [
+          "اختر أيقونة جهاز AirPlay في أي وقت",
+          "يظهر «أيقونة جهاز AirPlay» دائمًا ضمن «إخراج الصوت» في الإعدادات، دون الحاجة إلى اتصال. تُستخدم الأيقونة المختارة للسماعات التي لا يتعرف Primuse على طرازها."
+        ],
+        "de": [
+          "AirPlay-Gerätesymbol jederzeit wählbar",
+          "„AirPlay-Gerätesymbol“ steht in den Einstellungen unter „Audioausgabe“ nun immer bereit, auch ohne verbundenes Gerät. Es gilt für Lautsprecher, deren Modell nicht erkannt wird."
+        ],
+        "en": [
+          "Choose an AirPlay device icon any time",
+          "AirPlay Device Icon now always appears under Audio Output in Settings, with no device connected. Your choice is used for speakers whose model Primuse cannot recognize."
+        ],
+        "es-MX": [
+          "Elige el ícono de AirPlay cuando quieras",
+          "“Ícono del dispositivo AirPlay” aparece siempre en “Salida de audio”, en Configuración, aunque no haya nada conectado. Se usa en bocinas cuyo modelo no se reconoce."
+        ],
+        "fr": [
+          "Icône AirPlay au choix à tout moment",
+          "« Icône de l’appareil AirPlay » figure toujours dans « Sortie audio », même sans appareil connecté. Votre choix sert pour les enceintes dont le modèle n’est pas reconnu."
+        ],
+        "hi": [
+          "AirPlay डिवाइस आइकन कभी भी चुनें",
+          "सेटिंग्स के ‘ऑडियो आउटपुट’ में ‘AirPlay डिवाइस आइकन’ अब हमेशा दिखता है, डिवाइस जुड़ा न हो तब भी। जिन स्पीकर का मॉडल पहचाना न जाए, उन पर यही आइकन दिखेगा।"
+        ],
+        "ja": [
+          "AirPlay デバイスアイコンをいつでも選択",
+          "設定の「オーディオ出力」に「AirPlay デバイスアイコン」が常に表示され、未接続でも選べます。機種を判別できないスピーカーに、選んだアイコンを使います。"
+        ],
+        "ko": [
+          "AirPlay 기기 아이콘을 언제든 선택",
+          "설정의 ‘오디오 출력’에 ‘AirPlay 기기 아이콘’이 항상 표시되어 연결하지 않아도 고를 수 있습니다. 모델을 알 수 없는 스피커에 선택한 아이콘을 씁니다."
+        ],
+        "pl": [
+          "Ikona urządzenia AirPlay zawsze pod ręką",
+          "„Ikona urządzenia AirPlay” jest teraz zawsze widoczna w „Wyjście audio”, także bez połączenia. Wybrana ikona oznacza głośniki, których modelu nie udało się rozpoznać."
+        ],
+        "pt-BR": [
+          "Escolha o ícone do AirPlay quando quiser",
+          "“Ícone do dispositivo AirPlay” agora aparece sempre em “Saída de Áudio”, nos Ajustes, mesmo sem conexão. Ele vale para caixas cujo modelo não é reconhecido."
+        ],
+        "ru": [
+          "Значок AirPlay-устройства в любой момент",
+          "«Значок AirPlay-устройства» теперь всегда виден в разделе «Аудиовыход», даже без подключения. Он используется для колонок, модель которых не распознана."
+        ],
+        "th": [
+          "เลือกไอคอนอุปกรณ์ AirPlay ได้ทุกเมื่อ",
+          "“ไอคอนอุปกรณ์ AirPlay” จะแสดงใน “เอาต์พุตเสียง” เสมอ แม้ไม่ได้เชื่อมต่อ ใช้กับลำโพงที่ระบุรุ่นไม่ได้"
+        ],
+        "tr": [
+          "AirPlay cihaz simgesini istediğiniz an seçin",
+          "“AirPlay Cihaz Simgesi”, bağlı cihaz olmasa da Ayarlar’daki “Ses Çıkışı” altında hep görünür. Modeli tanınmayan hoparlörlerde seçtiğiniz simge kullanılır."
+        ],
+        "uk": [
+          "Значок AirPlay-пристрою будь-коли",
+          "«Значок AirPlay-пристрою» тепер завжди є в розділі «Аудіовихід», навіть без під’єднання. Він діє для колонок, модель яких не розпізнано."
+        ],
+        "zh-Hans": [
+          "随时可选 AirPlay 设备图标",
+          "设置的「音频输出」中始终显示「AirPlay 设备图标」，不用先连上设备。认不出型号的音箱会用你选的图标。"
+        ],
+        "zh-Hant": [
+          "隨時可選 AirPlay 裝置圖示",
+          "設定的「音訊輸出」中一律顯示「AirPlay 裝置圖示」，不必先連上裝置。認不出型號的喇叭會使用你選的圖示。"
+        ]
+      }
+    },
+    {
+      "id": "book-contents",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "affectedBuild": "161",
+      "text": {
+        "ar": [
+          "محتويات الكتب الصوتية أوضح",
+          "تعرض محتويات الكتاب متعدد الملفات سطرًا واحدًا لكل ملف دون فصول فرعية. وفي كتب Audiobookshelf الطويلة لم يعد اسم الفصل السابق يظهر لحظة عند بداية الفصل."
+        ],
+        "de": [
+          "Übersichtlicher Inhalt bei Hörbüchern",
+          "Bei Hörbüchern aus mehreren Dateien zeigt der Inhalt eine Zeile pro Datei, ohne Unterkapitel. In langen Audiobookshelf-Büchern erscheint am Kapitelanfang nicht mehr kurz der vorige Kapitelname."
+        ],
+        "en": [
+          "Cleaner audiobook contents",
+          "Books made of several files now list one row per file, with no sub-chapters. In long Audiobookshelf books, the previous chapter’s name no longer shows briefly when a chapter starts."
+        ],
+        "es-MX": [
+          "Índice de audiolibros más claro",
+          "Los libros de varios archivos muestran una fila por archivo, sin subcapítulos. En libros largos de Audiobookshelf ya no aparece por un momento el nombre del capítulo anterior al empezar otro."
+        ],
+        "fr": [
+          "Sommaire de livre audio plus clair",
+          "Un livre en plusieurs fichiers affiche une ligne par fichier, sans sous-chapitres. Dans les longs livres Audiobookshelf, le nom du chapitre précédent n’apparaît plus un instant au début du suivant."
+        ],
+        "hi": [
+          "ऑडियोबुक की साफ़ विषय-सूची",
+          "कई फ़ाइलों वाली किताब में अब हर फ़ाइल की एक ही पंक्ति दिखती है, उप-अध्याय नहीं। Audiobookshelf की लंबी किताबों में अध्याय शुरू होते समय पिछले अध्याय का नाम अब नहीं झलकता।"
+        ],
+        "ja": [
+          "オーディオブックの目次を見やすく",
+          "複数ファイルの本は1ファイル1行で表示し、下位の章は展開しません。Audiobookshelf の長い本で、章の冒頭に前の章の名前が一瞬出る問題も直しました。"
+        ],
+        "ko": [
+          "더 깔끔한 오디오북 목차",
+          "파일이 여러 개인 책은 파일마다 한 줄만 표시하고 하위 장을 펼치지 않습니다. Audiobookshelf의 긴 책에서 장이 시작될 때 이전 장 이름이 잠깐 보이던 문제도 고쳤습니다."
+        ],
+        "pl": [
+          "Czytelniejszy spis treści audiobooków",
+          "Książka z wielu plików ma teraz jeden wiersz na plik, bez podrozdziałów. W długich książkach z Audiobookshelf na początku rozdziału nie miga już nazwa poprzedniego."
+        ],
+        "pt-BR": [
+          "Sumário de audiolivros mais limpo",
+          "Livros com vários arquivos mostram uma linha por arquivo, sem subcapítulos. Em livros longos do Audiobookshelf, o nome do capítulo anterior não aparece mais por um instante no início do seguinte."
+        ],
+        "ru": [
+          "Более понятное содержание аудиокниг",
+          "В книге из нескольких файлов теперь одна строка на файл, без вложенных глав. В длинных книгах Audiobookshelf в начале главы больше не мелькает название предыдущей."
+        ],
+        "th": [
+          "สารบัญหนังสือเสียงอ่านง่ายขึ้น",
+          "หนังสือที่มีหลายไฟล์จะแสดงหนึ่งแถวต่อหนึ่งไฟล์ ไม่มีบทย่อย และหนังสือยาวจาก Audiobookshelf จะไม่แสดงชื่อบทก่อนหน้าชั่วครู่เมื่อเริ่มบทใหม่"
+        ],
+        "tr": [
+          "Daha sade sesli kitap içindekileri",
+          "Birden çok dosyalı kitaplarda her dosya için tek satır görünür, alt bölümler açılmaz. Uzun Audiobookshelf kitaplarında bölüm başlarken önceki bölümün adı artık bir an görünmez."
+        ],
+        "uk": [
+          "Зрозуміліший зміст аудіокниг",
+          "У книзі з кількох файлів тепер один рядок на файл, без вкладених розділів. У довгих книгах Audiobookshelf на початку розділу більше не з’являється на мить назва попереднього."
+        ],
+        "zh-Hans": [
+          "有声书目录更清楚",
+          "多个文件的有声书，目录里每个文件只占一行，不再展开子章节。Audiobookshelf 的长书在章节开头也不再闪现上一章的名称。"
+        ],
+        "zh-Hant": [
+          "有聲書目錄更清楚",
+          "多個檔案的有聲書，目錄裡每個檔案只占一行，不再展開子章節。Audiobookshelf 的長書在章節開頭也不再閃現上一章的名稱。"
+        ]
+      }
+    },
+    {
+      "id": "book-cleanup",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "affectedBuild": "161",
+      "text": {
+        "ar": [
+          "تحديث المكتبات الضخمة أخف",
+          "عند إزالة عدد كبير من الفصول القديمة بعد فحص مصدر، يجري ذلك على دفعات، فيقل استخدام الذاكرة والكتابة على التخزين. وإن توقف فسيُستكمل لاحقًا."
+        ],
+        "de": [
+          "Große Mediatheken schonender aktualisieren",
+          "Fallen nach einem Scan sehr viele alte Kapitel weg, werden sie schrittweise entfernt. Das senkt Speicherbedarf und Schreibvorgänge. Nach einer Unterbrechung geht es dort weiter."
+        ],
+        "en": [
+          "Lighter updates for huge libraries",
+          "When a scan has to remove a very large number of old chapters, it now does so in batches, with less memory use and fewer disk writes. If interrupted, it picks up where it left off."
+        ],
+        "es-MX": [
+          "Actualizaciones más ligeras en bibliotecas enormes",
+          "Si un escaneo debe quitar muchísimos capítulos antiguos, ahora lo hace por partes, con menos memoria y menos escritura en disco. Si se interrumpe, continúa donde quedó."
+        ],
+        "fr": [
+          "Mises à jour allégées des très grandes bibliothèques",
+          "Quand une analyse doit retirer un très grand nombre d’anciens chapitres, elle procède par lots, avec moins de mémoire et d’écritures. En cas d’interruption, elle reprend où elle en était."
+        ],
+        "hi": [
+          "बहुत बड़ी लाइब्रेरी का हल्का अपडेट",
+          "स्कैन के बाद बहुत सारे पुराने अध्याय हटाने हों तो अब यह टुकड़ों में होता है, जिससे मेमोरी और स्टोरेज पर कम भार पड़ता है। रुकने पर वहीं से आगे बढ़ता है।"
+        ],
+        "ja": [
+          "巨大なライブラリの更新を軽量化",
+          "スキャン後に大量の古い章を削除するとき、少しずつ処理してメモリ使用量と書き込みを減らします。中断しても続きから再開します。"
+        ],
+        "ko": [
+          "아주 큰 보관함을 더 가볍게 업데이트",
+          "스캔 후 오래된 장을 아주 많이 지워야 할 때 나누어 처리해 메모리와 저장 장치 쓰기를 줄입니다. 중단되면 이어서 진행합니다."
+        ],
+        "pl": [
+          "Lżejsze aktualizacje ogromnych bibliotek",
+          "Gdy po skanowaniu trzeba usunąć bardzo wiele starych rozdziałów, dzieje się to partiami, z mniejszym użyciem pamięci i zapisu. Po przerwaniu praca rusza od tego miejsca."
+        ],
+        "pt-BR": [
+          "Atualizações mais leves em bibliotecas enormes",
+          "Quando uma varredura precisa remover muitos capítulos antigos, isso é feito em lotes, com menos memória e menos gravação em disco. Se for interrompida, continua de onde parou."
+        ],
+        "ru": [
+          "Обновление огромных медиатек стало легче",
+          "Если после сканирования нужно удалить очень много старых глав, это делается частями, с меньшим расходом памяти и записи. После прерывания работа продолжится с того же места."
+        ],
+        "th": [
+          "อัปเดตคลังขนาดใหญ่เบาลง",
+          "เมื่อสแกนแล้วต้องลบบทเก่าจำนวนมาก จะทยอยทำเป็นชุด ใช้หน่วยความจำและเขียนดิสก์น้อยลง หากหยุดกลางคันจะทำต่อจากเดิม"
+        ],
+        "tr": [
+          "Çok büyük arşivlerde daha hafif güncelleme",
+          "Taramadan sonra çok sayıda eski bölüm silinecekse işlem parçalar hâlinde yapılır; daha az bellek kullanır ve diske daha az yazar. Kesilirse kaldığı yerden sürer."
+        ],
+        "uk": [
+          "Оновлення величезних медіатек полегшено",
+          "Якщо після сканування треба видалити дуже багато старих розділів, це робиться частинами, з меншим використанням пам’яті та запису. Після переривання робота триває з того ж місця."
+        ],
+        "zh-Hans": [
+          "超大书架更新更轻",
+          "扫描后要清理大量旧章节时，现在分批处理，占用更少内存，也减少写盘。中断后会接着做。"
+        ],
+        "zh-Hant": [
+          "超大書架更新更輕",
+          "掃描後要清理大量舊章節時，現在分批處理，占用較少記憶體，也減少寫入。中斷後會接著做。"
+        ]
+      }
+    },
+    {
+      "id": "mac-find",
+      "kind": "fix",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "affectedBuild": "161",
+      "text": {
+        "ar": [
+          "بحث صفحة الأغاني دون انقطاع",
+          "عند الكتابة في حقل البحث بصفحة الأغاني وأنت في عرض المجلدات، يبقى المؤشر في الحقل وتواصل الكتابة."
+        ],
+        "de": [
+          "Suchen in „Titel“ ohne Unterbrechung",
+          "Tippst du auf der Seite „Titel“ in der Ordneransicht ins Suchfeld, bleibt der Cursor jetzt darin und du kannst weiterschreiben."
+        ],
+        "en": [
+          "Find on the Songs page without interruption",
+          "When you start typing in the find field on the Songs page in folder view, the field keeps the cursor and you can go on typing."
+        ],
+        "es-MX": [
+          "Busca en Canciones sin interrupciones",
+          "Al escribir en el campo de búsqueda de Canciones desde la vista de carpetas, el cursor ya no se pierde y puedes seguir escribiendo."
+        ],
+        "fr": [
+          "Recherche sans coupure dans Morceaux",
+          "En saisissant du texte dans le champ de recherche de la page Morceaux en vue par dossiers, le curseur y reste et vous pouvez continuer."
+        ],
+        "hi": [
+          "गाने पेज पर बिना रुकावट खोजें",
+          "गाने पेज के फ़ोल्डर व्यू में खोज बॉक्स में लिखना शुरू करने पर कर्सर अब वहीं रहता है और आप लिखते रह सकते हैं।"
+        ],
+        "ja": [
+          "曲ページの検索で入力が途切れない",
+          "曲ページのフォルダ表示で検索欄に入力を始めても、カーソルが外れず、そのまま続けて入力できます。"
+        ],
+        "ko": [
+          "곡 페이지 찾기 입력이 끊기지 않음",
+          "곡 페이지의 폴더 보기에서 찾기 칸에 입력을 시작해도 커서가 사라지지 않아 계속 입력할 수 있습니다."
+        ],
+        "pl": [
+          "Szukanie na stronie Utwory bez przerw",
+          "Gdy zaczniesz pisać w polu wyszukiwania na stronie Utwory w widoku folderów, kursor w nim zostaje i możesz pisać dalej."
+        ],
+        "pt-BR": [
+          "Busca em Músicas sem interrupção",
+          "Ao digitar no campo de busca da página Músicas na visão de pastas, o cursor continua no campo e você segue digitando."
+        ],
+        "ru": [
+          "Поиск на странице «Песни» без сбоев",
+          "Если начать вводить текст в поле поиска на странице «Песни» в виде папок, курсор остаётся в поле и можно печатать дальше."
+        ],
+        "th": [
+          "ค้นหาในหน้าเพลงได้ไม่สะดุด",
+          "เมื่อเริ่มพิมพ์ในช่องค้นหาของหน้าเพลงขณะอยู่ในมุมมองโฟลเดอร์ เคอร์เซอร์จะอยู่ในช่องเดิมและพิมพ์ต่อได้"
+        ],
+        "tr": [
+          "Şarkılar sayfasında kesintisiz arama",
+          "Şarkılar sayfasında klasör görünümündeyken arama alanına yazmaya başladığınızda imleç alanda kalır, yazmaya devam edersiniz."
+        ],
+        "uk": [
+          "Пошук на сторінці «Пісні» без збоїв",
+          "Якщо почати вводити текст у полі пошуку на сторінці «Пісні» в поданні папок, курсор лишається в полі й можна друкувати далі."
+        ],
+        "zh-Hans": [
+          "歌曲页查找不再断开",
+          "在「歌曲」页的目录视图里往查找框输入时，光标会留在框里，可以一直输入。"
+        ],
+        "zh-Hant": [
+          "歌曲頁尋找不再中斷",
+          "在「歌曲」頁的資料夾檢視中往尋找欄輸入時，游標會留在欄位裡，可以一直輸入。"
+        ]
+      }
+    },
+    {
+      "id": "mac-font-render",
+      "kind": "fix",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "affectedBuild": "161",
+      "text": {
+        "ar": [
+          "لا تنبيه عند غياب خط الكلمات",
+          "إذا كان خط الكلمات المختار غير مثبّت على هذا الـ Mac فستُعرض الكلمات بخط النظام دون أن تظهر نافذة التنزيل."
+        ],
+        "de": [
+          "Kein Dialog bei fehlender Liedtextschrift",
+          "Ist die gewählte Liedtextschrift auf diesem Mac nicht installiert, erscheint der Text in der Systemschrift, ohne dass ein Download-Dialog aufgeht."
+        ],
+        "en": [
+          "No prompt for a missing lyrics font",
+          "If the chosen lyrics font is not installed on this Mac, lyrics use the system font and the download prompt no longer appears."
+        ],
+        "es-MX": [
+          "Sin avisos si falta la fuente de la letra",
+          "Si la fuente elegida para la letra no está instalada en esta Mac, se usa la del sistema y ya no aparece el aviso de descarga."
+        ],
+        "fr": [
+          "Aucune alerte si la police des paroles manque",
+          "Si la police choisie pour les paroles n’est pas installée sur ce Mac, la police système est utilisée, sans demande de téléchargement."
+        ],
+        "hi": [
+          "बोल का फ़ॉन्ट न हो तो भी संदेश नहीं",
+          "बोल के लिए चुना फ़ॉन्ट इस Mac पर न हो तो सिस्टम फ़ॉन्ट इस्तेमाल होता है और डाउनलोड का संदेश नहीं आता।"
+        ],
+        "ja": [
+          "歌詞フォントがなくても確認を出さない",
+          "選んだ歌詞フォントがこの Mac にない場合はシステムフォントで表示し、ダウンロードの確認は出ません。"
+        ],
+        "ko": [
+          "가사 서체가 없어도 확인 창 없음",
+          "선택한 가사 서체가 이 Mac에 없으면 시스템 서체로 표시하며 다운로드 확인 창이 나타나지 않습니다."
+        ],
+        "pl": [
+          "Bez pytań, gdy brakuje czcionki tekstu",
+          "Jeśli wybranej czcionki tekstu nie ma na tym Macu, używana jest czcionka systemowa, a pytanie o pobranie się nie pojawia."
+        ],
+        "pt-BR": [
+          "Sem aviso se faltar a fonte da letra",
+          "Se a fonte escolhida para a letra não estiver neste Mac, a letra usa a fonte do sistema e o aviso de download não aparece mais."
+        ],
+        "ru": [
+          "Без запроса, если нет шрифта текста",
+          "Если выбранный шрифт текста не установлен на этом Mac, используется системный шрифт, а запрос на загрузку больше не появляется."
+        ],
+        "th": [
+          "ไม่ถามเมื่อไม่มีแบบอักษรเนื้อเพลง",
+          "หากแบบอักษรที่เลือกไม่มีใน Mac เครื่องนี้ เนื้อเพลงจะใช้แบบอักษรของระบบ โดยไม่แสดงหน้าต่างให้ดาวน์โหลด"
+        ],
+        "tr": [
+          "Söz yazı tipi eksikse soru çıkmaz",
+          "Seçilen söz yazı tipi bu Mac’te yüklü değilse sözler sistem yazı tipiyle gösterilir ve indirme penceresi artık açılmaz."
+        ],
+        "uk": [
+          "Без запиту, якщо немає шрифту тексту",
+          "Якщо вибраного шрифту тексту немає на цьому Mac, використовується системний, а запит на завантаження більше не з’являється."
+        ],
+        "zh-Hans": [
+          "缺歌词字体也不弹窗",
+          "所选歌词字体没装在这台 Mac 上时，歌词改用系统字体显示，不再弹出下载提示。"
+        ],
+        "zh-Hant": [
+          "缺歌詞字體也不跳提示",
+          "所選歌詞字體沒安裝在這台 Mac 上時，歌詞改用系統字體顯示，不再跳出下載提示。"
+        ]
+      }
+    }
+  ],
+  "test": {
+    "IOS": {
+      "ar": "افتح محتويات كتاب صوتي من عدة ملفات. يجب أن يظهر سطر واحد لكل ملف. اجلب بيانات أغنية ثم اختر «التراجع عن جلب البيانات» وتأكد من عودة الصورة والوسوم. أبلغنا بالجهاز والمصدر عند أي مشكلة.",
+      "de": "Öffne den Inhalt eines Hörbuchs aus mehreren Dateien. Jede Datei soll genau eine Zeile haben. Rufe Metadaten für einen Titel ab, wähle „Abruf rückgängig machen“ und prüfe Cover und Tags. Melde bei Fehlern Gerät und Quelle.",
+      "en": "Open the contents of an audiobook made of several files. Each file should have one row. Scrape a song, choose Undo Scrape and check that the cover and tags return. Keep one bottom tab, turn on hiding and check the mini player. Report the device, source and steps if anything is wrong.",
+      "es-MX": "Abre el índice de un audiolibro de varios archivos. Debe haber una fila por archivo. Obtén metadatos de una canción, elige “Deshacer la búsqueda de metadatos” y revisa portada y etiquetas. Si algo falla, indica dispositivo y fuente.",
+      "fr": "Ouvrez le sommaire d’un livre audio en plusieurs fichiers. Chaque fichier doit avoir une seule ligne. Récupérez les métadonnées d’un morceau, annulez, puis vérifiez pochette et tags. En cas de souci, indiquez appareil et source.",
+      "hi": "कई फ़ाइलों वाली ऑडियोबुक की विषय-सूची खोलें। हर फ़ाइल की एक ही पंक्ति होनी चाहिए। किसी गाने का मेटाडेटा खोजें, उसे पूर्ववत करें और कवर व टैग जाँचें। गड़बड़ी हो तो डिवाइस और सोर्स बताएँ।",
+      "ja": "複数ファイルのオーディオブックの目次を開き、1ファイル1行になっているか確認してください。曲のメタデータを取得してから「取得を取り消す」を選び、ジャケットとタグが戻るか見てください。タブを1つだけにしてタブバーを隠し、ミニプレーヤーの位置も確認してください。問題があれば機種、音源、手順をお知らせください。",
+      "ko": "파일이 여러 개인 오디오북의 목차를 열어 파일마다 한 줄인지 확인하세요. 노래의 메타데이터를 가져온 뒤 ‘가져오기 취소’를 선택해 커버와 태그가 돌아오는지 보세요. 탭을 하나만 남기고 탭 막대를 숨겨 미니 플레이어 위치도 확인하세요. 문제가 있으면 기기, 소스, 순서를 알려 주세요.",
+      "pl": "Otwórz spis treści audiobooka z wielu plików. Każdy plik powinien mieć jeden wiersz. Pobierz metadane utworu, cofnij to i sprawdź okładkę oraz tagi. W razie problemu podaj urządzenie i źródło.",
+      "pt-BR": "Abra o sumário de um audiolivro com vários arquivos. Deve haver uma linha por arquivo. Busque metadados de uma música, desfaça e confira capa e tags. Se algo falhar, informe aparelho e fonte.",
+      "ru": "Откройте содержание аудиокниги из нескольких файлов. На каждый файл должна быть одна строка. Найдите метаданные песни, отмените и проверьте обложку и теги. При сбое укажите устройство и источник.",
+      "th": "เปิดสารบัญของหนังสือเสียงที่มีหลายไฟล์ แต่ละไฟล์ควรมีหนึ่งแถว ค้นหาเมทาดาทาของเพลงหนึ่ง แล้วเลือกเลิกทำ ตรวจว่าปกและแท็กกลับมา หากมีปัญหาโปรดแจ้งรุ่นอุปกรณ์และแหล่งเพลง",
+      "tr": "Birden çok dosyalı bir sesli kitabın içindekilerini açın. Her dosya için tek satır olmalı. Bir şarkının üst verilerini bulun, geri alın, kapağı ve etiketleri kontrol edin. Sorun olursa cihazı ve kaynağı bildirin.",
+      "uk": "Відкрийте зміст аудіокниги з кількох файлів. На кожен файл має бути один рядок. Знайдіть метадані пісні, скасуйте й перевірте обкладинку та теги. У разі збою вкажіть пристрій і джерело.",
+      "zh-Hans": "打开一本由多个文件组成的有声书的目录，每个文件应只占一行。给一首歌刮削后选「撤销刮削」，看封面、标签和歌词是否回到之前。底栏只留一个标签并打开隐藏，检查小播放器的位置。在「音频输出」里选一个 AirPlay 设备图标，连上音箱看是否生效。如有异常，请反馈机型、音乐源和步骤。",
+      "zh-Hant": "開啟一本由多個檔案組成的有聲書的目錄，每個檔案應只占一行。替一首歌刮取後選「復原刮取」，看封面、標籤和歌詞是否回到之前。底部分頁列只留一個並開啟隱藏，檢查迷你播放器的位置。在「音訊輸出」選一個 AirPlay 裝置圖示，連上喇叭看是否生效。如有異常，請回報機型、音樂來源和步驟。"
+    },
+    "MAC_OS": {
+      "ar": "في صفحة الأغاني اختر عرض المجلدات واكتب عدة أحرف في حقل البحث دون توقف. اجلب بيانات أغنية ثم تراجع عنها وتحقق من الصورة والوسوم. فعّل MCP وجرّبه مع تطبيق يدعمه. أبلغنا بإصدار macOS والمصدر والخطوات عند أي مشكلة.",
+      "de": "Wähle auf der Seite „Titel“ die Ordneransicht und tippe mehrere Zeichen ins Suchfeld. Der Cursor soll bleiben. Rufe Metadaten für einen Titel ab, mache es rückgängig und prüfe Cover und Tags. Teste MCP mit einer passenden App. Melde bei Fehlern macOS-Version, Quelle und Schritte.",
+      "en": "On the Songs page, switch to folder view and type several letters in the find field. The cursor should stay. Scrape a song, choose Undo Scrape and check the cover and tags. Turn on MCP and try it with an app that supports it. Report the macOS version, source and steps if anything is wrong.",
+      "es-MX": "En Canciones, usa la vista de carpetas y escribe varias letras en la búsqueda. El cursor debe seguir ahí. Obtén metadatos de una canción, deshaz y revisa portada y etiquetas. Prueba MCP con una app compatible. Si algo falla, indica versión de macOS, fuente y pasos.",
+      "fr": "Dans Morceaux, passez en vue par dossiers et saisissez plusieurs lettres dans la recherche. Le curseur doit rester. Récupérez les métadonnées d’un morceau, annulez, puis vérifiez pochette et tags. Essayez MCP avec une app compatible. En cas de souci, indiquez version de macOS, source et étapes.",
+      "hi": "गाने पेज पर फ़ोल्डर व्यू चुनें और खोज बॉक्स में कई अक्षर लिखें। कर्सर वहीं रहना चाहिए। किसी गाने का मेटाडेटा खोजें, पूर्ववत करें और कवर व टैग जाँचें। MCP चालू करके समर्थित ऐप से आज़माएँ। गड़बड़ी हो तो macOS संस्करण, सोर्स और चरण बताएँ।",
+      "ja": "曲ページをフォルダ表示にして検索欄へ続けて入力し、カーソルが外れないか確認してください。曲のメタデータを取得してから取り消し、ジャケットとタグが戻るか見てください。MCP をオンにし、対応アプリから曲を検索してみてください。問題があれば macOS のバージョン、音源、手順をお知らせください。",
+      "ko": "곡 페이지를 폴더 보기로 바꾸고 찾기 칸에 여러 글자를 이어서 입력해 커서가 유지되는지 확인하세요. 노래의 메타데이터를 가져온 뒤 취소해 커버와 태그가 돌아오는지 보세요. MCP를 켜고 지원 앱에서 곡을 찾아 보세요. 문제가 있으면 macOS 버전, 소스, 순서를 알려 주세요.",
+      "pl": "Na stronie Utwory włącz widok folderów i wpisz kilka liter w polu wyszukiwania. Kursor powinien zostać. Pobierz metadane utworu, cofnij to i sprawdź okładkę oraz tagi. Wypróbuj MCP z obsługującą je aplikacją. W razie problemu podaj wersję macOS, źródło i kroki.",
+      "pt-BR": "Em Músicas, use a visão de pastas e digite várias letras na busca. O cursor deve continuar lá. Busque metadados de uma música, desfaça e confira capa e tags. Teste o MCP com um app compatível. Se algo falhar, informe versão do macOS, fonte e passos.",
+      "ru": "На странице «Песни» включите вид папок и введите несколько букв в поле поиска. Курсор должен остаться. Найдите метаданные песни, отмените и проверьте обложку и теги. Попробуйте MCP в поддерживающем его приложении. При сбое укажите версию macOS, источник и шаги.",
+      "th": "ในหน้าเพลง เปลี่ยนเป็นมุมมองโฟลเดอร์แล้วพิมพ์หลายตัวอักษรในช่องค้นหา เคอร์เซอร์ควรอยู่ที่เดิม ค้นหาเมทาดาทาของเพลงหนึ่งแล้วเลิกทำ ตรวจปกและแท็ก ลองใช้ MCP กับแอปที่รองรับ หากมีปัญหาโปรดแจ้งเวอร์ชัน macOS แหล่งเพลง และขั้นตอน",
+      "tr": "Şarkılar sayfasında klasör görünümüne geçip arama alanına art arda birkaç harf yazın. İmleç yerinde kalmalı. Bir şarkının üst verilerini bulun, geri alın, kapağı ve etiketleri kontrol edin. MCP’yi destekleyen bir uygulamayla deneyin. Sorun olursa macOS sürümünü, kaynağı ve adımları bildirin.",
+      "uk": "На сторінці «Пісні» ввімкніть подання папок і введіть кілька літер у поле пошуку. Курсор має лишитися. Знайдіть метадані пісні, скасуйте й перевірте обкладинку та теги. Спробуйте MCP у застосунку з його підтримкою. У разі збою вкажіть версію macOS, джерело й кроки.",
+      "zh-Hans": "在「歌曲」页切到目录视图，往查找框连续输入几个字，光标应一直留在框里。给一首歌刮削后选「撤销刮削」，看封面和标签是否回到之前。打开多文件有声书的目录，每个文件应只占一行。启用 MCP，用支持它的应用查一首歌。如有异常，请反馈 macOS 版本、音乐源类型和步骤。",
+      "zh-Hant": "在「歌曲」頁切到資料夾檢視，往尋找欄連續輸入幾個字，游標應一直留在欄位裡。替一首歌刮取後選「復原刮取」，看封面和標籤是否回到之前。開啟多檔案有聲書的目錄，每個檔案應只占一行。啟用 MCP，用支援它的 App 查一首歌。如有異常，請回報 macOS 版本、音樂來源類型和步驟。"
+    },
+    "TV_OS": {
+      "ar": "شغّل كتابًا صوتيًا من عدة ملفات وافتح محتوياته. يجب أن يظهر سطر واحد لكل ملف، وأن يكون الملف الحالي محددًا. اجلب بيانات أغنية ثم تراجع عنها من الصفحة نفسها. أبلغنا بطراز Apple TV وإصدار tvOS وخطوات جهاز التحكم.",
+      "de": "Spiele ein Hörbuch aus mehreren Dateien und öffne den Inhalt. Jede Datei soll genau eine Zeile haben, die laufende ist hervorgehoben. Rufe Metadaten für einen Titel ab und mache es auf derselben Seite rückgängig. Melde bei Fehlern Apple-TV-Modell, tvOS-Version und Tastenfolge.",
+      "en": "Play an audiobook made of several files and open its contents. Each file should have one row, with the current one highlighted. Scrape a song, then choose Undo Scrape on the same page. Report the Apple TV model, tvOS version and remote steps if anything is wrong.",
+      "es-MX": "Reproduce un audiolibro de varios archivos y abre su índice. Debe haber una fila por archivo y resaltarse la actual. Obtén metadatos de una canción y deshazlo en la misma página. Si algo falla, indica modelo de Apple TV, versión de tvOS y pasos.",
+      "fr": "Lancez un livre audio en plusieurs fichiers et ouvrez son sommaire. Chaque fichier doit avoir une ligne, celle en cours étant mise en évidence. Récupérez les métadonnées d’un morceau puis annulez sur la même page. En cas de souci, indiquez modèle, version de tvOS et étapes.",
+      "hi": "कई फ़ाइलों वाली ऑडियोबुक चलाएँ और उसकी विषय-सूची खोलें। हर फ़ाइल की एक पंक्ति होनी चाहिए और चल रही फ़ाइल उभरी हुई दिखे। किसी गाने का मेटाडेटा खोजें और उसी पेज पर पूर्ववत करें। गड़बड़ी हो तो Apple TV मॉडल, tvOS संस्करण और रिमोट के चरण बताएँ।",
+      "ja": "複数ファイルのオーディオブックを再生して目次を開き、1ファイル1行で、再生中の行が強調されているか確認してください。曲のメタデータを取得し、同じページで取り消してみてください。問題があれば Apple TV の機種、tvOS のバージョン、リモコン操作をお知らせください。",
+      "ko": "파일이 여러 개인 오디오북을 재생하고 목차를 열어 파일마다 한 줄이며 재생 중인 줄이 강조되는지 확인하세요. 노래의 메타데이터를 가져온 뒤 같은 페이지에서 취소해 보세요. 문제가 있으면 Apple TV 모델, tvOS 버전, 리모컨 조작 순서를 알려 주세요.",
+      "pl": "Odtwórz audiobook z wielu plików i otwórz spis treści. Każdy plik powinien mieć jeden wiersz, a bieżący być wyróżniony. Pobierz metadane utworu i cofnij to na tej samej stronie. W razie problemu podaj model Apple TV, wersję tvOS i kroki.",
+      "pt-BR": "Toque um audiolivro com vários arquivos e abra o sumário. Deve haver uma linha por arquivo, com a atual em destaque. Busque metadados de uma música e desfaça na mesma página. Se algo falhar, informe modelo da Apple TV, versão do tvOS e passos.",
+      "ru": "Включите аудиокнигу из нескольких файлов и откройте содержание. На каждый файл должна быть одна строка, текущая выделена. Найдите метаданные песни и отмените на той же странице. При сбое укажите модель Apple TV, версию tvOS и шаги.",
+      "th": "เล่นหนังสือเสียงที่มีหลายไฟล์แล้วเปิดสารบัญ แต่ละไฟล์ควรมีหนึ่งแถว และแถวที่กำลังเล่นถูกเน้น ค้นหาเมทาดาทาของเพลงแล้วเลิกทำในหน้าเดียวกัน หากมีปัญหาโปรดแจ้งรุ่น Apple TV เวอร์ชัน tvOS และขั้นตอนรีโมต",
+      "tr": "Birden çok dosyalı bir sesli kitabı çalıp içindekilerini açın. Her dosya için tek satır olmalı, çalan satır vurgulanmalı. Bir şarkının üst verilerini bulup aynı sayfada geri alın. Sorun olursa Apple TV modelini, tvOS sürümünü ve kumanda adımlarını bildirin.",
+      "uk": "Увімкніть аудіокнигу з кількох файлів і відкрийте зміст. На кожен файл має бути один рядок, поточний виділено. Знайдіть метадані пісні й скасуйте на тій самій сторінці. У разі збою вкажіть модель Apple TV, версію tvOS і кроки.",
+      "zh-Hans": "播放一本由多个文件组成的有声书并打开目录，每个文件应只占一行，正在听的那行高亮。给一首歌刮削后，在同一页选「撤销刮削」，看封面和歌名是否回到之前。如有异常，请反馈机型、tvOS 版本和遥控器操作顺序。",
+      "zh-Hant": "播放一本由多個檔案組成的有聲書並開啟目錄，每個檔案應只占一行，正在聽的那行會突顯。替一首歌刮取後，在同一頁選「復原刮取」，看封面和歌名是否回到之前。如有異常，請回報機型、tvOS 版本和遙控器操作順序。"
+    }
+  }
+}
