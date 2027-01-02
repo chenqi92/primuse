@@ -589,8 +589,6 @@ struct MusicPortraitPreviewScreen: View {
     private var airPlayShowsOutputDevice = PlayerAppearancePreferences.airPlayShowsOutputDeviceByDefault
     @AppStorage(PlayerAppearancePreferences.airPlayIconOpacityKey)
     private var airPlayIconOpacity = PlayerAppearancePreferences.airPlayIconOpacityByDefault
-    @AppStorage(PlayerAppearancePreferences.airPlayBluetoothGlyphKey)
-    private var airPlayBluetoothGlyphRawValue = EQOutputDevice.BluetoothGlyphPreference.automatic.rawValue
     @AppStorage(AppThemePreferences.ambientStrengthKey)
     private var ambientStrength = AppThemePreferences.defaultAmbientStrength
 
@@ -1002,7 +1000,6 @@ struct MusicPortraitPreviewScreen: View {
             coverLayout.showsStatusItem($0) && ($0 != .activity || showsActivity)
         }
         let hidesOutputSymbol = airPlayShowsOutputDevice && coverLayout.bar.contains(.airPlay)
-        let previewOutputSymbol = PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: airPlayBluetoothGlyphRawValue).previewSymbolName
         return PlayerStatusItemsRow(items: shown) { item in
             if item == .activity {
                 PlayerActivityStatusView(status: .init(
@@ -1011,9 +1008,10 @@ struct MusicPortraitPreviewScreen: View {
                 ))
             } else {
                 HStack(spacing: 3) {
-                    if !(item == .output && hidesOutputSymbol) {
-                        Image(systemName: item == .source ? "externaldrive"
-                            : (item == .output ? previewOutputSymbol : "moon.zzz.fill"))
+                    if item != .output {
+                        Image(systemName: item == .source ? "externaldrive" : "moon.zzz.fill")
+                    } else if !hidesOutputSymbol {
+                        OutputDeviceGlyphPreview()
                     }
                     Capsule()
                         .fill(appearance.tertiary.opacity(0.6))
@@ -1053,8 +1051,6 @@ struct MusicPortraitPreviewScreen: View {
             if let action {
                 let tint = style == .header ? appearance.secondary : appearance.tertiary
                 if action == .airPlay {
-                    let bluetoothPref = PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: airPlayBluetoothGlyphRawValue)
-                    let symbol = airPlayShowsOutputDevice ? bluetoothPref.previewSymbolName : "airplayaudio"
                     let resolvedOpacity = PlayerTrackOpacityPolicy.airPlayOpacity(
                         stored: airPlayIconOpacity,
                         usesIncreasedContrast: colorSchemeContrast == .increased
@@ -1062,7 +1058,7 @@ struct MusicPortraitPreviewScreen: View {
                     let airPlayTint = airPlayShowsOutputDevice
                         ? appearance.primary.opacity(resolvedOpacity)
                         : tint
-                    Image(systemName: symbol)
+                    OutputDeviceGlyphPreview(showsDevice: airPlayShowsOutputDevice)
                         .font(.system(size: style == .header ? (headerButtonStyle == .plain ? 18 : 15) : 20))
                         .foregroundStyle(airPlayTint)
                         .modifier(NowPlayingHeaderButtonChrome(

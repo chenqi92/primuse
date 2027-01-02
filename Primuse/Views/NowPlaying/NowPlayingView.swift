@@ -15453,15 +15453,13 @@ struct AirPlayButton: View {
     private var followsOutputDevice = PlayerAppearancePreferences.airPlayShowsOutputDeviceByDefault
     @AppStorage(PlayerAppearancePreferences.airPlayIconOpacityKey)
     private var iconOpacity = PlayerAppearancePreferences.airPlayIconOpacityByDefault
-    @AppStorage(PlayerAppearancePreferences.airPlayBluetoothGlyphKey)
-    private var bluetoothGlyphRawValue = EQOutputDevice.BluetoothGlyphPreference.automatic.rawValue
+    private let glyphDefaults = OutputDeviceGlyphDefaults()
 
     var body: some View {
         // 开关关着时不读输出设备,换耳机、连车载也不重画这颗键。
         let device = showsDeviceGlyph && followsOutputDevice ? NowPlayingOutputDevice.current(player) : nil
-        let bluetoothPreference = PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: bluetoothGlyphRawValue)
-        let symbol = device?
-            .playerSymbolName(bluetoothPreference: bluetoothPreference)
+        let symbol = device
+            .flatMap { glyphDefaults.symbol(for: $0) }
             .flatMap { $0 == "airplayaudio" ? nil : $0 }
         SystemRoutePicker(drawsGlyph: symbol == nil, iconOpacity: iconOpacity)
             .overlay {

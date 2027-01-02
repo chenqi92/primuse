@@ -258,6 +258,9 @@ struct EQPresetLibraryTests {
         #expect(EQOutputDevice.currentRouteOutput([speaker, move, tv]) == speaker)
         #expect(EQOutputDevice.currentRouteOutput([speaker, buds, move]) == speaker)
         #expect(EQOutputDevice.currentRouteOutput([dac, move]) == dac)
+        // 端口标识取自同一个端口，所以排第几也要对。
+        #expect((snapshots + [[speaker, move, tv], [speaker, buds, move], [move, speaker], [dac, move]])
+            .map(EQOutputDevice.currentRouteOutputIndex) == [0, 1, 0, 1, 0, nil, 0, 0, 0, 0])
     }
 
     @Test func genericAirPlayPortsUseOnlyPositiveSpeakerEvidence() throws {
@@ -375,6 +378,216 @@ struct EQPresetLibraryTests {
         let bedroom = EQOutputDevice(id: "route-3", name: "Bedroom", kind: .airPlay)
         third.updateOutput(bedroom, portUID: bedroom.id)
         #expect(third.airPlaySelection(for: bedroom) == .automatic, "Another speaker keeps its own choice")
+    }
+
+    /// 每条用例一份独立的设置；`relaunched()` 相当于杀掉 App 重开。
+    @MainActor
+    private struct GlyphSession {
+        let suite = "OutputGlyphs.\(UUID())"
+        let defaults: UserDefaults
+        var glyphs: BluetoothOutputGlyphs
+
+        init() throws {
+            defaults = try #require(UserDefaults(suiteName: suite))
+            glyphs = BluetoothOutputGlyphs(defaults: defaults)
+        }
+
+        mutating func relaunch() { glyphs = BluetoothOutputGlyphs(defaults: defaults) }
+        func setDefault(_ choice: EQOutputDevice.AirPlayGlyphPreference) {
+            defaults.set(choice.rawValue, forKey: EQOutputDevice.AirPlayGlyphPreference.storageKey)
+        }
+        func symbol(_ device: EQOutputDevice) -> String? {
+            device.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: glyphs)
+        }
+        func connect(_ device: EQOutputDevice) { glyphs.updateOutput(device, portUID: device.id) }
+        func disconnect() { glyphs.updateOutput(nil, portUID: nil) }
+        func finish() { defaults.removePersistentDomain(forName: suite) }
+    }
+
+    /// 从没连过隔空播放设备、App 刚装好时，全局默认也读得到、设得上，连上音箱就生效。
+    @MainActor
+    @Test func theAirPlayDefaultWorksWithoutAnyHistory() throws {
+        var session = try GlyphSession()
+        defer { session.finish() }
+        #expect(session.glyphs.airPlayDefault == .automatic)
+        #expect(session.glyphs.adjustableAirPlay == nil)
+        #expect(session.glyphs.adjustableAirPods == nil)
+        #expect(session.defaults.persistentDomain(forName: session.suite)?.isEmpty != false, "Reading never writes")
+
+        session.setDefault(.speaker)
+        #expect(session.glyphs.airPlayDefault == .speaker, "No relaunch needed")
+        session.relaunch()
+        let room = EQOutputDevice(id: "route-1", name: "书房", kind: .airPlay)
+        #expect(session.symbol(room) == "hifispeaker", "Even before the route monitor reports it")
+        session.connect(room)
+        #expect(session.symbol(room) == "hifispeaker")
+        #expect(room.playerSymbolName(bluetoothPreference: .automatic, airPlayPreference: .tv, deviceGlyphs: session.glyphs) == "tv",
+                "A view passes the value it observes")
+        session.glyphs.recordAirPlayBonjourSymbol("tv", for: room, portUID: room.id)
+        #expect(session.symbol(room) == "hifispeaker", "A misread model cannot override the choice")
+        session.setDefault(.automatic)
+        #expect(session.symbol(room) == "tv")
+        #expect(EQOutputDevice.AirPlayGlyphPreference.storageKey == "playerAirPlayOutputGlyph")
+    }
+
+    @MainActor
+    @Test func theAirPlayDefaultNeverReplacesAppleHardwareOrOtherOutputs() throws {
+        let session = try GlyphSession()
+        defer { session.finish() }
+        session.setDefault(.tv)
+        for (name, symbol) in [("客厅 HomePod", "homepod"), ("HomePod mini", "homepodmini"), ("Living Room Apple TV", "appletv"),
+                               ("我的MacBook Pro", "laptopcomputer"), ("书房的 Mac mini", "desktopcomputer"), ("iMac", "desktopcomputer")] {
+            let device = EQOutputDevice(id: "id-" + name, name: name, kind: .airPlay)
+            session.connect(device)
+            #expect(session.symbol(device) == symbol, "\(name)")
+            #expect(session.glyphs.airPlaySelection(for: device) == nil, "\(name)")
+            session.glyphs.selectAirPlay(.speaker, for: device)
+            #expect(session.symbol(device) == symbol, "\(name)")
+        }
+        // 名字里碰巧带着这几个字母的第三方音箱不算 Apple 硬件。
+        for name in ["Primacoustic", "Tarmac Prowler", "Macadam"] {
+            let device = EQOutputDevice(id: "id-" + name, name: name, kind: .airPlay)
+            #expect(device.playerSymbolName == "airplayaudio", "\(name)")
+            session.connect(device)
+            #expect(session.symbol(device) == "tv", "\(name)")
+        }
+        for symbol in ["homepod.2", "appletv", "laptopcomputer", "desktopcomputer"] {
+            let room = EQOutputDevice(id: "room-" + symbol, name: "客厅", kind: .airPlay)
+            session.connect(room)
+            #expect(session.symbol(room) == "tv", "Nothing confirms it yet")
+            session.glyphs.recordAirPlayBonjourSymbol(symbol, for: room, portUID: room.id)
+            #expect(session.symbol(room) == symbol)
+            #expect(session.glyphs.airPlaySelection(for: room) == nil)
+        }
+        #expect(session.symbol(buds) == "earbuds")
+        #expect(session.symbol(speaker) == nil)
+        #expect(session.symbol(dac) == dac.playerSymbolName)
+    }
+
+    /// 单独选过的那台按自己的画，选回「跟随默认」才听全局的；两台音箱互不影响。
+    @MainActor
+    @Test func aDevicesOwnAirPlayIconWinsOverTheDefault() throws {
+        var session = try GlyphSession()
+        defer { session.finish() }
+        let study = EQOutputDevice(id: "route-1", name: "书房", kind: .airPlay)
+        let bedroom = EQOutputDevice(id: "route-2", name: "卧室", kind: .airPlay)
+        session.connect(study)
+        session.glyphs.selectAirPlay(.tv, for: study)
+        session.setDefault(.speaker)
+        #expect(session.symbol(study) == "tv")
+        session.connect(bedroom)
+        #expect(session.symbol(bedroom) == "hifispeaker")
+        session.relaunch()
+        let renumbered = EQOutputDevice(id: "route-9", name: " 书房 ", kind: .airPlay)
+        session.connect(renumbered)
+        #expect(session.symbol(renumbered) == "tv", "Matched by name after the port ID changed")
+        session.glyphs.selectAirPlay(.automatic, for: renumbered)
+        #expect(session.symbol(renumbered) == "hifispeaker")
+    }
+
+    /// 系统同时报手机扬声器和音箱，或只报一个通用标识时，选过的图标也要存得住。
+    @MainActor
+    @Test func anAirPlayIconIsNeverDroppedWithoutAReliablePortID() throws {
+        var session = try GlyphSession()
+        defer { session.finish() }
+        let move = EQOutputDevice(id: "38:7C:76:5E:11:26-airplay", name: "客厅音响组", kind: .airPlay)
+        let ports = [speaker, move]
+        let index = try #require(EQOutputDevice.currentRouteOutputIndex(ports))
+        session.glyphs.updateOutput(ports[index], portUID: ports[index].id)
+        session.glyphs.selectAirPlay(.tv, for: move)
+        #expect(session.symbol(move) == "tv")
+
+        for (id, uid) in [("AirPlay", nil), ("AirPlay|书房", nil), ("书房", "书房")] as [(String, String?)] {
+            session.defaults.removePersistentDomain(forName: session.suite)
+            session.relaunch()
+            let study = EQOutputDevice(id: id, name: "书房", kind: .airPlay)
+            session.glyphs.updateOutput(study, portUID: uid)
+            #expect(session.glyphs.adjustableAirPlay?.selection == .automatic, "\(id)")
+            session.glyphs.selectAirPlay(.speaker, for: study)
+            #expect(session.symbol(study) == "hifispeaker", "\(id)")
+            session.relaunch()
+            #expect(session.glyphs.adjustableAirPlay?.selection == .speaker, "\(id)")
+            session.glyphs.selectLastAirPlay(.tv)
+            session.glyphs.updateOutput(study, portUID: uid)
+            #expect(session.symbol(study) == "tv", "\(id)")
+        }
+
+        // 菜单开着时音箱断开了：这一行写着它的名字，选的仍然记给它。
+        session.disconnect()
+        session.glyphs.selectAirPlay(.speaker, for: move)
+        session.connect(move)
+        #expect(session.symbol(move) == "hifispeaker")
+    }
+
+    /// 只要连过，不必先改过图标：杀掉 App 重开、没在播放时，设置里那两行还在。
+    @MainActor
+    @Test func connectedAirPlayAndAirPodsDevicesAreRememberedAfterRelaunch() throws {
+        var session = try GlyphSession()
+        defer { session.finish() }
+        let move = EQOutputDevice(id: "route-1", name: "Sound Move-6997", kind: .airPlay)
+        let airPods = EQOutputDevice(id: "AA:BB-tacl", name: "Pax的 AirPods", kind: .bluetooth)
+        session.connect(move)
+        session.connect(airPods)
+        #expect(session.glyphs.adjustableAirPlay?.device == move, "The speaker keeps its row while the AirPods play")
+        session.connect(buds)
+        for _ in 0..<2 {
+            session.relaunch()
+            session.glyphs.updateOutput(speaker, portUID: nil)
+            #expect(session.glyphs.adjustableAirPlay?.device == move)
+            #expect(session.glyphs.adjustableAirPlay?.selection == .automatic)
+            #expect(session.glyphs.adjustableAirPods?.device == airPods)
+            #expect(session.glyphs.adjustableAirPods?.selection == .automatic)
+        }
+        session.glyphs.selectLastAirPods(.pro)
+        session.glyphs.selectLastAirPlay(.speaker)
+        session.relaunch()
+        #expect(session.glyphs.adjustableAirPods?.selection == .pro)
+        session.connect(airPods)
+        #expect(session.symbol(airPods) == "airpodspro")
+        session.connect(move)
+        #expect(session.glyphs.airPlaySelection(for: move) == .speaker, "Reconnecting keeps the saved choice")
+
+        // 换一副、换一台：那一行跟着换，原来选过的还在。
+        let other = EQOutputDevice(id: "CC:DD-tacl", name: "Pax的 AirPods", kind: .bluetooth)
+        session.connect(other)
+        session.disconnect()
+        #expect(session.glyphs.adjustableAirPods?.device == other)
+        #expect(session.glyphs.adjustableAirPods?.selection == .automatic)
+        session.connect(airPods)
+        #expect(session.glyphs.airPodsSelection(for: airPods) == .pro)
+        session.glyphs.selectAirPods(.automatic, for: airPods)
+        #expect(session.symbol(airPods) == "airpods")
+    }
+
+    /// 苹果自己的设备不需要选图标，不占「上次连过」那一行，也不顶掉原来那台。
+    @MainActor
+    @Test func appleHardwareAndUnnamedRoutesDoNotReplaceTheRememberedSpeaker() throws {
+        var session = try GlyphSession()
+        defer { session.finish() }
+        let unnamed = EQOutputDevice(id: "AirPlay", name: "AirPlay", kind: .airPlay)
+        let homePod = EQOutputDevice(id: "7A:D0:89:0B:2F:DC-airplay", name: "客厅", kind: .airPlay)
+        session.glyphs.updateOutput(unnamed, portUID: nil)
+        #expect(session.glyphs.lastAirPlaySelection() == nil)
+        session.connect(homePod)
+        session.glyphs.recordAirPlayBonjourSymbol("homepod", for: homePod, portUID: homePod.id)
+        session.disconnect()
+        #expect(session.glyphs.adjustableAirPlay == nil, "Only Apple hardware was ever connected")
+
+        let move = EQOutputDevice(id: "route-1", name: "Sound Move-6997", kind: .airPlay)
+        session.connect(move)
+        session.glyphs.updateOutput(unnamed, portUID: nil)
+        session.connect(homePod)
+        #expect(session.glyphs.adjustableAirPlay?.device == move, "The HomePod has no row of its own")
+        session.connect(EQOutputDevice(id: "tv", name: "Apple TV", kind: .airPlay))
+        session.relaunch()
+        #expect(session.glyphs.adjustableAirPlay?.device == move)
+
+        let secondHomePod = EQOutputDevice(id: "88:D0:89:0B:2F:DC-airplay", name: "卧室", kind: .airPlay)
+        session.connect(secondHomePod)
+        #expect(session.glyphs.adjustableAirPlay?.device == secondHomePod, "Unconfirmed, so it can still be set")
+        session.glyphs.recordAirPlayBonjourSymbol("homepodmini", for: secondHomePod, portUID: secondHomePod.id)
+        session.relaunch()
+        #expect(session.glyphs.adjustableAirPlay?.device == move)
     }
 
     @Test func namesAreTrimmedCollapsedAndCapped() {

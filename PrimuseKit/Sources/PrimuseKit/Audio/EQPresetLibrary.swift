@@ -31,10 +31,16 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
 
     /// 切换过程中本机端口可能仍排在第一位。只有唯一外接输出是 AirPlay 时，才可以确定目标设备。
     public static func currentRouteOutput(_ outputs: [Self]) -> Self? {
-        guard outputs.first?.kind == .builtInSpeaker, outputs.count > 1 else { return outputs.first }
-        let external = outputs.filter { $0.kind != .builtInSpeaker }
-        guard external.count == 1, external.first?.kind == .airPlay else { return outputs.first }
-        return external.first
+        currentRouteOutputIndex(outputs).map { outputs[$0] }
+    }
+
+    /// 选中的设备在这次路由快照里排第几。端口标识要从同一个端口上取，快照里有几个端口都一样。
+    public static func currentRouteOutputIndex(_ outputs: [Self]) -> Int? {
+        guard let first = outputs.first else { return nil }
+        guard first.kind == .builtInSpeaker else { return 0 }
+        let external = outputs.indices.filter { outputs[$0].kind != .builtInSpeaker }
+        guard external.count == 1, let index = external.first, outputs[index].kind == .airPlay else { return 0 }
+        return index
     }
 
     public static func airPlayRouteName(_ portName: String, dataSource: String?) -> String {
@@ -45,7 +51,7 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
         return source
     }
 
-    private static func isGenericAirPlayName(_ name: String) -> Bool {
+    fileprivate static func isGenericAirPlayName(_ name: String) -> Bool {
         name.isEmpty || name.wholeMatch(of: /(?i:AirPlay(?:\s+Output)?|隔空播放)/) != nil
     }
 
@@ -73,11 +79,14 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
-    /// 未识别为 Apple 第一方硬件的隔空播放设备在本机可手动指定的通用图标（不提供受限品牌符号）。
+    /// 未识别为 Apple 第一方硬件的隔空播放设备可手动指定的通用图标（不提供受限品牌符号）。
+    /// 全局默认存在 `storageKey`；单台设备另选过的只存在本机，优先于全局默认。
     public enum AirPlayGlyphPreference: String, CaseIterable, Codable, Sendable {
         case automatic
         case speaker
         case tv
+
+        public static let storageKey = "playerAirPlayOutputGlyph"
 
         public static func resolved(rawValue: String?) -> Self {
             rawValue.flatMap(Self.init(rawValue:)) ?? .automatic
@@ -153,8 +162,9 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
         return name.wholeMatch(of: move) != nil
     }
 
-    private static let firstPartyAirPlaySymbols: Set<String> = [
-        "homepod", "homepod.2", "homepodmini", "homepodmini.2", "appletv"
+    /// 只有设备名或 Bonjour 型号确认是 Apple 硬件时才会得到这几个图标，手动选择不改写它们。
+    fileprivate static let firstPartyAirPlaySymbols: Set<String> = [
+        "homepod", "homepod.2", "homepodmini", "homepodmini.2", "appletv", "laptopcomputer", "desktopcomputer"
     ]
 
     fileprivate static let allowedAirPlayBonjourSymbols: Set<String> = [
@@ -168,9 +178,12 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// 隔空播放键、状态行和声音面板共用的显示图标。
+    /// 隔空播放依次看：确认是 Apple 硬件的专属图标、这台设备单独选过的、全局默认、自动识别。
+    /// - Parameter airPlayPreference: 隔空播放的全局默认；不传时读存着的那一项。
     @MainActor
     public func playerSymbolName(
         bluetoothPreference: BluetoothGlyphPreference,
+        airPlayPreference: AirPlayGlyphPreference? = nil,
         deviceGlyphs: BluetoothOutputGlyphs = .shared
     ) -> String? {
         if kind == .airPlay {
@@ -182,9 +195,9 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
             if let fallback, Self.firstPartyAirPlaySymbols.contains(fallback) {
                 return fallback
             }
-            if let manual = deviceGlyphs.airPlaySelection(for: self), manual != .automatic {
-                return manual.previewSymbolName
-            }
+            let own = deviceGlyphs.airPlaySelection(for: self) ?? .automatic
+            let choice = own == .automatic ? airPlayPreference ?? deviceGlyphs.airPlayDefault : own
+            if choice != .automatic { return choice.previewSymbolName }
             // 旧缓存可能仅凭视频能力把明确的音箱型号判成了电视。
             if fallback == "hifispeaker", bonjour == "tv" { return fallback }
             if let bonjour {
@@ -211,6 +224,8 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
             if lowered.contains("homepod mini") { return "homepodmini" }
             if lowered.contains("homepod") { return "homepod" }
             if lowered.contains("apple tv") || lowered.contains("appletv") { return "appletv" }
+            if lowered.contains("macbook") { return "laptopcomputer" }
+            if lowered.contains(#/(?:^|[^a-z])(?:imac|mac[ -]?(?:mini|studio|pro))(?:[^a-z]|$)/#) { return "desktopcomputer" }
             if Self.isAirPlaySpeakerName(lowered) { return "hifispeaker" }
             if Self.isGenericAirPlayName(lowered), Self.isAirPlaySpeakerName(id.lowercased()) { return "hifispeaker" }
             return "airplayaudio"
@@ -448,8 +463,8 @@ public final class BluetoothOutputGlyphs {
     private var current: Output?
     private var currentAirPods: OutputAirPods?
     private var currentAirPlay: AirPlayOutput?
-    /// 存着的隔空播放图标改过几次:没在播放时设置里那一行靠它刷新。
-    private var airPlaySelectionRevision = 0
+    /// 记着的设备和它们的图标改过几次:没连着时设置里那几行靠它刷新。
+    private var rememberedRevision = 0
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -473,10 +488,11 @@ extension BluetoothOutputGlyphs {
 
     private struct AirPlayOutput {
         let device: EQOutputDevice
-        let manualKey: String?
-        let bonjourKey: String?
+        let uid: String?
         var selection: EQOutputDevice.AirPlayGlyphPreference
         var bonjourSymbol: String?
+        /// 连上时顶替掉的那台「上次连过的设备」；之后才确认这台是 Apple 硬件时换回去。
+        let replaced: EQOutputDevice?
     }
 
     private static func hashedKey(prefix: String, uid: String) -> String {
@@ -501,22 +517,20 @@ extension BluetoothOutputGlyphs {
             if current != nil { current = nil }
             if currentAirPods != nil { currentAirPods = nil }
             let uid = Self.reliableUID(portUID, matching: device)
-            let manualKey = uid.map { Self.hashedKey(prefix: "localAirPlayGlyph_", uid: $0) }
-            let bonjourKey = uid.map { Self.hashedKey(prefix: "localAirPlayBonjourGlyph_", uid: $0) }
-            if let existing = currentAirPlay, existing.device == device, existing.manualKey == manualKey {
-                return
-            }
-            let savedSelection = manualKey.map { savedAirPlaySelection(key: $0, name: device.name) } ?? .automatic
-            let cachedBonjour = bonjourKey
-                .flatMap { defaults.string(forKey: $0) }
-                .flatMap { EQOutputDevice.allowedAirPlayBonjourSymbols.contains($0) ? $0 : nil }
+            if let existing = currentAirPlay, existing.device == device, existing.uid == uid { return }
+            // 切换途中系统常先报一个没有名字的「AirPlay」，它既不顶掉、也不算作认得出的那台。
+            let known = rememberedDevice(Self.lastAirPlayDeviceKey)
+                .flatMap { EQOutputDevice.isGenericAirPlayName($0.name) ? nil : $0 }
             currentAirPlay = AirPlayOutput(
                 device: device,
-                manualKey: manualKey,
-                bonjourKey: bonjourKey,
-                selection: savedSelection,
-                bonjourSymbol: cachedBonjour
+                uid: uid,
+                selection: savedAirPlaySelection(uid: uid, name: device.name),
+                bonjourSymbol: cachedBonjourSymbol(uid: uid),
+                replaced: known
             )
+            if airPlaySelection(for: device) != nil, known == nil || !EQOutputDevice.isGenericAirPlayName(device.name) {
+                remember(Self.rememberable(device, uid: uid), as: Self.lastAirPlayDeviceKey)
+            }
             return
         }
         if currentAirPlay != nil { currentAirPlay = nil }
@@ -524,12 +538,13 @@ extension BluetoothOutputGlyphs {
            let uid = Self.reliableUID(portUID, matching: device) {
             if current != nil { current = nil }
             guard currentAirPods?.device != device else { return }
-            let key = Self.hashedKey(prefix: "localAirPodsGlyph_", uid: uid)
+            let key = Self.airPodsKey(uid)
             currentAirPods = OutputAirPods(
                 device: device,
                 key: key,
                 selection: .resolved(rawValue: defaults.string(forKey: key))
             )
+            remember(device, as: Self.lastAirPodsDeviceKey)
             return
         }
         if currentAirPods != nil { currentAirPods = nil }
@@ -568,13 +583,15 @@ extension BluetoothOutputGlyphs {
     }
 
     public func selectAirPods(_ choice: EQOutputDevice.AirPodsGlyphPreference, for device: EQOutputDevice) {
-        guard let output = currentAirPods, output.device == device, output.selection != choice else { return }
+        // 设置里那一行写着设备名：选的时候这副耳机已经断开，也照样记给它。
+        guard device.isAirPodsDevice, let uid = Self.reliableUID(device.id, matching: device) else { return }
         if choice == .automatic {
-            defaults.removeObject(forKey: output.key)
+            defaults.removeObject(forKey: Self.airPodsKey(uid))
         } else {
-            defaults.set(choice.rawValue, forKey: output.key)
+            defaults.set(choice.rawValue, forKey: Self.airPodsKey(uid))
         }
-        currentAirPods?.selection = choice
+        rememberedRevision &+= 1
+        if currentAirPods?.device == device { currentAirPods?.selection = choice }
     }
 
     /// 局域网 Bonjour TXT 或本机缓存识别到的隔空播放设备图标。
@@ -589,72 +606,130 @@ extension BluetoothOutputGlyphs {
               EQOutputDevice.allowedAirPlayBonjourSymbols.contains(symbol) else { return }
         // 浏览回调可能晚于路由切换；只有音频会话才能改变当前输出。
         guard let output = currentAirPlay, output.device == device,
-              (Self.reliableUID(portUID, matching: device) != nil) == (output.bonjourKey != nil) else { return }
-        if let bonjourKey = output.bonjourKey {
-            defaults.set(symbol, forKey: bonjourKey)
+              Self.reliableUID(portUID, matching: device) == output.uid else { return }
+        if let uid = output.uid {
+            defaults.set(symbol, forKey: Self.airPlayBonjourKey(uid))
         }
         if output.bonjourSymbol != symbol {
             currentAirPlay?.bonjourSymbol = symbol
         }
+        let remembered = Self.rememberable(device, uid: output.uid)
+        if EQOutputDevice.firstPartyAirPlaySymbols.contains(symbol),
+           rememberedDevice(Self.lastAirPlayDeviceKey) == remembered {
+            remember(output.replaced == remembered ? nil : output.replaced, as: Self.lastAirPlayDeviceKey)
+        }
     }
 
-    /// 未确认为 Apple 第一方硬件且具备可靠端口 UID 的隔空播放设备可手动指定通用图标；nil 表示不可手动覆盖。
+    /// 未确认为 Apple 第一方硬件的隔空播放设备可单独指定通用图标；nil 表示不可单独指定，automatic 表示跟随全局默认。
     public func airPlaySelection(for device: EQOutputDevice) -> EQOutputDevice.AirPlayGlyphPreference? {
         guard let output = currentAirPlay, output.device == device,
-              output.manualKey != nil,
-              !device.hasFirstPartyAirPlayName else { return nil }
-        if let bonjour = output.bonjourSymbol,
-           ["homepod", "homepod.2", "homepodmini", "homepodmini.2", "appletv"].contains(bonjour) {
-            return nil
-        }
+              isConfigurableAirPlay(device, uid: output.uid, bonjourSymbol: output.bonjourSymbol) else { return nil }
         return output.selection
     }
 
     public func selectAirPlay(_ choice: EQOutputDevice.AirPlayGlyphPreference, for device: EQOutputDevice) {
-        guard let output = currentAirPlay, output.device == device,
-              let manualKey = output.manualKey,
-              airPlaySelection(for: device) != nil,
-              output.selection != choice else { return }
-        saveAirPlaySelection(choice, key: manualKey, device: device)
-        currentAirPlay?.selection = choice
+        // 设置里那一行写着设备名：选的时候设备已经断开或换了一台，也照样记给它，不悄悄丢掉。
+        let connected = currentAirPlay?.device == device ? currentAirPlay : nil
+        let uid = connected.map(\.uid) ?? Self.reliableUID(device.id, matching: device)
+        guard isConfigurableAirPlay(device, uid: uid, bonjourSymbol: connected?.bonjourSymbol ?? cachedBonjourSymbol(uid: uid)) else { return }
+        // 「跟随默认」也照实记下，不然又会用回同名设备上次选的。
+        if let uid { defaults.set(choice.rawValue, forKey: Self.airPlayKey(uid)) }
+        if let nameKey = Self.airPlayNameKey(device.name) { defaults.set(choice.rawValue, forKey: nameKey) }
+        rememberedRevision &+= 1
+        if connected != nil { currentAirPlay?.selection = choice }
+    }
+
+    /// 所有认不出是 Apple 硬件的隔空播放设备共用的默认图标，没连过任何设备时也能设。
+    public var airPlayDefault: EQOutputDevice.AirPlayGlyphPreference {
+        .resolved(rawValue: defaults.string(forKey: EQOutputDevice.AirPlayGlyphPreference.storageKey))
+    }
+
+    private func isConfigurableAirPlay(_ device: EQOutputDevice, uid: String?, bonjourSymbol: String?) -> Bool {
+        device.kind == .airPlay && !device.hasFirstPartyAirPlayName
+            && bonjourSymbol.map(EQOutputDevice.firstPartyAirPlaySymbols.contains) != true
+            && (uid != nil || Self.airPlayNameKey(device.name) != nil)
+    }
+
+    /// 有些音箱每次连接的端口标识都不一样，有的干脆只报「AirPlay」：按标识没存过时，用同名设备上次选的。
+    private func savedAirPlaySelection(uid: String?, name: String) -> EQOutputDevice.AirPlayGlyphPreference {
+        .resolved(rawValue: uid.flatMap { defaults.string(forKey: Self.airPlayKey($0)) }
+            ?? Self.airPlayNameKey(name).flatMap { defaults.string(forKey: $0) })
+    }
+
+    private func cachedBonjourSymbol(uid: String?) -> String? {
+        uid.flatMap { defaults.string(forKey: Self.airPlayBonjourKey($0)) }
+            .flatMap { EQOutputDevice.allowedAirPlayBonjourSymbols.contains($0) ? $0 : nil }
+    }
+
+    private static func airPodsKey(_ uid: String) -> String { hashedKey(prefix: "localAirPodsGlyph_", uid: uid) }
+    private static func airPlayKey(_ uid: String) -> String { hashedKey(prefix: "localAirPlayGlyph_", uid: uid) }
+    private static func airPlayBonjourKey(_ uid: String) -> String { hashedKey(prefix: "localAirPlayBonjourGlyph_", uid: uid) }
+
+    private static func airPlayNameKey(_ name: String) -> String? {
+        let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return normalized.isEmpty ? nil : hashedKey(prefix: "localAirPlayGlyphName_", uid: normalized)
     }
 }
 
-// MARK: - 隔空播放图标换了端口标识、没在播放时也找得到
+// MARK: - 没连着时也记得上次那台设备
 
 extension BluetoothOutputGlyphs {
     private static let lastAirPlayDeviceKey = "localAirPlayGlyphLastDevice"
+    private static let lastAirPodsDeviceKey = "localAirPodsGlyphLastDevice"
 
-    private static func airPlayNameKey(_ name: String) -> String {
-        hashedKey(prefix: "localAirPlayGlyphName_", uid: name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    private func rememberedDevice(_ key: String) -> EQOutputDevice? {
+        _ = rememberedRevision
+        return defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(EQOutputDevice.self, from: $0) }
     }
 
-    /// 有些音箱每次连接的端口标识都不一样(App 重开后就对不上了):按标识没存过时,用同名设备上次选的。
-    private func savedAirPlaySelection(key: String, name: String) -> EQOutputDevice.AirPlayGlyphPreference {
-        .resolved(rawValue: defaults.string(forKey: key) ?? defaults.string(forKey: Self.airPlayNameKey(name)))
+    /// 连上就记，不必先改过图标。只记是哪台设备，不碰已经选过的图标。
+    private func remember(_ device: EQOutputDevice?, as key: String) {
+        guard rememberedDevice(key) != device else { return }
+        defaults.set(device.flatMap { try? JSONEncoder().encode($0) }, forKey: key)
+        rememberedRevision &+= 1
     }
 
-    /// 「跟随默认」也照实记下,不然又会用回同名设备上次选的。
-    private func saveAirPlaySelection(
-        _ choice: EQOutputDevice.AirPlayGlyphPreference, key: String, device: EQOutputDevice
-    ) {
-        defaults.set(choice.rawValue, forKey: key)
-        defaults.set(choice.rawValue, forKey: Self.airPlayNameKey(device.name))
-        if let data = try? JSONEncoder().encode(device) { defaults.set(data, forKey: Self.lastAirPlayDeviceKey) }
-        airPlaySelectionRevision &+= 1
+    /// 端口标识不可靠时记成设备名，重开后仍按名字对上同一份选择（见 `reliableUID`）。
+    private static func rememberable(_ device: EQOutputDevice, uid: String?) -> EQOutputDevice {
+        EQOutputDevice(id: uid ?? device.name, name: device.name, kind: device.kind)
     }
 
-    /// 上次自己选过图标的隔空播放设备。App 刚打开、还没开始播放时系统报的输出不是它,设置里靠这个仍能改。
+    /// 设置里能单独选图标的那台隔空播放设备：连着的那台，没连着时是上次连过的。
+    public var adjustableAirPlay: (device: EQOutputDevice, selection: EQOutputDevice.AirPlayGlyphPreference)? {
+        if let device = currentAirPlay?.device, let selection = airPlaySelection(for: device) { return (device, selection) }
+        return lastAirPlaySelection()
+    }
+
+    /// 设置里能选代际的那副 AirPods：连着的那副，没连着时是上次连过的。
+    public var adjustableAirPods: (device: EQOutputDevice, selection: EQOutputDevice.AirPodsGlyphPreference)? {
+        currentAirPods.map { ($0.device, $0.selection) } ?? lastAirPodsSelection()
+    }
+
+    /// 上次连过、现在没连着的隔空播放设备。App 刚打开、还没开始播放时系统报的输出不是它，设置里靠这个仍能改。
+    /// 现在连着的那台自己有一行时为 nil。
     public func lastAirPlaySelection() -> (device: EQOutputDevice, selection: EQOutputDevice.AirPlayGlyphPreference)? {
-        _ = airPlaySelectionRevision
-        guard currentAirPlay == nil, let data = defaults.data(forKey: Self.lastAirPlayDeviceKey),
-              let device = try? JSONDecoder().decode(EQOutputDevice.self, from: data), device.kind == .airPlay else { return nil }
-        return (device, savedAirPlaySelection(key: Self.hashedKey(prefix: "localAirPlayGlyph_", uid: device.id), name: device.name))
+        if let output = currentAirPlay, airPlaySelection(for: output.device) != nil { return nil }
+        guard let device = rememberedDevice(Self.lastAirPlayDeviceKey) else { return nil }
+        let uid = Self.reliableUID(device.id, matching: device)
+        guard isConfigurableAirPlay(device, uid: uid, bonjourSymbol: cachedBonjourSymbol(uid: uid)) else { return nil }
+        return (device, savedAirPlaySelection(uid: uid, name: device.name))
     }
 
     public func selectLastAirPlay(_ choice: EQOutputDevice.AirPlayGlyphPreference) {
         guard let last = lastAirPlaySelection(), last.selection != choice else { return }
-        saveAirPlaySelection(choice, key: Self.hashedKey(prefix: "localAirPlayGlyph_", uid: last.device.id), device: last.device)
+        selectAirPlay(choice, for: last.device)
+    }
+
+    /// 上次连过、现在没连着的 AirPods；正连着一副时为 nil。
+    public func lastAirPodsSelection() -> (device: EQOutputDevice, selection: EQOutputDevice.AirPodsGlyphPreference)? {
+        guard currentAirPods == nil, let device = rememberedDevice(Self.lastAirPodsDeviceKey), device.isAirPodsDevice,
+              let uid = Self.reliableUID(device.id, matching: device) else { return nil }
+        return (device, .resolved(rawValue: defaults.string(forKey: Self.airPodsKey(uid))))
+    }
+
+    public func selectLastAirPods(_ choice: EQOutputDevice.AirPodsGlyphPreference) {
+        guard let last = lastAirPodsSelection(), last.selection != choice else { return }
+        selectAirPods(choice, for: last.device)
     }
 }
 

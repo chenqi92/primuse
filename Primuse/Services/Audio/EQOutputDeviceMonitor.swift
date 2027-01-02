@@ -180,9 +180,8 @@ final class EQOutputDeviceMonitor {
             return EQOutputDevice(id: "test.usb." + name, name: name, kind: .usb)
         }
         #endif
-        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-        let device = EQOutputDevice.currentRouteOutput(outputs.map { Self.outputDevice($0) })
-        let portUID = Self.singlePortUID(outputs)
+        let output = Self.currentOutput()
+        let device = output?.device, portUID = output?.portUID
         if recheck, device == currentDevice, portUID == observedPortUID { return device }
         observedPortUID = portUID
         BluetoothOutputGlyphs.shared.updateOutput(device, portUID: portUID)
@@ -190,30 +189,20 @@ final class EQOutputDeviceMonitor {
         return device
     }
 
-    private static func singlePortUID(_ outputs: [AVAudioSessionPortDescription]) -> String? {
-        guard outputs.count == 1, let port = outputs.first else { return nil }
-        let uid = port.uid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !uid.isEmpty, uid != port.portType.rawValue else { return nil }
-        return uid
+    /// 此刻出声的设备，连同它自己那个端口的标识（系统没给可靠标识时为 nil）。
+    /// 投到隔空播放时系统可能同时报手机扬声器和音箱两个端口，设备与标识必须取自同一个。
+    private static func currentOutput() -> (device: EQOutputDevice, portUID: String?)? {
+        let ports = AVAudioSession.sharedInstance().currentRoute.outputs
+        let devices = ports.map { outputDevice($0) }
+        guard let index = EQOutputDevice.currentRouteOutputIndex(devices) else { return nil }
+        let uid = ports[index].uid.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (devices[index], uid.isEmpty || uid == ports[index].portType.rawValue ? nil : uid)
     }
 
     static func selectBluetoothGlyph(_ choice: EQOutputDevice.BluetoothGlyphPreference, for device: EQOutputDevice) {
         // 选择菜单展开期间可能换了设备，路由通知也可能还在排队。
-        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-        guard singlePortUID(outputs) == device.id, let port = outputs.first, outputDevice(port) == device else { return }
+        guard let output = currentOutput(), output.device == device, output.portUID == device.id else { return }
         BluetoothOutputGlyphs.shared.select(choice, for: device)
-    }
-
-    static func selectAirPlayGlyph(_ choice: EQOutputDevice.AirPlayGlyphPreference, for device: EQOutputDevice) {
-        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-        guard singlePortUID(outputs) == device.id, let port = outputs.first, outputDevice(port) == device else { return }
-        BluetoothOutputGlyphs.shared.selectAirPlay(choice, for: device)
-    }
-
-    static func selectAirPodsGlyph(_ choice: EQOutputDevice.AirPodsGlyphPreference, for device: EQOutputDevice) {
-        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-        guard singlePortUID(outputs) == device.id, let port = outputs.first, outputDevice(port) == device else { return }
-        BluetoothOutputGlyphs.shared.selectAirPods(choice, for: device)
     }
 
     private static func outputDevice(_ port: AVAudioSessionPortDescription) -> EQOutputDevice {

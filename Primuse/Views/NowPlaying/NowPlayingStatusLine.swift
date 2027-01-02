@@ -32,8 +32,7 @@ struct NowPlayingStatusLine: View {
     private var showsActivity = WordLyricsDiscoveryPreferences.showsActivityByDefault
     @AppStorage(PlayerAppearancePreferences.airPlayShowsOutputDeviceKey)
     private var airPlayShowsOutputDevice = PlayerAppearancePreferences.airPlayShowsOutputDeviceByDefault
-    @AppStorage(PlayerAppearancePreferences.airPlayBluetoothGlyphKey)
-    private var bluetoothGlyphRawValue = EQOutputDevice.BluetoothGlyphPreference.automatic.rawValue
+    private let glyphDefaults = OutputDeviceGlyphDefaults()
 
     var body: some View {
         let layout = NowPlayingControlLayout.decode(storage)
@@ -122,9 +121,7 @@ struct NowPlayingStatusLine: View {
             return Output(symbol: "hifispeaker", name: renderer.friendlyName)
         }
         guard let device = NowPlayingOutputDevice.current(player),
-              let symbol = device.playerSymbolName(
-                bluetoothPreference: PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: bluetoothGlyphRawValue)
-              ) else { return nil }
+              let symbol = glyphDefaults.symbol(for: device) else { return nil }
         let name = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
         return Output(symbol: symbol, name: name)

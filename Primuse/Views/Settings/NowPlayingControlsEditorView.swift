@@ -465,7 +465,7 @@ struct NowPlayingControlsEditorView: View {
                     SettingsInfoLabel("player_airplay_bluetooth_glyph_title") { Text("player_airplay_bluetooth_glyph_footer") }
                 }
                 #if os(iOS)
-                CurrentBluetoothGlyphPicker()
+                OutputDeviceGlyphRows()
                 #endif
             }
             VStack(alignment: .leading, spacing: 8) {

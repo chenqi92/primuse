@@ -733,6 +733,7 @@ final class InterfaceLayoutSync {
         PlayerAppearancePreferences.airPlayShowsOutputDeviceKey,
         PlayerAppearancePreferences.airPlayIconOpacityKey,
         PlayerAppearancePreferences.airPlayBluetoothGlyphKey,
+        EQOutputDevice.AirPlayGlyphPreference.storageKey,
         PlayerAppearancePreferences.headerButtonStyleKey,
         PlayerAppearancePreferences.volumeBarStyleKey,
         PlayerAppearancePreferences.volumeThicknessKey,

@@ -193,6 +193,7 @@ final class CloudKVSSyncTests: XCTestCase {
             PlayerAppearancePreferences.showsAlbumInSubtitleKey,
             PlayerAppearancePreferences.hidesGrabberKey,
             PlayerAppearancePreferences.airPlayShowsOutputDeviceKey,
+            EQOutputDevice.AirPlayGlyphPreference.storageKey,
             PlayerAppearancePreferences.volumeBarStyleKey,
             PlayerAppearancePreferences.showsArtworkLyricsKey,
             PlayerAppearancePreferences.artworkLyricsLinesKey,
