@@ -51,6 +51,21 @@ final class AudioSessionManager: NSObject {
         phoneCallObserver.calls.contains { !$0.hasEnded }
     }
 
+    private lazy var resumeHold = PlaybackResumeBackgroundHold<UIBackgroundTaskIdentifier>(begin: { expired in
+        let id = UIApplication.shared.beginBackgroundTask(withName: "primuse.interruption-resume") { MainActor.assumeIsolated { expired() } }
+        return id == .invalid ? nil : id
+    }, end: { id in
+        plog("🔊 Interruption resume: background time released")
+        UIApplication.shared.endBackgroundTask(id)
+    })
+
+    /// 中断结束了但还不能马上续播(通话没真正挂断、蓝牙还在通话档)：等的时候别让系统把 App 挂起。
+    func holdBackgroundTime(awaiting reason: String, while isWaiting: @escaping @MainActor () -> Bool) {
+        guard !resumeHold.isHolding else { return }
+        resumeHold.hold(while: isWaiting)
+        plog("🔊 Interruption resume: waiting for \(reason) backgroundTime=\(resumeHold.isHolding)")
+    }
+
     @discardableResult
     func activatePlaybackSession(reacquiringLocalRouteFocus: Bool = false) -> Bool {
         do {
@@ -571,6 +586,7 @@ final class AudioSessionManager: NSObject {
     var isSharedOrCaptureSessionActive: Bool { false }
     var otherAudioIsPlaying: Bool { false }
     var hasActivePhoneCall: Bool { false }
+    func holdBackgroundTime(awaiting reason: String, while isWaiting: @escaping @MainActor () -> Bool) {}
     /// Mac 上各个 App 本来就同时出声。
     func setMixingPreference(requested: Bool, carPlayActive: Bool) {}
 #endif

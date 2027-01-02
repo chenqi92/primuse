@@ -3042,7 +3042,8 @@ extension AudioPlayerService {
                 || appleMusic.activePlaybackRequestID != nil {
                 appleMusic.markInterruptionEnded()
             }
-            if systemShouldResume && manager.hasActivePhoneCall { return } // A second call may still own the session.
+            // A second call may still own the session.
+            if systemShouldResume && manager.hasActivePhoneCall { return self.holdBackgroundTimeUntilResumed(awaiting: "phone-call-end") }
             self.restartCastingKeepAliveIfNeeded()
             let requiresWirelessOutput = self.interruptionResumePolicy.pendingInterruptionRequiresWirelessOutput
             let resumedProvisionally = self.interruptionResumePolicy.hasProvisionalResume(for: self.currentSong?.id)
@@ -3573,16 +3574,10 @@ extension AudioPlayerService {
 
     private func scheduleInterruptionResumeCheck(after release: InterruptionRelease, attempt: Int = 0) {
         cancelAppActivationInterruptionRecovery()
-        let attemptLimit = release == .phoneCallEnded ? 40 : 4
-        guard interruptionResumePolicy.isAwaitingInterruptionEnd,
-              attempt < attemptLimit else { return }
+        guard interruptionResumePolicy.isAwaitingInterruptionEnd, attempt < (release == .phoneCallEnded ? 40 : 4) else { return }
+        if release == .phoneCallEnded, attempt == 0 { holdBackgroundTimeUntilResumed(awaiting: "call-audio-release") }
         appActivationInterruptionRecoveryTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: .milliseconds(250))
-            } catch {
-                return
-            }
-            guard let self else { return }
+            guard (try? await Task.sleep(for: .milliseconds(250))) != nil, let self else { return }
             self.appActivationInterruptionRecoveryTask = nil
             if self.attemptInterruptionResume(after: release) { return }
             guard self.interruptionResumePolicy.isAwaitingInterruptionEnd else { return }
@@ -3646,6 +3641,7 @@ extension AudioPlayerService {
     private func scheduleBluetoothHFPResumeWatchdog(attempt: Int = 0) {
         bluetoothHFPResumeWatchdogTask?.cancel()
         guard let songID = bluetoothHFPSuspendedSongID else { return }
+        if attempt == 0 { holdBackgroundTimeUntilResumed(awaiting: "bluetooth-music-profile") }
         guard attempt < 20 else {
             bluetoothHFPResumeWatchdogTask = nil
             // A connected hands-free route can still release to music later.
@@ -3654,17 +3650,21 @@ extension AudioPlayerService {
             return
         }
         bluetoothHFPResumeWatchdogTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: .milliseconds(500))
-            } catch {
-                return
-            }
-            guard let self,
-                  self.bluetoothHFPSuspendedSongID == songID else { return }
+            guard (try? await Task.sleep(for: .milliseconds(500))) != nil,
+                  let self, self.bluetoothHFPSuspendedSongID == songID else { return }
             self.bluetoothHFPResumeWatchdogTask = nil
             if self.attemptBluetoothHFPDeferredResume() { return }
             guard self.bluetoothHFPSuspendedSongID == songID else { return }
             self.scheduleBluetoothHFPResumeWatchdog(attempt: attempt + 1)
+        }
+    }
+
+    /// 这几样都是「还在等着续播」。用户暂停、切歌会作废它们，占着的后台时间跟着还回去。
+    private func holdBackgroundTimeUntilResumed(awaiting reason: String) {
+        AudioSessionManager.shared.holdBackgroundTime(awaiting: reason) { [weak self] in
+            guard let self, self.interruptionResumePolicy.playbackIsIntended else { return false }
+            return self.interruptionResumePolicy.isAwaitingInterruptionEnd || self.bluetoothHFPSuspendedSongID != nil
+                || (!self.isPlaybackActuallyActive && self.authorizedResumeVerificationTask != nil)
         }
     }
 
