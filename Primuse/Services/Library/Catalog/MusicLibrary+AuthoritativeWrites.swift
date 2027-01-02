@@ -702,6 +702,9 @@ extension MusicLibrary {
                     let now = ContinuousClock.now
                     if now < next { try? await Task.sleep(for: next - now) }
                 }
+                // 下面要读出全部有声内容的 id。成批删除期间每批都变一次，集合由每一批自己减（`applyPostPersistSongChangeDelta`），
+                // 这一趟等删完再对。
+                while self.isRemovingInBulk, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)) }
                 guard !Task.isCancelled else { return }
                 self.catalogFollowDirty = false
                 self.catalogFollowRefreshedAt = ContinuousClock.now

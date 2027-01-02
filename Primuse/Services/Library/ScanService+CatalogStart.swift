@@ -519,7 +519,8 @@ extension ScanService {
                 if waited { plog("📚 Paged commit: the catalog settled source=\(LogRedactionPolicy.digest(sourceID))") }
                 return token
             }
-            if let mirror, mirror.readsAreFrozen, mirror.statistics.groupingBatchProgress != progress {
+            // 冻不出视图时目录整个读不了（上次重建没做完就退出了），重建一样在往前走。
+            if let mirror, mirror.statistics.groupingBatchProgress != progress {
                 progress = mirror.statistics.groupingBatchProgress
                 deadline = ContinuousClock.now + patience
                 notePagedWorkProgress(sourceID: sourceID, generation: generation)
@@ -626,7 +627,7 @@ extension ScanService {
         keeping kept: Set<String>?, mergeServerCatalogRows: Bool = false, scope: (fingerprint: String?, directories: [String]),
         library: MusicLibrary, sourceStore: SourcesStore
     ) async throws -> Bool {
-        guard catalogCommit, library.appliesIncomingSongsWithoutTheModel else { return false }
+        guard catalogCommit else { return false }
         func stillCurrent() throws {
             guard isCurrentScan(sourceID, generation: generation) else { throw CancellationError() }
             if let fingerprint = scope.fingerprint {
@@ -640,7 +641,11 @@ extension ScanService {
             try stillCurrent()
             if library.applyPreparedIncomingSongs(preparation) { return true }
         }
-        return false
+        guard prunes else { return false }
+        return try await committedLargePruneInBatches(
+            prepared, sourceID: sourceID, generation: generation, keeping: kept,
+            mergeServerCatalogRows: mergeServerCatalogRows, library: library, fence: { try stillCurrent() }
+        )
     }
 
     // MARK: After the scan

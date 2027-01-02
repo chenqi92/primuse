@@ -249,10 +249,11 @@ extension MusicLibrary {
         guard Self.sourceCountsAreIncremental, catalogHost != nil else { return }
         let ledger = sourceCountLedger
         ledger.recountWanted = true
-        guard ledger.recountTask == nil else { return }
+        // 成批删除期间一直有写入，读完也收不下（见 `recountSourceCounts`）：整表白读一遍不如等删完再来。
+        guard ledger.recountTask == nil, !isRemovingInBulk else { return }
         ledger.recountTask = Task { @MainActor [weak self, weak ledger] in
             var failures = 0
-            while let self, let ledger, ledger.recountWanted, failures < 6 {
+            while let self, let ledger, ledger.recountWanted, failures < 6, !self.isRemovingInBulk {
                 if let last = ledger.lastRecountStart {
                     let next = last + Self.sourceCountRecountSpacing
                     if ContinuousClock.now < next { try? await Task.sleep(until: next, clock: .continuous) }
@@ -267,7 +268,8 @@ extension MusicLibrary {
                     ledger.recountWanted = true
                 }
             }
-            ledger?.recountWanted = false
+            // 停在成批删除上的，留着这次请求，删完再开始。
+            if self?.isRemovingInBulk != true { ledger?.recountWanted = false }
             ledger?.recountTask = nil
         }
     }

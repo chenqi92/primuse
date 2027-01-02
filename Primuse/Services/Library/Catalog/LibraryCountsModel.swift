@@ -68,7 +68,8 @@ extension LibraryCountsModel {
 
     private func catalogDidChange() {
         retry.cancel()
-        guard task == nil else {
+        // 成批删除期间每批都变一次：先记着，删完补一次准的（`catchUpAfterBulkRemoval`）。
+        guard task == nil, host?.bulkRemovals ?? 0 == 0 else {
             dirty = true
             return
         }
@@ -78,6 +79,13 @@ extension LibraryCountsModel {
         )
         let earliest = lastRefreshAt.map { $0.advanced(by: interval) } ?? now
         scheduleRefresh(after: earliest > now ? earliest - now : .zero)
+    }
+
+    /// 成批删除做完（或停下）了：补上压着的那次计数。这个目录还没人要过计数时什么都不做。
+    static func catchUpAfterBulkRemoval(on host: LibraryCatalogHost) {
+        guard let model = models[ObjectIdentifier(host)], model.host === host, model.dirty, model.task == nil else { return }
+        model.dirty = false
+        model.catalogDidChange()
     }
 
     private func scheduleRefresh(after delay: Duration) {

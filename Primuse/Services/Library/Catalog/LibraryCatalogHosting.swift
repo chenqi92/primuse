@@ -218,6 +218,8 @@ final class LibraryCatalogHost {
     /// 文件导入;nil:不是,或者歌已经重新扫描补齐。
     /// 有值的这段时间里「目录里没有这首歌」不能证明歌不在了:歌单成员、最近播放不照它清。
     private(set) var rebuiltAfterCorruptionAt: Date?
+    /// 此刻有几趟成批删除在跑（`MusicLibrary.beginBulkRemoval`）。
+    var bulkRemovals = 0
     /// 曲库上次看到的「不放进资料库」标签的指纹(没有这种标签时空串);nil:还没看过(`refreshIfShownExclusionsChanged`)。
     var seenExclusions: String?
     #if DEBUG

@@ -284,13 +284,13 @@ extension MusicLibrary {
     /// `schedulePlaylistPendingResolution` 的入口判定:曲库在 `.preparing`(第一次发布之前、或者歌曲模型不在内存里)时返回 true,
     /// 调用方照旧返回 —— 模型放掉之后小状态落得了盘时先在这里排上一次从目录找候选的配对。模型在内存里:false,走原来那条路。
     func pendingResolutionWaitsForTheModel(after delay: Duration) -> Bool {
-        guard !Self.startupDeferredIDs.contains(ObjectIdentifier(self)) else { return true }
+        guard !Self.startupDeferredIDs.contains(ObjectIdentifier(self)), !isRemovingInBulk else { return true }
         if matchesPlaceholdersWithoutTheModel { schedulePlaylistPendingResolutionWithoutTheModel(after: delay) }
         return true
     }
 
     func carriedMarksResolutionWaitsForTheModel(after delay: Duration) -> Bool {
-        guard !Self.startupDeferredIDs.contains(ObjectIdentifier(self)) else { return true }
+        guard !Self.startupDeferredIDs.contains(ObjectIdentifier(self)), !isRemovingInBulk else { return true }
         if matchesPlaceholdersWithoutTheModel, !loadedCarriedSongMarks().isEmpty { scheduleCarriedMarksResolutionWithoutTheModel(after: delay) }
         return true
     }
@@ -661,7 +661,8 @@ extension MusicLibrary {
     func capturePrePersistSongChangeDelta(
         upserts: [Song],
         deletingIDs: Set<String>,
-        renaming: [String: String]
+        renaming: [String: String],
+        knownRemovedRows: [Song]? = nil
     ) -> PrePersistSongChangeDelta {
         var delta = PrePersistSongChangeDelta()
         let visibility = songVisibility
@@ -703,9 +704,9 @@ extension MusicLibrary {
             delta.releaseCategoryMembership = true
             delta.artwork = true
             delta.smartPlaylists = true
-            let fetchedDeleted = try? lookup.songs(ids: Array(deletingIDs))
-            let deletedList = fetchedDeleted?.compactMap { $0 } ?? []
-            removedRows = fetchedDeleted == nil ? nil : deletedList
+            // 调用方刚读过要删的行就用那一份，不在主线程上把同样的几千行再读一遍。
+            removedRows = knownRemovedRows ?? (try? lookup.songs(ids: Array(deletingIDs)))?.compactMap { $0 }
+            let deletedList = removedRows ?? []
             if deletedList.count < deletingIDs.count { delta.broadcastAllSources = true }
             for del in deletedList {
                 delta.structuralSources.insert(del.sourceID)
@@ -903,15 +904,12 @@ extension MusicLibrary {
         if delta.smartPlaylists { smartPlaylistCatalogMatchRevision &+= 1 }
 
         var classificationSetsChanged = false
-        if !delta.spokenInserted.isEmpty || !delta.spokenRemoved.isEmpty {
-            var next = spokenWordSongIDs
-            next.subtract(delta.spokenRemoved)
-            next.formUnion(delta.spokenInserted)
-            if next != spokenWordSongIDs {
-                spokenWordSongIDs = next
-                classificationSetsChanged = true
-            }
-        }
+        // 就地增删这一批的几首：有声内容可以有几十万条，每批拷一份整个集合再逐个比，主线程上的活随库的大小乘批数涨。
+        let spokenGone = delta.spokenRemoved.subtracting(delta.spokenInserted).intersection(spokenWordSongIDs)
+        let spokenNew = delta.spokenInserted.subtracting(spokenWordSongIDs)
+        if !spokenGone.isEmpty { spokenWordSongIDs.subtract(spokenGone) }
+        if !spokenNew.isEmpty { spokenWordSongIDs.formUnion(spokenNew) }
+        if !spokenGone.isEmpty || !spokenNew.isEmpty { classificationSetsChanged = true }
         if !delta.ambientInserted.isEmpty || !delta.ambientRemoved.isEmpty {
             var next = ambientSongIDs
             next.subtract(delta.ambientRemoved)
@@ -958,7 +956,7 @@ extension MusicLibrary {
         // 入库批次在主线程上跑:按这一批自己的改动更新每源歌数账本,不在主线程上整表聚合
         // (账本不能信时请求一次主线程外的重数,见 `MusicLibrary+SourceCountLedger`)。
         applySourceCountDelta(delta.sourceCounts)
-        if delta.structuralMembership || classificationSetsChanged {
+        if delta.structuralMembership || classificationSetsChanged, !isRemovingInBulk {
             PlayHistoryStore.shared.refreshClassification(library: self)
         }
     }

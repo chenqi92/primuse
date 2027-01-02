@@ -255,7 +255,8 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
         try await assertEverythingEqualAfterLoading(trio, songIDs: memberIDs, "big prune")
     }
 
-    func testAPruneAboveTheScanLimitWaitsForTheModelAndLandsLikeTheLoadedLibrary() async throws {
+    /// 要删的多过一次能落地的上限：一批一批删，不退回在主线程上把整源要删的行一次读出来的那条路。
+    func testAPruneAboveTheScanLimitRunsInBatchesAndLandsLikeTheLoadedLibrary() async throws {
         let name = "s7f-limit"
         let nas = Self.source("\(name)-nas")
         let phase0 = Self.tree(directories: 3, filesPerDirectory: 10)
@@ -263,12 +264,21 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
         let phase1 = phase0.filter { !$0.key.hasPrefix("/Music/D2/") }
         let trio = try await launchTrio(storage, name)
         MusicLibrary.scanPruneRemovalLimitForTesting = 5
+        ScanService.pagedCommitBatchSizeForTesting = 4
+        var events: [String] = []
+        ScanService.pagedCommitEventsForTesting = { events.append($0) }
+        defer {
+            ScanService.pagedCommitBatchSizeForTesting = nil
+            ScanService.pagedCommitEventsForTesting = nil
+        }
         let scanners = trio.all.enumerated().map { scanner("\(name)-\($0.offset)", sources: [nas], trees: [nas.id: phase1]) }
         var landings: [Landing] = []
         for (library, scanner) in zip(trio.all, scanners) {
             landings.append(try await land(library) { try await self.runScans(scanner, [nas.id], library: library) })
         }
         assertSameScan(landings, scanners, sourceIDs: [nas.id], "prune above the limit")
+        let oneScan = ["removals 4", "removals 4", "removals 2", "final"]
+        XCTAssertEqual(events, oneScan + oneScan + oneScan, "every library removed the rows in bounded batches")
         XCTAssertEqual(merged(landings[0]).deletes.count, 10)
         MusicLibrary.incomingRowsRefusalsForTesting = []
         assertOutsideTheModel(trio, "prune above the limit")

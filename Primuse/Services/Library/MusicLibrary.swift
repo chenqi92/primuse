@@ -1424,23 +1424,22 @@ actor LibrarySearchIndex {
     ) async throws {
         // Only the current batch owns copied Song values and Foundation temporaries.
         // Interrupted batches leave the durable pending generation for the next recovery pass.
-        for start in stride(from: 0, to: removed.count, by: Self.metadataBatchSize) {
+        for start in stride(from: 0, to: removed.count, by: Self.metadataRemovalBatchSize) {
             try Task.checkCancellation()
             let startedAt = ProcessInfo.processInfo.systemUptime
-            let ids = Array(removed[start..<min(start + Self.metadataBatchSize, removed.count)])
+            let ids = Array(removed[start..<min(start + Self.metadataRemovalBatchSize, removed.count)])
             try await pool.write { db in
                 try autoreleasepool {
+                    let tables = ["metadataLexicalFts", "metadataPinyinFts", "metadataPinyinSubstringFts", "metadataPathFts"]
+                    let deletions = try (tables.map { "DELETE FROM \($0) WHERE rowid = ?" } + ["DELETE FROM metadataSearchState WHERE id = ?"])
+                        .map { try db.cachedStatement(sql: $0) }
                     for id in ids {
                         try Task.checkCancellation()
-                        try db.execute(sql: "DELETE FROM metadataLexicalFts WHERE rowid = ?", arguments: [id])
-                        try db.execute(sql: "DELETE FROM metadataPinyinFts WHERE rowid = ?", arguments: [id])
-                        try db.execute(sql: "DELETE FROM metadataPinyinSubstringFts WHERE rowid = ?", arguments: [id])
-                        try db.execute(sql: "DELETE FROM metadataPathFts WHERE rowid = ?", arguments: [id])
-                        try db.execute(sql: "DELETE FROM metadataSearchState WHERE id = ?", arguments: [id])
+                        for deletion in deletions { try deletion.execute(arguments: [id]) }
                     }
                 }
             }
-            if start + Self.metadataBatchSize < removed.count || !songs.isEmpty {
+            if start + Self.metadataRemovalBatchSize < removed.count || !songs.isEmpty {
                 try await Self.yieldAfterIndexBatch(startedAt: startedAt)
             }
         }
@@ -12200,7 +12199,7 @@ extension MusicLibrary {
         deletingIDs: Set<String> = [],
         renaming: [String: String] = [:],
         needsPromptCompatibilitySnapshot: Bool = false,
-        withoutTheModel: Bool = false
+        withoutTheModel: Bool = false, knownRemovedRows: [Song]? = nil
     ) {
         _ = withoutTheModel
         guard !upserts.isEmpty || !deletingIDs.isEmpty || !renaming.isEmpty else { return }
@@ -12211,7 +12210,7 @@ extension MusicLibrary {
         songMutationGeneration &+= 1
         musicSongsRevision &+= 1
         let preDelta = capturePrePersistSongChangeDelta(
-            upserts: upserts, deletingIDs: deletingIDs, renaming: renaming
+            upserts: upserts, deletingIDs: deletingIDs, renaming: renaming, knownRemovedRows: knownRemovedRows
         )
         #if DEBUG
         persistedSongChangeSetsForTesting?.append(

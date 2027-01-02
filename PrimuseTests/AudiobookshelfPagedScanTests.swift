@@ -247,30 +247,9 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
     }
 
     func testLegacyExpandedChaptersFoldIntoBookEntriesInOneScanWithoutMassDisappearanceHold() async throws {
-        await server.addLibrary(id: "lib-books", name: "Books", mediaType: "book", items: [
-            .init(id: "B1", tracks: 40), .init(id: "B2", tracks: 40), .init(id: "B3", tracks: 40),
-        ])
+        await addThreeBooksToTheServer()
         let rig = try makeRig("abs-legacy-fold")
-        let legacyTracks: [Song] = ["B1", "B2", "B3"].flatMap { bookID in
-            (0..<40).map { idx in
-                Song(
-                    id: AudiobookshelfAPIProtocol.songID(sourceID: rig.source.id, itemID: bookID, kind: .file(ino: "\(bookID)-\(idx)")),
-                    title: "\(bookID) \(idx + 1)",
-                    albumID: bookID,
-                    albumTitle: bookID,
-                    trackNumber: idx + 1,
-                    duration: 60,
-                    fileFormat: .mp3,
-                    filePath: AudiobookshelfAPIProtocol.trackPath(itemID: bookID, kind: .file(ino: "\(bookID)-\(idx)"), fileExtension: "mp3"),
-                    sourceID: rig.source.id,
-                    revision: "audiobookshelf:1690000000000:1000",
-                    serverLibraryID: "lib-books"
-                )
-            }
-        }
-        rig.library.addSongs(legacyTracks)
-        await rig.library.waitForPendingIndex()
-        await rig.library.waitForCatalogMirror()
+        await addLegacyChapters(rig)
         XCTAssertEqual(songCount(rig), 120)
 
         #if DEBUG
@@ -294,6 +273,189 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         }
         XCTAssertTrue(rig.scan.syncStates[rig.source.id]?.missingCatalogSongIDs.isEmpty ?? true)
     }
+
+    private func addThreeBooksToTheServer() async {
+        await server.addLibrary(id: "lib-books", name: "Books", mediaType: "book", items: [
+            .init(id: "B1", tracks: 40), .init(id: "B2", tracks: 40), .init(id: "B3", tracks: 40),
+        ])
+    }
+
+    /// 旧版按章节入库的样子：B1、B2、B3 各 40 章。
+    @discardableResult
+    private func addLegacyChapters(_ rig: Rig) async -> [Song] {
+        let chapters: [Song] = ["B1", "B2", "B3"].flatMap { bookID in
+            (0..<40).map { idx in
+                Song(
+                    id: AudiobookshelfAPIProtocol.songID(sourceID: rig.source.id, itemID: bookID, kind: .file(ino: "\(bookID)-\(idx)")),
+                    title: "\(bookID) \(idx + 1)",
+                    albumID: bookID,
+                    albumTitle: bookID,
+                    trackNumber: idx + 1,
+                    duration: 60,
+                    fileFormat: .mp3,
+                    filePath: AudiobookshelfAPIProtocol.trackPath(itemID: bookID, kind: .file(ino: "\(bookID)-\(idx)"), fileExtension: "mp3"),
+                    sourceID: rig.source.id,
+                    revision: "audiobookshelf:1690000000000:1000",
+                    serverLibraryID: "lib-books"
+                )
+            }
+        }
+        rig.library.addSongs(chapters)
+        await rig.library.waitForPendingIndex()
+        await rig.library.waitForCatalogMirror()
+        return chapters
+    }
+
+    #if DEBUG
+    /// 收尾那一刻目录读不了（上次的分组重建没做完就退出了）：等它能读再分批收掉旧章节，不退回整源的单次提交。
+    func testLegacyChaptersFoldInBatchesWhenTheCatalogIsUnreadableAtTheFinalCommit() async throws {
+        await addThreeBooksToTheServer()
+        let rig = try makeRig("abs-fold-unreadable")
+        await addLegacyChapters(rig)
+        let mirror = try XCTUnwrap(rig.library.catalogHost?.mirror)
+        var events: [String] = []
+        var held = false
+        ScanService.pagedCommitBatchSizeForTesting = 55
+        ScanService.pagedPreviewPublishesForTesting = { _ in
+            guard !held else { return }
+            held = true
+            mirror.holdUnreadableForTesting(true)
+        }
+        ScanService.pagedCommitEventsForTesting = { event in
+            events.append(event)
+            if event == "waiting" { mirror.holdUnreadableForTesting(false) }
+        }
+        defer {
+            ScanService.pagedCommitBatchSizeForTesting = nil
+            ScanService.pagedPreviewPublishesForTesting = nil
+            ScanService.pagedCommitEventsForTesting = nil
+            mirror.holdUnreadableForTesting(false)
+        }
+        try await runScan(rig, mode: .deep)
+        XCTAssertTrue(held, "the catalog became unreadable during the walk")
+        XCTAssertEqual(events.first, "waiting")
+        XCTAssertEqual(events.filter { $0.hasPrefix("removals ") }, ["removals 40", "removals 40", "removals 40"])
+        XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        XCTAssertEqual(songCount(rig), 3)
+    }
+
+    /// 每删一批都给系统任务记进展；跟着曲库变化走的整库读压到删完，删完一定会补上。
+    func testFoldingReportsProgressAndHoldsWholeLibraryReadsUntilTheLastBatch() async throws {
+        await addThreeBooksToTheServer()
+        let rig = try makeRig("abs-fold-quiet")
+        let chapters = await addLegacyChapters(rig)
+        _ = rig.library.createPlaylist(name: "Road", songIDs: [chapters[0].id, chapters[40].id, chapters[80].id])
+        let continuation = FoldContinuation()
+        var removing: [Bool] = []
+        var removingAtTheEnd: Bool?
+        var scheduledWhileRemoving = 0
+        ScanService.pagedCommitBatchSizeForTesting = 55
+        MusicLibrary.placeholderCandidateReadsForTesting = []
+        ScanService.pagedCommitEventsForTesting = { event in
+            if event.hasPrefix("removals ") {
+                if removing.isEmpty { rig.scan.continuedScanSessions[rig.source.id] = continuation }
+                removing.append(rig.library.isRemovingInBulk)
+                if !rig.library.playlistPendingEntries.isEmpty, rig.library.playlistPendingResolutionTask != nil {
+                    scheduledWhileRemoving += 1
+                }
+            } else if event == "final" {
+                removingAtTheEnd = rig.library.isRemovingInBulk
+            }
+        }
+        defer {
+            ScanService.pagedCommitBatchSizeForTesting = nil
+            ScanService.pagedCommitEventsForTesting = nil
+            MusicLibrary.placeholderCandidateReadsForTesting = nil
+        }
+        try await runScan(rig, mode: .deep)
+        XCTAssertEqual(removing, [true, true, true])
+        XCTAssertEqual(removingAtTheEnd, false)
+        XCTAssertEqual(scheduledWhileRemoving, 0, "no whole-library match between removal batches")
+        XCTAssertGreaterThanOrEqual(continuation.inFlightCalls, 3, "every removed batch counts as progress")
+        XCTAssertEqual(rig.library.playlistPendingEntries.count, 3, "playlist members keep their placeholders")
+        await rig.library.waitForPendingPlaylistResolution()
+        XCTAssertFalse(MusicLibrary.placeholderCandidateReadsForTesting?.isEmpty ?? true, "the held match ran afterwards")
+        XCTAssertEqual(songCount(rig), 3)
+        let gone = Set(chapters.map(\.id))
+        XCTAssertTrue(rig.library.spokenWordSongIDs.isDisjoint(with: gone), "each batch takes its own chapters out of the spoken set")
+    }
+
+    /// 要删的行在主线程外读的这会儿曲库变了：读好的那份作废重读，别处刚写的不丢。
+    func testAChangeWhileChaptersAreReadIsKeptAndTheBatchIsReadAgain() async throws {
+        await addThreeBooksToTheServer()
+        let rig = try makeRig("abs-fold-change")
+        await addLegacyChapters(rig)
+        let entryID = AudiobookshelfAPIProtocol.catalogEntrySongID(sourceID: rig.source.id, itemID: "B1", kind: .book)
+        var reads = 0
+        ScanService.pagedCommitBatchSizeForTesting = 55
+        MusicLibrary.incomingRowsReadDidFinishForTesting = {
+            reads += 1
+            guard reads == 1, var entry = rig.library.storedSong(id: entryID) else { return }
+            entry.genre = "历史"
+            rig.library.replaceSong(entry)
+        }
+        defer {
+            ScanService.pagedCommitBatchSizeForTesting = nil
+            MusicLibrary.incomingRowsReadDidFinishForTesting = nil
+        }
+        try await runScan(rig, mode: .deep)
+        XCTAssertGreaterThanOrEqual(reads, 4, "three batches, the first one read twice")
+        XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        XCTAssertEqual(songCount(rig), 3)
+        XCTAssertEqual(rig.library.storedSong(id: entryID)?.genre, "历史")
+    }
+
+    /// 读的这会儿扫描被取消：这一批不删，压着的活放开，之后的一轮收完。
+    func testCancellingWhileChaptersAreReadRemovesNothingAndTheNextScanFinishes() async throws {
+        await addThreeBooksToTheServer()
+        let rig = try makeRig("abs-fold-cancel")
+        await addLegacyChapters(rig)
+        var cancelled = false
+        ScanService.pagedCommitBatchSizeForTesting = 55
+        MusicLibrary.incomingRowsReadDidFinishForTesting = {
+            guard !cancelled else { return }
+            cancelled = true
+            rig.scan.cancelScan(for: rig.source.id)
+        }
+        defer {
+            ScanService.pagedCommitBatchSizeForTesting = nil
+            MusicLibrary.incomingRowsReadDidFinishForTesting = nil
+        }
+        try await runScan(rig, mode: .deep)
+        XCTAssertTrue(cancelled)
+        for _ in 0..<200 where rig.library.isRemovingInBulk { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(rig.library.isRemovingInBulk)
+        XCTAssertEqual(songCount(rig), 123, "three book entries landed, no chapter was removed")
+        MusicLibrary.incomingRowsReadDidFinishForTesting = nil
+        try await runScan(rig, mode: .deep)
+        XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        XCTAssertEqual(songCount(rig), 3)
+    }
+
+    /// 服务端只列出几首、库里还有很多行的源也分批；有声书源不看目录这一刻读不读得了。
+    func testTheCommitPathDependsOnSizeAndNotOnWhetherTheCatalogIsReadable() async throws {
+        let rig = try makeRig("abs-route")
+        let nav = MusicSource(id: "abs-route-nav", name: "Navidrome", type: .navidrome, host: "nav.example.com")
+        let songs = (0..<6).map { index in
+            Self.row("route-\(index)", "Song \(index)", album: "Album", artist: "Artist", path: "/\(index).flac", source: nav.id)
+        }
+        rig.library.addSongs(songs, affectedSourceIDs: [nav.id])
+        await rig.library.waitForPendingIndex()
+        await rig.library.waitForCatalogMirror()
+        let mirror = try XCTUnwrap(rig.library.catalogHost?.mirror)
+        defer {
+            ScanService.pagedBatchedCommitThresholdForTesting = nil
+            mirror.holdUnreadableForTesting(false)
+        }
+        ScanService.pagedBatchedCommitThresholdForTesting = 6
+        XCTAssertFalse(rig.scan.commitsPagedStageInBatches(source: nav, stagedSongCount: 1, library: rig.library))
+        ScanService.pagedBatchedCommitThresholdForTesting = 5
+        XCTAssertTrue(rig.scan.commitsPagedStageInBatches(source: nav, stagedSongCount: 1, library: rig.library))
+        mirror.holdUnreadableForTesting(true)
+        XCTAssertFalse(rig.library.appliesIncomingSongsWithoutTheModel)
+        XCTAssertTrue(rig.scan.commitsPagedStageInBatches(source: rig.source, stagedSongCount: 1, library: rig.library))
+    }
+    #endif
 
     func testUnreadableBookKeepsPreviousEntryUntilTracksReturn() async throws {
         await server.addLibrary(id: "books", name: "Books", mediaType: "book", items: [
@@ -527,6 +689,18 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         await second.value
         XCTAssertEqual(tracker.activeSession?.isFetchingNextPage, false)
     }
+}
+
+@MainActor
+private final class FoldContinuation: ScanBackgroundContinuation {
+    let identifier = UUID()
+    var isGranted = true
+    var inFlightCalls = 0
+    func update(scannedCount: Int, totalCount: Int, pagedComparisonCount: Int?) {}
+    func updateAuxiliaryProgress(_ count: Int) {}
+    func noteActivity() {}
+    func noteInFlightWork() { inFlightCalls += 1 }
+    func finish(scanCompleted: Bool) { isGranted = false }
 }
 
 actor FakeAudiobookshelfServer {

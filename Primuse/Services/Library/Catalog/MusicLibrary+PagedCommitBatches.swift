@@ -46,7 +46,7 @@ extension MusicLibrary {
     ///
     /// 读不出来、目录不能这样答就什么都不动并返回 false,「答不了」不当成「没有要删的」。调用方在这之前已等目录确认过所有写入。
     func removingConfirmedGoneRows(
-        _ ids: [String], sourceID: String, keptRetainedIDs: Set<String>, isFinal: Bool
+        _ ids: [String], sourceID: String, keptRetainedIDs: Set<String>, isFinal: Bool, prepared: IncomingRowsBase? = nil
     ) -> Bool {
         guard appliesIncomingSongsWithoutTheModel, hasAuthoritativeCatalog, let host = catalogHost,
               host.pendingWrites.pendingCount == 0, host.pendingWrites.answersLikeMemory,
@@ -61,6 +61,8 @@ extension MusicLibrary {
         var base: IncomingRowsBase
         if ids.isEmpty {
             base = IncomingRowsBase()
+        } else if let prepared {
+            base = prepared
         } else {
             do {
                 base = try IncomingRowsBase(removing: ids, oneVersionOf: catalog, members: manualPlaylistMemberIDs())
@@ -78,5 +80,55 @@ extension MusicLibrary {
         }
         commitIncomingRows(batch, admission: incomingAdmission(batch), base: base, started: ContinuousClock.now)
         return true
+    }
+
+    /// 同 `removingConfirmedGoneRows`（不是收尾的一批），要删的行先在主线程外读好：读连接被整库的读占满时，在主线程上读要
+    /// 排队等，界面和扫描的进展都跟着停。读完 `fence` 还成立，曲库、目录、歌单成员都没变，才在同一轮主线程里落地。
+    /// nil：读的这会儿变了或者没读出来，什么都没动，调用方等目录安定后再来；false：同 `removingConfirmedGoneRows`。
+    func removingConfirmedGoneRowsReadOffMain(
+        _ ids: [String], sourceID: String, keptRetainedIDs: Set<String>, fence: @MainActor () throws -> Void
+    ) async throws -> Bool? {
+        guard let token = authoritativeServerSyncReadToken(), let catalog = catalogHost?.mirror.caughtUpCatalog else { return nil }
+        let membership = playlistMembershipRevision
+        let members = manualPlaylistMemberIDs(among: Set(ids))
+        let read = await Task.detached(priority: .utility) {
+            try? IncomingRowsBase(removing: ids, oneVersionOf: catalog, members: members)
+        }.value
+        #if DEBUG
+        if let pause = Self.incomingRowsReadDidFinishForTesting { await pause() }
+        #endif
+        try fence()
+        guard let read, membership == playlistMembershipRevision, authoritativeServerSyncReadToken() == token,
+              incomingRowsBlocker(read) == nil else { return nil }
+        return removingConfirmedGoneRows(
+            ids, sourceID: sourceID, keptRetainedIDs: keptRetainedIDs, isFinal: false, prepared: read
+        )
+    }
+}
+
+// MARK: - 成批删除期间压着跟曲库走的整库读
+
+extension MusicLibrary {
+    /// 扫描收尾正在一批接一批地删。每删一批曲库都变一次，跟着它走的整库读（歌单占位找候选、分类集合、各项计数、收听记录重新
+    /// 归类、「保持离线」对账）一趟几秒到十几秒，批批都跑会占满读连接、日志收不回来，扫描自己反而停住：都等删完再做一次。
+    /// 每一批自己的改动（歌单成员、每源歌数、有声内容的 id、缓存清理）照常当场落地。
+    var isRemovingInBulk: Bool { (catalogHost?.bulkRemovals ?? 0) > 0 }
+
+    func beginBulkRemoval() {
+        catalogHost?.bulkRemovals += 1
+    }
+
+    /// 删完、出错、取消都要调，与 `beginBulkRemoval` 成对；最后一趟结束时补上压着的那几样。
+    func endBulkRemoval() {
+        guard let host = catalogHost, host.bulkRemovals > 0 else { return }
+        host.bulkRemovals -= 1
+        guard host.bulkRemovals == 0 else { return }
+        visibleSongCollectionRevision &+= 1
+        requestLibraryIndexMaintenance(.deferredIncremental, rebuildDerivedCollections: false)
+        schedulePlaylistPendingResolution()
+        scheduleCarriedMarksResolution()
+        PlayHistoryStore.shared.refreshClassification(library: self)
+        if sourceCountLedger.recountWanted { requestSourceCountRecount() }
+        LibraryCountsModel.catchUpAfterBulkRemoval(on: host)
     }
 }

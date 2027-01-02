@@ -31,6 +31,26 @@ extension MusicLibrary {
         )
     }
 
+    /// 权威目录模式下的服务端同步一致性记号(不论过渡期模型是否在内存里均按目录版本核对)。
+    func authoritativeServerSyncReadToken() -> ServerSyncReadToken? {
+        #if DEBUG
+        if Self.serverSyncReadsCannotAnswerForTesting { return nil }
+        #endif
+        guard (authoritativeCatalogLookup ?? lookupOutsideTheModel) != nil,
+              let host = catalogHost else { return nil }
+        let writes = host.pendingWrites
+        let mirror = host.mirror
+        guard writes.pendingCount == 0, writes.answersLikeMemory, !mirror.readsAreFrozen,
+              let catalog = mirror.caughtUpCatalog, !catalog.isFrozenView else { return nil }
+        let statistics = mirror.statistics
+        return ServerSyncReadToken(
+            pendingWrites: ObjectIdentifier(writes), sequence: writes.lastSequence, catalog: ObjectIdentifier(catalog),
+            spell: statistics.frozenReads + statistics.unreadableSpells + statistics.resyncs + statistics.importRuns
+                + statistics.regroupings + statistics.failures,
+            exclusions: deviceLocalExclusionRevision
+        )
+    }
+
     #if DEBUG
     /// 测试用:服务端同步问目录的这几处一律答不了(目录读不了、写等不到确认时的样子)。
     static var serverSyncReadsCannotAnswerForTesting = false

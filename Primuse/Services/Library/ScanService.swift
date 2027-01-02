@@ -4883,8 +4883,7 @@ extension ScanService {
                                          expectedScopeFingerprint: scopeFingerprint,
                                          expectedScopeDirectories: directories, sourceStore: sourceStore)
                 pagedSeed.clear()
-                if library.appliesIncomingSongsWithoutTheModel,
-                   (source.type == .audiobookshelf || Self.pagedCommitRunsInBatches(stagedSongCount: stageSnapshot.stagedSongCount)) {
+                if commitsPagedStageInBatches(source: source, stagedSongCount: stageSnapshot.stagedSongCount, library: library) {
                     try await commitPagedStageInBatches(
                         PagedBatchedCommit(
                             source: source, generation: generation, directories: directories, library: library,
@@ -4917,18 +4916,13 @@ extension ScanService {
 
                 let previousState = syncStates[source.id]
                 let committedAt = Date()
-                let rawKnownIDs = stagedCommit.existingIDs.union(library.locallyRemovedSongIDs(forSourceID: source.id))
-                let folded = adjustExistingIDsForAudiobookshelfFolding(
-                    source: source, knownSongIDs: rawKnownIDs,
-                    authoritativeSongIDs: stagedCommit.delta.authoritativeSongIDs, library: library
-                )
-                let knownSongIDs = folded.effectiveExistingIDs
+                let knownSongIDs = stagedCommit.existingIDs.union(library.locallyRemovedSongIDs(forSourceID: source.id))
                 let deletionEvidenceRevision = ServerCatalogDeletionConfirmationPolicy
                     .walkObservationRevision(
                         catalogRevision: initialRevision,
                         stageSessionID: stageSnapshot.stageSessionID
                     )
-                var deletionPlan = ServerCatalogDeletionConfirmationPolicy.plan(
+                let deletionPlan = ServerCatalogDeletionConfirmationPolicy.plan(
                     existingSongIDs: knownSongIDs,
                     authoritativeSongIDs: stagedCommit.delta.authoritativeSongIDs,
                     previousMissingCounts: previousState?.missingCatalogSongIDs ?? [:],
@@ -4937,7 +4931,6 @@ extension ScanService {
                     authority: source.type.catalogDeletionAuthority,
                     removalMode: serverCatalogRemovalModeHandler?(source.id) ?? .confirmFirst
                 )
-                deletionPlan.confirmedDeletionSongIDs.formUnion(folded.supersededIDs)
                 let prunableSongIDs = ServerCatalogDeletionConfirmationPolicy
                     .retainedAuthoritativeSongIDs(
                         existingSongIDs: knownSongIDs,

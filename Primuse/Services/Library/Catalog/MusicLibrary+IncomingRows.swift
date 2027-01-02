@@ -552,7 +552,7 @@ extension MusicLibrary {
         for song in upserts where base.stored[song.id].map({ !Self.sharesGroupingInputs($0, song) || $0.albumID != song.albumID }) ?? true {
             for title in [base.stored[song.id]?.albumTitle, song.albumTitle] { noteDirtyAlbumInferenceTitle(title) }
         }
-        persistSongChanges(upserts: upserts, deletingIDs: removedIDs, withoutTheModel: true)
+        persistSongChanges(upserts: upserts, deletingIDs: removedIDs, withoutTheModel: true, knownRemovedRows: removed)
 
         let replacements = referenced.isEmpty ? [:] : siblingReplacements(
             for: referenced, base: base, current: current, changed: changedIDs, appendedOrder: appendedOrder,
@@ -572,7 +572,7 @@ extension MusicLibrary {
         invalidateSearchCaches()
         // 派生集合没有可重建的(目录按写入自己重新分组);Spotlight 的脏位照常(立即 / 合并到延后维护里)。分类输入里的仅歌单
         // 歌曲变了就交给目录(同装着时整库重建拿到的那一份)。
-        if !deferredDerivedIndexMaintenancePending {
+        if !deferredDerivedIndexMaintenancePending, !isRemovingInBulk {
             requestLibraryIndexMaintenance(batch.indexMaintenance, rebuildDerivedCollections: false)
         }
         reclassifyInTheCatalogWithoutTheModel()
@@ -609,7 +609,7 @@ extension MusicLibrary {
                 userInfo: ["songs": removed, "songIDs": removedIDs, "sourceIDs": Array(admission.sourceIDs)]
             )
         }
-        if batch.notifyRemovals && batch.pruneMissingSongs && !admission.sourceIDs.isEmpty {
+        if batch.notifyRemovals && batch.pruneMissingSongs && !admission.sourceIDs.isEmpty && !isRemovingInBulk {
             NotificationCenter.default.post(
                 name: .primuseSourceCatalogPruned,
                 object: self,

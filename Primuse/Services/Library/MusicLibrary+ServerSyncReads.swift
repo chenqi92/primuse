@@ -4,26 +4,6 @@ import PrimuseKit
 // MARK: - 服务端同步(收藏、书架收藏、评分)在歌曲模型不在内存里时要问的几件事(S7e)
 
 extension MusicLibrary {
-    /// 权威目录模式下的服务端同步一致性记号(不论过渡期模型是否在内存里均按目录版本核对)。
-    func authoritativeServerSyncReadToken() -> ServerSyncReadToken? {
-        #if DEBUG
-        if Self.serverSyncReadsCannotAnswerForTesting { return nil }
-        #endif
-        guard (authoritativeCatalogLookup ?? lookupOutsideTheModel) != nil,
-              let host = catalogHost else { return nil }
-        let writes = host.pendingWrites
-        let mirror = host.mirror
-        guard writes.pendingCount == 0, writes.answersLikeMemory, !mirror.readsAreFrozen,
-              let catalog = mirror.caughtUpCatalog, !catalog.isFrozenView else { return nil }
-        let statistics = mirror.statistics
-        return ServerSyncReadToken(
-            pendingWrites: ObjectIdentifier(writes), sequence: writes.lastSequence, catalog: ObjectIdentifier(catalog),
-            spell: statistics.frozenReads + statistics.unreadableSpells + statistics.resyncs + statistics.importRuns
-                + statistics.regroupings + statistics.failures,
-            exclusions: deviceLocalExclusionRevision
-        )
-    }
-
     /// 先等路上的写都被目录确认(最多 2 秒),再返回当前一致目录版本的记号。
     func settledAuthoritativeServerSyncRead() async -> ServerSyncReadToken? {
         #if DEBUG

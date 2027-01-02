@@ -3480,7 +3480,7 @@ extension AlwaysDownloadCoordinator {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.observeLibraryAndSources()
-                self.scheduleReconciliation(reason: "library-or-sources-changed")
+                if !self.library.isRemovingInBulk { self.scheduleReconciliation(reason: "library-or-sources-changed") }
             }
         }
     }

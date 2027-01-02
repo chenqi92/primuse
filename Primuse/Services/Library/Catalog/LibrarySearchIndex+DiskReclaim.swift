@@ -3,6 +3,10 @@ import GRDB
 import PrimuseKit
 
 extension LibrarySearchIndex {
+    /// 从索引里删行时一笔事务删几行。一行要从四张全文表和状态表里各删一次，碰到的页很散；一笔多删些，同一页只写一次。
+    /// 按 24 万行的索引量过：每笔 512 行时每行写 15.6 KiB，4,096 行时 10.8 KiB。删行不用算拼音，一笔仍然很快。
+    static let metadataRemovalBatchSize = 4_096
+
     func databaseDirectoryURL() -> URL {
         #if os(tvOS)
         let base = fileManager.primuseDirectoryURL(for: .cachesDirectory)

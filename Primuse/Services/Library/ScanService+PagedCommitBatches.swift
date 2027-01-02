@@ -84,6 +84,17 @@ enum PagedCommitAcknowledgementWait {
     }
 }
 
+/// 一批一批删行要用的这一轮的上下文：分页收尾，和一次要删得太多的整源提交共用。
+struct BatchedRemovalContext {
+    let library: MusicLibrary
+    let sourceID: String
+    let generation: Int
+    /// 开始时目录出错的次数：多了就是写不下去了。
+    let failureBaseline: Int
+    /// 这一轮还作不作数（取消、换代、源的范围变了）。
+    let fence: @MainActor () throws -> Void
+}
+
 extension ScanService {
     #if DEBUG
     /// 测试:收尾提交每批的行数(默认 `LibraryScale.importBatchSize`)。
@@ -125,6 +136,18 @@ extension ScanService {
         if let threshold = pagedBatchedCommitThresholdForTesting { return stagedSongCount > threshold }
         #endif
         return stagedSongCount > LibraryScale.maxMaterializedRows
+    }
+
+    /// 收尾按不按批提交只看规模，不看目录这一刻收不收得下行：收不下就在分批那条路里等。单次提交要把整个源的变化和要删的行
+    /// 一次读进内存，五十多万行旧章节走到那里，会在主线程上整份读出、落地，被系统结束（0x8BADF00D）。
+    func commitsPagedStageInBatches(source: MusicSource, stagedSongCount: Int, library: MusicLibrary) -> Bool {
+        if source.type == .audiobookshelf || Self.pagedCommitRunsInBatches(stagedSongCount: stagedSongCount) { return true }
+        // 服务端只剩几首、库里还有几十万首时，要删的一样多。
+        return Self.pagedCommitRunsInBatches(stagedSongCount: storedSongCount(ofSource: source.id, library: library))
+    }
+
+    private func storedSongCount(ofSource sourceID: String, library: MusicLibrary) -> Int {
+        library.scanSongCount(forSourceID: sourceID) ?? library.songCountsBySourceID()[sourceID] ?? 0
     }
 
     private static var pagedCommitAcknowledgementPatience: Duration {
@@ -195,23 +218,15 @@ extension ScanService {
         }
         if !library.isUsable { await library.whenUsable() }
         notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
+        try await waitUntilCatalogTakesRows(library: library, sourceID: sourceID, generation: generation)
         guard let host = library.catalogHost else { throw PagedBatchedCommitFailure.cannotApply }
         let mirror = host.mirror
         let failureBaseline = mirror.statistics.failures
-        func liveCatalog() async throws -> LibraryCatalog {
-            while true {
-                try stillCurrent()
-                if mirror.readsAreFrozen || host.pendingWrites.pendingCount > 0 {
-                    try await waitForPagedBatchAcknowledged(
-                        library: library, failureBaseline: failureBaseline, sourceID: sourceID, generation: generation
-                    )
-                    continue
-                }
-                guard let lookup = scanCatalogLookup(library), lookup.pendingWrites.answersLikeMemory,
-                      mirror.statistics.failures == failureBaseline else { throw PagedBatchedCommitFailure.cannotApply }
-                if !lookup.catalog.isFrozenView { return lookup.catalog }
-            }
-        }
+        let removal = BatchedRemovalContext(
+            library: library, sourceID: sourceID, generation: generation, failureBaseline: failureBaseline,
+            fence: { try stillCurrent() }
+        )
+        func liveCatalog() async throws -> LibraryCatalog { try await liveCatalogForBatches(removal) }
         try await waitForPagedBatchAcknowledged(
             library: library, failureBaseline: failureBaseline, sourceID: sourceID, generation: generation
         )
@@ -391,45 +406,35 @@ extension ScanService {
         // MARK: 只删确认过的 id,每批等目录确认
         let confirmed = deletionPlan.confirmedDeletionSongIDs
         if !driftObserved {
-            // 单次提交对「一次删多少」有上限(超过就退回整批 `addSongs`),因为它要把被删的行一次读进内存。这里删除本身
+            // 单次提交对「一次删多少」有上限(超过就转到 `committedLargePruneInBatches`),因为它要把被删的行一次读进内存。这里删除本身
             // 按批读、按批删、每批等目录确认,用不着上限:设了反而会让「服务端确实删了五万首以上」的源每一轮都失败。
             let keptRetained = retained.subtracting(confirmed).subtracting(folded.ids)
-            func removeBatch(_ ids: [String], isFinal: Bool = false) async throws {
-                try stillCurrent()
-                #if DEBUG
-                Self.pagedCommitEventsForTesting?(isFinal ? "final" : "removals \(ids.count)")
-                #endif
-                while true {
-                    _ = try await liveCatalog()
-                    if library.removingConfirmedGoneRows(
-                        ids, sourceID: sourceID, keptRetainedIDs: keptRetained, isFinal: isFinal
-                    ) { break }
-                    guard mirror.readsAreFrozen else { throw PagedBatchedCommitFailure.cannotApply }
+            try await withBulkRemoval(of: folded.order.count + confirmed.count, library: library) {
+                var position = 0
+                while position < folded.order.count {
+                    let catalog = try await liveCatalog()
+                    let rowids = folded.order.batch(startingAt: position, limit: batchSize)
+                    let ids = try await withContinuedProcessingHeartbeat(sourceID: sourceID) {
+                        try await Self.detachedForwardingCancellation {
+                            try catalog.songIDs(atRowids: rowids).compactMap { $0 }
+                        }
+                    }
+                    // 行号只用于安排顺序。重读发现行被替换或移除时，下一轮从当前目录重新比对。
+                    guard ids.count == rowids.count, ids.allSatisfy(folded.ids.contains) else {
+                        throw PagedBatchedCommitFailure.cannotApply
+                    }
+                    try await removeBatch(ids, keptRetainedIDs: keptRetained, removal)
+                    position += ids.count
                 }
-                try await waitForPagedBatchAcknowledged(
-                    library: library, failureBaseline: failureBaseline, sourceID: sourceID, generation: generation
-                )
-            }
-            var position = 0
-            while position < folded.order.count {
-                let catalog = try await liveCatalog()
-                let rowids = folded.order.batch(startingAt: position, limit: batchSize)
-                let ids = try await Self.detachedForwardingCancellation {
-                    try catalog.songIDs(atRowids: rowids).compactMap { $0 }
+                let ordered = confirmed.subtracting(folded.ids).sorted()
+                for start in stride(from: 0, to: ordered.count, by: batchSize) {
+                    try await removeBatch(
+                        Array(ordered[start..<min(ordered.count, start + batchSize)]), keptRetainedIDs: keptRetained, removal
+                    )
                 }
-                // 行号只用于安排顺序。重读发现行被替换或移除时，下一轮从当前目录重新比对。
-                guard ids.count == rowids.count, ids.allSatisfy(folded.ids.contains) else {
-                    throw PagedBatchedCommitFailure.cannotApply
-                }
-                try await removeBatch(ids)
-                position += ids.count
-            }
-            let ordered = confirmed.subtracting(folded.ids).sorted()
-            for start in stride(from: 0, to: ordered.count, by: batchSize) {
-                try await removeBatch(Array(ordered[start..<min(ordered.count, start + batchSize)]))
             }
             // 没有要删的也走这一步:本机保留的行按「不在留下的 id 里」丢掉、发「目录已剪枝」的通知、立即维护索引。
-            try await removeBatch([], isFinal: true)
+            try await removeBatch([], isFinal: true, keptRetainedIDs: keptRetained, removal)
         }
 
         // MARK: 同步状态、断点、收尾维护都在最后一批与删除之后
@@ -645,35 +650,171 @@ extension ScanService {
         }
     }
 
-    /// 单次分页提交路径下，将已被新版书籍级代表行接管的 Audiobookshelf 旧版展开单集行直接归入确认移除，不计入批量消失。
-    func adjustExistingIDsForAudiobookshelfFolding(
-        source: MusicSource,
-        knownSongIDs: Set<String>,
-        authoritativeSongIDs: Set<String>,
-        library: MusicLibrary
-    ) -> (effectiveExistingIDs: Set<String>, supersededIDs: Set<String>) {
-        guard source.type == .audiobookshelf, !knownSongIDs.isEmpty else {
-            return (knownSongIDs, [])
-        }
-        var superseded = Set<String>()
-        for id in knownSongIDs where !authoritativeSongIDs.contains(id) {
-            guard let song = library.song(id: id),
-                  let trackRef = AudiobookshelfAPIProtocol.trackReference(from: song.filePath) else { continue }
-            let kind: AudiobookshelfAPIProtocol.CatalogEntryKind = switch trackRef.kind {
-            case .file: .book
-            case .episode: .podcast
+    // MARK: 一批一批删
+
+    /// 目录这一刻收不了行（上次没做完的分组重建还在补、删源还没收尾、排着的改动还没重放）就等它安定下来。等不到抛可续的错误：
+    /// 暂存与断点都在，下一轮从收尾这一步接着做。
+    private func waitUntilCatalogTakesRows(library: MusicLibrary, sourceID: String, generation: Int) async throws {
+        guard !library.appliesIncomingSongsWithoutTheModel else { return }
+        plog("📚 Paged commit: the catalogue cannot take rows yet source=\(LogRedactionPolicy.digest(sourceID))")
+        #if DEBUG
+        Self.pagedCommitEventsForTesting?("waiting")
+        #endif
+        await withContinuedProcessingHeartbeat(sourceID: sourceID) {
+            await library.waitForSourceRemoval()
+            _ = await settledCatalogReadForPagedCommit(sourceID: sourceID, generation: generation, library: library)
+            // 目录刚变得可读，曲库接上它还要在主线程上走一步。
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !library.appliesIncomingSongsWithoutTheModel, ContinuousClock.now < deadline,
+                  !Task.isCancelled, isCurrentScan(sourceID, generation: generation) {
+                try? await Task.sleep(for: .milliseconds(50))
             }
-            let bookSongID = AudiobookshelfAPIProtocol.catalogEntrySongID(
-                sourceID: source.id,
-                itemID: trackRef.itemID,
-                kind: kind
+        }
+        try Task.checkCancellation()
+        guard isCurrentScan(sourceID, generation: generation) else { throw CancellationError() }
+        guard library.appliesIncomingSongsWithoutTheModel else { throw PagedBatchedCommitFailure.cannotApply }
+    }
+
+    /// 可以拿来比对、剪枝的实时目录：路上的写都确认了，读的不是冻结视图。
+    private func liveCatalogForBatches(_ context: BatchedRemovalContext) async throws -> LibraryCatalog {
+        guard let host = context.library.catalogHost else { throw PagedBatchedCommitFailure.cannotApply }
+        while true {
+            try context.fence()
+            if host.mirror.readsAreFrozen || host.pendingWrites.pendingCount > 0 {
+                try await waitForPagedBatchAcknowledged(
+                    library: context.library, failureBaseline: context.failureBaseline,
+                    sourceID: context.sourceID, generation: context.generation
+                )
+                continue
+            }
+            guard let lookup = scanCatalogLookup(context.library), lookup.pendingWrites.answersLikeMemory,
+                  host.mirror.statistics.failures == context.failureBaseline else { throw PagedBatchedCommitFailure.cannotApply }
+            if !lookup.catalog.isFrozenView { return lookup.catalog }
+        }
+    }
+
+    /// 要删的多过一批时，跟着曲库每次变化走的整库读压到删完再做（`MusicLibrary.beginBulkRemoval`）。
+    /// 删完、出错、取消都放开；调用方的收尾那一步在放开之后做。
+    private func withBulkRemoval(of count: Int, library: MusicLibrary, _ work: () async throws -> Void) async throws {
+        guard count > Self.pagedCommitBatchSize else { return try await work() }
+        library.beginBulkRemoval()
+        defer { library.endBulkRemoval() }
+        try await work()
+    }
+
+    /// 删一批确认过已经没了的行，等目录确认；`isFinal` 是收尾那一步（不带 id）。要删的行在主线程外读。
+    private func removeBatch(
+        _ ids: [String], isFinal: Bool = false, keptRetainedIDs: Set<String>, _ context: BatchedRemovalContext
+    ) async throws {
+        let library = context.library
+        guard let mirror = library.catalogHost?.mirror else { throw PagedBatchedCommitFailure.cannotApply }
+        try context.fence()
+        #if DEBUG
+        Self.pagedCommitEventsForTesting?(isFinal ? "final" : "removals \(ids.count)")
+        #endif
+        try await withContinuedProcessingHeartbeat(sourceID: context.sourceID) {
+            var attempts = 0
+            while true {
+                _ = try await liveCatalogForBatches(context)
+                attempts += 1
+                let landed: Bool?
+                if ids.isEmpty || attempts > 3 {
+                    // 别处一直在写、连着三次读完都对不上时，在这一刻当场读（至多一批），照样往前走。
+                    landed = library.removingConfirmedGoneRows(
+                        ids, sourceID: context.sourceID, keptRetainedIDs: keptRetainedIDs, isFinal: isFinal
+                    )
+                } else {
+                    landed = try await library.removingConfirmedGoneRowsReadOffMain(
+                        ids, sourceID: context.sourceID, keptRetainedIDs: keptRetainedIDs, fence: context.fence
+                    )
+                }
+                if landed == true { break }
+                guard landed == nil || mirror.readsAreFrozen else { throw PagedBatchedCommitFailure.cannotApply }
+            }
+            try await waitForPagedBatchAcknowledged(
+                library: library, failureBaseline: context.failureBaseline,
+                sourceID: context.sourceID, generation: context.generation
             )
-            if authoritativeSongIDs.contains(bookSongID) {
-                superseded.insert(id)
+        }
+        guard !ids.isEmpty else { return }
+        // 又删掉一批，是实打实的进展：系统任务的进度跟着往前走。
+        notePagedWorkProgress(sourceID: context.sourceID, generation: context.generation)
+        // 读者占着时日志收不回来，一批批删下去会一直涨：过了上限就让目录马上收一次，不等几分钟一趟的闲时整理。
+        if let catalog = mirror.liveCatalog, catalog.writeAheadLogBytes > mirror.environment.frozenLogLimitBytes {
+            mirror.frozenViewReleasedForWriteAheadLogMaintenance()
+        }
+    }
+
+    /// 整源提交（文件走查、别的服务器源）要删的行可能多过一次能落地的上限（`MusicLibrary.scanPruneRemovalLimit`）时，同样一批一批
+    /// 提交：先落改过的行，再按库内顺序删这次没交来的。以前到这里退回 `addSongs`，那边不设上限，在主线程上把要删的全读出来。
+    /// 返回 false：源里的行没有那么多，什么都没动，调用方照旧。目录收不了行、途中写不下去时抛可续的错误。
+    func committedLargePruneInBatches(
+        _ prepared: MusicLibrary.PreparedIncomingSongs, sourceID: String, generation: Int, keeping kept: Set<String>?,
+        mergeServerCatalogRows: Bool, library: MusicLibrary, fence: @escaping @MainActor () throws -> Void
+    ) async throws -> Bool {
+        guard storedSongCount(ofSource: sourceID, library: library) > MusicLibrary.scanPruneRemovalLimit else { return false }
+        try await waitUntilCatalogTakesRows(library: library, sourceID: sourceID, generation: generation)
+        guard let mirror = library.catalogHost?.mirror else { throw PagedBatchedCommitFailure.cannotApply }
+        let context = BatchedRemovalContext(
+            library: library, sourceID: sourceID, generation: generation,
+            failureBaseline: mirror.statistics.failures, fence: fence
+        )
+        func batch(_ rows: [Song], prepared derived: Bool, prunes: Bool) -> MusicLibrary.IncomingSongBatch {
+            MusicLibrary.IncomingSongBatch(
+                rows: rows, affectedSourceIDs: [sourceID], notifyRemovals: false, pruneMissingSongs: prunes,
+                authoritativeIncomingIDs: prunes ? kept : nil, mergeServerCatalogRows: mergeServerCatalogRows,
+                indexMaintenance: .deferredIncremental, derivedFieldsArePrepared: derived,
+                precomputedDeviceLocalPresentSongIDs: prepared.precomputedDeviceLocalPresentSongIDs,
+                precomputedTombstonesRevision: prepared.precomputedTombstonesRevision
+            )
+        }
+        try fence()
+        // 留下的 id 与单次提交同一个算法：给了权威集合就是它，没给就是交来的、没被墓碑和本机移除挡下的。
+        let keptIDs = library.incomingAdmission(batch(prepared.original, prepared: false, prunes: true)).incomingIDs
+        let batchSize = Self.pagedCommitBatchSize
+        for start in stride(from: 0, to: prepared.original.count, by: batchSize) {
+            _ = try await liveCatalogForBatches(context)
+            // 等确认的这会儿名字规则、歌手图可能变了：没变才用后台算好的派生字段。
+            let derived = !mergeServerCatalogRows && prepared.derived.count == prepared.original.count
+                && prepared.artistNameConfiguration == library.artistNameConfiguration
+                && prepared.automaticArtworkCatalogRevision == library.automaticArtistArtworkCatalogRevision
+            let rows = derived ? prepared.derived : prepared.original
+            let incoming = batch(Array(rows[start..<min(rows.count, start + batchSize)]), prepared: derived, prunes: false)
+            guard library.applyingIncomingSongsWithoutTheModel(incoming) else { throw PagedBatchedCommitFailure.cannotApply }
+            try await waitForPagedBatchAcknowledged(
+                library: library, failureBaseline: context.failureBaseline, sourceID: sourceID, generation: generation
+            )
+        }
+
+        // 只记行号和 id 的散列，不留几十万个 id；删之前按行号取回 id 再核对。
+        let catalog = try await liveCatalogForBatches(context)
+        let gone = try await withContinuedProcessingHeartbeat(sourceID: sourceID) {
+            try await Self.detachedForwardingCancellation { () throws -> [(rowid: Int32, fingerprint: Int)] in
+                var rows: [(rowid: Int32, fingerprint: Int)] = []
+                try catalog.forEachSongIdentity(.source(sourceID)) { rowid, id, _ in
+                    if rows.count.isMultiple(of: 4_096) { try Task.checkCancellation() }
+                    if !keptIDs.contains(id) { rows.append((rowid, id.hashValue)) }
+                    return true
+                }
+                return rows
             }
         }
-        guard !superseded.isEmpty else { return (knownSongIDs, []) }
-        return (knownSongIDs.subtracting(superseded), superseded)
+        plog("🗑️ source=\(LogRedactionPolicy.digest(sourceID)) scan commit in batches rows=\(prepared.original.count) removals=\(gone.count)")
+        try await withBulkRemoval(of: gone.count, library: library) {
+            for start in stride(from: 0, to: gone.count, by: batchSize) {
+                let catalog = try await liveCatalogForBatches(context)
+                let chunk = Array(gone[start..<min(gone.count, start + batchSize)])
+                let ids = try await Self.detachedForwardingCancellation { () throws -> [String] in
+                    // 途中别处已经删掉、换成了另一首的行不动。
+                    zip(chunk, try catalog.songIDs(atRowids: chunk.map(\.rowid))).compactMap { row, id in
+                        id.flatMap { $0.hashValue == row.fingerprint ? $0 : nil }
+                    }
+                }
+                if !ids.isEmpty { try await removeBatch(ids, keptRetainedIDs: keptIDs, context) }
+            }
+        }
+        try await removeBatch([], isFinal: true, keptRetainedIDs: keptIDs, context)
+        return true
     }
 
     /// 分页目录收尾的候选同步状态(单次提交与分批提交共用;原来写在 `scanPagedServerCatalog` 里)。
