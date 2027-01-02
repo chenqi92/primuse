@@ -11151,7 +11151,7 @@ extension SourceManager {
                 FileManager.default.createFile(atPath: partial.path, contents: nil)
             }.value
         }
-        let chunkSize: Int64 = 2 * 1024 * 1024
+        var chunks = OfflineRangeChunkPolicy()
         var offset: Int64 = max(0, min(byteSize(at: partial), transferSize))
         if offset > 0 {
             plog("↩️ Offline resume '\(song.title)' from \(offset / 1024)KB / \(transferSize / 1024)KB")
@@ -11165,12 +11165,12 @@ extension SourceManager {
 
         while offset < transferSize {
             try Task.checkCancellation()
-            let length = min(chunkSize, transferSize - offset)
+            let length = chunks.begin(remaining: transferSize - offset, now: ProcessInfo.processInfo.systemUptime)
             let chunkOffset = offset
             let data: Data
             do {
                 // 走后台那条读取通道: SMB 前台连接是播放解码在用的串行连接, 离线下载
-                // 每块 2 MB 排在它前面会让正在播的歌断粮; 没有独立通道的连接器照旧。
+                // 每块最多 2 MB, 排在它前面会让正在播的歌断粮; 没有独立通道的连接器照旧。
                 data = try await OfflineRangeDownloadRetry.fetch(
                     offset: chunkOffset,
                     length: length
@@ -11217,7 +11217,7 @@ extension SourceManager {
             try await Task.detached(priority: .utility) {
                 try Self.writeOfflineChunk(data, to: partial, offset: chunkOffset)
             }.value
-            offset += Int64(data.count)
+            offset += Int64(data.count); chunks.finish(now: ProcessInfo.processInfo.systemUptime)
             setOfflineAudioSnapshot(OfflineAudioCacheSnapshot(
                 state: .downloading,
                 progress: min(0.99, Double(offset) / Double(transferSize)),

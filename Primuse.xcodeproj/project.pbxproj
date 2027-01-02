@@ -4013,6 +4013,7 @@
 		A68A52AF7A538EACFAA946A1 /* SceneConfigurationManifestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE30173F72CE7372ADE8A89 /* SceneConfigurationManifestTests.swift */; };
 		A69FFA06277222403131BB9B /* SearchView+Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A8AB449F2E99C666100D20C /* SearchView+Catalog.swift */; };
 		A6B492B42C0C4E7F687AA3A2 /* PodcastShowDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C57C25D9301AA85C1C54DDD2 /* PodcastShowDetailView.swift */; };
+		A6C54CA77B68181596C442ED /* OfflineRangeChunkPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BA34C31B2D350ACD7342332 /* OfflineRangeChunkPolicy.swift */; };
 		A6C5832D0D7A58FCAB9332F0 /* LyricsTranslationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EE3B2E6C5B0B89258193D97 /* LyricsTranslationSettingsView.swift */; };
 		A6D34DE88E9BF2C89E70D28D /* ScraperSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED64A9CEF96E0A4A91703E4 /* ScraperSettingsStore.swift */; };
 		A6D4D149E039D5130FF95CA8 /* DiscoveryFeatureColumns.swift in Sources */ = {isa = PBXBuildFile; fileRef = 937F7C88B7BBC70A8903B19B /* DiscoveryFeatureColumns.swift */; };
@@ -8807,6 +8808,7 @@
 		8B8C49DAA227AC3B5C214E4F /* brand-audiobookshelf.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-audiobookshelf.png"; sourceTree = "<group>"; };
 		8B8EB939F352B2DF1BD0A735 /* PlaylistRemovalRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistRemovalRequest.swift; sourceTree = "<group>"; };
 		8B9D3901E2E55886C89B8B5D /* PrimuseMCPBridge+Fetch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PrimuseMCPBridge+Fetch.swift"; sourceTree = "<group>"; };
+		8BA34C31B2D350ACD7342332 /* OfflineRangeChunkPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineRangeChunkPolicy.swift; sourceTree = "<group>"; };
 		8BB7A6844AEF1C619D95FE2B /* CloudTokenSyncHooks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudTokenSyncHooks.swift; sourceTree = "<group>"; };
 		8BC9DD4DE015DC96E7715F71 /* SongTagEditStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongTagEditStore.swift; sourceTree = "<group>"; };
 		8BDCCCB827D37B1742FCE037 /* FolderOfflineDownloadPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderOfflineDownloadPlan.swift; sourceTree = "<group>"; };
@@ -12228,6 +12230,7 @@
 		539C63BA2714A4F69419FFE1 /* Transfer */ = {
 			isa = PBXGroup;
 			children = (
+				8BA34C31B2D350ACD7342332 /* OfflineRangeChunkPolicy.swift */,
 				22C7C24A95B703C5CBC05B1C /* WiFiTransferCatalogIndex.swift */,
 				3719BA4F5C42F0BA08675B59 /* WiFiTransferClient.swift */,
 				BA370CF93CF263D5B554EA26 /* WiFiTransferDevice.swift */,
@@ -17801,6 +17804,7 @@
 				4DD82B834F2CC61A0D8F4E20 /* OfflineFileCarryOverPolicy.swift in Sources */,
 				E57D75C4A0420E89E01F20CA /* OfflinePlaybackPolicy.swift in Sources */,
 				9F14529F420BE9A5008A9BBD /* OfflinePresenceFilter.swift in Sources */,
+				A6C54CA77B68181596C442ED /* OfflineRangeChunkPolicy.swift in Sources */,
 				9DF3B32FF61B9541FC7785C1 /* OfflineSettingsBackup.swift in Sources */,
 				B4A0BF31A4B29E739B8FCA02 /* OfflineSourceCacheTally.swift in Sources */,
 				B417CC7DFC646C8FE00621AA /* OggOpusProgressiveDemuxer.swift in Sources */,
