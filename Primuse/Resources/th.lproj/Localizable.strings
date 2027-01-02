@@ -7898,6 +7898,8 @@
 
 "mini_player_show_lyrics" = "เนื้อเพลงย่อ";
 "mini_player_show_artist_in_gaps" = "แสดงศิลปินระหว่างบรรทัด";
+"mini_progress_follows_player_title" = "เส้นความคืบหน้าด้านล่างเหมือนหน้าเล่นเพลง";
+"mini_progress_follows_player_description" = "เส้นในแถบด้านล่างใช้รูปแบบและสีที่คุณเลือกให้แถบความคืบหน้าในหน้าเล่นเพลง เอฟเฟกต์การเคลื่อนไหวมีเฉพาะในหน้าเล่นเพลง";
 
 "player_vivid_mesh" = "Mesh สีสด";
 

@@ -7992,6 +7992,8 @@
 
 "mini_player_show_lyrics" = "미니 가사";
 "mini_player_show_artist_in_gaps" = "가사 사이에 아티스트 표시";
+"mini_progress_follows_player_title" = "하단 진행선을 재생 화면에 맞추기";
+"mini_progress_follows_player_description" = "하단 재생 바의 선을 재생 화면 진행 막대에서 고른 스타일과 색상으로 표시합니다. 움직임 효과는 재생 화면에만 나타납니다.";
 
 "player_vivid_mesh" = "선명한 Mesh";
 

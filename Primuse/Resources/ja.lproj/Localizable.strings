@@ -7993,6 +7993,8 @@
 
 "mini_player_show_lyrics" = "ミニ歌詞";
 "mini_player_show_artist_in_gaps" = "歌詞の合間にアーティストを表示";
+"mini_progress_follows_player_title" = "下部の進行線を再生画面に合わせる";
+"mini_progress_follows_player_description" = "下部の再生バーの線を、再生画面のプログレスバーで選んだスタイルと色で表示します。動きの効果は再生画面だけです。";
 
 "player_vivid_mesh" = "鮮やかな Mesh";
 

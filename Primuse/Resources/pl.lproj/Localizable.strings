@@ -7898,6 +7898,8 @@
 
 "mini_player_show_lyrics" = "Mini tekst";
 "mini_player_show_artist_in_gaps" = "Pokazuj wykonawcę między wersami";
+"mini_progress_follows_player_title" = "Dolna linia postępu jak w odtwarzaczu";
+"mini_progress_follows_player_description" = "Linia w dolnym pasku przejmuje styl i kolory wybrane dla paska postępu w odtwarzaczu. Efekty ruchu są tylko w odtwarzaczu.";
 
 "player_vivid_mesh" = "Wyrazisty Mesh";
 

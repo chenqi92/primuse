@@ -7898,6 +7898,8 @@
 
 "mini_player_show_lyrics" = "كلمات المشغّل المصغّر";
 "mini_player_show_artist_in_gaps" = "إظهار الفنان بين السطور";
+"mini_progress_follows_player_title" = "مطابقة خط التقدم السفلي للمشغّل";
+"mini_progress_follows_player_description" = "يستخدم الخط في الشريط السفلي النمط والألوان التي اخترتها لشريط التقدم في المشغّل. تبقى تأثيرات الحركة في المشغّل فقط.";
 
 "player_vivid_mesh" = "Mesh زاهٍ";
 

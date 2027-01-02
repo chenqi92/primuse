@@ -7898,6 +7898,8 @@
 
 "mini_player_show_lyrics" = "Мини-текст";
 "mini_player_show_artist_in_gaps" = "Показывать исполнителя между строками";
+"mini_progress_follows_player_title" = "Нижняя линия прогресса как в плеере";
+"mini_progress_follows_player_description" = "Линия в нижней панели повторяет стиль и цвета полосы прогресса плеера. Эффекты движения остаются только в плеере.";
 
 "player_vivid_mesh" = "Насыщенный Mesh";
 

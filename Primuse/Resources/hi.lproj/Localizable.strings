@@ -7898,6 +7898,8 @@
 
 "mini_player_show_lyrics" = "मिनी गीत-बोल";
 "mini_player_show_artist_in_gaps" = "पंक्तियों के बीच कलाकार दिखाएँ";
+"mini_progress_follows_player_title" = "नीचे की प्रोग्रेस रेखा प्लेयर जैसी रखें";
+"mini_progress_follows_player_description" = "नीचे की पट्टी की रेखा वही शैली और रंग लेती है जो आपने प्लेयर के प्रोग्रेस बार के लिए चुने हैं। गति वाले प्रभाव केवल प्लेयर में रहते हैं।";
 
 "player_vivid_mesh" = "जीवंत Mesh";
 

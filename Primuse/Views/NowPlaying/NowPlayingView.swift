@@ -14571,7 +14571,7 @@ struct ProgressSlider: View {
 
 /// 进度条发光(#319):播放过的那段和播放头外面一圈同色的光晕。播放时亮,暂停时收淡;
 /// 浅色外观下整体压淡,免得在浅底上看着像一道脏阴影。关着时不挂阴影,不白多一层离屏渲染。
-private struct ProgressGlow: ViewModifier {
+struct ProgressGlow: ViewModifier {
     let color: Color
     let isEnabled: Bool
     let isLit: Bool
@@ -14733,7 +14733,7 @@ private struct ProgressWaveFill: View {
     }
 }
 
-private struct ProgressWaveShape: Shape {
+struct ProgressWaveShape: Shape {
     static let amplitude: CGFloat = 3
     static let wavelength: CGFloat = 26
     /// 波峰走过一个波长要的秒数。

@@ -7969,6 +7969,8 @@
 
 "mini_player_show_lyrics" = "迷你歌詞";
 "mini_player_show_artist_in_gaps" = "間奏顯示歌手";
+"mini_progress_follows_player_title" = "底部進度線跟隨播放頁";
+"mini_progress_follows_player_description" = "底部播放列裡的進度線，改用你為播放頁進度條選的樣式和顏色。水流、呼吸這些動態效果只在播放頁裡有。";
 
 "player_vivid_mesh" = "鮮明 Mesh";
 

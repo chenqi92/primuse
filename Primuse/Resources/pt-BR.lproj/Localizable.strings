@@ -7898,6 +7898,8 @@
 
 "mini_player_show_lyrics" = "Miniletra";
 "mini_player_show_artist_in_gaps" = "Mostrar artista entre versos";
+"mini_progress_follows_player_title" = "Linha de progresso inferior igual à do reprodutor";
+"mini_progress_follows_player_description" = "A linha da barra inferior usa o estilo e as cores escolhidos para a barra de progresso do reprodutor. Os efeitos de movimento ficam só no reprodutor.";
 
 "player_vivid_mesh" = "Mesh vibrante";
 

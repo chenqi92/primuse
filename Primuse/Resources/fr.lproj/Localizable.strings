@@ -7992,6 +7992,8 @@
 
 "mini_player_show_lyrics" = "Mini-paroles";
 "mini_player_show_artist_in_gaps" = "Afficher l’artiste entre les lignes";
+"mini_progress_follows_player_title" = "Ligne de progression du bas comme dans le lecteur";
+"mini_progress_follows_player_description" = "La ligne de la barre du bas reprend le style et les couleurs choisis pour la barre de progression du lecteur. Les effets animés restent dans le lecteur.";
 
 "player_vivid_mesh" = "Mesh éclatant";
 

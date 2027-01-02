@@ -7992,6 +7992,8 @@
 
 "mini_player_show_lyrics" = "Mini-Songtext";
 "mini_player_show_artist_in_gaps" = "Zwischen den Zeilen Interpret anzeigen";
+"mini_progress_follows_player_title" = "Fortschrittslinie unten wie im Player";
+"mini_progress_follows_player_description" = "Die Linie in der unteren Leiste übernimmt Stil und Farben des Fortschrittsbalkens im Player. Bewegungseffekte bleiben dem Player vorbehalten.";
 
 "player_vivid_mesh" = "Kräftiges Mesh";
 

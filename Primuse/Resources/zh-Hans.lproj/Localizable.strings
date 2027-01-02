@@ -8085,6 +8085,8 @@
 
 "mini_player_show_lyrics" = "迷你歌词";
 "mini_player_show_artist_in_gaps" = "间奏显示歌手";
+"mini_progress_follows_player_title" = "底部进度线跟随播放页";
+"mini_progress_follows_player_description" = "底部播放条里的进度线，改用你给播放页进度条选的样式和颜色。水流、呼吸这些动效只在播放页里有。";
 
 "player_vivid_mesh" = "鲜明 Mesh";
 

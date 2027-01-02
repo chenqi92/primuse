@@ -7898,6 +7898,8 @@
 
 "mini_player_show_lyrics" = "Mini Şarkı Sözleri";
 "mini_player_show_artist_in_gaps" = "Satır aralarında sanatçıyı göster";
+"mini_progress_follows_player_title" = "Alttaki ilerleme çizgisi oynatıcıyla aynı";
+"mini_progress_follows_player_description" = "Alt çubuktaki çizgi, oynatıcının ilerleme çubuğu için seçtiğiniz stili ve renkleri kullanır. Hareket efektleri yalnızca oynatıcıda görünür.";
 
 "player_vivid_mesh" = "Canlı Mesh";
 

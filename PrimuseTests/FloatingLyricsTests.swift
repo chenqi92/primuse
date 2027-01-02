@@ -103,6 +103,47 @@ final class FloatingLyricsTests: XCTestCase {
         }
     }
 
+    /// 极简停靠条的进度线跟随播放页(REQ-602):默认关,搜得到,随设置备份走。
+    func testMiniProgressLineOptionIsOffByDefaultAndDiscoverable() throws {
+        let key = PlayerAppearancePreferences.miniProgressFollowsPlayerKey
+        XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key))
+        let suite = "MiniProgress.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(defaults.bool(forKey: key))
+        for query in ["极简模式", "进度线", String(localized: "mini_progress_follows_player_title")] {
+            let setting = try XCTUnwrap(SettingsCatalog.search(query).first { $0.id == "player.miniProgressFollowsPlayer" }, query)
+            XCTAssertEqual(setting.page, .player)
+        }
+    }
+
+    /// 每种样式都按停靠条缩小;占的高度和默认那条一样,开关时上下的字不挪位置。
+    func testMatchedMiniProgressTrackKeepsTheDockLayout() throws {
+        let standard = MiniPlayerMatchedProgressTrack.track(style: .standard, thickness: .standard)
+        XCTAssertEqual(standard.restingHeight, 3, accuracy: 0.01, "the default bar keeps its size in the dock")
+        XCTAssertNil(standard.knobDiameter)
+        XCTAssertEqual(MiniPlayerMatchedProgressTrack.track(style: .dot, thickness: .standard).knobDiameter, 7)
+        XCTAssertTrue(MiniPlayerMatchedProgressTrack.track(style: .wave, thickness: .standard).isWave)
+        for style in NowPlayingProgressStyle.allCases {
+            for thickness in PlayerTrackThickness.allCases {
+                XCTAssertLessThanOrEqual(MiniPlayerMatchedProgressTrack.track(style: style, thickness: thickness).restingHeight, 6)
+            }
+            let suite = "MiniProgress.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set(style.rawValue, forKey: PlayerAppearancePreferences.progressStyleKey)
+            defaults.set(true, forKey: PlayerAppearancePreferences.progressGlowKey)
+            for fraction in [0, 0.5, 1] as [CGFloat] {
+                let view = MiniPlayerMatchedProgressTrack(fraction: fraction, advance: nil, isPlaying: true, isSpokenWord: false)
+                    .environment(AppServices.shared.themeService)
+                    .defaultAppStorage(defaults)
+                let size = UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 220, height: 100))
+                XCTAssertEqual(size.height, 3, accuracy: 0.5, "\(style) \(fraction)")
+                XCTAssertNotNil(ImageRenderer(content: view.frame(width: 220)).cgImage, "\(style) \(fraction)")
+            }
+        }
+    }
+
     func testOldSongLoadCannotOverwriteNewSongAndSeekWorksWhilePaused() async throws {
         let player = try player()
         var pending: [String: CheckedContinuation<[LyricLine], Never>] = [:]

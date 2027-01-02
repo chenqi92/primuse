@@ -604,6 +604,7 @@ private struct MiniPlayerProgressLine: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 上一次画到的读数。只用来判断这一次是不是正常推进,不参与绘制,不用 @State 免得多画一遍。
     @State private var previous = Reading()
+    @AppStorage(PlayerAppearancePreferences.miniProgressFollowsPlayerKey) private var followsPlayer = false
 
     private final class Reading {
         var time: TimeInterval = 0
@@ -625,27 +626,131 @@ private struct MiniPlayerProgressLine: View {
             isSameItem: previous.itemID == itemID,
             isPlaying: player.isPlaying
         )
-        Capsule()
-            .fill(Color.primary.opacity(0.12))
-            .frame(height: 3)
-            .overlay(alignment: .leading) {
-                GeometryReader { proxy in
-                    Capsule()
-                        .fill(Color.accentColor)
-                        .frame(width: proxy.size.width * fraction)
-                        // 这是跟时钟间隔配套的特例曲线(同播放页进度条),不属于 PMMotion 的任何一档。
-                        .animation(
-                            animates ? .linear(duration: PlaybackProgressAnimationPolicy.clockTickInterval) : nil,
-                            value: fraction
-                        )
-                }
+        // 这是跟时钟间隔配套的特例曲线(同播放页进度条),不属于 PMMotion 的任何一档。
+        let advance: Animation? = animates ? .linear(duration: PlaybackProgressAnimationPolicy.clockTickInterval) : nil
+        Group {
+            if followsPlayer {
+                MiniPlayerMatchedProgressTrack(
+                    fraction: fraction, advance: advance,
+                    isPlaying: player.isPlaying, isSpokenWord: player.currentItemIsSpokenWord
+                )
+            } else {
+                Capsule()
+                    .fill(Color.primary.opacity(0.12))
+                    .frame(height: 3)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { proxy in
+                            Capsule()
+                                .fill(Color.accentColor)
+                                .frame(width: proxy.size.width * fraction)
+                                .animation(advance, value: fraction)
+                        }
+                    }
             }
+        }
             .frame(maxWidth: 220)
             .accessibilityHidden(true)
             .onChange(of: ReadingKey(time: time, itemID: itemID), initial: true) { _, reading in
                 previous.time = reading.time
                 previous.itemID = reading.itemID
             }
+    }
+}
+
+/// 停靠条的进度线跟着播放页那根进度条画(REQ-602,默认关):粗细、圆点、波浪、发光和颜色都照「进度条」的设置,
+/// 按停靠条的大小缩小。占的高度和默认那条一样,打开、关掉时上下的字不挪位置。
+///
+/// 停靠条一直在屏幕上,所以水流、呼吸这些动效不带过来,波浪是静止的;波浪和发光每半秒画一次,不逐帧画。
+struct MiniPlayerMatchedProgressTrack: View {
+    let fraction: CGFloat
+    let advance: Animation?
+    let isPlaying: Bool
+    let isSpokenWord: Bool
+
+    @Environment(ThemeService.self) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @AppStorage(PlayerAppearancePreferences.progressStyleKey) private var styleRawValue = NowPlayingProgressStyle.standard.rawValue
+    @AppStorage(PlayerAppearancePreferences.progressThicknessKey) private var thicknessRawValue = PlayerTrackThickness.standard.rawValue
+    @AppStorage(PlayerAppearancePreferences.progressGlowKey) private var glows = PlayerAppearancePreferences.progressGlowByDefault
+    @AppStorage(PlayerAppearancePreferences.progressOpacityKey) private var storedOpacity = PlayerAppearancePreferences.progressOpacityByDefault
+    @AppStorage(PlayerAppearancePreferences.progressArtworkColorsKey)
+    private var usesArtworkColors = PlayerAppearancePreferences.progressArtworkColorsByDefault
+    @AppStorage(PlayerAppearancePreferences.controlTintKey) private var controlTintRawValue = NowPlayingControlTint.theme.rawValue
+    /// 有声书、播客的播放页有自己的版式:只有「进度条」那里也勾了有声书,才照音乐的样子画。
+    @AppStorage(PlayerAppearancePreferences.progressStyleAppliesToAudiobooksKey)
+    private var appliesToSpokenWord = PlayerAppearancePreferences.progressStyleAppliesToAudiobooksByDefault
+
+    /// 停靠条里画多大:标准那条缩到原来的 3 点,圆点 7 点。
+    static func track(style: NowPlayingProgressStyle, thickness: PlayerTrackThickness) -> ProgressSlider.TrackStyle {
+        var track = ProgressSlider.TrackStyle.forProgressStyle(style).applyingThickness(thickness)
+        track.restingHeight = min(6, max(2, track.restingHeight * 0.6))
+        track.knobDiameter = track.knobDiameter.map { ($0 * 0.78).rounded() }
+        return track
+    }
+
+    var body: some View {
+        let appearance = NowPlayingAppearance(colorScheme: colorScheme, contrast: contrast)
+        let increased = contrast == .increased
+        let matchesMusic = !isSpokenWord || appliesToSpokenWord
+        let track = Self.track(
+            style: matchesMusic ? PlayerAppearancePreferences.progressStyle(rawValue: styleRawValue) : .standard,
+            thickness: .resolved(thicknessRawValue)
+        )
+        let opacity = PlayerTrackOpacityPolicy.restingOpacity(stored: storedOpacity, usesIncreasedContrast: increased)
+        let gradient = matchesMusic && usesArtworkColors ? theme.progressArtworkGradient.colors(isLight: appearance.isLight) : []
+        let accent = nowPlayingPreviewAccent(appearance: appearance, theme: theme, controlTintRawValue: controlTintRawValue)
+        let colors = (gradient.count >= 2 ? gradient : [accent, accent]).map { $0.opacity(opacity) }
+        let fill = LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
+        let remaining = appearance.primary.opacity(PlayerTrackOpacityPolicy.trackOpacity(
+            baseTrackOpacity: increased ? 0.28 : 0.18, fillOpacity: opacity, usesIncreasedContrast: increased
+        ))
+        let animation = track.isWave || glows ? nil : advance
+        Color.clear
+            .frame(height: 3)
+            .overlay {
+                GeometryReader { proxy in
+                    let filled = proxy.size.width * fraction
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(remaining)
+                            .frame(width: max(0, proxy.size.width - (track.isWave ? filled : 0)), height: track.restingHeight)
+                            .offset(x: track.isWave ? filled : 0)
+                        Group {
+                            if track.isWave {
+                                ProgressWaveShape(phase: 0, amplitude: 2)
+                                    .stroke(fill, style: StrokeStyle(lineWidth: track.restingHeight, lineCap: .round, lineJoin: .round))
+                                    .frame(width: filled)
+                            } else {
+                                Capsule().fill(fill).frame(width: filled, height: track.restingHeight)
+                            }
+                        }
+                        if let knob = track.knobDiameter {
+                            Circle().fill(colors[colors.count - 1])
+                                .frame(width: knob, height: knob)
+                                .offset(x: min(max(0, filled - knob / 2), max(0, proxy.size.width - knob)))
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
+                    .animation(animation, value: fraction)
+                    .modifier(ProgressGlow(color: colors[colors.count - 1], isEnabled: glows, isLit: isPlaying, isLight: appearance.isLight))
+                }
+            }
+    }
+}
+
+/// 设置 › 播放器:停靠条的进度线要不要跟着播放页。带进度线的停靠条只在 iPhone 的极简模式和「只有首页」里有,
+/// 标准导航的迷你条、iPad 的播放条没有这条线,不列出来。
+struct MiniPlayerProgressStyleToggle: View {
+    @AppStorage(AppNavigationMode.storageKey) private var navigationMode = AppNavigationMode.standard.rawValue
+    @AppStorage(PlayerAppearancePreferences.miniProgressFollowsPlayerKey) private var followsPlayer = false
+
+    var body: some View {
+        if AppNavigationMode.resolve(navigationMode) != .standard, UIDevice.current.userInterfaceIdiom == .phone {
+            Toggle(isOn: $followsPlayer) {
+                SettingsInfoLabel("mini_progress_follows_player_title") { Text("mini_progress_follows_player_description") }
+            }
+            .accessibilityIdentifier("miniProgressFollowsPlayerToggle")
+        }
     }
 }
 

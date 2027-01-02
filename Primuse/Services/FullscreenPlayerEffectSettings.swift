@@ -279,7 +279,7 @@ enum PlayerLyricsWeight: String, CaseIterable, Identifiable {
 
 enum PlayerAppearancePreferences {
     static let miniPlayerLyricsKey = "primuse.player.miniPlayerLyrics"
-    static let miniPlayerArtistInGapsKey = "primuse.player.miniPlayerArtistInGaps"
+    static let miniPlayerArtistInGapsKey = "primuse.player.miniPlayerArtistInGaps", miniProgressFollowsPlayerKey = "primuse.player.miniProgressFollowsPlayer"
     static let vividMeshKey = "primuse.player.vividMesh"
     static func usesVividMesh(enabled: Bool, source: PlayerBackdropSource, style: PlayerAmbientStyle) -> Bool {
         enabled && (source == .liquid || (source == .coverAmbient && style == .mesh))

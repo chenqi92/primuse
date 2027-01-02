@@ -7761,6 +7761,8 @@
 
 "mini_player_show_lyrics" = "Mini Lyrics";
 "mini_player_show_artist_in_gaps" = "Show Artist Between Lines";
+"mini_progress_follows_player_title" = "Mini Player Progress Bar Matches Player";
+"mini_progress_follows_player_description" = "The line in the bottom bar uses the style and colors you chose for the player’s progress bar. Motion effects stay in the player.";
 
 "player_vivid_mesh" = "Vivid Mesh";
 

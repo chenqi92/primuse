@@ -55,6 +55,7 @@ struct MiniPlayerLyricsToggles: View {
         } else {
             lyricsToggle.settingsAnchor("player.miniPlayerLyrics")
             if enabled { artistInGapsToggle }
+            MiniPlayerProgressStyleToggle()
         }
     }
 
