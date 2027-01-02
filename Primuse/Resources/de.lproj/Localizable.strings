@@ -3614,6 +3614,11 @@
 "player_volume_bar_description" = "Zeigt den Lautstärkeregler im Player. Andere Bedienelemente nutzen den verfügbaren Platz automatisch, wenn er ausgeblendet ist.";
 "player_album_in_subtitle" = "Album unter dem Titel zeigen";
 "player_album_in_subtitle_description" = "Wenn aus, steht unter dem Titel nur der Künstler – ein langer Albumname schneidet die Zeile nicht mehr ab und lässt sie nicht scrollen. Ein Tippen auf die Zeile führt weiterhin zum Album. Gilt nur für Musik; Hörbücher und Podcasts zeigen weiter Buch bzw. Sendung.";
+"player_year_genre_title" = "Jahr und Genre anzeigen";
+"player_year_genre_description" = "Steht im Musikplayer unter dem Künstler. Tippe auf das Genre, um seine Seite in der Mediathek zu öffnen.";
+"player_title_centered_title" = "Titel und Künstler zentrieren";
+"player_title_centered_description" = "Die Tasten neben dem Titel verteilen sich auf beide Seiten. Gilt für das iPhone im Hochformat und das iPad.";
+"player_title_enlarged_title" = "Größerer Songtitel";
 "player_volume_style_title" = "Lautstärkeregler-Stil";
 "player_volume_style_system" = "System";
 "player_volume_style_matches_progress" = "Wie Fortschritt";

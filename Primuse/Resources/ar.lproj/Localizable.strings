@@ -2880,6 +2880,11 @@
 "player_volume_bar_description" = "إظهار شريط تمرير مستوى الصوت في المشغل. عناصر التحكم الأخرى تملأ المساحة المتوفرة بشكل طبيعي عندما تكون مخفية.";
 "player_album_in_subtitle" = "إظهار الألبوم تحت العنوان";
 "player_album_in_subtitle_description" = "عند الإيقاف يظهر الفنان وحده تحت العنوان، فلا يعود اسم الألبوم الطويل يقص السطر أو يجعله يتمرر. يظل لمس السطر ينقلك إلى الألبوم. للموسيقى فقط؛ تبقى الكتب الصوتية والبودكاست تعرض اسم الكتاب أو البرنامج.";
+"player_year_genre_title" = "إظهار السنة والنوع";
+"player_year_genre_description" = "يظهران أسفل الفنان في مشغّل الموسيقى. اضغط على النوع لفتح صفحته في المكتبة.";
+"player_title_centered_title" = "توسيط العنوان والفنان";
+"player_title_centered_description" = "تتوزع الأزرار المجاورة للعنوان على جانبيه. ينطبق على iPhone في الوضع العمودي وعلى iPad.";
+"player_title_enlarged_title" = "عنوان أغنية أكبر";
 "player_volume_style_title" = "نمط شريط الصوت";
 "player_volume_style_system" = "النظام";
 "player_volume_style_matches_progress" = "مثل شريط التقدم";

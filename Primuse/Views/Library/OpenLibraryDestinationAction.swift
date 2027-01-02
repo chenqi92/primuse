@@ -1,3 +1,4 @@
+import PrimuseKit
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -66,6 +67,17 @@ private struct OpenLibraryDestinationScope: ViewModifier {
     }
 }
 
+/// 从别处打开资料库里的某一页。
+enum LibraryDeepLink: Equatable, Sendable {
+    case root
+    case section(LibrarySection)
+    case album(Album)
+    case artist(Artist)
+    case playlist(Playlist)
+    case genre(LibraryGenre)
+    case song(String)
+}
+
 extension LibraryDeepLink {
     /// 打开以后停在资料库的哪一类。总览不属于哪一类。
     var landingSection: LibrarySection? {
@@ -75,6 +87,7 @@ extension LibraryDeepLink {
         case .album: .albums
         case .artist: .artists
         case .playlist: .playlists
+        case .genre: .genres
         case .song: .songs
         }
     }

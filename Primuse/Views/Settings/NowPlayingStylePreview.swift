@@ -902,29 +902,29 @@ struct MusicPortraitPreviewScreen: View {
     }
 
     private var songHeader: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(verbatim: title)
-                    .font((context.canvas.isPhone && context.canvas.policy.isRegularWidth ? Font.title2 : .title3).weight(.bold))
-                    .foregroundStyle(appearance.primary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 4) {
+        PlayerTitleArea { style in
+            VStack(alignment: style.horizontal, spacing: 4) {
+                PlayerTitleRow(isCentered: style.isCentered) {
+                    Text(verbatim: title)
+                        .font(style.titleFont(context.canvas.isPhone && context.canvas.policy.isRegularWidth ? .title2 : .title3).weight(.bold))
+                        .foregroundStyle(appearance.primary).lineLimit(1)
+                } controls: { part in
                     if context.canvas.usesToolColumn {
-                        titleToolGroup(lyrics: nil)
+                        if part.includesLeading { titleToolGroup(lyrics: nil) }
                     } else {
-                        musicVideoIcon
-                        slot(.slot(.header), style: .header)
-                        moreButton
+                        if part.includesTrailing { musicVideoIcon }
+                        if part.includesLeading { slot(.slot(.header), style: .header) }
+                        if part.includesTrailing { moreButton }
                     }
                 }
-                .fixedSize()
+                Text(verbatim: subtitle)
+                    .font(.body).foregroundStyle(appearance.secondary).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: style.alignment)
+                if style.showsYearAndGenre {
+                    PlayerYearGenreRow(line: song.map(PlayerYearGenreLine.init(song:)) ?? .init(year: 2018, genreNames: ["Folk"]),
+                                       opensGenre: false, appearance: appearance, style: style)
+                }
             }
-            Text(verbatim: subtitle)
-                .font(.body)
-                .foregroundStyle(appearance.secondary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

@@ -3614,6 +3614,11 @@
 "player_volume_bar_description" = "Afficher le curseur de volume dans le lecteur. Les autres commandes occupent naturellement l’espace disponible lorsqu’il est masqué.";
 "player_album_in_subtitle" = "Afficher l’album sous le titre";
 "player_album_in_subtitle_description" = "Désactivé, la ligne sous le titre n’affiche que l’artiste : un long nom d’album ne la tronque plus et ne la fait plus défiler. Toucher la ligne mène toujours à l’album. Musique uniquement ; les livres audio et podcasts affichent toujours le livre ou l’émission.";
+"player_year_genre_title" = "Afficher l’année et le genre";
+"player_year_genre_description" = "Sous l’artiste dans le lecteur de musique. Touchez le genre pour ouvrir sa page dans la bibliothèque.";
+"player_title_centered_title" = "Centrer le titre et l’artiste";
+"player_title_centered_description" = "Les boutons voisins du titre se placent de chaque côté. S’applique à l’iPhone en portrait et à l’iPad.";
+"player_title_enlarged_title" = "Titre du morceau plus grand";
 "player_volume_style_title" = "Style du curseur de volume";
 "player_volume_style_system" = "Système";
 "player_volume_style_matches_progress" = "Comme la progression";

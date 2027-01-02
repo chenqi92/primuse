@@ -5,22 +5,6 @@ import PrimuseKit
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import MediaPlayer
-
-enum PlayerNavigationDestination {
-    case search
-    case settings
-}
-
-private struct PlayerNavigationActionKey: EnvironmentKey {
-    static let defaultValue: (@MainActor (PlayerNavigationDestination) -> Void)? = nil
-}
-
-extension EnvironmentValues {
-    var playerNavigationAction: (@MainActor (PlayerNavigationDestination) -> Void)? {
-        get { self[PlayerNavigationActionKey.self] }
-        set { self[PlayerNavigationActionKey.self] = newValue }
-    }
-}
 #elseif os(macOS)
 import AppKit
 #endif
@@ -11187,39 +11171,52 @@ struct NowPlayingView: View {
         inlineActions: Bool = true,
         controlSurface: NowPlayingControlSurface = .portrait
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                // 歌名与下面的艺人都只占一行,放不下时慢慢滚动(#192)。
-                playerMarquee(player.nowPlayingItemText.title, font: titleFont.weight(.bold))
-                    .foregroundStyle(appearance.primary)
-                    .contentTransition(.opacity)
-                    .pmAnimation(.trackChange, value: player.currentSong?.id)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .layoutPriority(1)
-
-                if let song = player.currentSong {
-                    SongContentRatingBadge(song: library.song(id: song.id) ?? song)
+        PlayerTitleArea { chosen in
+            // 半折时下半屏高度是定好的,照默认样子摆。
+            let style = foldPosture == .tabletop ? PlayerTitleAreaStyle() : chosen
+            VStack(alignment: style.horizontal, spacing: 4) {
+                PlayerTitleRow(isCentered: style.isCentered) {
+                    // 歌名与下面的艺人都只占一行,放不下时慢慢滚动(#192)。
+                    playerMarquee(player.nowPlayingItemText.title, font: style.titleFont(titleFont).weight(.bold), isCentered: style.isCentered)
+                        .foregroundStyle(appearance.primary)
+                        .contentTransition(.opacity)
+                        .pmAnimation(.trackChange, value: player.currentSong?.id)
+                } controls: { part in
+                    songHeaderControls(part, inlineActions: inlineActions, controlSurface: controlSurface)
                 }
-
-                HStack(spacing: 4) {
-                    if inlineActions && (foldPosture == .tabletop || isPlayerSplit) {
-                        titleToolGroup([musicControlLayout.action(in: .header)].compactMap { $0 })
-                        makeMoreMenu(immersiveChrome: true, chromeGlass: .barColumn(itemSize: 44), controlSurface: controlSurface)
-                    } else if inlineActions {
-                        musicVideoToggleButton
-                        if let action = musicControlLayout.action(in: .header) {
-                            controlButton(action, style: .header)
-                        }
-                        makeMoreMenu(controlSurface: controlSurface)
-                    } else {
-                        titleToolGroup(toolColumnTitleActions)
-                    }
+                nowPlayingMetadataLinks(font: metadataFont, scrolls: true, isCentered: style.isCentered)
+                if style.showsYearAndGenre, !player.isLiveRadio, !player.currentItemIsAmbient {
+                    let listed = player.currentSong.flatMap { library.visibleSong(id: $0.id) }
+                    PlayerYearGenreRow(line: (listed ?? player.currentSong).map(PlayerYearGenreLine.init(song:)),
+                                       opensGenre: listed != nil, appearance: appearance, style: style)
                 }
-                .fixedSize()
+                nowPlayingChapterLink
+                nowPlayingMedleyBadge
             }
-            nowPlayingMetadataLinks(font: metadataFont, scrolls: true)
-            nowPlayingChapterLink
-            nowPlayingMedleyBadge
+        }
+    }
+
+    @ViewBuilder
+    private func songHeaderControls(_ part: PlayerTitleRowPart, inlineActions: Bool, controlSurface: NowPlayingControlSurface) -> some View {
+        if part == .badge {
+            if let song = player.currentSong { SongContentRatingBadge(song: library.song(id: song.id) ?? song) }
+        } else {
+            let paired = inlineActions && (foldPosture == .tabletop || isPlayerSplit)
+            if part.includesTrailing, inlineActions, !paired { musicVideoToggleButton }
+            if part.includesLeading {
+                if paired {
+                    titleToolGroup([musicControlLayout.action(in: .header)].compactMap { $0 })
+                } else if !inlineActions {
+                    titleToolGroup(toolColumnTitleActions)
+                } else if let action = musicControlLayout.action(in: .header) {
+                    controlButton(action, style: .header)
+                }
+            }
+            if part.includesTrailing, paired {
+                makeMoreMenu(immersiveChrome: true, chromeGlass: .barColumn(itemSize: 44), controlSurface: controlSurface)
+            } else if part.includesTrailing, inlineActions {
+                makeMoreMenu(controlSurface: controlSurface)
+            }
         }
     }
 
@@ -11476,8 +11473,8 @@ struct NowPlayingView: View {
         }
     }
 
-    private func playerMarquee(_ text: String, font: Font) -> some View {
-        MarqueeText(text: text, font: font, isPaused: !isVisualSceneActive)
+    private func playerMarquee(_ text: String, font: Font, isCentered: Bool = false) -> some View {
+        MarqueeText(text: text, font: font, isPaused: !isVisualSceneActive, isCentered: isCentered)
             .allowsHitTesting(false)
     }
 
@@ -11485,7 +11482,7 @@ struct NowPlayingView: View {
     ///   下面的进度条与传输键，所以那边传 1。
     @ViewBuilder
     /// - Parameter scrolls: 只占一行、放不下时慢慢滚动(竖屏歌名下面那一行);否则最多 `lineLimit` 行。
-    private func nowPlayingMetadataLinks(font: Font, lineLimit: Int = 2, scrolls: Bool = false) -> some View {
+    private func nowPlayingMetadataLinks(font: Font, lineLimit: Int = 2, scrolls: Bool = false, isCentered: Bool = false) -> some View {
         let artistName = currentArtistDisplayName
         // 音乐可以只写艺人(#338、#101),专辑仍在点开的菜单里;有声书、播客这一行写的是书名、节目名,照旧。
         let albumTitle = showsAlbumInSubtitle || usesSpokenWordTransport
@@ -11494,7 +11491,7 @@ struct NowPlayingView: View {
         let metadata = player.spokenWordNames?.itemSubtitle ?? [artistName, albumTitle].filter { !$0.isEmpty }.joined(separator: " · ")
         let label = Group {
             if scrolls {
-                playerMarquee(metadata, font: font)
+                playerMarquee(metadata, font: font, isCentered: isCentered)
             } else {
                 Text(verbatim: metadata)
                     .font(font)
@@ -11506,7 +11503,7 @@ struct NowPlayingView: View {
             .foregroundStyle(appearance.secondary)
             .contentTransition(.opacity)
             .pmAnimation(.trackChange, value: player.currentSong?.id)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: isCentered ? .center : .leading)
 
         // 有声内容这一行点开是它所在的书: 艺人页与专辑页只收音乐, 对它是空的。
         // 播客单集点开是这一集的详情(节目还订着时)。

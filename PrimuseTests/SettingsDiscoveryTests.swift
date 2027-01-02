@@ -302,6 +302,27 @@ final class SettingsDiscoveryTests: XCTestCase {
         }
     }
 
+    /// 歌名居中、大一号、年份和流派（#732）：「播放页样式与按钮」里搜得到；随 iCloud 与设置备份走。
+    @MainActor
+    func testPlayerTitleAreaOptionsAreDiscoverableAndTravelWithSettings() {
+        #if os(iOS)
+        for (id, queries) in [
+            "appearance.playerYearGenre": ["年份", "流派", "genre"],
+            "appearance.playerTitleCentered": ["居中", "center"],
+            "appearance.playerTitleEnlarged": ["歌名", "title size"],
+        ] {
+            XCTAssertEqual(SettingsCatalog.byID[id]?.page, .playerStyle)
+            for query in queries {
+                XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
+            }
+        }
+        #endif
+        for key in PlayerTitleAreaPreferences.keys {
+            XCTAssertTrue(InterfaceLayoutSync.keys.contains(key), key)
+            XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key), key)
+        }
+    }
+
     /// 「侧边竖栏时歌名旁的按钮」：「播放页样式与按钮」里搜得到；和别的播放页按钮一样随 iCloud 与设置备份走。
     @MainActor
     func testToolColumnTitleButtonsAreDiscoverableAndTravelWithSettings() {

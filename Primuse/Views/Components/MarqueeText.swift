@@ -16,6 +16,8 @@ struct MarqueeText: View {
     var gap: CGFloat = 40
     /// 调用方要它先别滚(所在的画面不在前台、被遮住):与开着「减弱动态效果」一样只在末尾截断。
     var isPaused = false
+    /// 放得下时居中;放不下要滚动(或截断)时照旧从头排。
+    var isCentered = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isRenderingSceneActive) private var isRenderingSceneActive
@@ -95,7 +97,7 @@ struct MarqueeText: View {
                         .marqueeFont(font)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: isCentered ? .center : .leading)
                 }
             }
             .onRenderingVisibilityChange { isRenderingVisible = $0 }

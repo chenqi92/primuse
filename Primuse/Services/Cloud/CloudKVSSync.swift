@@ -729,6 +729,7 @@ final class InterfaceLayoutSync {
         // 帧率看屏幕与电量, 都不收。
         PlayerAppearancePreferences.showsVolumeBarKey,
         PlayerAppearancePreferences.showsAlbumInSubtitleKey,
+        PlayerTitleAreaPreferences.centersKey, PlayerTitleAreaPreferences.enlargesKey, PlayerTitleAreaPreferences.showsYearAndGenreKey,
         PlayerAppearancePreferences.hidesGrabberKey,
         PlayerAppearancePreferences.airPlayShowsOutputDeviceKey,
         PlayerAppearancePreferences.airPlayIconOpacityKey,

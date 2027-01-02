@@ -2880,6 +2880,11 @@
 "player_volume_bar_description" = "Pokaż suwak głośności w odtwarzaczu. Inne elementy sterujące w naturalny sposób wypełniają dostępną przestrzeń, gdy jest ona ukryta.";
 "player_album_in_subtitle" = "Album pod tytułem";
 "player_album_in_subtitle_description" = "Po wyłączeniu pod tytułem widać tylko wykonawcę, więc długa nazwa albumu nie ucina już ani nie przewija wiersza. Dotknięcie wiersza nadal otwiera album. Tylko muzyka; audiobooki i podcasty dalej pokazują książkę lub program.";
+"player_year_genre_title" = "Pokazuj rok i gatunek";
+"player_year_genre_description" = "Pod wykonawcą w odtwarzaczu muzyki. Stuknij gatunek, aby otworzyć jego stronę w bibliotece.";
+"player_title_centered_title" = "Wyśrodkuj tytuł i wykonawcę";
+"player_title_centered_description" = "Przyciski obok tytułu ustawiają się po obu jego stronach. Dotyczy iPhone’a w pionie i iPada.";
+"player_title_enlarged_title" = "Większy tytuł utworu";
 "player_volume_style_title" = "Styl suwaka głośności";
 "player_volume_style_system" = "Systemowy";
 "player_volume_style_matches_progress" = "Jak postęp";

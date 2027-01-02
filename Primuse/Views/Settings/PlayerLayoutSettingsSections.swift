@@ -56,6 +56,34 @@ struct PlayerOrientationSettingsSection: View {
     }
 }
 
+/// 音乐播放页歌名那一块怎么写:歌名下面只写艺人还是「艺人 · 专辑」(#338、#101),居中、大一号、年份与流派(#732)。
+struct PlayerTitleAreaSettingsSection: View {
+    @AppStorage(PlayerAppearancePreferences.showsAlbumInSubtitleKey)
+    private var showsAlbumInSubtitle = PlayerAppearancePreferences.showsAlbumInSubtitleByDefault
+    @AppStorage(PlayerTitleAreaPreferences.centersKey) private var centers = false
+    @AppStorage(PlayerTitleAreaPreferences.enlargesKey) private var enlarges = false
+    @AppStorage(PlayerTitleAreaPreferences.showsYearAndGenreKey) private var showsYearAndGenre = false
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $showsAlbumInSubtitle) {
+                SettingsInfoLabel("player_album_in_subtitle") { Text("player_album_in_subtitle_description") }
+            }
+            .settingsAnchor("appearance.playerAlbumInSubtitle")
+            Toggle(isOn: $showsYearAndGenre) {
+                SettingsInfoLabel("player_year_genre_title") { Text("player_year_genre_description") }
+            }
+            .settingsAnchor("appearance.playerYearGenre")
+            Toggle(isOn: $centers) {
+                SettingsInfoLabel("player_title_centered_title") { Text("player_title_centered_description") }
+            }
+            .settingsAnchor("appearance.playerTitleCentered")
+            Toggle("player_title_enlarged_title", isOn: $enlarges)
+                .settingsAnchor("appearance.playerTitleEnlarged")
+        }
+    }
+}
+
 /// 「按钮放在侧边竖栏」:iPhone Duo 这类有系统竖栏的设备上,播放页的收起、歌词、队列、喜欢、投放、全屏效果、
 /// 更多这些按钮排不排进竖栏那一列(`NowPlayingBarToolColumnPolicy`),默认排。播放页「更多」里有同一个开关。
 /// 没有竖栏的设备(普通 iPhone、iPad,以及这一刻没有竖栏的方向)上不列出来。

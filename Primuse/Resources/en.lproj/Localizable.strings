@@ -3395,6 +3395,11 @@
 "player_volume_bar_description" = "Show the volume slider in the player. Other controls naturally fill the available space when it is hidden.";
 "player_album_in_subtitle" = "Show Album Under Title";
 "player_album_in_subtitle_description" = "When off, the line under the title shows only the artist, so a long album name no longer truncates or scrolls it. Tapping the line still takes you to the album. Music only; audiobooks and podcasts keep showing the book or show.";
+"player_year_genre_title" = "Show Year and Genre";
+"player_year_genre_description" = "Shown below the artist in the music player. Tap the genre to open its page in Library.";
+"player_title_centered_title" = "Center Title and Artist";
+"player_title_centered_description" = "Buttons beside the title move to either side of it. Applies to iPhone in portrait and to iPad.";
+"player_title_enlarged_title" = "Larger Song Title";
 "player_volume_style_title" = "Volume Slider Style";
 "player_volume_style_system" = "System";
 "player_volume_style_matches_progress" = "Match Progress Bar";

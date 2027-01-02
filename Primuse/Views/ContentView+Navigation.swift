@@ -1,4 +1,5 @@
 #if os(iOS)
+import PrimuseKit
 import SwiftUI
 
 enum AppNavigationMode: String, CaseIterable, Sendable {
@@ -225,6 +226,35 @@ private struct HomeNavigationBar: ViewModifier {
         content.toolbar(AppNavigationChromePolicy.hidesHomeNavigationBar(
             titleInContent: titleInContent, settingsButtonInBar: openHiddenSettings != nil
         ) ? .hidden : .automatic, for: .navigationBar)
+    }
+}
+
+extension ContentView {
+    /// 从播放页去 App 里的某一页：先收起播放页再换页。
+    func navigateFromPlayer(to destination: PlayerNavigationDestination) {
+        switch destination {
+        case .search: openSearch()
+        case .settings: openSettings()
+        case .genre(let genre):
+            showNowPlaying = false
+            Task { openLibraryDeepLink(.genre(await library.genreForOpening(genre))) }
+        }
+    }
+}
+
+extension MusicLibrary {
+    /// 只知道名字的流派（播放页那一行）补上曲数、专辑数和代表歌曲，打开的页面和从流派列表点进去一样。
+    /// 目录一时答不了就不等了，照样打开，数量和歌曲由页面自己读。
+    func genreForOpening(_ genre: LibraryGenre, waitingAtMost seconds: TimeInterval = 0.8) async -> LibraryGenre {
+        guard let reader = readableCatalogReader else { return genre }
+        let filled = try? await MetadataBackfillService.withHardTimeout(seconds: seconds) {
+            let songs = try await reader.genreSongRowList(genreID: genre.id)
+            let albumIDs = try await reader.genreAlbumIDs(genreID: genre.id)
+            let covers = try await reader.read { try $0.genreRepresentativeSongIDs(genreIDs: [genre.id]) }
+            return LibraryGenre(id: genre.id, name: genre.name, songCount: songs.rowids.count, albumCount: albumIDs.count,
+                                representativeSongIDs: covers[genre.id] ?? [])
+        }
+        return filled ?? genre
     }
 }
 

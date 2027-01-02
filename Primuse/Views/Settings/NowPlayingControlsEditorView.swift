@@ -93,8 +93,6 @@ struct NowPlayingControlsEditorView: View {
     private var skipButtonStyleRawValue = NowPlayingSkipButtonStyle.standard.rawValue
     @AppStorage(PlayerAppearancePreferences.headerButtonStyleKey)
     private var headerButtonStyleRawValue = NowPlayingHeaderButtonStyle.plain.rawValue
-    @AppStorage(PlayerAppearancePreferences.showsAlbumInSubtitleKey)
-    private var showsAlbumInSubtitle = PlayerAppearancePreferences.showsAlbumInSubtitleByDefault
     @AppStorage(PlayerAppearancePreferences.airPlayShowsOutputDeviceKey)
     private var airPlayShowsOutputDevice = PlayerAppearancePreferences.airPlayShowsOutputDeviceByDefault
     @AppStorage(PlayerAppearancePreferences.airPlayIconOpacityKey)
@@ -356,15 +354,7 @@ struct NowPlayingControlsEditorView: View {
             // iPhone Duo:按钮排进侧边竖栏时歌名旁还能另放的两格(只在有竖栏的设备上列出来)。
             NowPlayingToolColumnTitleSection { editing = .toolColumnTitle($0) }
 
-            // 歌名下面那一行只写艺人还是「艺人 · 专辑」(#338、#101)。
-            Section {
-                Toggle(isOn: $showsAlbumInSubtitle) {
-                    SettingsInfoLabel("player_album_in_subtitle") {
-                        Text("player_album_in_subtitle_description")
-                    }
-                }
-                .settingsAnchor("appearance.playerAlbumInSubtitle")
-            }
+            PlayerTitleAreaSettingsSection()
 
             NowPlayingBarSection(
                 bar: layout.bar,
@@ -2168,6 +2158,7 @@ enum NowPlayingStylePreset: String, CaseIterable, Identifiable {
                 PlayerAppearancePreferences.playButtonStyleKey: .string(NowPlayingPlayButtonStyle.largePlain.rawValue),
                 PlayerAppearancePreferences.skipButtonStyleKey: .string(NowPlayingSkipButtonStyle.standard.rawValue),
                 PlayerAppearancePreferences.showsAlbumInSubtitleKey: .bool(false),
+                PlayerTitleAreaPreferences.centersKey: .bool(false), PlayerTitleAreaPreferences.enlargesKey: .bool(false), PlayerTitleAreaPreferences.showsYearAndGenreKey: .bool(false),
                 PlayerAppearancePreferences.showsVolumeBarKey: .bool(true),
                 PlayerAppearancePreferences.volumeBarStyleKey: .string(NowPlayingVolumeBarStyle.matchesProgress.rawValue),
                 PlayerAppearancePreferences.progressStyleKey: .string(NowPlayingProgressStyle.standard.rawValue),
@@ -2188,6 +2179,7 @@ enum NowPlayingStylePreset: String, CaseIterable, Identifiable {
         PlayerAppearancePreferences.playButtonStyleKey: .string(NowPlayingPlayButtonStyle.filledCircle.rawValue),
         PlayerAppearancePreferences.skipButtonStyleKey: .string(NowPlayingSkipButtonStyle.standard.rawValue),
         PlayerAppearancePreferences.showsAlbumInSubtitleKey: .bool(PlayerAppearancePreferences.showsAlbumInSubtitleByDefault),
+        PlayerTitleAreaPreferences.centersKey: .bool(false), PlayerTitleAreaPreferences.enlargesKey: .bool(false), PlayerTitleAreaPreferences.showsYearAndGenreKey: .bool(false),
         PlayerAppearancePreferences.showsVolumeBarKey: .bool(PlayerAppearancePreferences.showsVolumeBarByDefault),
         PlayerAppearancePreferences.volumeBarStyleKey: .string(NowPlayingVolumeBarStyle.system.rawValue),
         PlayerAppearancePreferences.progressStyleKey: .string(NowPlayingProgressStyle.standard.rawValue),
@@ -2323,6 +2315,9 @@ private struct NowPlayingStylePresetSection: View {
     @AppStorage(PlayerAppearancePreferences.skipButtonStyleKey) private var skipStyle = ""
     @AppStorage(PlayerAppearancePreferences.showsAlbumInSubtitleKey)
     private var showsAlbum = PlayerAppearancePreferences.showsAlbumInSubtitleByDefault
+    @AppStorage(PlayerTitleAreaPreferences.centersKey) private var centersTitle = false
+    @AppStorage(PlayerTitleAreaPreferences.enlargesKey) private var enlargesTitle = false
+    @AppStorage(PlayerTitleAreaPreferences.showsYearAndGenreKey) private var showsYearAndGenre = false
     @AppStorage(PlayerAppearancePreferences.showsVolumeBarKey)
     private var showsVolumeBar = PlayerAppearancePreferences.showsVolumeBarByDefault
     @AppStorage(PlayerAppearancePreferences.volumeBarStyleKey) private var volumeStyle = ""
@@ -2343,7 +2338,7 @@ private struct NowPlayingStylePresetSection: View {
     var body: some View {
         // 只为让上面这些值参与这一次重画。
         let _ = (storage, playStyle, skipStyle, showsAlbum, showsVolumeBar, volumeStyle,
-                 progressStyle, progressGlows, progressMotion, progressArtworkColors,
+                 progressStyle, progressGlows, progressMotion, progressArtworkColors, centersTitle, enlargesTitle, showsYearAndGenre,
                  controlTint, artworkStyle, showsArtworkLyrics)
         let source = backdrop.settings.source
         Section {

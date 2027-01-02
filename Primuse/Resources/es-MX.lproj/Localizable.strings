@@ -2880,6 +2880,11 @@
 "player_volume_bar_description" = "Muestra el control deslizante de volumen en el reproductor. Otros controles llenan naturalmente el espacio disponible cuando está oculto.";
 "player_album_in_subtitle" = "Mostrar álbum bajo el título";
 "player_album_in_subtitle_description" = "Desactivado, la línea bajo el título solo muestra al artista, así un nombre de álbum largo ya no la recorta ni la desplaza. Al tocar la línea sigues yendo al álbum. Solo música; los audiolibros y podcasts siguen mostrando el libro o el programa.";
+"player_year_genre_title" = "Mostrar año y género";
+"player_year_genre_description" = "Aparecen debajo del artista en el reproductor de música. Toca el género para abrir su página en la biblioteca.";
+"player_title_centered_title" = "Centrar título y artista";
+"player_title_centered_description" = "Los botones junto al título se reparten a ambos lados. Se aplica al iPhone en vertical y al iPad.";
+"player_title_enlarged_title" = "Título de la canción más grande";
 "player_volume_style_title" = "Estilo de la barra de volumen";
 "player_volume_style_system" = "Sistema";
 "player_volume_style_matches_progress" = "Igual que el progreso";

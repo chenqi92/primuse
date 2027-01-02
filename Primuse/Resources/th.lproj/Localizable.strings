@@ -2880,6 +2880,11 @@
 "player_volume_bar_description" = "แสดงแถบเลื่อนระดับเสียงในเครื่องเล่น การควบคุมอื่นๆ จะเติมเต็มพื้นที่ว่างตามธรรมชาติเมื่อมันถูกซ่อน";
 "player_album_in_subtitle" = "แสดงอัลบั้มใต้ชื่อเพลง";
 "player_album_in_subtitle_description" = "เมื่อปิด บรรทัดใต้ชื่อเพลงจะแสดงเฉพาะศิลปิน ชื่ออัลบั้มยาวๆ จะไม่ทำให้บรรทัดถูกตัดหรือเลื่อนอีก แตะบรรทัดนี้ยังไปที่อัลบั้มได้เหมือนเดิม ใช้กับเพลงเท่านั้น หนังสือเสียงและพอดแคสต์ยังแสดงชื่อหนังสือหรือรายการ";
+"player_year_genre_title" = "แสดงปีและแนวเพลง";
+"player_year_genre_description" = "แสดงใต้ชื่อศิลปินในหน้าเล่นเพลง แตะแนวเพลงเพื่อเปิดหน้าของแนวนั้นในคลัง";
+"player_title_centered_title" = "จัดชื่อเพลงและศิลปินไว้ตรงกลาง";
+"player_title_centered_description" = "ปุ่มข้างชื่อเพลงจะแยกไปอยู่สองข้าง ใช้กับ iPhone แนวตั้งและ iPad";
+"player_title_enlarged_title" = "ชื่อเพลงใหญ่ขึ้น";
 "player_volume_style_title" = "รูปแบบแถบระดับเสียง";
 "player_volume_style_system" = "ระบบ";
 "player_volume_style_matches_progress" = "เหมือนแถบความคืบหน้า";

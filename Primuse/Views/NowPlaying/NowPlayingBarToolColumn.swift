@@ -325,3 +325,185 @@ struct NowPlayingPortraitInsets: Equatable {
         return insets
     }
 }
+
+// MARK: - 歌名那一块的可选样子
+
+/// 音乐播放页歌名那一块怎么摆(#732)。
+struct PlayerTitleAreaStyle {
+    var isCentered = false
+    var isEnlarged = false
+    var showsYearAndGenre = false
+
+    var horizontal: HorizontalAlignment { isCentered ? .center : .leading }
+    var alignment: Alignment { isCentered ? .center : .leading }
+
+    /// 大一号:沿用系统的字号档位,跟着「文字大小」一起变。
+    func titleFont(_ base: Font) -> Font {
+        guard isEnlarged else { return base }
+        if base == .title3 { return .title2 }
+        if base == .title2 { return .title }
+        return base == .title ? .largeTitle : base
+    }
+}
+
+/// 三项设置只在这里读,改了只重画歌名这一块,不牵动整个播放页。播放页和设置里的预览共用。
+struct PlayerTitleArea<Content: View>: View {
+    @AppStorage(PlayerTitleAreaPreferences.centersKey) private var centers = false
+    @AppStorage(PlayerTitleAreaPreferences.enlargesKey) private var enlarges = false
+    @AppStorage(PlayerTitleAreaPreferences.showsYearAndGenreKey) private var showsYearAndGenre = false
+    @ViewBuilder let content: (PlayerTitleAreaStyle) -> Content
+
+    var body: some View {
+        content(PlayerTitleAreaStyle(isCentered: centers, isEnlarged: enlarges, showsYearAndGenre: showsYearAndGenre))
+    }
+}
+
+/// 歌名旁边的按钮分几份:分级角标、歌名前面的、后面的,或全都排在后面。
+enum PlayerTitleRowPart {
+    case badge, leading, trailing, all
+
+    var includesLeading: Bool { self == .leading || self == .all }
+    var includesTrailing: Bool { self == .trailing || self == .all }
+}
+
+/// 歌名和它旁边的按钮。默认歌名靠前、按钮都在后面;居中时按钮分到两边,歌名对着整行居中。
+struct PlayerTitleRow<Title: View, Controls: View>: View {
+    let isCentered: Bool
+    @ViewBuilder let title: Title
+    @ViewBuilder let controls: (PlayerTitleRowPart) -> Controls
+
+    var body: some View {
+        if isCentered {
+            PlayerCenteredTitleLayout {
+                HStack(spacing: 4) { controls(.leading) }.fixedSize()
+                title
+                HStack(spacing: 4) {
+                    controls(.badge)
+                    controls(.trailing)
+                }
+                .fixedSize()
+            }
+        } else {
+            HStack(spacing: 8) {
+                title
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
+                controls(.badge)
+                HStack(spacing: 4) { controls(.all) }.fixedSize()
+            }
+        }
+    }
+}
+
+/// 前、中、后三块:中间那块对着整行居中,两边按宽的那一侧留一样的位置。
+struct PlayerCenteredTitleLayout: Layout {
+    var spacing: CGFloat = 8
+
+    /// 中间那块两侧各让出多少。
+    static func inset(leading: CGFloat, trailing: CGFloat, spacing: CGFloat) -> CGFloat {
+        let side = max(leading, trailing)
+        return side > 0 ? side + spacing : 0
+    }
+
+    private func middleProposal(width: CGFloat?, subviews: Subviews) -> ProposedViewSize {
+        let inset = Self.inset(leading: subviews[0].sizeThatFits(.unspecified).width,
+                               trailing: subviews[2].sizeThatFits(.unspecified).width, spacing: spacing)
+        return ProposedViewSize(width: width.map { max(0, $0 - inset * 2) }, height: nil)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 3 else { return .zero }
+        let sides = [subviews[0], subviews[2]].map { $0.sizeThatFits(.unspecified) }
+        let middle = subviews[1].sizeThatFits(middleProposal(width: proposal.width, subviews: subviews))
+        let inset = Self.inset(leading: sides[0].width, trailing: sides[1].width, spacing: spacing)
+        return CGSize(width: proposal.width ?? middle.width + inset * 2, height: max(middle.height, sides[0].height, sides[1].height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+                          proposal: middleProposal(width: bounds.width, subviews: subviews))
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+    }
+}
+
+/// 艺人下面的「年份 · 流派」。点流派收起播放页、打开资料库里这个流派的页面;有几个流派时先让人选。
+/// 打开这一项以后,没有这两样标签的歌也留着这一行的高度,切歌时封面不会忽大忽小。
+struct PlayerYearGenreRow: View {
+    let line: PlayerYearGenreLine?
+    /// 预览里、不在资料库里的歌只写字,点不开。
+    let opensGenre: Bool
+    let appearance: NowPlayingAppearance
+    let style: PlayerTitleAreaStyle
+    #if os(iOS)
+    @Environment(\.playerNavigationAction) private var openAppPage
+    #endif
+
+    private var openGenre: ((LibraryGenre) -> Void)? {
+        #if os(iOS)
+        guard opensGenre, let openAppPage else { return nil }
+        return { openAppPage(.genre($0)) }
+        #else
+        return nil
+        #endif
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let year = line?.year {
+                Text(verbatim: year).fixedSize()
+                if line?.genreText != nil { Text(verbatim: "·").accessibilityHidden(true) }
+            }
+            if let line, let text = line.genreText {
+                genres(line.genres, text: text)
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(appearance.tertiary)
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: style.alignment)
+        .pmAnimation(.trackChange, value: line)
+    }
+
+    @ViewBuilder
+    private func genres(_ genres: [LibraryGenre], text: String) -> some View {
+        let label = Text(verbatim: text)
+            .foregroundStyle(appearance.secondary)
+            .frame(minHeight: 28)
+            .contentShape(Rectangle())
+        if let openGenre, genres.count == 1 {
+            Button { openGenre(genres[0]) } label: { label }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("player.genre")
+        } else if let openGenre {
+            Menu {
+                ForEach(genres) { genre in
+                    Button { openGenre(genre) } label: { Label(genre.name, systemImage: "tag") }
+                }
+            } label: { label }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("player.genre")
+        } else {
+            label
+        }
+    }
+}
+
+#if os(iOS)
+/// 从播放页去 App 里的哪一页。
+enum PlayerNavigationDestination {
+    case search, settings, genre(LibraryGenre)
+}
+
+private struct PlayerNavigationActionKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (PlayerNavigationDestination) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var playerNavigationAction: (@MainActor (PlayerNavigationDestination) -> Void)? {
+        get { self[PlayerNavigationActionKey.self] }
+        set { self[PlayerNavigationActionKey.self] = newValue }
+    }
+}
+#endif

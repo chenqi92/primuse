@@ -3720,6 +3720,11 @@
 "player_volume_bar_description" = "在播放器中显示音量条。隐藏后，其他控件会自然填充空出的空间。";
 "player_album_in_subtitle" = "歌名下显示专辑名";
 "player_album_in_subtitle_description" = "关掉后歌名下面只写艺人，长专辑名不会再把这一行挤得截断或滚动；点这一行照样能去专辑。只管音乐，有声书和播客照旧写书名、节目名。";
+"player_year_genre_title" = "显示年份和流派";
+"player_year_genre_description" = "写在音乐播放页的艺人下面。点流派可以打开资料库里这个流派的页面。";
+"player_title_centered_title" = "歌名和艺人居中";
+"player_title_centered_description" = "歌名旁边的按钮分到歌名两边。用于 iPhone 竖屏和 iPad。";
+"player_title_enlarged_title" = "歌名大一号";
 "player_volume_style_title" = "音量条样式";
 "player_volume_style_system" = "系统样式";
 "player_volume_style_matches_progress" = "跟进度条一致";

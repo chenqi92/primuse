@@ -1863,7 +1863,7 @@ struct ContentView: View {
             .zIndex(2)
         }
         .environment(\.playerNavigationAction) { destination in
-            if destination == .search { openSearch() } else { openSettings() }
+            navigateFromPlayer(to: destination)
         }
         // iPhone Duo 合上、展开时整屏做一次归位（模糊、沿开合方向拉伸后回到原样），播放页也在里面。
         .pmScreenChangeTransition()
@@ -2304,7 +2304,7 @@ struct ContentView: View {
         showNowPlaying = true
     }
 
-    private func openLibraryDeepLink(_ link: LibraryDeepLink) {
+    func openLibraryDeepLink(_ link: LibraryDeepLink) {
         TapTargetReplacement.note() // 首页的资料库卡片、播放页的专辑和歌手换到资料库里的一页,那里一点就播。
         selectTab(1)
         if navigationMode == .minimal, let section = MinimalNavigationPolicy.section(for: link) {

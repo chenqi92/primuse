@@ -3615,6 +3615,11 @@
 "player_volume_bar_description" = "プレーヤーに音量スライダーを表示します。非表示にすると、ほかのコントロールが空いた領域を自然に使用します。";
 "player_album_in_subtitle" = "曲名の下にアルバム名を表示";
 "player_album_in_subtitle_description" = "オフにすると曲名の下にはアーティストだけを表示し、長いアルバム名で行が切れたりスクロールしたりしなくなります。この行をタップすれば今までどおりアルバムへ移動できます。音楽のみが対象で、オーディオブックとポッドキャストは書名や番組名を表示します。";
+"player_year_genre_title" = "年とジャンルを表示";
+"player_year_genre_description" = "ミュージック再生画面のアーティスト名の下に表示します。ジャンルをタップすると、ライブラリのそのジャンルのページが開きます。";
+"player_title_centered_title" = "曲名とアーティストを中央に配置";
+"player_title_centered_description" = "曲名の横のボタンは左右に分かれます。iPhoneの縦向きとiPadに適用されます。";
+"player_title_enlarged_title" = "曲名を大きく表示";
 "player_volume_style_title" = "音量バーのスタイル";
 "player_volume_style_system" = "システム";
 "player_volume_style_matches_progress" = "再生バーと同じ";

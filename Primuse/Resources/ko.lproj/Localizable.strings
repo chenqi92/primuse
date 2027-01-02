@@ -3614,6 +3614,11 @@
 "player_volume_bar_description" = "플레이어에 음량 슬라이더를 표시합니다. 숨기면 다른 컨트롤이 사용 가능한 공간을 자연스럽게 채웁니다.";
 "player_album_in_subtitle" = "제목 아래 앨범 이름 표시";
 "player_album_in_subtitle_description" = "끄면 제목 아래에 아티스트만 표시되어 긴 앨범 이름 때문에 줄이 잘리거나 스크롤되지 않습니다. 이 줄을 탭하면 여전히 앨범으로 이동합니다. 음악에만 적용되며 오디오북과 팟캐스트는 책 제목이나 프로그램 이름을 그대로 표시합니다.";
+"player_year_genre_title" = "연도와 장르 표시";
+"player_year_genre_description" = "음악 재생 화면의 아티스트 아래에 표시합니다. 장르를 탭하면 보관함에서 해당 장르 페이지가 열립니다.";
+"player_title_centered_title" = "곡 제목과 아티스트 가운데 정렬";
+"player_title_centered_description" = "제목 옆 버튼은 양쪽으로 나뉩니다. iPhone 세로 화면과 iPad에 적용됩니다.";
+"player_title_enlarged_title" = "곡 제목 크게 표시";
 "player_volume_style_title" = "볼륨 막대 스타일";
 "player_volume_style_system" = "시스템";
 "player_volume_style_matches_progress" = "진행 막대와 같게";

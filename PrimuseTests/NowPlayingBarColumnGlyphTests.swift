@@ -123,3 +123,152 @@ final class NowPlayingBarColumnGlyphTests: XCTestCase {
         )
     }
 }
+
+/// 音乐播放页歌名那一块的可选样子(#732):默认和原来一样;居中时歌名对着整行居中,不压到两边的按钮。
+@MainActor
+final class PlayerTitleAreaTests: XCTestCase {
+    private let width: CGFloat = 340
+    private let appearance = NowPlayingAppearance(colorScheme: .dark, contrast: .standard)
+
+    private func makeDefaults() throws -> UserDefaults {
+        let suite = "PlayerTitleAreaTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        return defaults
+    }
+
+    /// 画出来的部分横着从哪儿到哪儿。
+    private func span(_ view: some View) throws -> ClosedRange<CGFloat> {
+        let scale: CGFloat = 2
+        let renderer = ImageRenderer(content: view.frame(width: width, height: 60))
+        renderer.scale = scale
+        let image = try XCTUnwrap(renderer.cgImage)
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        try pixels.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(
+                data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        let inked = (0..<image.width).filter { x in
+            (0..<image.height).contains { pixels[($0 * image.width + x) * 4 + 3] > 64 }
+        }
+        let first = try XCTUnwrap(inked.first, "什么都没画出来")
+        let last = try XCTUnwrap(inked.last)
+        return CGFloat(first) / scale...CGFloat(last + 1) / scale
+    }
+
+    /// 喜欢一颗在前,MV 与更多两颗在后;`inked` 说只看哪一块画在哪儿。
+    private func row(isCentered: Bool, titleWidth: CGFloat?, inksTitle: Bool, buttons: Int = 3) -> some View {
+        PlayerTitleRow(isCentered: isCentered) {
+            Color.white.opacity(inksTitle ? 1 : 0)
+                .frame(width: titleWidth, height: 20)
+                .frame(maxWidth: titleWidth == nil ? .infinity : nil)
+        } controls: { part in
+            let key = Color.white.opacity(inksTitle ? 0 : 1).frame(width: 44, height: 44)
+            if part.includesTrailing, buttons > 2 { key }
+            if part.includesLeading, buttons > 0 { key }
+            if part.includesTrailing, buttons > 1 { key }
+        }
+    }
+
+    func testTitleStaysLeadingByDefault() throws {
+        let title = try span(row(isCentered: false, titleWidth: 80, inksTitle: true))
+        XCTAssertEqual(title.lowerBound, 0, accuracy: 0.5)
+        let keys = try span(row(isCentered: false, titleWidth: 80, inksTitle: false))
+        XCTAssertEqual(keys.upperBound, width, accuracy: 0.5)
+        XCTAssertEqual(keys.upperBound - keys.lowerBound, 44 * 3 + 4 * 2, accuracy: 0.5, "三颗按钮都排在后面")
+    }
+
+    func testCenteredTitleSitsInTheMiddleOfTheWholeRow() throws {
+        for buttons in 0...3 {
+            let title = try span(row(isCentered: true, titleWidth: 80, inksTitle: true, buttons: buttons))
+            XCTAssertEqual((title.lowerBound + title.upperBound) / 2, width / 2, accuracy: 0.5, "\(buttons) 颗按钮")
+        }
+        let keys = try span(row(isCentered: true, titleWidth: 80, inksTitle: false))
+        XCTAssertEqual(keys.lowerBound, 0, accuracy: 0.5)
+        XCTAssertEqual(keys.upperBound, width, accuracy: 0.5)
+    }
+
+    /// 从右到左的界面里两边的按钮跟着对调。
+    func testCenteredRowMirrorsInRightToLeftLayouts() throws {
+        let only = row(isCentered: true, titleWidth: 80, inksTitle: false, buttons: 1)
+        let ltr = try span(only)
+        XCTAssertEqual(ltr.lowerBound, 0, accuracy: 0.5)
+        XCTAssertEqual(ltr.upperBound, 44, accuracy: 0.5)
+        let rtl = try span(only.environment(\.layoutDirection, .rightToLeft))
+        XCTAssertEqual(rtl.lowerBound, width - 44, accuracy: 0.5)
+        XCTAssertEqual(rtl.upperBound, width, accuracy: 0.5)
+    }
+
+    /// 长歌名占满中间,两边让出较宽那一侧的按钮。
+    func testLongCenteredTitleKeepsClearOfTheButtons() throws {
+        let title = try span(row(isCentered: true, titleWidth: nil, inksTitle: true))
+        let side: CGFloat = 44 * 2 + 4 + 8
+        XCTAssertEqual(title.lowerBound, side, accuracy: 0.5)
+        XCTAssertEqual(title.upperBound, width - side, accuracy: 0.5)
+        let alone = try span(row(isCentered: true, titleWidth: nil, inksTitle: true, buttons: 0))
+        XCTAssertEqual(alone.upperBound - alone.lowerBound, width, accuracy: 0.5)
+    }
+
+    func testMarqueeTextCentersOnlyWhenAsked() throws {
+        func text(_ isCentered: Bool) -> some View {
+            MarqueeText(text: "Boats", font: .title3, isCentered: isCentered).foregroundStyle(.white)
+        }
+        XCTAssertEqual(try span(text(false)).lowerBound, 0, accuracy: 3)
+        let centered = try span(text(true))
+        XCTAssertEqual((centered.lowerBound + centered.upperBound) / 2, width / 2, accuracy: 3)
+    }
+
+    func testOptionsStartOffAndReachTheTitleArea() throws {
+        let defaults = try makeDefaults()
+        final class Seen { var style: PlayerTitleAreaStyle? }
+        func style() throws -> PlayerTitleAreaStyle {
+            let seen = Seen()
+            let area = PlayerTitleArea { style in
+                let _ = (seen.style = style)
+                Color.white.frame(width: 4, height: 4)
+            }
+            XCTAssertNotNil(ImageRenderer(content: area.defaultAppStorage(defaults)).cgImage)
+            return try XCTUnwrap(seen.style)
+        }
+        let off = try style()
+        XCTAssertFalse(off.isCentered || off.isEnlarged || off.showsYearAndGenre)
+        XCTAssertEqual(off.titleFont(.title3), .title3)
+        for key in PlayerTitleAreaPreferences.keys { defaults.set(true, forKey: key) }
+        let on = try style()
+        XCTAssertTrue(on.isCentered && on.isEnlarged && on.showsYearAndGenre)
+        XCTAssertEqual(on.titleFont(.title3), .title2)
+        XCTAssertEqual(on.titleFont(.title2), .title)
+    }
+
+    /// 有没有年份、流派这一行都一样高,切歌时封面不跟着变大变小。
+    func testYearAndGenreRowKeepsItsHeight() {
+        func height(_ line: PlayerYearGenreLine?) -> CGFloat {
+            UIHostingController(rootView: PlayerYearGenreRow(
+                line: line, opensGenre: true, appearance: appearance, style: PlayerTitleAreaStyle(showsYearAndGenre: true)
+            )
+            .environment(\.playerNavigationAction) { _ in })
+            .sizeThatFits(in: CGSize(width: width, height: 200)).height
+        }
+        let full = height(PlayerYearGenreLine(year: 2018, genreNames: ["Folk"]))
+        XCTAssertGreaterThan(full, 0)
+        XCTAssertEqual(height(PlayerYearGenreLine(year: 2018, genreNames: ["Folk", "Ambient"])), full)
+        XCTAssertEqual(height(PlayerYearGenreLine(year: 2018, genreNames: [])), full)
+        XCTAssertEqual(height(PlayerYearGenreLine(year: nil, genreNames: [])), full)
+        XCTAssertEqual(height(nil), full)
+    }
+
+    /// 「简洁」「Primuse 默认」两套一键样式都把这三项关掉,恢复时放回原来的选择。
+    func testStylePresetsTurnTheOptionsOffAndRestoreThem() throws {
+        let defaults = try makeDefaults()
+        let backdrop = PlayerBackdropSettingsStore(defaults: defaults, registersWithCloud: false)
+        for key in PlayerTitleAreaPreferences.keys { defaults.set(true, forKey: key) }
+        XCTAssertFalse(NowPlayingStylePreset.standard.matches(defaults: defaults, backdropSource: backdrop.settings.source))
+        NowPlayingStylePresetApplier.apply(.concise, defaults: defaults, backdrop: backdrop)
+        for key in PlayerTitleAreaPreferences.keys { XCTAssertFalse(defaults.bool(forKey: key), key) }
+        NowPlayingStylePresetApplier.restore(defaults: defaults, backdrop: backdrop)
+        for key in PlayerTitleAreaPreferences.keys { XCTAssertTrue(defaults.bool(forKey: key), key) }
+    }
+}

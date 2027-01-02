@@ -60,6 +60,27 @@ final class LibraryPagesU6aReleasedTests: LibraryReleasedTwinTestCase {
         assertNoLoadAndNoArrayRead(library, since: before, "genres while released")
     }
 
+    /// 播放页歌名下面那一行点开的流派(#732),和从流派列表点进去的是同一个:id、名字、数量、代表歌曲都一样。
+    func testGenresOpenedFromThePlayerAreTheOnesInTheList() async throws {
+        let prefix = "u6a-player-genre"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix))
+        await library.waitForCatalogMirror()
+        let listed = try await library.loadCatalogGenres()
+        var opened = Set<String>()
+        // 环境音、有声书不进流派页,播放页也不给它们显示这一行。
+        for song in library.musicSongs {
+            for genre in PlayerYearGenreLine(song: song).genres where opened.insert(genre.id).inserted {
+                let target = await library.genreForOpening(genre, waitingAtMost: 30)
+                XCTAssertEqual(target, listed.first { $0.id == genre.id }, genre.name)
+                XCTAssertEqual(LibraryDeepLink.genre(target).landingSection, .genres)
+            }
+        }
+        XCTAssertEqual(opened, Set(listed.map(\.id)))
+        let gone = LibraryGenre(id: "no-such-genre", name: "Gone", songCount: 0, albumCount: 0, representativeSongIDs: [])
+        let reopened = await library.genreForOpening(gone)
+        XCTAssertEqual(reopened, gone)
+    }
+
     /// 流派页的专辑次序:新的年份在前,同年按标题。
     private static func pageOrder(_ albums: [Album]) -> [String] {
         albums.sorted { lhs, rhs in

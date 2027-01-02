@@ -13,3 +13,35 @@ public enum PlayerDisplayTitlePolicy {
         return fileTitle
     }
 }
+
+/// 音乐播放页歌名那一块的可选样子(#732)。三项默认都关,和原来一样。
+public enum PlayerTitleAreaPreferences {
+    public static let centersKey = "playerTitleCentered"
+    public static let enlargesKey = "playerTitleEnlarged"
+    public static let showsYearAndGenreKey = "playerShowsYearAndGenre"
+
+    public static let keys = [centersKey, enlargesKey, showsYearAndGenreKey]
+}
+
+/// 艺人下面那一行「年份 · 流派」。两样都没有标签时是空的。
+public struct PlayerYearGenreLine: Equatable, Sendable {
+    public let year: String?
+    /// 一首歌可以属于几个流派,拆法和资料库的流派页一样,点开的就是那一页。
+    public let genres: [LibraryGenre]
+
+    public init(song: Song) {
+        self.init(year: song.year, genreNames: GenreTagValues.browseNames(for: song))
+    }
+
+    public init(year: Int?, genreNames: [String]) {
+        self.year = year.flatMap { $0 > 0 ? String($0) : nil }
+        genres = genreNames.map { name in
+            LibraryGenre(id: LibraryGenreIndexBuilder.normalizedID(for: name), name: name,
+                         songCount: 0, albumCount: 0, representativeSongIDs: [])
+        }
+    }
+
+    public var genreText: String? {
+        genres.isEmpty ? nil : genres.map(\.name).joined(separator: ", ")
+    }
+}

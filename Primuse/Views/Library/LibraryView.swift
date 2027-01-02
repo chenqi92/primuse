@@ -523,15 +523,6 @@ enum LibraryDebugNavigation {
 }
 #endif
 
-enum LibraryDeepLink: Equatable, Sendable {
-    case root
-    case section(LibrarySection)
-    case album(Album)
-    case artist(Artist)
-    case playlist(Playlist)
-    case song(String)
-}
-
 typealias LibraryPinKind = QuickAccessPinKind
 typealias LibraryPinReference = QuickAccessPinReference
 
@@ -2279,6 +2270,7 @@ struct LibraryView: View {
         case .album(let album): appendMinimalSectionBeneathDetail(.albums, to: &path); path.append(album)
         case .artist(let artist): appendMinimalSectionBeneathDetail(.artists, to: &path); path.append(artist)
         case .playlist(let playlist): appendMinimalSectionBeneathDetail(.playlists, to: &path); path.append(playlist)
+        case .genre(let genre): appendMinimalSectionBeneathDetail(.genres, to: &path); path.append(genre)
         case .song(let songID):
             songLocationRequest = SongLibraryLocationRequest(songID: songID)
             persistedPageID = "section:\(LibrarySection.songs.rawValue)"; path.append(LibrarySection.songs); onActiveSectionChange(.songs)
