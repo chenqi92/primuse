@@ -1597,6 +1597,7 @@
 "metadata_writeback_error_remote_verification" = "The file downloaded after writeback did not match the verified upload.";
 "metadata_writeback_error_embedded_verification_format" = "The updated audio file failed embedded metadata verification (%@).";
 "metadata_writeback_error_stage_format" = "%@: %@ failed: %@";
+"metadata_writeback_error_original_kept_format" = "The source did not confirm that the file was replaced. The original was not deleted. If the song is missing or has changed, look for this hidden file:\n%@";
 "metadata_writeback_error_readback_format" = "%@: the file downloaded after writeback did not match the verified upload. The remote change could not be verified.";
 "metadata_writeback_stage_inspect" = "source revision check";
 "metadata_writeback_stage_download" = "source download";

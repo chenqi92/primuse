@@ -413,10 +413,13 @@ public enum SourceFileMovePlan {
         cueReferences: [String: [String]] = [:],
         sourceType: MusicSourceType = .local
     ) throws -> [Move] {
-        guard let audio = sourceEntries.first(where: { $0.path == audioPath && !$0.isDirectory }) else {
+        guard let audio = sourceEntries.first(where: { isSameFile($0.path, audioPath) && !$0.isDirectory }) else {
             throw Failure.missingFile
         }
-        for cue in sourceEntries where !cue.isDirectory && (cue.name as NSString).pathExtension.lowercased() == "cue" {
+        let cues = sourceEntries.filter { !$0.isDirectory && ($0.name as NSString).pathExtension.lowercased() == "cue" }
+        // 名字只差 Unicode 写法的两张 CUE 在 `cueReferences` 里挤成一条，被盖掉的那张提到了谁就不知道了。
+        guard Set(cues.map(\.path)).count == cues.count else { throw Failure.cue }
+        for cue in cues {
             guard let references = cueReferences[cue.path] else { throw Failure.cue }
             for reference in references {
                 let path = reference.replacingOccurrences(of: "\\", with: "/")
@@ -432,7 +435,7 @@ public enum SourceFileMovePlan {
 
         let stem = key(SourceFileBrowserPolicy.stem(of: audio.name))
         let otherStems = Set(sourceEntries.compactMap { entry -> String? in
-            guard entry.path != audioPath, !entry.isDirectory,
+            guard !isSameFile(entry.path, audioPath), !entry.isDirectory,
                   SourceFileBrowserPolicy.isAudioFileName(entry.name) else { return nil }
             return key(SourceFileBrowserPolicy.stem(of: entry.name))
         })
@@ -451,6 +454,12 @@ public enum SourceFileMovePlan {
             }
         }
         return result
+    }
+
+    /// 挑的是哪一个文件，按字节比：é 写成一个字符还是两个，在很多服务器上是两个文件，`String` 的 `==` 却当成一个。
+    /// 撞名、歌词归谁、CUE 提到谁仍按宽松的比，宁可多拦、多留；另一种写法的同名文件也是歌，挑附件时照样跳过。
+    private static func isSameFile(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.utf8.elementsEqual(rhs.utf8)
     }
 
     private static func sidecarOwners(of name: String) -> [String] {

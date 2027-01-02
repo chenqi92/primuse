@@ -208,6 +208,9 @@ enum TagMetadataWritebackCoordinator {
             func recordFailure(_ error: any Error) {
                 if case EmbeddedMetadataCoordinatedWritebackError.remoteVerificationFailed(_, true) = error {
                     report.setDisposition(.failed(error.localizedDescription), for: changed, replacementUnverified: true)
+                } else if error is EmbeddedMetadataRecoveryError {
+                    // 那个名字上现在是什么说不准，不进补写清单：过后自动再写，可能写进别人的文件。
+                    report.setDisposition(.failed(error.localizedDescription), for: changed, replacementUnverified: true)
                 } else if let error = error as? EmbeddedMetadataReplacementReadbackError {
                     var relocated = original
                     relocated.filePath = error.filePath

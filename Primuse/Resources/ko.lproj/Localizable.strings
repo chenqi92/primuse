@@ -132,6 +132,7 @@
 "metadata_writeback_error_remote_verification" = "쓰기 후 다시 내려받은 파일이 검증된 업로드와 일치하지 않습니다.";
 "metadata_writeback_error_embedded_verification_format" = "업데이트된 오디오 파일이 내장 메타데이터 검증을 통과하지 못했습니다(%@).";
 "metadata_writeback_error_stage_format" = "%@: %@ 실패: %@";
+"metadata_writeback_error_original_kept_format" = "소스에서 파일이 교체되었는지 확인하지 못했습니다. 원본은 삭제되지 않았습니다. 곡이 없거나 내용이 다르면 다음 숨김 파일을 찾아보세요:\n%@";
 "metadata_writeback_error_readback_format" = "%@: 쓰기 후 다시 받은 파일이 검증된 업로드 내용과 일치하지 않습니다.";
 "metadata_writeback_stage_inspect" = "원본 파일 버전 확인";
 "metadata_writeback_stage_download" = "원본 파일 다운로드";

@@ -132,6 +132,7 @@
 "metadata_writeback_error_remote_verification" = "Die nach dem Zurückschreiben geladene Datei stimmt nicht mit dem geprüften Upload überein.";
 "metadata_writeback_error_embedded_verification_format" = "Die aktualisierte Audiodatei hat die Prüfung der eingebetteten Metadaten nicht bestanden (%@).";
 "metadata_writeback_error_stage_format" = "%@: %@ fehlgeschlagen: %@";
+"metadata_writeback_error_original_kept_format" = "Die Quelle hat nicht bestätigt, dass die Datei ersetzt wurde. Das Original wurde nicht gelöscht. Falls der Titel fehlt oder sich geändert hat, suche nach dieser versteckten Datei:\n%@";
 "metadata_writeback_error_readback_format" = "%@: Die nach dem Zurückschreiben geladene Datei stimmt nicht mit dem geprüften Upload überein.";
 "metadata_writeback_stage_inspect" = "Prüfung der Quelldateiversion";
 "metadata_writeback_stage_download" = "Download der Quelldatei";

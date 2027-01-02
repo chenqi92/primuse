@@ -308,6 +308,64 @@ struct SourceFileMovePlanTests {
         #expect(throws: SourceFileMovePlan.Failure.cue) { try plan(fileName: "disc\\clip.mp3", type: .sftp) }
     }
 
+    /// é 写成一个字符还是两个，在很多服务器上是两个文件，`String` 的 `==` 却分不出来：下面都按字节比。
+    private func bytes(_ path: String) -> [UInt8] { Array(path.utf8) }
+
+    @Test("Names that differ only in Unicode form are two files, in either listing order",
+          arguments: [false, true], [false, true])
+    func unicodeTwins(asksForComposed: Bool, listsComposedFirst: Bool) throws {
+        let composed = file("Caf\u{E9}.flac"), decomposed = file("Cafe\u{301}.flac")
+        let (asked, other) = asksForComposed ? (composed, decomposed) : (decomposed, composed)
+        let songs = listsComposedFirst ? [composed, decomposed] : [decomposed, composed]
+        for shared in ["Caf\u{E9}.lrc", "Cafe\u{301}-cover.jpg"].map({ file($0) }) {
+            func plan(_ entries: [SourceFileBrowserPolicy.Entry], taken: [String] = []) throws -> [SourceFileMovePlan.Move] {
+                try SourceFileMovePlan.moves(audioPath: asked.path, sourceEntries: entries,
+                                             destinationDirectory: "/音乐/陈试声", destinationNames: taken)
+            }
+            let steps = try plan(songs + [shared])
+            #expect(steps.map { bytes($0.from) } == [asked, shared].map { bytes($0.path) })
+            #expect(steps.map { bytes($0.to) } == [asked, shared].map { bytes("/音乐/陈试声/" + $0.name) })
+            #expect(steps.map(\.keepsOriginal) == [false, true], "the other song still uses it")
+
+            // 要的那个不在列表里，不能拿另一个顶上；列表是旧的、它其实还在，也一样先不动。
+            #expect(throws: SourceFileMovePlan.Failure.missingFile) { try plan([other, shared]) }
+            #expect(try plan([asked, shared]).map(\.keepsOriginal) == [false, false])
+            // 目标里有另一种写法的同名文件：照旧算撞名。
+            #expect(throws: SourceFileMovePlan.Failure.collision(asked.name)) { try plan(songs, taken: [other.name]) }
+        }
+        // `.stem.mp4` 的扩展名像 MV，但它是另一首歌，不当成这一首的附件。
+        let stems = songs.map { file($0.name.replacingOccurrences(of: ".flac", with: ".stem.mp4")) }
+        let wanted = asked.path.replacingOccurrences(of: ".flac", with: ".stem.mp4")
+        let steps = try SourceFileMovePlan.moves(audioPath: wanted, sourceEntries: stems, destinationDirectory: "/", destinationNames: [])
+        #expect(steps.map { bytes($0.from) } == [bytes(wanted)])
+    }
+
+    @Test("Two CUE sheets whose names differ only in Unicode form can't vouch for each other")
+    func unicodeTwinSheets() throws {
+        let sheets = [file("Caf\u{E9}.cue"), file("Cafe\u{301}.cue")]
+        for (listed, references) in [(sheets, ["纸船.flac", "别的.flac"]), (sheets.reversed(), ["纸船.flac", "别的.flac"])] {
+            // 按路径记的字典里两张挤成一条，后读的盖掉先读的。
+            var cueReferences: [String: [String]] = [:]
+            for (sheet, reference) in zip(listed, references) { cueReferences[sheet.path] = [reference] }
+            #expect(throws: SourceFileMovePlan.Failure.cue) {
+                try SourceFileMovePlan.moves(
+                    audioPath: "/音乐/华语/纸船.flac", sourceEntries: [file("纸船.flac")] + listed,
+                    destinationDirectory: "/", destinationNames: [], cueReferences: cueReferences, sourceType: .smb
+                )
+            }
+        }
+        // 只有一张时照旧：提到这首歌的哪种写法都不动。
+        for reference in ["Caf\u{E9}.flac", "Cafe\u{301}.flac"] {
+            #expect(throws: SourceFileMovePlan.Failure.cue) {
+                try SourceFileMovePlan.moves(
+                    audioPath: "/音乐/华语/Caf\u{E9}.flac", sourceEntries: [file("Caf\u{E9}.flac"), sheets[0]],
+                    destinationDirectory: "/", destinationNames: [],
+                    cueReferences: [sheets[0].path: [reference]], sourceType: .smb
+                )
+            }
+        }
+    }
+
     @Test("Folders can't move into themselves or back where they are")
     func folderTargets() {
         #expect(SourceFileMovePlan.canMoveFolder("/音乐/华语", into: "/音乐/流行"))

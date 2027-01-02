@@ -205,11 +205,11 @@ struct SourceFolderOperations {
                 var rollback = applied
                 // A lost MOVE reply can arrive after the server has already renamed the file.
                 if let step = unconfirmed, !step.keepsOriginal,
-                   let original = sourceEntries.first(where: { $0.path == step.from }),
+                   let original = sourceEntries.first(where: { $0.path.utf8.elementsEqual(step.from.utf8) }),
                    let mtime = original.modifiedDate,
                    let sourceListing = try? await listing(parent),
-                   !sourceListing.contains(where: { $0.path == step.from }),
-                   let target = try? await listing(destination).first(where: { $0.path == step.to }),
+                   !sourceListing.contains(where: { $0.path.utf8.elementsEqual(step.from.utf8) }),
+                   let target = try? await listing(destination).first(where: { $0.path.utf8.elementsEqual(step.to.utf8) }),
                    target.size == original.size, target.modifiedDate == mtime {
                     rollback.append(step)
                 }
@@ -224,8 +224,8 @@ struct SourceFolderOperations {
                     } catch {
                         // The reverse MOVE can also succeed without its acknowledgement.
                         if !step.keepsOriginal,
-                           let originals = try? await listing(parent), originals.contains(where: { $0.path == step.from }),
-                           let targets = try? await listing(destination), !targets.contains(where: { $0.path == step.to }) {
+                           let originals = try? await listing(parent), originals.contains(where: { $0.path.utf8.elementsEqual(step.from.utf8) }),
+                           let targets = try? await listing(destination), !targets.contains(where: { $0.path.utf8.elementsEqual(step.to.utf8) }) {
                             continue
                         }
                         leftOnTarget.append(step)
@@ -330,7 +330,11 @@ struct SourceFolderOperations {
             throw SourceFolderActionHoldError.libraryNotReady
         }
         guard let found else { throw SourceFolderActionHoldError.libraryNotReady }
-        return zip(library.admittingStoredSongs(found), found).map { $0 ?? $1 }
+        let tracks = zip(library.admittingStoredSongs(found), found).map { $0 ?? $1 }
+        guard tracks.allSatisfy({ $0.sourceID == sourceID && $0.filePath.utf8.elementsEqual(path.utf8) }) else {
+            throw SourceFolderActionHoldError.libraryNotReady
+        }
+        return tracks
     }
 
     /// 这个目录下的歌。整个源走一遍,在主线程外做;排队还没写进目录的改动算在内,不用等写完。

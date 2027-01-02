@@ -44,6 +44,8 @@ public enum SMBLocationFailurePolicy {
     public enum FirstFailureAction: Equatable, Sendable {
         /// 换一个新会话再试一次。
         case reconnectAndRetry
+        /// 断开出错的连接，保留第一次失败，不再对同一路径发起操作。
+        case invalidateAndFail
         /// 不重连，直接报这个位置读不了（之前已经证实过）。
         case failUnreadable
         /// 不重连，按原来的错误报出去。
@@ -80,12 +82,14 @@ public enum SMBLocationFailurePolicy {
     public static func firstFailure(
         errorDomain: String,
         errorCode: Int,
+        operation: String? = nil,
         coolingDown: Bool
     ) -> FirstFailureAction {
-        if isEmptyReply(errorDomain: errorDomain, errorCode: errorCode) {
-            return coolingDown ? .failUnreadable : .reconnectAndRetry
-        }
-        return isTransport(errorDomain: errorDomain, errorCode: errorCode) ? .reconnectAndRetry : .fail
+        let empty = isEmptyReply(errorDomain: errorDomain, errorCode: errorCode)
+        guard empty || isTransport(errorDomain: errorDomain, errorCode: errorCode) else { return .fail }
+        // 请求超时时服务端可能已经删完了，再请求一次可能删掉后来放到同名位置的文件或目录。
+        if operation == "delete" { return .invalidateAndFail }
+        return empty && coolingDown ? .failUnreadable : .reconnectAndRetry
     }
 
     /// 换了新会话之后的那一次又失败了。`firstWasEmptyReply`：第一次是不是 ENODATA。

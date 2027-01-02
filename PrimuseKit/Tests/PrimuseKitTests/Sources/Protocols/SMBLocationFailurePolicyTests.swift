@@ -7,6 +7,23 @@ struct SMBLocationFailurePolicyTests {
     private let posix = NSPOSIXErrorDomain
     private func code(_ value: POSIXErrorCode) -> Int { Int(value.rawValue) }
 
+    @Test("A lost reply never replays a deletion at a potentially reused path")
+    func lostReplyAfterDelete() {
+        for failure in [POSIXErrorCode.ETIMEDOUT, .ENODATA, .ECONNRESET, .EPIPE, .ENOTCONN] {
+            for cooling in [false, true] {
+                #expect(SMBLocationFailurePolicy.firstFailure(
+                    errorDomain: posix, errorCode: code(failure), operation: "delete", coolingDown: cooling
+                ) == .invalidateAndFail)
+            }
+            #expect(SMBLocationFailurePolicy.firstFailure(
+                errorDomain: posix, errorCode: code(failure), operation: "read", coolingDown: false
+            ) == .reconnectAndRetry)
+        }
+        #expect(SMBLocationFailurePolicy.firstFailure(
+            errorDomain: posix, errorCode: code(.EACCES), operation: "delete", coolingDown: false
+        ) == .fail)
+    }
+
     @Test("An empty reply reconnects once, but not while the location is cooling down")
     func emptyReplyReconnectsOnlyOutsideCooldown() {
         #expect(SMBLocationFailurePolicy.firstFailure(

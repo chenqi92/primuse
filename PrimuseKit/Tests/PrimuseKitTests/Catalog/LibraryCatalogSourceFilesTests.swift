@@ -7,6 +7,25 @@ import Testing
 /// 的队列(`songs(underFolder:)`)。随机曲库的怪路径:空、`a//b`、相对路径、`nfs::`、网址;有停用的源与没有两种。
 @Suite("Library catalog source file page")
 struct LibraryCatalogSourceFilesTests {
+    @Test("Two paths with the same visible spelling keep their own rows and count separately toward the limit")
+    func separateFileSpellings() throws {
+        let temporary = try TemporaryCatalog()
+        let paths = ["/Music/Caf\u{e9}.flac", "/Music/Cafe\u{301}.flac"]
+        for (i, path) in paths.enumerated() {
+            let song = Song(id: "track-\(i)", title: "Track \(i)", fileFormat: .flac, filePath: path, sourceID: "nas")
+            try temporary.catalog.apply(upserts: [song])
+        }
+        for (i, path) in paths.enumerated() {
+            let catalog = temporary.catalog
+            let single = try #require(try catalog.songs(sourceID: "nas", filePaths: [path, path]))
+            #expect(single.map(\.id) == ["track-\(i)"])
+            let pair = [path, paths[1 - i]]
+            let both = try #require(try catalog.songs(sourceID: "nas", filePaths: pair))
+            #expect(Set(both.map(\.id)) == ["track-0", "track-1"])
+            #expect(try catalog.songs(sourceID: "nas", filePaths: pair, limit: 1) == nil)
+        }
+    }
+
     private static func visibleSongs(_ catalog: LibraryCatalog, _ sourceID: String) throws -> [Song] {
         let rowids = try catalog.rowList(LibrarySongScope(sourceID: sourceID)).rowids
         var songs: [Song] = []

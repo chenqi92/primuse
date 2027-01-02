@@ -127,6 +127,7 @@ actor NFSSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter,
     let sourceID: String
     nonisolated let supportsSidecarWriting = true
 
+    private let connectionProbe = SharedConnectionProbe()
     private let host: String
     private let port: Int?
     private let configuredExportPath: String?
@@ -179,33 +180,30 @@ actor NFSSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter,
             .appendingPathComponent(MusicSourceSecurityRevision.cacheNamespace(for: sourceID))
         try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         self.cacheDirectory = cacheDirectory
-
     }
 
     func connect() async throws {
+        try await connectionProbe.run { try await self.checkMount() }
+    }
+
+    private func checkMount() async throws {
+        try Task.checkCancellation()
         _ = try resolveClient()
         if let lastSuccessfulIOAt,
            Date().timeIntervalSince(lastSuccessfulIOAt) < Self.connectionProbeInterval,
            configuredExportPath == nil ? cachedExports != nil : connectedExportPath != nil {
             return
         }
+        // 睡眠或切网后，缓存的导出名和挂载路径不能证明服务器仍然可达。
         if let configuredExportPath {
-            // A cached export path is not a liveness signal after sleep or a
-            // network handoff. Probe the mounted root through the same bounded
-            // fresh-client recovery used by scans.
-            _ = try await listDirectory(
-                exportPath: configuredExportPath,
-                relativePath: "/",
-                mapsFolderFailures: false
-            )
+            _ = try await listDirectory(exportPath: configuredExportPath, relativePath: "/", mapsFolderFailures: false)
         } else {
-            // Cached export names are likewise not proof that rpcbind/NFS is
-            // still reachable. A connection preflight must perform real I/O.
             _ = try await loadExports(forceRefresh: true)
         }
     }
 
     func disconnect() async {
+        await connectionProbe.cancelAll()
         await invalidateActiveClient()
     }
 

@@ -381,17 +381,19 @@ extension DuplicateCleanupService {
             self.lastFailedTitles = self.lastSourceFailures.flatMap { $0.songs.map(\.title) }
             self.completionRevision &+= 1
 
-            if !removableSongs.isEmpty {
-                let removedSongs = removableSongs
-                let removedIDs = Set(removedSongs.map(\.id))
+            // 本来就没有的那些照旧出库，但旁边的歌词、封面留着；和它们共用的也留着。
+            let (deletedSongs, otherSongs) = SourceManager.splitByConfirmedDeletion(songs, outcomes: outcomes)
+            if !deletedSongs.isEmpty {
+                let removedIDs = Set(removableSongs.map(\.id))
                 let sourceManager = self.sourceManager
                 let library = self.library
                 Task { @MainActor in
                     guard let reader = await library.catalogReaderCaughtUp(),
                           let retainedSongs = try? await Self.folderSiblings(
-                              of: removedSongs, excluding: removedIDs, reader: reader
+                              of: deletedSongs, excluding: removedIDs, reader: reader
                           ) else { return }
-                    await sourceManager.deleteSidecars(for: removedSongs, retaining: retainedSongs)
+                    let hidden = Array(library.deviceLocalExcludedSongsByID.values)
+                    await sourceManager.deleteSidecars(for: deletedSongs, retaining: retainedSongs + otherSongs + hidden)
                 }
             }
 
@@ -427,6 +429,9 @@ extension DuplicateCleanupService {
                         }
                     }
                 }
+            }
+            for sibling in try catalog.songsInRespelledFolders(pairs) where !excludedIDs.contains(sibling.id) {
+                retained.append(sibling)
             }
             return retained
         }

@@ -630,3 +630,71 @@ final class CloudTestCounter: @unchecked Sendable {
     var value: Int { lock.withLock { count } }
     func increment() { lock.withLock { count += 1 } }
 }
+
+final class RemoteConnectionProbeTests: XCTestCase {
+    func testS3ConnectSharesOneProbeWithoutFollowingContinuationTokens() async throws {
+        let body = Data("""
+        <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+        <IsTruncated>true</IsTruncated><NextContinuationToken>second</NextContinuationToken>
+        <Contents><Key>first.flac</Key><Size>10</Size></Contents></ListBucketResult>
+        """.utf8)
+        let server = try LocalCloudServer(response: .init(status: 200, body: body))
+        defer { server.stop() }
+        let url = try await server.start()
+        let source = S3Source(
+            sourceID: UUID().uuidString, endpoint: "127.0.0.1", port: url.port, region: "us-east-1",
+            bucket: "music", accessKey: "fixture", secretKey: "fixture", useSsl: false
+        )
+        async let first: Void = source.connect()
+        async let second: Void = source.connect()
+        _ = try await (first, second)
+        try await source.connect()
+        XCTAssertEqual(server.requestCount, 1)
+        XCTAssertNotNil(server.requestHeaders.range(of: #"[?&]max-keys=1[& ]"#, options: .regularExpression))
+        XCTAssertFalse(server.requestHeaders.contains("continuation-token"))
+        await source.disconnect()
+        try await source.connect()
+        XCTAssertEqual(server.requestCount, 2)
+        await source.disconnect()
+    }
+
+    func testFailedS3ProbeDoesNotPreventRetry() async throws {
+        let server = try LocalCloudServer(response: .init(status: 403))
+        defer { server.stop() }
+        let url = try await server.start()
+        let source = S3Source(
+            sourceID: UUID().uuidString, endpoint: "127.0.0.1", port: url.port, region: "us-east-1",
+            bucket: "music", accessKey: "fixture", secretKey: "fixture", useSsl: false
+        )
+        for _ in 0..<2 {
+            do {
+                try await source.connect()
+                XCTFail("A rejected bucket must not be marked as connected")
+            } catch SourceError.authenticationFailed {}
+        }
+        XCTAssertEqual(server.requestCount, 2)
+        await source.disconnect()
+    }
+
+    func testConcurrentWebDAVConnectionsShareTheRootProbe() async throws {
+        let body = Data("""
+        <D:multistatus xmlns:D="DAV:"><D:response><D:href>/</D:href><D:propstat>
+        <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+        <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>
+        """.utf8)
+        let server = try LocalCloudServer(response: .init(status: 207, body: body))
+        defer { server.stop() }
+        let url = try await server.start()
+        let source = WebDAVSource(
+            sourceID: UUID().uuidString, host: "127.0.0.1", port: try XCTUnwrap(url.port),
+            useSsl: false, username: "", password: ""
+        )
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 { group.addTask { try await source.connect() } }
+            try await group.waitForAll()
+        }
+        XCTAssertEqual(server.requestCount, 1)
+        XCTAssertTrue(server.requestHeaders.lowercased().contains("depth: 0"))
+        await source.disconnect()
+    }
+}

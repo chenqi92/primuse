@@ -333,6 +333,26 @@ final class SourceFilesCatalogTests: LibraryReadyCatalogFixture {
         assertNoLoadAndNoArrayRead(unloaded.library, since: stats, "unloaded launch")
     }
 
+    func testFileSelectionDoesNotBorrowTheOtherSpellingsSong() async throws {
+        let names = ["Caf\u{e9}.flac", "Cafe\u{301}.flac"]
+        let paths = names.map { "/Music/" + $0 }
+        let song = Song(id: "indexed", title: "Track", fileFormat: .flac, filePath: paths[0], sourceID: Self.sourceA)
+        let (library, _) = try makeLaunchedTwin("distinct-spellings", songs: [song])
+        _ = try await releaseForReal(library)
+        let model = SourceFilesModel(sourceID: Self.sourceA)
+        model.refresh(library: library, countsFolders: true)
+        let entries = names.indices.map {
+            SourceFileBrowserPolicy.Entry(name: names[$0], path: paths[$0], isDirectory: false, size: 1, modifiedDate: nil)
+        }
+        let listing = model.listed(SourceFileBrowserPolicy.listing(of: entries), at: "/Music", library: library)
+        try await waitUntil("catalog and two separate file rows loaded") { model.isLoaded && model.countsAnswered }
+        let folder = SourceFolderLocation(path: "/Music", title: "Music", ancestors: [])
+        let selections = listing.audioFiles.map { SourceFileSelection(file: $0, folder: folder) }
+        XCTAssertEqual(Set(selections.map(\.id)).count, 2)
+        XCTAssertEqual(model.songs(atPath: paths[0]).map(\.id), [song.id])
+        XCTAssertTrue(model.songs(atPath: paths[1]).isEmpty)
+    }
+
     func testSourceFilesModelRefreshesWhenCatalogUpdatesAfterModelLoads() async throws {
         let prefix = "source-files-subscan"
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.catalogFixture(prefix: prefix))

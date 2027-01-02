@@ -2488,6 +2488,7 @@
 "metadata_writeback_error_embedded_verification_format" = "अद्यतन ऑडियो फ़ाइल एम्बेडेड मेटाडेटा सत्यापन (%@) विफल रही।";
 "metadata_writeback_error_invalid_state" = "संगीत स्रोत ने सत्यापन योग्य फ़ाइल स्थिति नहीं लौटाई।";
 "metadata_writeback_error_missing_revision" = "संगीत स्रोत ने ऐसा कोई संशोधन प्रदान नहीं किया जो सुरक्षित रूप से प्रतिस्थापन की रक्षा कर सके।";
+"metadata_writeback_error_original_kept_format" = "स्रोत ने पुष्टि नहीं की कि फ़ाइल बदल दी गई है। मूल फ़ाइल हटाई नहीं गई है। यदि गाना नहीं मिल रहा है या बदल गया है, तो यह छिपी हुई फ़ाइल खोजें:\n%@";
 "metadata_writeback_error_readback_format" = "%@: राइटबैक के बाद डाउनलोड की गई फ़ाइल सत्यापित अपलोड से मेल नहीं खाती। दूरस्थ परिवर्तन सत्यापित नहीं किया जा सका.";
 "metadata_writeback_error_remote_verification" = "राइटबैक के बाद डाउनलोड की गई फ़ाइल सत्यापित अपलोड से मेल नहीं खाती।";
 "metadata_writeback_error_stage_format" = "%@: %@ विफल: %@";

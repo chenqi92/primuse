@@ -143,15 +143,15 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         try Task.checkCancellation()
         ensureTransportSessions()
         let generation = connectionGeneration
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        guard connectionGeneration == generation else { throw CancellationError() }
         if let connectTask {
             try await connectTask.value
             guard connectionGeneration == generation else { throw CancellationError() }
             return
         }
-        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
         if isConnected, !SourceSessionRouteValidation.needsRevalidation(
-            verifiedGeneration: verifiedRouteGeneration,
-            currentGeneration: routeGeneration
+            verifiedGeneration: verifiedRouteGeneration, currentGeneration: routeGeneration
         ) { return }
         let task = Task { [weak self] in
             guard let self else { throw CancellationError() }

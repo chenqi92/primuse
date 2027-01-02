@@ -51,6 +51,51 @@ final class PrimuseNFSAndSFTPKitTests: XCTestCase {
         }
     }
 
+    /// SFTP 对「文件没了」和「文件夹没了」答同一个状态，要看上级文件夹和文件本身：文件夹确实是文件夹，文件恰好答「没有」，才算数。
+    func testSFTPDeletionCountsASongAsGoneOnlyBesideARealFolder() async {
+        let looks = LookCounter()
+        @Sendable func counts(folder: @escaping @Sendable () async throws -> SFTPFileAttributes = { SFTPFileAttributes(permissions: 0o040755) },
+                              file: @escaping @Sendable () async throws -> SFTPFileAttributes = { throw SFTPStatusError(code: .noSuchFile) }) async -> Bool {
+            SourceManager.isMissingFileError(await SFTPSource.missingSongError("/srv/Album/a.flac", folder: folder, file: { looks.add(); return try await file() }))
+        }
+        for type in [SFTPSource.self, WebDAVSource.self, RoutedMusicSourceConnector.self] as [any MusicSourceConnector.Type] {
+            XCTAssertTrue(type is any SongFileDeletingConnector.Type, "\(type) takes a second look before a song counts as gone")
+        }
+        let gone = await counts()
+        XCTAssertTrue(gone)
+        XCTAssertEqual(looks.count, 1)
+
+        let problems: [any Error & Sendable] = [
+            SFTPStatusError(code: .noSuchPath), SFTPStatusError(code: .permissionDenied), SFTPStatusError(code: .failure), SFTPStatusError(code: .unknown),
+            SFTPError.channelClosed, SFTPError.timeout, SFTPError.transportError("unreachable", posixCode: ENOENT), CancellationError()
+        ]
+        for (name, mode) in [("a file", 0o100644), ("a dangling link", 0o120777), ("a mode without a type", 0o755), ("no mode", nil)] as [(String, UInt32?)] {
+            let accepted = await counts(folder: { SFTPFileAttributes(size: 4096, permissions: mode) })
+            XCTAssertFalse(accepted, name)
+        }
+        for problem in problems + [SFTPStatusError(code: .noSuchFile)] {
+            let accepted = await counts(folder: { throw problem })
+            XCTAssertFalse(accepted, "folder: \(problem)")
+        }
+        XCTAssertEqual(looks.count, 1, "the file is not looked at without a folder around it")
+
+        for (name, mode) in [("the disk is back", 0o100644), ("a link whose target is missing", 0o120777), ("no mode", nil)] as [(String, UInt32?)] {
+            let accepted = await counts(file: { SFTPFileAttributes(permissions: mode) })
+            XCTAssertFalse(accepted, name)
+        }
+        for problem in problems {
+            let accepted = await counts(file: { throw problem })
+            XCTAssertFalse(accepted, "file: \(problem)")
+        }
+        let cancelled = await Task {
+            await counts(file: {
+                withUnsafeCurrentTask { $0?.cancel() }
+                throw SFTPStatusError(code: .noSuchFile)
+            })
+        }.value
+        XCTAssertFalse(cancelled, "cancelled while looking")
+    }
+
     func testSFTPListingWriteDenialAndTransportErrorMapping() {
         let denied = SFTPStatusError(code: .permissionDenied, message: "Permission denied")
         XCTAssertTrue(SFTPSource.listingError(denied, path: "/srv/music/lost+found") is RemoteLocationUnreadableError)
@@ -195,4 +240,11 @@ private final class OneSongNFSBackend: NFSClientBackend, @unchecked Sendable {
     func download(path: String, to localURL: URL) async throws {}
     func upload(localURL: URL, to path: String) async throws {}
     func rename(path: String, to newPath: String) async throws {}
+}
+
+private final class LookCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+    func add() { lock.withLock { value += 1 } }
 }

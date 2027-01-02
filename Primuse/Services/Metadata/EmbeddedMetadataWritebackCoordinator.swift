@@ -315,6 +315,12 @@ protocol EmbeddedMetadataWritebackAdapter: MusicSourceConnector {
         with localURL: URL,
         expected: EmbeddedMetadataRemoteFileState
     ) async throws -> String
+    /// 换上新文件，接着由调用方整个读回来核对。
+    func replaceMetadataFilePendingReadback(
+        at path: String,
+        with localURL: URL,
+        expected: EmbeddedMetadataRemoteFileState
+    ) async throws -> EmbeddedMetadataReplacement
     func invalidateMetadataWritebackCache(for path: String) async
     /// 改写之前要做的准备(本机文件:还没下到这台设备的 iCloud 文件先下载)。改名这类只读属性的
     /// 操作不经过这里。
@@ -385,6 +391,73 @@ struct EmbeddedMetadataReplacementReadbackError: LocalizedError {
     var errorDescription: String? { detail }
 }
 
+/// 换文件换到一半，结果说不清：原文件没有删，可能还在这个备份名上。不算临时故障，不会自动再写一遍。
+/// 位置只给用户看，日志里由 `LogRedactionPolicy` 遮掉，所以单独占一行。
+struct EmbeddedMetadataRecoveryError: LocalizedError, Equatable {
+    let location: String
+
+    var errorDescription: String? {
+        String(format: String(localized: "metadata_writeback_error_original_kept_format"), location)
+    }
+}
+
+/// 新文件换上去了，还没读回来核对。大小和时间对得上也可能是别人的文件，所以原文件还留在源上的（只有 SMB），
+/// 要等整个文件读回来一字节不差才调 `discardOriginal`。
+struct EmbeddedMetadataReplacement: Sendable {
+    let path: String
+    /// 原文件留在哪儿；没有另外留的源是 nil。
+    var keptOriginal: String? = nil
+    var discardOriginal: @Sendable () async -> Void = {}
+}
+
+/// 不能原子替换的源（SMB）怎么换上新文件：原文件先改成备份名，新文件再改成原来的名字。
+/// 同一次改名只发一遍；要用的名字上已经有文件就不覆盖，那是别人刚放的。
+struct EmbeddedMetadataBackupSwap: Sendable {
+    let original: String
+    let staged: String
+    let backup: String
+    /// 告诉用户去哪儿找原文件。
+    let location: String
+    let expected: EmbeddedMetadataRemoteFileState
+    /// 改一次名，不覆盖；返回改的那个文件的样子。
+    let move: @Sendable (_ from: String, _ to: String) async throws -> EmbeddedMetadataRemoteFileState
+    /// 这个错误说明改名肯定没有发生（服务器拒绝了，或者还没发出去）。超时、取消、答复丢了都不算。
+    let provesNotMoved: @Sendable (any Error) -> Bool
+
+    /// 新文件和备份都放在原文件旁边，点开头、带随机串：不会和别的文件撞上，也不会被当成歌扫进来。
+    static func siblings(of path: String) -> (staged: String, backup: String) {
+        let folder = (path as NSString).deletingLastPathComponent
+        let name = (path as NSString).lastPathComponent
+        let nonce = UUID().uuidString
+        func sibling(_ kind: String) -> String {
+            ((folder.isEmpty ? "/" : folder) as NSString).appendingPathComponent(".\(name).primuse-\(kind)-\(nonce)")
+        }
+        return (sibling("writeback"), sibling("backup"))
+    }
+
+    /// 正常返回：新文件看起来就位了，备份是刚才核对过的那个原文件，等回读核对完再删。抛错：原文件在原来的名字上，
+    /// 或者在错误里写的位置。
+    func run() async throws {
+        let moved: EmbeddedMetadataRemoteFileState
+        do {
+            moved = try await move(original, backup)
+        } catch {
+            throw provesNotMoved(error) ? error : EmbeddedMetadataRecoveryError(location: location)
+        }
+        do {
+            // 核对之后、改名之前又被别处换掉了：挪走的是别人的文件，还回去。
+            guard expected.matches(moved) else { throw EmbeddedMetadataWritebackSourceError.conflict }
+            _ = try await move(staged, original)
+        } catch {
+            guard (try? await move(backup, original)) != nil,
+                  provesNotMoved(error) || error is EmbeddedMetadataWritebackSourceError else {
+                throw EmbeddedMetadataRecoveryError(location: location)
+            }
+            throw error
+        }
+    }
+}
+
 extension EmbeddedMetadataWritebackAdapter {
     static var revisionFoldsSidecarFingerprints: Bool { false }
     static var metadataReadbackRetryDelays: [Duration] { [] }
@@ -403,6 +476,14 @@ extension EmbeddedMetadataWritebackAdapter {
     ) async throws -> String {
         try await replaceMetadataFile(at: path, with: localURL, expected: expected)
         return path
+    }
+
+    func replaceMetadataFilePendingReadback(
+        at path: String,
+        with localURL: URL,
+        expected: EmbeddedMetadataRemoteFileState
+    ) async throws -> EmbeddedMetadataReplacement {
+        .init(path: try await replaceMetadataFileReturningPath(at: path, with: localURL, expected: expected))
     }
 
     func writeEmbeddedMetadata(
@@ -688,38 +769,51 @@ enum EmbeddedMetadataWritebackCoordinator {
             throw EmbeddedMetadataCoordinatedWritebackError.conflict
         }
 
-        let replacementPath = try await run(source: sourceName, stage: .replace) {
-            try await adapter.replaceMetadataFileReturningPath(
-                at: original.filePath,
-                with: workingURL,
-                expected: initialState
-            )
-        }
+        let (replacementPath, finalState) = try await replaceAndVerify(
+            adapter: adapter, path: original.filePath, with: workingURL, expectedSHA256: editedSHA256,
+            previousState: initialState, source: sourceName, sleep: sleepBeforeReadback
+        )
+        return EmbeddedMetadataWritebackResult(
+            fileSize: finalState.fileSize,
+            modifiedDate: finalState.modifiedDate,
+            revision: finalState.revision,
+            fileSHA256: editedSHA256,
+            verification: verification,
+            filePath: replacementPath,
+            previousTags: previousTags,
+            assetLyrics: assetLyrics
+        )
+    }
 
-        if replacementPath != original.filePath {
-            await adapter.invalidateMetadataWritebackCache(for: original.filePath)
+    /// 换上新文件，再整个读回来核对。源上留着的原文件核对过了才删；对不上、读不回来、中途取消都留着，并说出它在哪儿。
+    static func replaceAndVerify<Adapter: EmbeddedMetadataWritebackAdapter>(
+        adapter: Adapter, path: String, with workingURL: URL, expectedSHA256: String,
+        previousState: EmbeddedMetadataRemoteFileState, source: String,
+        sleep: @Sendable (Duration) async throws -> Void
+    ) async throws -> (path: String, state: EmbeddedMetadataRemoteFileState) {
+        let replacement = try await run(source: source, stage: .replace) {
+            try await adapter.replaceMetadataFilePendingReadback(at: path, with: workingURL, expected: previousState)
+        }
+        if replacement.path != path {
+            await adapter.invalidateMetadataWritebackCache(for: path)
         }
         do {
-            let finalState = try await verifiedReadback(
-                adapter: adapter, path: replacementPath, source: sourceName,
-                previousState: initialState, expectedSHA256: editedSHA256, sleep: sleepBeforeReadback
+            let state = try await verifiedReadback(
+                adapter: adapter, path: replacement.path, source: source,
+                previousState: previousState, expectedSHA256: expectedSHA256, sleep: sleep
             )
-
-            return EmbeddedMetadataWritebackResult(
-                fileSize: finalState.fileSize,
-                modifiedDate: finalState.modifiedDate,
-                revision: finalState.revision,
-                fileSHA256: editedSHA256,
-                verification: verification,
-                filePath: replacementPath,
-                previousTags: previousTags,
-                assetLyrics: assetLyrics
-            )
+            if replacement.keptOriginal != nil { try Task.checkCancellation() }
+            await replacement.discardOriginal()
+            return (replacement.path, state)
         } catch {
-            guard replacementPath != original.filePath else { throw error }
+            if let location = replacement.keptOriginal {
+                plog("⚠️ Writeback not confirmed by the readback, the original was kept source=\(source) \(LogRedactionPolicy.errorSummary(error))")
+                throw EmbeddedMetadataRecoveryError(location: location)
+            }
+            guard replacement.path != path else { throw error }
             let size = try? workingURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
             throw EmbeddedMetadataReplacementReadbackError(
-                filePath: replacementPath,
+                filePath: replacement.path,
                 fileSize: Int64(size ?? 0),
                 detail: error.localizedDescription
             )
@@ -799,6 +893,8 @@ enum EmbeddedMetadataWritebackCoordinator {
         do {
             return try await operation()
         } catch let error as EmbeddedMetadataReplacementReadbackError {
+            throw error
+        } catch let error as EmbeddedMetadataRecoveryError {
             throw error
         } catch let error as EmbeddedMetadataCoordinatedWritebackError {
             throw error

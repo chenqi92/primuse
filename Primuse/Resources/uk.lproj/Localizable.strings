@@ -1746,6 +1746,7 @@
 "album_pick_genre_hipHop" = "хіп-хоп";
 "album_pick_genre_easyListening" = "легку музику";
 "radio_buffering" = "БУФЕРІЗАЦІЯ";
+"metadata_writeback_error_original_kept_format" = "Джерело не підтвердило заміну файлу. Оригінал не видалено. Якщо пісня зникла або змінилася, знайдіть цей прихований файл:\n%@";
 "metadata_writeback_error_readback_format" = "%@: файл, завантажений після зворотного запису, не збігається з перевіреним завантаженням. Не вдалося перевірити віддалену зміну.";
 "metadata_status_stalled" = "Цей запуск не прогресує";
 "backfill_remaining" = "%d для перевірки";

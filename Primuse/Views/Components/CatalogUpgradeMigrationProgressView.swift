@@ -121,7 +121,11 @@ enum CatalogSidecarDeletion {
         in library: MusicLibrary,
         excludingSameFilePath: Bool = false
     ) async -> Bool {
-        guard SourceManager.sidecarDeletionSongIDs(deleting: [song], retaining: []).contains(song.id) else {
+        // 仅从本机移除的录音仍在服务器上，目录里已经查不到它。
+        let hidden = library.deviceLocalExcludedSongsByID.values.filter {
+            $0.sourceID == song.sourceID && $0.id != song.id && (!excludingSameFilePath || !$0.filePath.utf8.elementsEqual(song.filePath.utf8))
+        }
+        guard SourceManager.sidecarDeletionSongIDs(deleting: [song], retaining: hidden).contains(song.id) else {
             return false
         }
         // 刚扫进来的歌还没写进目录时看不出它们也在用这份歌词、封面:写完再问,等不到就留着文件。
@@ -135,7 +139,7 @@ enum CatalogSidecarDeletion {
                 var sharedByAnotherSong = false
                 try catalog.forEachSong(.everything) { _, retained in
                     guard retained.sourceID == targetSourceID, retained.id != targetID else { return true }
-                    if excludingSameFilePath, retained.filePath == targetFilePath { return true }
+                    if excludingSameFilePath, retained.filePath.utf8.elementsEqual(targetFilePath.utf8) { return true }
                     if !SourceManager.sidecarDeletionSongIDs(deleting: [song], retaining: [retained]).contains(targetID) {
                         sharedByAnotherSong = true
                         return false

@@ -27,9 +27,17 @@ extension LibraryCatalog {
     public func songs(
         sourceID: String, filePaths: some Collection<String>, limit: Int = LibraryScale.maxMaterializedRows
     ) throws -> [Song]? {
-        let wanted = Set(filePaths.map(LibraryCatalogDerivedFields.columnText))
-        guard !wanted.isEmpty else { return [] }
-        let hashes = Array(Set(wanted.map(LibraryCatalogDerivedFields.stableHash)))
+        // 同一层可能有写法等价但 UTF-8 不同的两首歌，索引和核对必须使用相同的字节。
+        var distinct = Set<Data>()
+        var keys = Set<Int64>()
+        for path in filePaths {
+            let stored = LibraryCatalogDerivedFields.columnText(path)
+            if distinct.insert(Data(stored.utf8)).inserted {
+                keys.insert(LibraryCatalogDerivedFields.stableHash(stored))
+            }
+        }
+        guard !distinct.isEmpty else { return [] }
+        let wanted = distinct, hashes = Array(keys)
         let cap = min(max(0, limit), LibraryScale.maxMaterializedRows)
         let rowids: [Int32]? = try reader.read { db in
             let (scopeSQL, scopeArguments) = try LibrarySongScope(sourceID: sourceID, includesExcluded: true).whereClause(in: db)
@@ -43,7 +51,7 @@ extension LibraryCatalog {
                     arguments: arguments
                 )
                 while let row = try rows.next() {
-                    guard wanted.contains(row[1] as String) else { continue }
+                    guard wanted.contains(Data((row[1] as String).utf8)) else { continue }
                     found.append(try Self.rowid32(row[0]))
                     if found.count > cap { return nil }
                 }

@@ -53,6 +53,15 @@ public enum ServerCatalogDeletionConfirmationPolicy {
     /// 看起来和全删了一样。只有一两首的文件夹、音乐源照旧走查一次就清掉。
     public static let emptyListingFloor = 4
 
+    /// 走查一个源的文件夹时用的那条线。共享、NAS 上的磁盘掉了，它的文件夹往往还在、读出来是空的：只有一首也先留着，
+    /// 再走查一次还是空的才删。别的源照旧。
+    public static func emptyListingFloor(forFolderWalkOf type: MusicSourceType) -> Int {
+        switch type.category {
+        case .nas, .protocol: type == .upnp || type == .s3 ? emptyListingFloor : 1
+        default: emptyListingFloor
+        }
+    }
+
     /// How many complete observations must agree before an absent row may be
     /// removed. `nil` means "never remove it from this kind of listing".
     ///
@@ -193,7 +202,8 @@ public enum ServerCatalogDeletionConfirmationPolicy {
         previousEvidenceRevision: String?,
         currentRevision: String?,
         authority: CatalogDeletionAuthority = .confirmationRequired,
-        removalMode: ServerCatalogRemovalMode = .confirmFirst
+        removalMode: ServerCatalogRemovalMode = .confirmFirst,
+        emptyListingFloor: Int = ServerCatalogDeletionConfirmationPolicy.emptyListingFloor
     ) -> Plan {
         guard !missing.isEmpty else {
             // Nothing is absent, so no evidence is carried forward. Rows that

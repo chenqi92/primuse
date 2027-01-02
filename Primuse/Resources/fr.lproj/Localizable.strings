@@ -132,6 +132,7 @@
 "metadata_writeback_error_remote_verification" = "Le fichier retéléchargé après l’écriture ne correspond pas à l’envoi vérifié.";
 "metadata_writeback_error_embedded_verification_format" = "Le fichier audio mis à jour n’a pas réussi la vérification des métadonnées intégrées (%@).";
 "metadata_writeback_error_stage_format" = "%@ : échec de %@ : %@";
+"metadata_writeback_error_original_kept_format" = "La source n’a pas confirmé le remplacement du fichier. L’original n’a pas été supprimé. Si le morceau est introuvable ou a changé, cherchez ce fichier caché :\n%@";
 "metadata_writeback_error_readback_format" = "%@ : le fichier retéléchargé ne correspond pas au téléversement vérifié.";
 "metadata_writeback_stage_inspect" = "vérification de la révision source";
 "metadata_writeback_stage_download" = "téléchargement du fichier source";

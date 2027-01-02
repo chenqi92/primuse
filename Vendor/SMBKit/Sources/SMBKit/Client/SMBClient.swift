@@ -9,6 +9,8 @@ public actor SMBClient {
     internal var connection: SMBConnection?
     internal var connectedShares: [String: SMBConnection.ConnectedTree] = [:]
     internal var serverSupportsCompound = true
+    private var sessionFlight: SMBSharedFlight<SMBConnection>?
+    private var treeFlights: [String: SMBSharedFlight<SMBConnection.ConnectedTree>] = [:]
 
     public init(
         configuration: SMBClientConfiguration,
@@ -59,22 +61,43 @@ public actor SMBClient {
     @discardableResult
     public func connect() async throws -> SMBNegotiatedSessionInfo {
         let conn = try await ensureConnection()
-        guard let info = await conn.sessionInfo else {
+        guard let info = await conn.sessionInfo, connection === conn else {
             throw SMBError.transportClosed
         }
         return info
     }
 
     /// Gracefully disconnects all shares and logs off the SMB session.
+    /// A sign-in still in progress is abandoned and its callers get `transportClosed`.
     public func disconnect() async {
+        sessionFlight?.cancel()
+        sessionFlight = nil
         guard let conn = connection else { return }
-        let trees = Array(connectedShares.values)
-        connectedShares.removeAll()
-        connection = nil
+        await discard(conn)
+    }
+
+    /// Tears down `conn` only while it is current, so a late failure cannot close its replacement.
+    private func discard(_ conn: SMBConnection) async {
+        guard connection === conn else { return }
+        let trees = forgetSession()
         for tree in trees {
             try? await conn.treeDisconnect(treeID: tree.treeID)
         }
         await conn.close()
+    }
+
+    /// Drops the current session and everything opened on it without suspending.
+    @discardableResult
+    private func forgetSession() -> [SMBConnection.ConnectedTree] {
+        let trees = Array(connectedShares.values)
+        let pending = Array(treeFlights.values)
+        connection = nil
+        connectedShares.removeAll()
+        treeFlights.removeAll()
+        for flight in pending {
+            flight.cancel()
+        }
+        return trees
     }
 
     /// Sends `SMB2_ECHO` keepalive probe.
@@ -96,20 +119,53 @@ public actor SMBClient {
     /// Connects to a specific share (idempotent if already connected).
     @discardableResult
     public func connectShare(_ shareName: String) async throws -> UInt32 {
-        let key = shareName.lowercased()
-        if let existing = connectedShares[key] {
-            return existing.treeID
-        }
         let conn = try await ensureConnection()
-        let tree = try await conn.treeConnect(shareName: shareName)
-        connectedShares[key] = tree
-        return tree.treeID
+        return try await openTree(shareName, on: conn).treeID
     }
 
     public func disconnectShare(_ shareName: String) async throws {
         let key = shareName.lowercased()
+        treeFlights.removeValue(forKey: key)?.cancel()
         guard let tree = connectedShares.removeValue(forKey: key), let conn = connection else { return }
         try await conn.treeDisconnect(treeID: tree.treeID)
+    }
+
+    /// Returns the share's tree on `conn`, joining an open already in progress.
+    private func openTree(
+        _ shareName: String,
+        on conn: SMBConnection
+    ) async throws -> SMBConnection.ConnectedTree {
+        try Task.checkCancellation()
+        guard connection === conn else { throw SMBError.transportClosed }
+        let key = shareName.lowercased()
+        if let tree = connectedShares[key] {
+            return tree
+        }
+        if let flight = treeFlights[key], flight.join() {
+            return try await flight.value()
+        }
+        let flight = SMBSharedFlight<SMBConnection.ConnectedTree> { current in
+            try await self.connectTree(shareName, key: key, on: conn, for: current)
+        }
+        treeFlights[key] = flight
+        return try await flight.value()
+    }
+
+    private func connectTree(
+        _ shareName: String,
+        key: String,
+        on conn: SMBConnection,
+        for flight: SMBSharedFlight<SMBConnection.ConnectedTree>
+    ) async throws -> SMBConnection.ConnectedTree {
+        defer { if treeFlights[key] === flight { treeFlights[key] = nil } }
+        let tree = try await conn.treeConnect(shareName: shareName)
+        guard treeFlights[key] === flight, connection === conn, !Task.isCancelled else {
+            // This task is already cancelled, so release the unused tree from a fresh one.
+            Task { try? await conn.treeDisconnect(treeID: tree.treeID) }
+            throw SMBError.transportClosed
+        }
+        connectedShares[key] = tree
+        return tree
     }
 
     // MARK: - Stat / Metadata (`attributesOfItem` via 1-RTT Related Compound `CREATE + CLOSE`)
@@ -120,7 +176,7 @@ public actor SMBClient {
         }
     }
 
-    private func attributesOfExactPath(share: String, path: String, checkAAPL: Bool) async throws -> SMBFileAttributes {
+    internal func attributesOfExactPath(share: String, path: String, checkAAPL: Bool) async throws -> SMBFileAttributes {
         try await withShareRetry(share: share) { conn, treeID, _ in
             if self.serverSupportsCompound && !checkAAPL {
                 let createBody = SMBTreeOperations.buildCreateBody(
@@ -203,7 +259,7 @@ public actor SMBClient {
         }
     }
 
-    private func listDirectoryExactPath(share: String, path: String, pattern: String) async throws -> [SMBDirectoryEntry] {
+    internal func listDirectoryExactPath(share: String, path: String, pattern: String) async throws -> [SMBDirectoryEntry] {
         try await withShareRetry(share: share) { conn, treeID, info in
             let createBody = SMBTreeOperations.buildCreateBody(
                 path: path,
@@ -437,63 +493,77 @@ public actor SMBClient {
         }
     }
 
-    internal func withDeletePathFallback<T: Sendable>(
-        path: String,
-        operation: (String) async throws -> T
-    ) async throws -> T {
-        do {
-            return try await operation(path)
-        } catch {
-            // Never repeat SET_INFO or CLOSE. Only a failed open can be retried with another spelling.
-            guard case SMBError.serverStatus(let status, .create) = error, Self.isNotFoundError(error) else { throw error }
-            // Once the folder was found, changing its spelling could delete a file in a different folder.
-            let alternate = status == .objectPathNotFound
-                ? Self.alternateUnicodeNormalization(of: path) : Self.alternateFileName(in: path)
-            guard let alternate else { throw error }
-            do {
-                return try await operation(alternate)
-            } catch let second where status == .objectPathNotFound && Self.isNotFoundError(second) {
-                throw error
-            }
-        }
-    }
-
     internal func disableCompoundFallback() {
         serverSupportsCompound = false
     }
 
     internal func ensureConnection() async throws -> SMBConnection {
-        if let conn = connection, await conn.sessionInfo != nil {
-            return conn
+        try Task.checkCancellation()
+        if let conn = connection {
+            let isSignedIn = await conn.sessionInfo != nil
+            guard connection === conn else { throw SMBError.transportClosed }
+            if isSignedIn { return conn }
+            forgetSession()
         }
-        connectedShares.removeAll()
+        // No suspension from here until the flight is stored, so concurrent callers share it.
+        if let flight = sessionFlight, flight.join() {
+            return try await flight.value()
+        }
+        let flight = SMBSharedFlight<SMBConnection> { current in
+            try await self.openSession(for: current)
+        }
+        sessionFlight = flight
+        return try await flight.value()
+    }
+
+    private func openSession(for flight: SMBSharedFlight<SMBConnection>) async throws -> SMBConnection {
+        defer { if sessionFlight === flight { sessionFlight = nil } }
+        let conn = try await authenticateNewConnection()
+        guard sessionFlight === flight, !Task.isCancelled else {
+            await conn.close()
+            throw SMBError.transportClosed
+        }
+        connection = conn
+        return conn
+    }
+
+    private func authenticateNewConnection() async throws -> SMBConnection {
         let conn = SMBConnection(configuration: configuration, transport: transportFactory?())
         do {
-            _ = try await conn.connectAndAuthenticate()
-            connection = conn
+            try await signIn(conn)
             return conn
         } catch {
             // If `.automatic` mode obtained a KDC ticket and sent a wire Kerberos token that the SMB server
             // rejected (e.g. missing server keytab), fall back once to NTLMv2 on a fresh TCP connection.
-            if configuration.authentication == .automatic, await conn.attemptedWireKerberos {
+            if configuration.authentication == .automatic, !Task.isCancelled, await conn.attemptedWireKerberos {
                 var ntlmConfig = configuration
                 ntlmConfig.authentication = .ntlmv2Only
                 let fallbackConn = SMBConnection(configuration: ntlmConfig, transport: transportFactory?())
-                _ = try await fallbackConn.connectAndAuthenticate()
-                connection = fallbackConn
+                try await signIn(fallbackConn)
                 return fallbackConn
             }
             throw error
         }
     }
 
+    /// Closes the connection on cancellation, in case the transport's `connect()` ignores it.
+    private func signIn(_ conn: SMBConnection) async throws {
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            _ = try await conn.connectAndAuthenticate()
+        } onCancel: {
+            Task { await conn.close() }
+        }
+    }
+
     internal func resolveShareContext(share: String) async throws -> (SMBConnection, UInt32, SMBNegotiatedSessionInfo) {
         let conn = try await ensureConnection()
-        let treeID = try await connectShare(share)
-        guard let info = await conn.sessionInfo else {
+        let tree = try await openTree(share, on: conn)
+        guard let info = await conn.sessionInfo, connection === conn,
+              connectedShares[share.lowercased()]?.treeID == tree.treeID else {
             throw SMBError.transportClosed
         }
-        return (conn, treeID, info)
+        return (conn, tree.treeID, info)
     }
 
     internal func withShareRetry<T: Sendable>(
@@ -517,11 +587,91 @@ public actor SMBClient {
                 }
                 if shouldReconnect && !retried {
                     retried = true
-                    await disconnect()
+                    await discard(conn)
                     continue
                 }
                 throw err
             }
         }
+    }
+}
+
+/// One async operation shared by several callers. A cancelled caller leaves immediately without affecting
+/// the others. The last caller and explicit disconnects cancel the underlying work.
+private final class SMBSharedFlight<Value: Sendable>: @unchecked Sendable {
+    // `lock` guards every property except `task`, which is only written in `init`.
+    private let lock = NSLock()
+    private var callers = 1 // the creator
+    private var outcome: Result<Value, Error>?
+    private var waiters: [UUID: CheckedContinuation<Value, Error>] = [:]
+    private var task: Task<Void, Never>?
+
+    init(_ operation: @escaping @Sendable (SMBSharedFlight<Value>) async throws -> Value) {
+        task = Task {
+            do {
+                try Task.checkCancellation()
+                let value = try await operation(self)
+                self.finish(.success(value))
+            } catch {
+                self.finish(.failure(error))
+            }
+        }
+    }
+
+    /// Reserves a place for one `value()` call. Returns false once finished, so the caller starts afresh.
+    func join() -> Bool {
+        lock.withLock {
+            guard outcome == nil else { return false }
+            callers += 1
+            return true
+        }
+    }
+
+    /// Call exactly once per creation or successful `join()`.
+    func value() async throws -> Value {
+        let id = UUID()
+        defer { leave() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Value, Error>) in
+                let ready: Result<Value, Error>? = lock.withLock {
+                    if Task.isCancelled { return .failure(CancellationError()) }
+                    if let outcome { return outcome }
+                    waiters[id] = continuation
+                    return nil
+                }
+                if let ready { continuation.resume(with: ready) }
+            }
+        } onCancel: {
+            let waiter = lock.withLock { waiters.removeValue(forKey: id) }
+            waiter?.resume(throwing: CancellationError())
+        }
+    }
+
+    func cancel() {
+        finish(.failure(SMBError.transportClosed))
+        task?.cancel()
+    }
+
+    private func finish(_ result: Result<Value, Error>) {
+        let pending: [CheckedContinuation<Value, Error>] = lock.withLock {
+            guard outcome == nil else { return [] }
+            outcome = result
+            let all = Array(waiters.values)
+            waiters.removeAll()
+            return all
+        }
+        for waiter in pending {
+            waiter.resume(with: result)
+        }
+    }
+
+    private func leave() {
+        let isAbandoned: Bool = lock.withLock {
+            callers -= 1
+            guard callers == 0, outcome == nil else { return false }
+            outcome = .failure(CancellationError())
+            return true
+        }
+        if isAbandoned { task?.cancel() }
     }
 }

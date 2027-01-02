@@ -133,6 +133,7 @@
 "metadata_writeback_error_remote_verification" = "書き戻し後に取得したファイルが、検証済みのアップロード内容と一致しませんでした。";
 "metadata_writeback_error_embedded_verification_format" = "更新した音声ファイルの埋め込みメタデータを検証できませんでした（%@）。";
 "metadata_writeback_error_stage_format" = "%@: %@ に失敗しました：%@";
+"metadata_writeback_error_original_kept_format" = "ソースからファイルの置き換えを確認できませんでした。元のファイルは削除されていません。曲が見つからない場合や内容が違う場合は、次の隠しファイルを探してください：\n%@";
 "metadata_writeback_error_readback_format" = "%@: 書き戻し後に取得したファイルが、検証済みのアップロード内容と一致しませんでした。";
 "metadata_writeback_stage_inspect" = "ソースのリビジョン確認";
 "metadata_writeback_stage_download" = "ソースのダウンロード";

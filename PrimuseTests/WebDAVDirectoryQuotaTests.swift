@@ -882,13 +882,13 @@ final class DirectoryQuotaFixture: @unchecked Sendable {
     }
     func close() { DirectoryQuotaProtocol.remove(id) }
     func hold(_ request: DirectoryQuotaProtocol) { lock.withLock { held.append(request) } }
-    func releaseHeld(path: String) {
+    func releaseHeld(path: String, status: Int? = nil) {
         let requests = lock.withLock {
             let matches = held.filter { $0.request.url?.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
             held.removeAll { candidate in matches.contains { $0 === candidate } }
             return matches
         }
-        for request in requests { request.complete(Self.listing(request.request)) }
+        for request in requests { request.complete(status.map { ($0, [:], Data()) } ?? Self.listing(request.request)) }
     }
     func response(_ request: URLRequest) -> (Int, [String: String], Data)? {
         lock.withLock { captured.append(request) }
@@ -943,7 +943,8 @@ final class DirectoryQuotaProtocol: URLProtocol {
             return true
         }), let url = request.url else { return }
         let (status, headers, body) = response
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)
+        let answered = headers["X-Answered-From"].flatMap { URL(string: $0) } ?? url   // 像是被转到别处才答的
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: answered, statusCode: status, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }

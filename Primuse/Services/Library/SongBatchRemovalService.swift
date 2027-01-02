@@ -169,13 +169,13 @@ extension SongBatchRemovalService {
         var seen = Set<FileKey>()
         let files = eligible.deletable.filter { seen.insert(FileKey($0)).inserted }
         let includesSegments = eligible.deletable.contains(where: SourceFileDeletionPolicy.isFileSegment)
-        guard let folderSnapshot = try? await Self.folderSiblings(of: eligible.deletable, reader: reader) else {
+        guard let (folderSnapshot, respelled) = try? await Self.folderSiblings(of: eligible.deletable, reader: reader) else {
             refuseSourceDeletion(requested, skipped: skipped)
             return
         }
-        let hidden = includesSegments ? library.locallyRemovedEntries().map(\.song) : []
+        let hidden = Array(library.deviceLocalExcludedSongsByID.values)
         let affected = includesSegments
-            ? SourceFileDeletionPolicy.affectedSongs(deleting: eligible.deletable, in: folderSnapshot + hidden)
+            ? SourceFileDeletionPolicy.affectedSongs(deleting: eligible.deletable, in: folderSnapshot + respelled + hidden)
             : eligible.deletable
         let tracksByFile = Dictionary(grouping: affected, by: FileKey.init)
         let deletingIDs = Set(affected.map(\.id))
@@ -188,7 +188,7 @@ extension SongBatchRemovalService {
             sidecarDeletionSongIDs = []
         } else {
             sidecarDeletionSongIDs = await Task.detached(priority: .utility) {
-                let retained = folderSnapshot.filter { !deletingIDs.contains($0.id) }
+                let retained = (folderSnapshot + respelled).filter { !deletingIDs.contains($0.id) } + hidden
                 return SourceManager.sidecarDeletionSongIDs(deleting: files, retaining: retained)
             }.value
         }
@@ -236,12 +236,14 @@ extension SongBatchRemovalService {
 
         if includesSegments, !removable.isEmpty,
            let latestReader = await library.catalogReaderCaughtUp(),
-           let latestSiblings = try? await Self.folderSiblings(of: removable, reader: latestReader) {
-            let catalogue = latestSiblings + library.locallyRemovedEntries().map(\.song)
+           let (latestSiblings, respelled) = try? await Self.folderSiblings(of: removable, reader: latestReader) {
+            let catalogue = latestSiblings + respelled + library.locallyRemovedEntries().map(\.song)
             removable = SourceFileDeletionPolicy.affectedSongs(deleting: removable, in: catalogue)
             let removedIDs = Set(removable.map(\.id))
-            let deletedFiles = outcomes.filter { $0.result.shouldRemoveLibraryRecord }.map(\.song)
-            let retainedSongs = catalogue.filter { !removedIDs.contains($0.id) }
+            // 本来就没有的那些照旧出库，但旁边的歌词、封面留着；和它们共用的也留着。
+            let deletedFiles = SourceManager.splitByConfirmedDeletion(files, outcomes: outcomes).deleted
+            let deletedKeys = Set(deletedFiles.map(FileKey.init))
+            let retainedSongs = catalogue.filter { !removedIDs.contains($0.id) || !deletedKeys.contains(FileKey($0)) }
             let sourceManager = self.sourceManager
             Task { @MainActor in
                 await sourceManager.deleteSidecars(for: deletedFiles, retaining: retainedSongs)
@@ -259,10 +261,11 @@ extension SongBatchRemovalService {
         )
     }
 
+    /// 不同写法的目录可能共用歌词，也可能包含同一文件的分轨；仅 FileKey 完全相同的分轨一起移除。
     private nonisolated static func folderSiblings(
         of songs: [Song],
         reader: LibraryCatalogReader
-    ) async throws -> [Song] {
+    ) async throws -> (songs: [Song], respelled: [Song]) {
         var foldersBySource: [String: Set<String>] = [:]
         for song in songs {
             if !song.filePath.isEmpty {
@@ -287,7 +290,7 @@ extension SongBatchRemovalService {
                     }
                 }
             }
-            return siblings
+            return (siblings, try catalog.songsInRespelledFolders(pairs))
         }
     }
 

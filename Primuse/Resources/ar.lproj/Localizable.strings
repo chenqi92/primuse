@@ -2488,6 +2488,7 @@
 "metadata_writeback_error_embedded_verification_format" = "فشل الملف الصوتي المحدث في التحقق من البيانات الوصفية المضمنة (%@).";
 "metadata_writeback_error_invalid_state" = "لم يُرجع مصدر الموسيقى حالة ملف يمكن التحقق منها.";
 "metadata_writeback_error_missing_revision" = "لم يقدم مصدر الموسيقى مراجعة يمكنها حماية الاستبدال بأمان.";
+"metadata_writeback_error_original_kept_format" = "لم يؤكد المصدر استبدال الملف. لم يُحذف الملف الأصلي. إذا كانت الأغنية مفقودة أو تغيّرت، فابحث عن هذا الملف المخفي:\n%@";
 "metadata_writeback_error_readback_format" = "%@: الملف الذي تم تنزيله بعد إعادة الكتابة لم يتطابق مع التحميل الذي تم التحقق منه. لا يمكن التحقق من التغيير عن بعد.";
 "metadata_writeback_error_remote_verification" = "الملف الذي تم تنزيله بعد إعادة الكتابة لم يتطابق مع التحميل الذي تم التحقق منه.";
 "metadata_writeback_error_stage_format" = "%@: %@ فاشل: %@";

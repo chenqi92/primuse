@@ -2488,6 +2488,7 @@
 "metadata_writeback_error_embedded_verification_format" = "El archivo de audio actualizado falló en la verificación de metadatos integrados (%@).";
 "metadata_writeback_error_invalid_state" = "La fuente de música no devolvió un estado de archivo verificable.";
 "metadata_writeback_error_missing_revision" = "La fuente de música no proporcionó una revisión que pueda proteger de forma segura el reemplazo.";
+"metadata_writeback_error_original_kept_format" = "La fuente no confirmó que el archivo se haya reemplazado. El original no se eliminó. Si la canción falta o cambió, busca este archivo oculto:\n%@";
 "metadata_writeback_error_readback_format" = "%@: el archivo descargado después de la reescritura no coincidía con la carga verificada. No se pudo verificar el cambio remoto.";
 "metadata_writeback_error_remote_verification" = "El archivo descargado después de la reescritura no coincidía con la carga verificada.";
 "metadata_writeback_error_stage_format" = "%@: %@ falló: %@";

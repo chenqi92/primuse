@@ -1532,6 +1532,7 @@
 "metadata_writeback_error_remote_verification" = "寫入後重新下載的檔案與已驗證的上傳內容不一致。";
 "metadata_writeback_error_embedded_verification_format" = "寫入後的音訊檔案未通過內嵌標籤驗證（%@）。";
 "metadata_writeback_error_stage_format" = "%@：%@失敗：%@";
+"metadata_writeback_error_original_kept_format" = "音樂來源沒有確認檔案已經換好。原始檔案沒有刪除，如果這首歌不見了或不對，請在音樂來源上找這個隱藏檔案：\n%@";
 "metadata_writeback_error_readback_format" = "%@：寫入後重新下載的檔案與已驗證的上傳內容不一致。來源端變更未通過驗證。";
 "metadata_writeback_stage_inspect" = "檢查來源檔案版本";
 "metadata_writeback_stage_download" = "下載來源檔案";

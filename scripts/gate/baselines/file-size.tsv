@@ -49,9 +49,9 @@ Primuse/Services/Sources/LocalBookmarkStore.swift	1151
 Primuse/Services/Sources/LocalFileSource.swift	1861
 Primuse/Services/Sources/MediaServerSource.swift	6249
 Primuse/Services/Sources/MusicSourceProtocol.swift	2511
-Primuse/Services/Sources/NFSSource.swift	1048
+Primuse/Services/Sources/NFSSource.swift	1046
 Primuse/Services/Sources/SSLTrustStore.swift	1411
-Primuse/Services/Sources/SourceManager.swift	17854
+Primuse/Services/Sources/SourceManager.swift	17829
 Primuse/Services/Sources/SourcesStore.swift	1449
 Primuse/Services/Sources/SubsonicSource.swift	4235
 Primuse/Services/Sources/SynologyScanner.swift	1339

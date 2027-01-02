@@ -40,4 +40,58 @@ extension LibraryCatalog {
             return songs
         }
     }
+
+    /// `folders`(源 → 目录)的其他写法里直接放着的歌:各级名字只差大小写或 Unicode 组合形式的文件夹,`folders` 里
+    /// 写着的那些不算。不分大小写的卷上它们是同一个文件夹,删歌词、封面之前要知道那边还有没有歌在用。
+    /// 只用来决定留不留,不能当成「同一个文件」。
+    ///
+    /// 沿文件夹表逐级往下找,同一批里每个上级目录的子文件夹只列一遍,不扫歌曲表;平时一首歌也不用读。
+    public func songsInRespelledFolders(_ folders: [String: Set<String>]) throws -> [Song] {
+        try reader.read { db in
+            var keys = Set<Int64>()
+            let children = try db.cachedStatement(sql: "SELECT key, name FROM folder WHERE sourceKey = ? AND parentKey = ?")
+            for (sourceID, paths) in folders {
+                guard let source = try Int64.fetchOne(db, sql: "SELECT key FROM source WHERE id = ?", arguments: [sourceID]) else { continue }
+                let paths = paths.map(Self.normalizedDirectory)
+                let chains = paths.map { path in
+                    GroupingMaintenance.folderChain(of: path).map { SourceFileDeletionPolicy.sidecarComparisonPath($0.name) }[...]
+                }
+                var pending = [(parents: [Int64(0)], below: chains)]
+                while let (parents, below) = pending.popLast() {
+                    let wanted = Dictionary(grouping: below.filter { !$0.isEmpty }, by: { $0[$0.startIndex] })
+                    if wanted.isEmpty { continue }
+                    var matches: [String: [Int64]] = [:]
+                    for parent in parents {
+                        let rows = try Row.fetchCursor(children, arguments: [source, parent])
+                        while let row = try rows.next() {
+                            let name = SourceFileDeletionPolicy.sidecarComparisonPath(row[1])
+                            if wanted[name] != nil { matches[name, default: []].append(row[0]) }
+                        }
+                    }
+                    for (name, found) in matches {
+                        let rest = wanted[name, default: []].map { $0.dropFirst() }
+                        if rest.contains(where: \.isEmpty) { keys.formUnion(found) }
+                        pending.append((found, rest))
+                    }
+                }
+                for path in paths {
+                    if let exact = try Self.folderKey(sourceID: sourceID, path: path, in: db) { keys.remove(exact) }
+                }
+            }
+            var songs: [Song] = []
+            for chunk in Self.chunks(of: keys.sorted()) {
+                let rows = try Row.fetchCursor(
+                    db,
+                    sql: """
+                        SELECT \(LibraryCatalogSongCodec.selectColumns) FROM song
+                        JOIN source ON source.key = song.sourceKey
+                        WHERE song.folderKey IN (\(Self.placeholders(chunk.count))) ORDER BY song.rowid
+                        """,
+                    arguments: StatementArguments(chunk)
+                )
+                while let row = try rows.next() { songs.append(try LibraryCatalogSongCodec.decode(row)) }
+            }
+            return songs
+        }
+    }
 }

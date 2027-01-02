@@ -2,6 +2,10 @@ import Foundation
 import Observation
 import PrimuseKit
 
+extension SourceFileBrowserPolicy.Entry {
+    var pathID: Data { Data(path.utf8) }
+}
+
 /// 一个源的文件页共用:曲库里这个源的歌按路径建好的索引。进下一层不重建,
 /// 改名、删除、扫完一次之后重建。
 ///
@@ -80,7 +84,7 @@ extension SourceFilesModel {
     }
 
     func songs(atPath path: String) -> [Song] {
-        songsByPath[path] ?? []
+        (songsByPath[path] ?? []).filter { $0.filePath.utf8.elementsEqual(path.utf8) }
     }
 
     /// 这个目录里(含子目录)已入库的歌,按路径自然排序。

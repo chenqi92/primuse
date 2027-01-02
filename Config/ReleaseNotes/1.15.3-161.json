@@ -1710,6 +1710,155 @@
       }
     },
     {
+      "id": "remote-start",
+      "kind": "fix",
+      "affectedBuild": "160",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "ar": [
+          "تشغيل أسرع عبر الشبكة",
+          "اتصالات متكررة أقل مع SMB وFTP وNFS وS3 وWebDAV. لم يعد S3 يقرأ المجلد الرئيسي بالكامل قبل التشغيل."
+        ],
+        "de": [
+          "Schnellerer Start",
+          "SMB, FTP, NFS und WebDAV verbinden sich seltener doppelt. S3 prüft nur einen Eintrag."
+        ],
+        "en": [
+          "Faster playback over the network",
+          "SMB, FTP, NFS and WebDAV avoid duplicate connections. S3 checks just one entry before playback."
+        ],
+        "es-MX": [
+          "Inicio más rápido",
+          "Menos reconexiones SMB, FTP, NFS y WebDAV. S3 consulta una sola entrada."
+        ],
+        "fr": [
+          "Lecture réseau plus rapide",
+          "Moins de connexions SMB, FTP, NFS et WebDAV. S3 ne vérifie qu’une entrée."
+        ],
+        "hi": [
+          "जल्दी प्लेबैक",
+          "SMB, FTP, NFS और WebDAV पर कम कनेक्शन। S3 सिर्फ़ एक एंट्री जाँचता है।"
+        ],
+        "ja": [
+          "ネットワーク再生の待ち時間を短縮",
+          "SMB、FTP、NFS、S3、WebDAV で重複する接続を減らしました。S3 では再生前にルートフォルダ全体を読み込む必要がなくなりました。"
+        ],
+        "ko": [
+          "더 빠른 네트워크 재생",
+          "SMB, FTP, NFS, S3, WebDAV에서 중복 연결을 줄였습니다. S3는 재생 전에 루트 폴더 전체를 읽지 않습니다."
+        ],
+        "pl": [
+          "Szybszy start",
+          "Mniej połączeń SMB, FTP, NFS i WebDAV. S3 sprawdza tylko jeden wpis."
+        ],
+        "pt-BR": [
+          "Início mais rápido",
+          "Menos conexões SMB, FTP, NFS e WebDAV. O S3 consulta só uma entrada."
+        ],
+        "ru": [
+          "Быстрый старт",
+          "Меньше подключений SMB, FTP, NFS и WebDAV. S3 проверяет одну запись."
+        ],
+        "th": [
+          "เริ่มเล่นเร็วขึ้น",
+          "ลดการเชื่อมต่อซ้ำบน SMB, FTP, NFS, S3 และ WebDAV โดย S3 ไม่ต้องอ่านโฟลเดอร์รากทั้งหมดก่อนเล่น"
+        ],
+        "tr": [
+          "Daha hızlı başlangıç",
+          "SMB, FTP, NFS ve WebDAV bağlantıları azaldı. S3 tek bir kaydı denetler."
+        ],
+        "uk": [
+          "Швидший старт",
+          "Менше підключень SMB, FTP, NFS і WebDAV. S3 перевіряє один запис."
+        ],
+        "zh-Hans": [
+          "远程歌曲更快开播",
+          "播放 SMB、FTP、NFS、S3 或 WebDAV 歌曲时减少重复连接。S3 曲库再大，开播前也不用逐页读取根目录。"
+        ],
+        "zh-Hant": [
+          "遠端歌曲更快開始播放",
+          "播放 SMB、FTP、NFS、S3 或 WebDAV 歌曲時減少重複連線。播放前無須逐頁讀取 S3 根目錄。"
+        ]
+      }
+    },
+    {
+      "id": "tv-smb-start",
+      "kind": "fix",
+      "affectedBuild": "160",
+      "platforms": [
+        "TV_OS"
+      ],
+      "text": {
+        "ar": [
+          "تشغيل أسرع عبر الشبكة",
+          "يبدأ التشغيل دون تكرار تسجيل الدخول إلى مجلد SMB نفسه."
+        ],
+        "de": [
+          "Schnellerer Start",
+          "Beim Start entfällt das mehrfache Anmelden an derselben SMB-Freigabe."
+        ],
+        "en": [
+          "Faster playback over the network",
+          "Starting a song on SMB avoids repeated sign-ins to the same share."
+        ],
+        "es-MX": [
+          "Inicio más rápido",
+          "Se evitan inicios de sesión repetidos en el mismo recurso SMB al reproducir."
+        ],
+        "fr": [
+          "Lecture réseau plus rapide",
+          "La lecture ne répète plus la connexion au même partage SMB."
+        ],
+        "hi": [
+          "जल्दी प्लेबैक",
+          "गाना चलाते समय एक ही SMB शेयर में बार-बार लॉग इन नहीं करना पड़ता।"
+        ],
+        "ja": [
+          "ネットワーク再生の待ち時間を短縮",
+          "再生時に同じ SMB 共有へ繰り返しログインする処理を減らしました。"
+        ],
+        "ko": [
+          "더 빠른 네트워크 재생",
+          "음악을 재생할 때 같은 SMB 공유 폴더에 반복해서 로그인하지 않습니다."
+        ],
+        "pl": [
+          "Szybszy start",
+          "Odtwarzanie nie wymaga wielokrotnego logowania do tego samego udziału SMB."
+        ],
+        "pt-BR": [
+          "Início mais rápido",
+          "A reprodução evita logins repetidos no mesmo compartilhamento SMB."
+        ],
+        "ru": [
+          "Быстрый старт",
+          "При запуске песни не нужен повторный вход в один и тот же ресурс SMB."
+        ],
+        "th": [
+          "เริ่มเล่นเร็วขึ้น",
+          "ลดการเข้าสู่ระบบซ้ำในโฟลเดอร์แชร์ SMB เดิมเมื่อเริ่มเล่นเพลง"
+        ],
+        "tr": [
+          "Daha hızlı başlangıç",
+          "Çalma başlarken aynı SMB paylaşımına tekrar tekrar giriş yapılmaz."
+        ],
+        "uk": [
+          "Швидший старт",
+          "Під час запуску пісні не потрібно повторно входити в ту саму спільну папку SMB."
+        ],
+        "zh-Hans": [
+          "远程歌曲更快开播",
+          "从 SMB 播放歌曲时减少重复登录共享目录的等待。"
+        ],
+        "zh-Hant": [
+          "遠端歌曲更快開始播放",
+          "播放 SMB 歌曲時，減少重複登入共享資料夾的等待。"
+        ]
+      }
+    },
+    {
       "id": "remote-delete",
       "kind": "fix",
       "affectedBuild": "160",
@@ -1719,126 +1868,126 @@
       ],
       "text": {
         "zh-Hans": [
-          "保留删除失败的歌曲",
-          "删除源文件时，如果 SMB 或 NFS 共享目录不可用，或 FTP 拒绝删除，曲库记录和离线副本会保留。"
+          "更稳妥地管理源文件",
+          "移动、删除时区分看似相同但编码不同的文件名。改名时保护共用歌词和封面。删除未确认时保留曲库记录和离线副本。写回 SMB 标签后先核对新文件再清理备份。"
         ],
         "zh-Hant": [
-          "保留刪除失敗的歌曲",
-          "刪除來源檔案時，若 SMB 或 NFS 共享目錄無法使用，或 FTP 拒絕刪除，會保留曲庫記錄和離線副本。"
+          "更安全地管理來源檔案",
+          "移動、刪除時區分外觀相同但編碼不同的檔名。重新命名時保護共用歌詞和封面。刪除未確認時保留音樂庫記錄和離線副本。寫回 SMB 標籤後先核對新檔案再清除備份。"
         ],
         "en": [
-          "Safer file deletion",
-          "If an SMB/NFS share is unavailable or FTP refuses deletion, the song and offline copy stay in your library."
+          "Safer file changes",
+          "Protects lookalike names and shared lyrics on rename. Unconfirmed deletions keep entries and offline copies. SMB verifies tags before deleting backups."
         ],
         "de": [
-          "Dateien sicherer löschen",
-          "Ist die SMB/NFS-Freigabe nicht erreichbar oder verweigert FTP das Löschen, bleiben Titel und Offlinekopie erhalten."
+          "Dateischutz",
+          "Ähnliche Namen und geteilte Liedtexte sind geschützt. Bei unklarer Löschung bleiben Eintrag und Offlinekopie. SMB prüft neue Tags vor dem Löschen der Sicherung."
         ],
         "es-MX": [
-          "Borrado más seguro",
-          "Si el recurso SMB/NFS no está disponible o FTP rechaza el borrado, se conservan la canción en la biblioteca y su copia sin conexión."
+          "Archivos protegidos",
+          "Se protegen nombres parecidos y letras compartidas. Sin confirmar el borrado se conserva la pista y su copia local. SMB verifica etiquetas antes de borrar el respaldo."
         ],
         "fr": [
-          "Suppression plus sûre",
-          "Si le partage SMB/NFS est indisponible ou si FTP refuse la suppression, le titre et sa copie hors ligne sont conservés."
+          "Fichiers protégés",
+          "Noms proches et paroles partagées protégés. Suppression incertaine ? Titre et copie restent. SMB vérifie les tags avant d’effacer la sauvegarde."
         ],
         "pt-BR": [
-          "Exclusão mais segura",
-          "Se o compartilhamento SMB/NFS estiver indisponível ou o FTP recusar a exclusão, a faixa e a cópia offline serão mantidas."
+          "Arquivos protegidos",
+          "Nomes parecidos e letras em comum ficam protegidos. Sem confirmar a exclusão, faixa e cópia ficam salvas. O SMB confere as tags antes de apagar o backup."
         ],
         "pl": [
-          "Bezpieczniejsze usuwanie",
-          "Gdy udział SMB/NFS jest niedostępny lub FTP odmawia usunięcia, utwór zostaje w bibliotece wraz z kopią offline."
+          "Ochrona plików",
+          "Ochrona podobnych nazw i wspólnych tekstów. Bez potwierdzenia usunięcia wpis i kopia offline zostają. SMB sprawdza tagi przed skasowaniem kopii zapasowej."
         ],
         "ru": [
-          "Безопасное удаление",
-          "Если ресурс SMB/NFS недоступен или FTP отказал в удалении, трек остаётся в медиатеке вместе с офлайн-копией."
+          "Защита файлов",
+          "Защита похожих имён и общих текстов. Без подтверждения удаления запись и офлайн-копия остаются. SMB проверяет теги до удаления резервной копии."
         ],
         "uk": [
-          "Безпечніше видалення",
-          "Якщо ресурс SMB/NFS недоступний або FTP відхиляє видалення, трек залишається в медіатеці разом з офлайн-копією."
+          "Захист файлів",
+          "Захист схожих назв і спільних текстів. Без підтвердження видалення запис і офлайн-копія лишаються. SMB перевіряє теги перед видаленням резервної копії."
         ],
         "tr": [
-          "Daha güvenli silme",
-          "SMB/NFS paylaşımına erişilemezse veya FTP silmeyi reddederse parça arşivde kalır ve çevrimdışı kopyası korunur."
+          "Dosya koruması",
+          "Benzer adlar ve ortak şarkı sözleri korunur. Silme onaylanmazsa kayıt ve çevrimdışı kopya kalır. SMB’de yedek silinmeden önce etiketler denetlenir."
         ],
         "hi": [
-          "फ़ाइल हटाते समय सुरक्षा",
-          "SMB/NFS शेयर उपलब्ध न हो या FTP फ़ाइल हटाने से मना कर दे तो गाना लाइब्रेरी में रहता है और उसकी ऑफ़लाइन कॉपी भी सुरक्षित रहती है।"
+          "फ़ाइल की सुरक्षा",
+          "मिलते-जुलते नामों और साझा बोल की सुरक्षा। हटाने की पुष्टि न हो तो रिकॉर्ड और ऑफ़लाइन कॉपी रखे जाते हैं। SMB पर बैकअप हटाने से पहले नए टैग जाँचे जाते हैं।"
         ],
         "ar": [
-          "حذف أكثر أمانًا",
-          "إذا تعذّر الوصول إلى مشاركة SMB/NFS أو رفض FTP الحذف، تبقى الأغنية في المكتبة وتُحفظ نسختها المتاحة دون اتصال."
+          "حماية الملفات",
+          "حماية الأسماء المتشابهة وملفات الكلمات المشتركة. عند تعذّر تأكيد الحذف يبقى السجل والنسخة المحلية. يجري التحقق من الوسوم على SMB قبل حذف النسخة الاحتياطية."
         ],
         "th": [
-          "การลบไฟล์ที่ปลอดภัยขึ้น",
-          "หากเข้าถึงแชร์ SMB/NFS ไม่ได้หรือ FTP ปฏิเสธการลบ เพลงในคลังและสำเนาออฟไลน์จะยังอยู่"
+          "ป้องกันไฟล์",
+          "ป้องกันชื่อไฟล์ที่คล้ายกันและเนื้อเพลงที่ใช้ร่วมกัน หากยืนยันการลบไม่ได้ จะเก็บรายการและสำเนาออฟไลน์ไว้ สำหรับ SMB จะตรวจสอบแท็กใหม่ก่อนลบไฟล์สำรอง"
         ],
         "ko": [
-          "더 안전한 파일 삭제",
-          "SMB/NFS 공유에 접근할 수 없거나 FTP가 삭제를 거부하면 보관함의 곡과 오프라인 사본이 유지됩니다."
+          "파일 보호",
+          "이동하거나 삭제할 때 모양이 같은 파일 이름을 구분하고 이름을 바꿀 때 공유 가사와 표지를 보호합니다. 삭제가 확인되지 않으면 보관함 항목과 오프라인 사본을 유지합니다. SMB에서는 태그를 확인한 뒤 백업을 삭제합니다."
         ],
         "ja": [
-          "ファイル削除時の保護",
-          "SMB/NFS 共有に接続できない場合や FTP で削除が拒否された場合は、ライブラリの曲とオフラインのコピーが残ります。"
+          "ファイルの保護",
+          "移動や削除の際に見た目が同じファイル名を区別し、名前を変更するときは共有の歌詞や画像を保護します。削除を確認できない場合はライブラリの項目とオフラインコピーを残します。SMB ではタグを確認してからバックアップを削除します。"
         ]
       }
     }
   ],
   "test": {
     "IOS": {
-      "ar": "اضبط قائمة تشغيل على 1.25x وشغّلها ثم شغّل أخرى. يجب أن تعود السرعة إلى طبيعتها. اسحب الكلمات، ويجب أن يبقى السطر تحت إصبعك. اضبط «مصدر راديو الأغنية» على «الخادم فقط» وابدأ راديو الأغنية من أغنية في Navidrome. يجب أن تدخل الاقتراحات من خارج المكتبة إلى قائمة الانتظار. أجب عن مكالمة أثناء أغنية محوّلة وتحقق هل تُستأنف. عند أي خلل أبلغنا بالجهاز والمصدر والخطوات.",
-      "de": "Ziehe den Liedtext. Die Zeile sollte am Finger bleiben. Starte das Navidrome-Titelradio mit „Nur Server“. Prüfe, ob auch Titel außerhalb der Mediathek in der Warteschlange stehen. Melde Gerät, Quelle und Schritte.",
-      "en": "Drag lyrics. The line should stay under your finger. Start Navidrome Song Radio with Server Only. Check for tracks outside your library in the queue. Report device, source and steps.",
-      "es-MX": "Arrastra la letra. La línea debe seguir al dedo. Inicia Radio del tema en Navidrome con “Solo el servidor”. Revisa si la cola incluye canciones fuera de tu biblioteca. Indica dispositivo, origen y pasos.",
-      "fr": "Faites défiler les paroles. La ligne doit suivre le doigt. Lancez Radio du titre sur Navidrome en mode « Serveur uniquement ». Vérifiez si la file inclut des titres hors bibliothèque. Précisez appareil, source et étapes.",
-      "hi": "बोल खींचें। पंक्ति उँगली के साथ चलनी चाहिए। सिर्फ़ सर्वर चुनकर Navidrome के गाने से रेडियो शुरू करें। देखें कि कतार में लाइब्रेरी के बाहर के गाने भी हैं या नहीं। डिवाइस, स्रोत और चरण बताएँ।",
-      "ja": "プレイリストを1.25倍にして再生し、別のリストに切り替えると速度が戻るか確認してください。歌詞をドラッグしても、行は指の下に残るはずです。「曲のラジオのソース」を「サーバーのみ」にし、Navidrome の曲から曲のラジオを始めると、ライブラリ外も含むおすすめがキューに入るはずです。変換再生中に電話に出て、再開するか確認してください。問題があれば機種、ソース、手順をお知らせください。",
-      "ko": "플레이리스트를 1.25배로 설정해 재생한 뒤 다른 목록을 재생하세요. 속도가 원래대로 돌아와야 합니다. 가사를 끌면 줄이 손가락 아래에 있어야 합니다. ‘곡 라디오 소스’를 ‘서버만’으로 하고 Navidrome 노래에서 곡 라디오를 시작하세요. 라이브러리 밖 추천곡이 대기열에 들어가야 합니다. 변환 재생 중 전화를 받고 이어지는지 확인하세요. 문제가 있으면 기기, 소스와 순서를 알려 주세요.",
-      "pl": "Przesuń tekst. Wiersz powinien podążać za palcem. Włącz radio utworu z Navidrome w trybie „Tylko serwer”. Sprawdź, czy w kolejce są utwory spoza biblioteki. Podaj urządzenie, źródło i kroki.",
-      "pt-BR": "Arraste a letra. A linha deve acompanhar o dedo. Inicie a rádio de uma faixa do Navidrome usando só o servidor. Veja se a fila inclui músicas fora da biblioteca. Informe aparelho, fonte e passos.",
-      "ru": "Потяните текст песни. Строка должна следовать за пальцем. Запустите радио трека Navidrome в режиме «Только сервер». Проверьте, есть ли в очереди треки вне медиатеки. Укажите устройство, источник и шаги.",
-      "th": "ตั้งเพลย์ลิสต์เป็น 1.25 เท่าแล้วเล่น จากนั้นเล่นเพลย์ลิสต์อื่น ความเร็วควรกลับเป็นเดิม ลากเนื้อเพลง บรรทัดควรอยู่ใต้นิ้ว ตั้ง “แหล่งที่มาของวิทยุจากเพลง” เป็น “เฉพาะเซิร์ฟเวอร์” แล้วเริ่มวิทยุจากเพลงของ Navidrome เพลงแนะนำควรเข้าคิว รวมถึงเพลงนอกคลัง รับสายขณะเล่นเพลงที่แปลงแล้วดูว่าเล่นต่อหรือไม่ หากผิดปกติ โปรดแจ้งรุ่นเครื่อง แหล่งเพลง และขั้นตอน",
-      "tr": "Şarkı sözlerini sürükleyin. Satır parmağınızı izlemeli. Yalnızca sunucu seçiliyken Navidrome parça radyosunu başlatın. Kuyrukta arşiv dışından parçalar var mı? Cihazı, kaynağı ve adımları bildirin.",
-      "uk": "Потягніть текст пісні. Рядок має рухатися за пальцем. Увімкніть радіо треку Navidrome в режимі «Лише сервер». Перевірте, чи в черзі є треки поза медіатекою. Вкажіть пристрій, джерело та кроки.",
-      "zh-Hans": "给歌单设 1.25 倍速并从那里播放，再换到没设过的歌单，速度应恢复。拖动歌词，手指下的那句不应跳开。「歌曲电台来源」选「仅服务器」，从 Navidrome 的歌开始歌曲电台，推荐的歌应进入队列，包括未入库的。播放转码歌曲时接一通电话，看挂断后能否接着放。如有异常，请反馈机型、音乐源和步骤。",
-      "zh-Hant": "為播放清單設定 1.25 倍速並從那裡播放，再換到沒設定過的清單，速度應恢復。拖曳歌詞，手指下的那句不應跳開。「歌曲電台來源」選「僅伺服器」，從 Navidrome 的歌曲開始歌曲電台，推薦歌曲應進入佇列，包括資料庫以外的。播放轉碼歌曲時接一通電話，看掛斷後能否接著播。如有異常，請回報機型、來源和步驟。"
+      "ar": "SMB / FTP / NFS / S3 / WebDAV — شغّل أغنيتين غير مخزنتين مؤقتًا. أبلغنا بحجم الملف ومدة أي تأخير. اسحب الكلمات وتحقق من أن السطر يتبع إصبعك. جرّب راديو Navidrome من الخادم فقط.",
+      "de": "SMB / FTP / NFS / S3 / WebDAV — Zwei Titel ohne Cache starten. Bei Verzögerung Größe und Wartezeit melden.",
+      "en": "SMB / FTP / NFS / S3 / WebDAV — Play two uncached songs. Report file size and any delay.",
+      "es-MX": "SMB / FTP / NFS / S3 / WebDAV — Prueba dos canciones sin caché. Indica tamaño y demora si tardan.",
+      "fr": "SMB / FTP / NFS / S3 / WebDAV — Lancez deux titres hors cache. Signalez taille et délai si le démarrage tarde.",
+      "hi": "SMB / FTP / NFS / S3 / WebDAV — बिना कैश वाले दो गाने चलाएँ। देरी हो तो समय और फ़ाइल का आकार बताएँ।",
+      "ja": "SMB / FTP / NFS / S3 / WebDAV — キャッシュにない曲を続けて 2 曲再生し、すぐに始まるか確認してください。遅い場合はファイルサイズと待ち時間をお知らせください。 プレイリストを1.25倍にして再生し、別のリストに切り替えると速度が戻るか確認してください。歌詞をドラッグしても、行は指の下に残るはずです。「曲のラジオのソース」を「サーバーのみ」にし、Navidrome の曲から曲のラジオを始めると、ライブラリ外も含むおすすめがキューに入るはずです。変換再生中に電話に出て、再開するか確認してください。問題があれば機種、ソース、手順をお知らせください。",
+      "ko": "SMB / FTP / NFS / S3 / WebDAV — 캐시되지 않은 두 곡이 바로 재생되는지 확인하세요. 지연되면 파일 크기와 대기 시간을 알려 주세요. 플레이리스트를 1.25배로 설정해 재생한 뒤 다른 목록을 재생하세요. 속도가 원래대로 돌아와야 합니다. 가사를 끌면 줄이 손가락 아래에 있어야 합니다. ‘곡 라디오 소스’를 ‘서버만’으로 하고 Navidrome 노래에서 곡 라디오를 시작하세요. 라이브러리 밖 추천곡이 대기열에 들어가야 합니다. 변환 재생 중 전화를 받고 이어지는지 확인하세요. 문제가 있으면 기기, 소스와 순서를 알려 주세요.",
+      "pl": "SMB / FTP / NFS / S3 / WebDAV — Włącz dwa utwory spoza pamięci podręcznej. Zgłoś rozmiar i opóźnienie.",
+      "pt-BR": "SMB / FTP / NFS / S3 / WebDAV — Toque duas faixas sem cache. Informe o tamanho e o atraso, se houver.",
+      "ru": "SMB / FTP / NFS / S3 / WebDAV — Включите два трека вне кеша. При задержке укажите время и размер файла.",
+      "th": "SMB / FTP / NFS / S3 / WebDAV — ลองเล่นสองเพลงที่ไม่ได้แคชไว้ หากช้า โปรดแจ้งขนาดไฟล์และเวลาที่รอ ลากเนื้อเพลง บรรทัดควรเลื่อนตามนิ้ว ลองวิทยุ Navidrome แบบใช้เซิร์ฟเวอร์เท่านั้น",
+      "tr": "SMB / FTP / NFS / S3 / WebDAV — Önbellekte olmayan iki parça çalın. Gecikme varsa süre ve boyutu bildirin.",
+      "uk": "SMB / FTP / NFS / S3 / WebDAV — Увімкніть дві пісні поза кешем. Повідомте про затримку й розмір файлу.",
+      "zh-Hans": "SMB / FTP / NFS / S3 / WebDAV — 连续播放两首未缓存的歌曲，检查能否快速开播。如有延迟，请反馈文件大小和等待时间。 给歌单设 1.25 倍速并从那里播放，再换到没设过的歌单，速度应恢复。拖动歌词，手指下的那句不应跳开。「歌曲电台来源」选「仅服务器」，从 Navidrome 的歌开始歌曲电台，推荐的歌应进入队列，包括未入库的。播放转码歌曲时接一通电话，看挂断后能否接着放。如有异常，请反馈机型、音乐源和步骤。",
+      "zh-Hant": "SMB / FTP / NFS / S3 / WebDAV — 連播兩首未快取的歌曲，應能快速開始播放。如有延遲，請回報檔案大小和等待時間。 為播放清單設定 1.25 倍速並從那裡播放，再換到沒設定過的清單，速度應恢復。拖曳歌詞，手指下的那句不應跳開。「歌曲電台來源」選「僅伺服器」，從 Navidrome 的歌曲開始歌曲電台，推薦歌曲應進入佇列，包括資料庫以外的。播放轉碼歌曲時接一通電話，看掛斷後能否接著播。如有異常，請回報機型、來源和步驟。"
     },
     "MAC_OS": {
-      "ar": "افتح خطوط الكلمات ومرّر، ويجب ألا يظهر طلب تنزيل. انقر شريط التقدم، ويجب أن ينتقل التشغيل إليه. فعّل «تحديث تلقائي» و«تنزيل الأغاني الجديدة تلقائيًا» وأضف أغنية على الخادم ثم حدّث. يجب أن تُنزّل. أعد فحص ألبوم فيه ضيوف وتحقق من تجميعه. عند أي خلل أبلغنا بإصدار macOS ونوع المصدر والخطوات.",
-      "de": "Öffne die Liedtextschriften und scrolle. Es sollte keine Downloadfrage kommen. Klicke auf den Fortschrittsbalken, die Wiedergabe sollte dorthin springen. Aktiviere „Automatisch aktualisieren“ und „Neue Titel automatisch laden“, füge auf dem Server einen Titel hinzu und aktualisiere. Er sollte geladen werden. Scanne ein Album mit Gästen neu und prüfe die Zuordnung. Melde macOS-Version, Quellentyp und Schritte.",
-      "en": "Open the lyrics font settings and scroll. No download prompt should appear. Click the progress bar. Playback should jump there. Turn on Refresh Automatically and Auto-download new songs for a source, add a song on the server and refresh. It should download. Rescan an album with guest artists and check its grouping. Report the macOS version, source type and steps.",
-      "es-MX": "Abre las fuentes de la letra y desplázate. No debe salir ningún aviso de descarga. Haz clic en la barra de progreso y debe saltar ahí. Activa “Actualizar automáticamente” y “Descargar canciones nuevas automáticamente”, agrega una canción en el servidor y actualiza. Debe descargarse. Escanea otra vez un álbum con invitados y revisa su agrupación. Indica versión de macOS, tipo de origen de la música y pasos.",
-      "fr": "Ouvrez les polices des paroles et faites défiler. Aucune demande de téléchargement ne doit apparaître. Cliquez sur la barre de progression, la lecture doit s’y placer. Activez « Actualiser automatiquement » et « Télécharger automatiquement les nouveaux morceaux », ajoutez un titre au serveur et actualisez. Il doit se télécharger. Réanalysez un album avec invités et vérifiez son regroupement. Précisez version de macOS, type de source et étapes.",
-      "hi": "बोल के फ़ॉन्ट खोलकर स्क्रोल करें, डाउनलोड का संदेश नहीं आना चाहिए। प्रगति पट्टी पर क्लिक करें, प्लेबैक वहीं पहुँचना चाहिए। ‘स्वतः ताज़ा करें’ और ‘नए गाने अपने आप डाउनलोड करें’ चालू करें, सर्वर पर गाना जोड़कर ताज़ा करें। वह डाउनलोड होना चाहिए। मेहमान कलाकार वाला एल्बम फिर स्कैन करके उसका समूह देखें। गड़बड़ी हो तो macOS संस्करण, स्रोत का प्रकार और चरण बताएँ।",
-      "ja": "歌詞フォントの設定を開いてスクロールし、ダウンロードの確認が出ないことを確かめてください。再生バーをクリックすると、その位置に移動するはずです。ソースの「自動更新」と「新しい曲を自動でダウンロード」をオンにし、サーバーに曲を追加して更新すると、ダウンロードされるはずです。ゲスト参加曲のあるアルバムを再スキャンし、まとまりを確認してください。問題があれば macOS のバージョン、ソースの種類、手順をお知らせください。",
-      "ko": "가사 서체 설정을 열고 스크롤하세요. 다운로드 확인이 나오지 않아야 합니다. 진행 막대를 클릭하면 그 위치로 이동해야 합니다. 소스에서 ‘자동 새로고침’과 ‘새 노래 자동 다운로드’를 켜고 서버에 노래를 추가한 뒤 새로고침하면 다운로드되어야 합니다. 피처링 곡이 있는 앨범을 다시 스캔해 묶음을 확인하세요. 문제가 있으면 macOS 버전, 소스 종류와 순서를 알려 주세요.",
-      "pl": "Otwórz czcionki tekstu i przewijaj. Nie powinno być pytań o pobieranie. Kliknij pasek postępu, odtwarzanie powinno tam przejść. Włącz „Odświeżaj automatycznie” i „Automatycznie pobieraj nowe utwory”, dodaj utwór na serwerze i odśwież. Powinien się pobrać. Przeskanuj ponownie album z gośćmi i sprawdź grupowanie. Podaj wersję macOS, typ źródła i kroki.",
-      "pt-BR": "Abra as fontes da letra e role. Nenhum aviso de download deve aparecer. Clique na barra de progresso, a reprodução deve ir para lá. Ative “Atualizar automaticamente” e “Baixar novas músicas automaticamente”, adicione uma música no servidor e atualize. Ela deve ser baixada. Refaça a varredura de um álbum com convidados e veja o agrupamento. Informe versão do macOS, tipo de origem da música e passos.",
-      "ru": "Откройте шрифты текста и прокрутите. Запросов на загрузку быть не должно. Щёлкните по шкале, воспроизведение должно перейти туда. Включите «Обновлять автоматически» и «Автозагрузка новых песен», добавьте песню на сервер и обновите. Она должна загрузиться. Пересканируйте альбом с гостями и проверьте группировку. Укажите версию macOS, тип источника и шаги.",
-      "th": "เปิดแบบอักษรเนื้อเพลงแล้วเลื่อนดู ไม่ควรถามให้ดาวน์โหลด คลิกแถบความคืบหน้า ควรข้ามไปจุดนั้น เปิด “รีเฟรชอัตโนมัติ” และ “ดาวน์โหลดเพลงใหม่อัตโนมัติ” เพิ่มเพลงบนเซิร์ฟเวอร์แล้วรีเฟรช เพลงควรดาวน์โหลด สแกนอัลบั้มที่มีศิลปินรับเชิญใหม่และดูการจัดกลุ่ม หากผิดปกติ โปรดแจ้งเวอร์ชัน macOS ชนิดแหล่งเพลง และขั้นตอน",
-      "tr": "Söz yazı tiplerini açıp kaydırın, indirme sorusu çıkmamalı. İlerleme çubuğuna tıklayın, çalma oraya gitmeli. “Otomatik yenile” ve “Yeni parçaları otomatik indir”i açın, sunucuya şarkı ekleyip yenileyin. Şarkı inmeli. Konuk sanatçılı bir albümü yeniden tarayıp gruplamasına bakın. macOS sürümünü, kaynak türünü ve adımları bildirin.",
-      "uk": "Відкрийте шрифти тексту й прокрутіть. Запитів на завантаження не має бути. Клацніть шкалу, відтворення має перейти туди. Увімкніть «Оновлювати автоматично» й «Автозавантаження нових пісень», додайте пісню на сервер і оновіть. Вона має завантажитися. Перескануйте альбом із гостями й перевірте групування. Укажіть версію macOS, тип джерела й кроки.",
-      "zh-Hans": "打开歌词字体设置并滚动浏览，不应弹出下载提示。点按播放页进度条，应跳到该处。为音乐源开启「自动刷新」和「自动下载新歌」，在服务器加一首歌后刷新，它应自动下载。重新扫描有客串歌手的专辑，看歌曲是否归在一起。如有异常，请反馈 macOS 版本、音乐源类型和步骤。",
-      "zh-Hant": "開啟歌詞字體設定並捲動瀏覽，不應跳出下載提示。點按播放頁進度列，應跳到該處。為來源開啟「自動重新整理」和「自動下載新歌」，在伺服器加一首歌後重新整理，它應自動下載。重新掃描有客串歌手的專輯，看歌曲是否歸在一起。如有異常，請回報 macOS 版本、來源類型和步驟。"
+      "ar": "SMB / FTP / NFS / S3 / WebDAV — شغّل أغنيتين غير مخزنتين مؤقتًا. أبلغنا بحجم الملف ومدة أي تأخير. افتح خطوط الكلمات ومرّر، ويجب ألا يظهر طلب تنزيل. انقر شريط التقدم، ويجب أن ينتقل التشغيل إليه. فعّل «تحديث تلقائي» و«تنزيل الأغاني الجديدة تلقائيًا» وأضف أغنية على الخادم ثم حدّث. يجب أن تُنزّل. أعد فحص ألبوم فيه ضيوف وتحقق من تجميعه. عند أي خلل أبلغنا بإصدار macOS ونوع المصدر والخطوات.",
+      "de": "SMB / FTP / NFS / S3 / WebDAV — Zwei ungepufferte Titel starten. Bitte Größe und Verzögerung melden. Öffne die Liedtextschriften und scrolle. Es sollte keine Downloadfrage kommen. Klicke auf den Fortschrittsbalken, die Wiedergabe sollte dorthin springen. Aktiviere „Automatisch aktualisieren“ und „Neue Titel automatisch laden“, füge auf dem Server einen Titel hinzu und aktualisiere. Er sollte geladen werden. Scanne ein Album mit Gästen neu und prüfe die Zuordnung. Melde macOS-Version, Quellentyp und Schritte.",
+      "en": "SMB / FTP / NFS / S3 / WebDAV — Play two uncached tracks. Both should start promptly. Report size and delay. Open the lyrics font settings and scroll. No download prompt should appear. Click the progress bar. Playback should jump there. Turn on Refresh Automatically and Auto-download new songs for a source, add a song on the server and refresh. It should download. Rescan an album with guest artists and check its grouping. Report the macOS version, source type and steps.",
+      "es-MX": "SMB / FTP / NFS / S3 / WebDAV — Reproduce dos pistas sin caché. Indica tamaño y demora si tardan. Abre las fuentes de la letra y desplázate. No debe salir ningún aviso de descarga. Haz clic en la barra de progreso y debe saltar ahí. Activa “Actualizar automáticamente” y “Descargar canciones nuevas automáticamente”, agrega una canción en el servidor y actualiza. Debe descargarse. Escanea otra vez un álbum con invitados y revisa su agrupación. Indica versión de macOS, tipo de origen de la música y pasos.",
+      "fr": "SMB / FTP / NFS / S3 / WebDAV — Lancez deux titres hors cache. Signalez leur taille et tout retard. Ouvrez les polices des paroles et faites défiler. Aucune demande de téléchargement ne doit apparaître. Cliquez sur la barre de progression, la lecture doit s’y placer. Activez « Actualiser automatiquement » et « Télécharger automatiquement les nouveaux morceaux », ajoutez un titre au serveur et actualisez. Il doit se télécharger. Réanalysez un album avec invités et vérifiez son regroupement. Précisez version de macOS, type de source et étapes.",
+      "hi": "SMB / FTP / NFS / S3 / WebDAV — कैश से बाहर के दो गाने चलाएँ। देरी हो तो समय और फ़ाइल का आकार बताएँ। बोल के फ़ॉन्ट खोलकर स्क्रोल करें, डाउनलोड का संदेश नहीं आना चाहिए। प्रगति पट्टी पर क्लिक करें, प्लेबैक वहीं पहुँचना चाहिए। ‘स्वतः ताज़ा करें’ और ‘नए गाने अपने आप डाउनलोड करें’ चालू करें, सर्वर पर गाना जोड़कर ताज़ा करें। वह डाउनलोड होना चाहिए। मेहमान कलाकार वाला एल्बम फिर स्कैन करके उसका समूह देखें। गड़बड़ी हो तो macOS संस्करण, स्रोत का प्रकार और चरण बताएँ।",
+      "ja": "SMB / FTP / NFS / S3 / WebDAV — キャッシュにない曲を続けて 2 曲再生し、すぐに始まるか確認してください。遅い場合はファイルサイズと待ち時間をお知らせください。 歌詞フォントの設定を開いてスクロールし、ダウンロードの確認が出ないことを確かめてください。再生バーをクリックすると、その位置に移動するはずです。ソースの「自動更新」と「新しい曲を自動でダウンロード」をオンにし、サーバーに曲を追加して更新すると、ダウンロードされるはずです。ゲスト参加曲のあるアルバムを再スキャンし、まとまりを確認してください。問題があれば macOS のバージョン、ソースの種類、手順をお知らせください。",
+      "ko": "SMB / FTP / NFS / S3 / WebDAV — 캐시되지 않은 두 곡이 바로 재생되는지 확인하세요. 지연되면 파일 크기와 대기 시간을 알려 주세요. 가사 서체 설정을 열고 스크롤하세요. 다운로드 확인이 나오지 않아야 합니다. 진행 막대를 클릭하면 그 위치로 이동해야 합니다. 소스에서 ‘자동 새로고침’과 ‘새 노래 자동 다운로드’를 켜고 서버에 노래를 추가한 뒤 새로고침하면 다운로드되어야 합니다. 피처링 곡이 있는 앨범을 다시 스캔해 묶음을 확인하세요. 문제가 있으면 macOS 버전, 소스 종류와 순서를 알려 주세요.",
+      "pl": "SMB / FTP / NFS / S3 / WebDAV — Odtwórz dwa utwory spoza pamięci podręcznej. Zgłoś rozmiar i opóźnienie. Otwórz czcionki tekstu i przewijaj. Nie powinno być pytań o pobieranie. Kliknij pasek postępu, odtwarzanie powinno tam przejść. Włącz „Odświeżaj automatycznie” i „Automatycznie pobieraj nowe utwory”, dodaj utwór na serwerze i odśwież. Powinien się pobrać. Przeskanuj ponownie album z gośćmi i sprawdź grupowanie. Podaj wersję macOS, typ źródła i kroki.",
+      "pt-BR": "SMB / FTP / NFS / S3 / WebDAV — Toque duas faixas sem cache. Informe o tamanho e a demora se houver atraso. Abra as fontes da letra e role. Nenhum aviso de download deve aparecer. Clique na barra de progresso, a reprodução deve ir para lá. Ative “Atualizar automaticamente” e “Baixar novas músicas automaticamente”, adicione uma música no servidor e atualize. Ela deve ser baixada. Refaça a varredura de um álbum com convidados e veja o agrupamento. Informe versão do macOS, tipo de origem da música e passos.",
+      "ru": "SMB / FTP / NFS / S3 / WebDAV — Включите два трека вне кеша. При задержке укажите её длину и размер файла. Откройте шрифты текста и прокрутите. Запросов на загрузку быть не должно. Щёлкните по шкале, воспроизведение должно перейти туда. Включите «Обновлять автоматически» и «Автозагрузка новых песен», добавьте песню на сервер и обновите. Она должна загрузиться. Пересканируйте альбом с гостями и проверьте группировку. Укажите версию macOS, тип источника и шаги.",
+      "th": "SMB / FTP / NFS / S3 / WebDAV — ลองเล่นสองเพลงที่ไม่ได้แคชไว้ หากช้า โปรดแจ้งขนาดไฟล์และเวลาที่รอ เปิดแบบอักษรเนื้อเพลงแล้วเลื่อนดู ไม่ควรถามให้ดาวน์โหลด คลิกแถบความคืบหน้า ควรข้ามไปจุดนั้น เปิด “รีเฟรชอัตโนมัติ” และ “ดาวน์โหลดเพลงใหม่อัตโนมัติ” เพิ่มเพลงบนเซิร์ฟเวอร์แล้วรีเฟรช เพลงควรดาวน์โหลด สแกนอัลบั้มที่มีศิลปินรับเชิญใหม่และดูการจัดกลุ่ม หากผิดปกติ โปรดแจ้งเวอร์ชัน macOS ชนิดแหล่งเพลง และขั้นตอน",
+      "tr": "SMB / FTP / NFS / S3 / WebDAV — Önbellekte olmayan iki parça çalın. Gecikme varsa süreyi ve boyutu bildirin. Söz yazı tiplerini açıp kaydırın, indirme sorusu çıkmamalı. İlerleme çubuğuna tıklayın, çalma oraya gitmeli. “Otomatik yenile” ve “Yeni parçaları otomatik indir”i açın, sunucuya şarkı ekleyip yenileyin. Şarkı inmeli. Konuk sanatçılı bir albümü yeniden tarayıp gruplamasına bakın. macOS sürümünü, kaynak türünü ve adımları bildirin.",
+      "uk": "SMB / FTP / NFS / S3 / WebDAV — Увімкніть дві пісні поза кешем. Укажіть розмір файлу й затримку, якщо є. Відкрийте шрифти тексту й прокрутіть. Запитів на завантаження не має бути. Клацніть шкалу, відтворення має перейти туди. Увімкніть «Оновлювати автоматично» й «Автозавантаження нових пісень», додайте пісню на сервер і оновіть. Вона має завантажитися. Перескануйте альбом із гостями й перевірте групування. Укажіть версію macOS, тип джерела й кроки.",
+      "zh-Hans": "SMB / FTP / NFS / S3 / WebDAV — 连续播放两首未缓存的歌曲，检查能否快速开播。如有延迟，请反馈文件大小和等待时间。 打开歌词字体设置并滚动浏览，不应弹出下载提示。点按播放页进度条，应跳到该处。为音乐源开启「自动刷新」和「自动下载新歌」，在服务器加一首歌后刷新，它应自动下载。重新扫描有客串歌手的专辑，看歌曲是否归在一起。如有异常，请反馈 macOS 版本、音乐源类型和步骤。",
+      "zh-Hant": "SMB / FTP / NFS / S3 / WebDAV — 連播兩首未快取的歌曲，應能快速開始播放。如有延遲，請回報檔案大小和等待時間。 開啟歌詞字體設定並捲動瀏覽，不應跳出下載提示。點按播放頁進度列，應跳到該處。為來源開啟「自動重新整理」和「自動下載新歌」，在伺服器加一首歌後重新整理，它應自動下載。重新掃描有客串歌手的專輯，看歌曲是否歸在一起。如有異常，請回報 macOS 版本、來源類型和步驟。"
     },
     "TV_OS": {
-      "ar": "فعّل «كل الأغاني» من «محتوى الرئيسية» في الإعدادات. جرّب التشغيل العشوائي وصفحة الأغاني ثم أعد فتح التطبيق. يجب أن يبقى الصف. في «جلب البيانات الوصفية» اختر «تحرير» وغيّر عنوانًا واحفظ. يجب أن يظهر في المكتبة. على أسطوانة ملء الشاشة يجب أن يدور الغلاف. عند أي خلل أبلغنا بالطراز وإصدار tvOS والخطوات.",
-      "de": "Aktiviere „Alle Titel“ in den Einstellungen unter „Inhalte von Start“. Teste die Zufallswiedergabe und die Seite mit allen Titeln und öffne die App neu. Die Reihe sollte bleiben. Wähle unter „Metadaten abrufen“ „Bearbeiten“, ändere einen Titel und sichere. Die Mediathek sollte ihn zeigen. Auf der Vollbildplatte sollte sich das Cover drehen. Melde Modell, tvOS-Version und Schritte.",
-      "en": "Turn on All Songs in Settings under Home Sections. Try Shuffle and the Songs page, then reopen the app. The row should remain. In Scrape Metadata, choose Edit, change a title and save. The library should show it. On the full-screen record, the cover should spin. Report the Apple TV model, tvOS version and remote steps.",
-      "es-MX": "Activa “Todas las canciones” en Configuración, en “Contenido de Inicio”. Prueba el modo aleatorio y la página de canciones, y vuelve a abrir la app. La fila debe seguir ahí. En “Obtener metadatos”, elige “Editar”, cambia un título y guarda. La biblioteca debe mostrarlo. En el vinilo a pantalla completa, la portada debe girar. Indica modelo, versión de tvOS y pasos.",
-      "fr": "Activez « Tous les morceaux » dans les réglages, sous « Contenu de l’accueil ». Essayez la lecture aléatoire et la page des morceaux, puis rouvrez l’app. La rangée doit rester. Dans « Récupérer les métadonnées », choisissez « Modifier », changez un titre et enregistrez. La bibliothèque doit l’afficher. Sur le vinyle plein écran, la pochette doit tourner. Précisez modèle, version de tvOS et étapes.",
-      "hi": "सेटिंग्स में ‘होम की सामग्री’ से ‘सभी गाने’ चालू करें। शफ़ल और गानों का पेज आज़माकर ऐप दोबारा खोलें। पंक्ति बनी रहनी चाहिए। ‘मेटाडेटा खोजें’ में ‘संपादित करें’ चुनें, नाम बदलकर सेव करें। लाइब्रेरी में नया नाम दिखना चाहिए। फ़ुल स्क्रीन रिकॉर्ड पर कवर घूमना चाहिए। गड़बड़ी हो तो मॉडल, tvOS संस्करण और रिमोट के चरण बताएँ।",
-      "ja": "設定の「ホームの内容」で「すべての曲」をオンにし、シャッフルと曲ページを試してからアプリを開き直してください。列は残るはずです。「メタデータを取得」で「編集」を選び、曲名を変えて保存すると、ライブラリに反映されるはずです。全画面レコードではカバーが回るはずです。問題があれば機種、tvOS のバージョン、リモコンの操作手順をお知らせください。",
-      "ko": "설정의 ‘홈 구성’에서 ‘모든 노래’를 켜고 셔플과 노래 페이지를 써 본 뒤 앱을 다시 여세요. 줄이 남아 있어야 합니다. ‘메타데이터 가져오기’에서 ‘편집’을 선택해 제목을 바꾸고 저장하면 라이브러리에 새 제목이 보여야 합니다. 전체 화면 레코드에서 표지가 돌아야 합니다. 문제가 있으면 모델, tvOS 버전과 리모컨 순서를 알려 주세요.",
-      "pl": "Włącz „Wszystkie utwory” w ustawieniach, w „Zawartość strony głównej”. Sprawdź odtwarzanie losowe i stronę utworów, potem otwórz aplikację ponownie. Rząd powinien zostać. W „Pobierz metadane” wybierz „Edytuj”, zmień tytuł i zapisz. Biblioteka powinna go pokazać. Na płycie pełnoekranowej okładka powinna się obracać. Podaj model, wersję tvOS i kroki.",
-      "pt-BR": "Ative “Todas as músicas” em Ajustes, em “Conteúdo do Início”. Teste o modo aleatório e a página de músicas e reabra o app. A fileira deve continuar. Em “Buscar metadados”, escolha “Editar”, mude um título e salve. A biblioteca deve mostrá-lo. No vinil em tela cheia, a capa deve girar. Informe modelo, versão do tvOS e passos.",
-      "ru": "Включите «Все песни» в настройках, в разделе «Содержимое главной». Проверьте перемешивание и страницу песен, затем снова откройте приложение. Ряд должен остаться. В «Найти метаданные» выберите «Править», измените название и сохраните. Оно должно появиться в медиатеке. На полноэкранной пластинке обложка должна вращаться. Укажите модель, версию tvOS и шаги.",
-      "th": "เปิด “เพลงทั้งหมด” ที่ “เนื้อหาหน้าแรก” ในการตั้งค่า ลองสุ่มเล่นและเปิดหน้าเพลง แล้วเปิดแอปใหม่ แถวควรยังอยู่ ใน “ค้นหาเมทาดาทา” เลือก “แก้ไข” เปลี่ยนชื่อเพลงแล้วบันทึก คลังควรแสดงชื่อใหม่ บนแผ่นเสียงเต็มจอ ปกควรหมุน หากผิดปกติ โปรดแจ้งรุ่น เวอร์ชัน tvOS และขั้นตอนบนรีโมต",
-      "tr": "Ayarlar’da “Ana Sayfa İçeriği”nden “Tüm Şarkılar”ı açın. Karışık çalmayı ve şarkılar sayfasını deneyin, uygulamayı yeniden açın. Satır kalmalı. “Üst verileri bul”da “Düzenle”yi seçip bir adı değiştirin ve kaydedin. Arşivde yeni ad görünmeli. Tam ekran plakta kapak dönmeli. Modeli, tvOS sürümünü ve adımları bildirin.",
-      "uk": "Увімкніть «Усі пісні» в параметрах, у розділі «Вміст головної». Перевірте перемішування й сторінку пісень, потім знову відкрийте застосунок. Ряд має лишитися. У «Знайти метадані» виберіть «Редагувати», змініть назву й збережіть. Вона має з’явитися в медіатеці. На повноекранній платівці обкладинка має обертатися. Укажіть модель, версію tvOS і кроки.",
-      "zh-Hans": "在设置的「首页内容」打开「全部歌曲」，试随机播放和进入歌曲页，重开应用后这一排应仍在。在「刮削数据」中选「编辑」改歌名并保存，曲库应显示新歌名。全屏播放黑胶时，封面应随唱片转动。如有异常，请反馈机型、tvOS 版本和遥控器操作顺序。",
-      "zh-Hant": "在設定的「首頁內容」開啟「全部歌曲」，試用隨機播放並進入歌曲頁，重新開啟 App 後這一排應仍在。在「刮取資料」中選「編輯」，修改歌名並儲存，資料庫應顯示新歌名。全螢幕播放黑膠時，封面應隨唱片轉動。如有異常，請回報機型、tvOS 版本和遙控器操作順序。"
+      "ar": "SMB — شغّل أغنيتين غير مخزنتين مؤقتًا. أبلغنا بحجم الملف ومدة أي تأخير. فعّل «كل الأغاني» من «محتوى الرئيسية» في الإعدادات. جرّب التشغيل العشوائي وصفحة الأغاني ثم أعد فتح التطبيق. يجب أن يبقى الصف. في «جلب البيانات الوصفية» اختر «تحرير» وغيّر عنوانًا واحفظ. يجب أن يظهر في المكتبة. على أسطوانة ملء الشاشة يجب أن يدور الغلاف. عند أي خلل أبلغنا بالطراز وإصدار tvOS والخطوات.",
+      "de": "SMB — Zwei ungepufferte Titel starten. Bitte Größe und Verzögerung melden. Aktiviere „Alle Titel“ in den Einstellungen unter „Inhalte von Start“. Teste die Zufallswiedergabe und die Seite mit allen Titeln und öffne die App neu. Die Reihe sollte bleiben. Wähle unter „Metadaten abrufen“ „Bearbeiten“, ändere einen Titel und sichere. Die Mediathek sollte ihn zeigen. Auf der Vollbildplatte sollte sich das Cover drehen. Melde Modell, tvOS-Version und Schritte.",
+      "en": "SMB — Play two uncached tracks. Both should start promptly. Report size and delay. Turn on All Songs in Settings under Home Sections. Try Shuffle and the Songs page, then reopen the app. The row should remain. In Scrape Metadata, choose Edit, change a title and save. The library should show it. On the full-screen record, the cover should spin. Report the Apple TV model, tvOS version and remote steps.",
+      "es-MX": "SMB — Reproduce dos pistas sin caché. Indica tamaño y demora si tardan. Activa “Todas las canciones” en Configuración, en “Contenido de Inicio”. Prueba el modo aleatorio y la página de canciones, y vuelve a abrir la app. La fila debe seguir ahí. En “Obtener metadatos”, elige “Editar”, cambia un título y guarda. La biblioteca debe mostrarlo. En el vinilo a pantalla completa, la portada debe girar. Indica modelo, versión de tvOS y pasos.",
+      "fr": "SMB — Lancez deux titres hors cache. Signalez leur taille et tout retard. Activez « Tous les morceaux » dans les réglages, sous « Contenu de l’accueil ». Essayez la lecture aléatoire et la page des morceaux, puis rouvrez l’app. La rangée doit rester. Dans « Récupérer les métadonnées », choisissez « Modifier », changez un titre et enregistrez. La bibliothèque doit l’afficher. Sur le vinyle plein écran, la pochette doit tourner. Précisez modèle, version de tvOS et étapes.",
+      "hi": "SMB — कैश से बाहर के दो गाने चलाएँ। देरी हो तो समय और फ़ाइल का आकार बताएँ। सेटिंग्स में ‘होम की सामग्री’ से ‘सभी गाने’ चालू करें। शफ़ल और गानों का पेज आज़माकर ऐप दोबारा खोलें। पंक्ति बनी रहनी चाहिए। ‘मेटाडेटा खोजें’ में ‘संपादित करें’ चुनें, नाम बदलकर सेव करें। लाइब्रेरी में नया नाम दिखना चाहिए। फ़ुल स्क्रीन रिकॉर्ड पर कवर घूमना चाहिए। गड़बड़ी हो तो मॉडल, tvOS संस्करण और रिमोट के चरण बताएँ।",
+      "ja": "SMB — キャッシュにない曲を続けて 2 曲再生し、すぐに始まるか確認してください。遅い場合はファイルサイズと待ち時間をお知らせください。 設定の「ホームの内容」で「すべての曲」をオンにし、シャッフルと曲ページを試してからアプリを開き直してください。列は残るはずです。「メタデータを取得」で「編集」を選び、曲名を変えて保存すると、ライブラリに反映されるはずです。全画面レコードではカバーが回るはずです。問題があれば機種、tvOS のバージョン、リモコンの操作手順をお知らせください。",
+      "ko": "SMB — 캐시되지 않은 두 곡이 바로 재생되는지 확인하세요. 지연되면 파일 크기와 대기 시간을 알려 주세요. 설정의 ‘홈 구성’에서 ‘모든 노래’를 켜고 셔플과 노래 페이지를 써 본 뒤 앱을 다시 여세요. 줄이 남아 있어야 합니다. ‘메타데이터 가져오기’에서 ‘편집’을 선택해 제목을 바꾸고 저장하면 라이브러리에 새 제목이 보여야 합니다. 전체 화면 레코드에서 표지가 돌아야 합니다. 문제가 있으면 모델, tvOS 버전과 리모컨 순서를 알려 주세요.",
+      "pl": "SMB — Odtwórz dwa utwory spoza pamięci podręcznej. Zgłoś rozmiar i opóźnienie. Włącz „Wszystkie utwory” w ustawieniach, w „Zawartość strony głównej”. Sprawdź odtwarzanie losowe i stronę utworów, potem otwórz aplikację ponownie. Rząd powinien zostać. W „Pobierz metadane” wybierz „Edytuj”, zmień tytuł i zapisz. Biblioteka powinna go pokazać. Na płycie pełnoekranowej okładka powinna się obracać. Podaj model, wersję tvOS i kroki.",
+      "pt-BR": "SMB — Toque duas faixas sem cache. Informe o tamanho e a demora se houver atraso. Ative “Todas as músicas” em Ajustes, em “Conteúdo do Início”. Teste o modo aleatório e a página de músicas e reabra o app. A fileira deve continuar. Em “Buscar metadados”, escolha “Editar”, mude um título e salve. A biblioteca deve mostrá-lo. No vinil em tela cheia, a capa deve girar. Informe modelo, versão do tvOS e passos.",
+      "ru": "SMB — Включите два трека вне кеша. При задержке укажите её длину и размер файла. Включите «Все песни» в настройках, в разделе «Содержимое главной». Проверьте перемешивание и страницу песен, затем снова откройте приложение. Ряд должен остаться. В «Найти метаданные» выберите «Править», измените название и сохраните. Оно должно появиться в медиатеке. На полноэкранной пластинке обложка должна вращаться. Укажите модель, версию tvOS и шаги.",
+      "th": "SMB — ลองเล่นสองเพลงที่ไม่ได้แคชไว้ หากช้า โปรดแจ้งขนาดไฟล์และเวลาที่รอ เปิด “เพลงทั้งหมด” ที่ “เนื้อหาหน้าแรก” ในการตั้งค่า ลองสุ่มเล่นและเปิดหน้าเพลง แล้วเปิดแอปใหม่ แถวควรยังอยู่ ใน “ค้นหาเมทาดาทา” เลือก “แก้ไข” เปลี่ยนชื่อเพลงแล้วบันทึก คลังควรแสดงชื่อใหม่ บนแผ่นเสียงเต็มจอ ปกควรหมุน หากผิดปกติ โปรดแจ้งรุ่น เวอร์ชัน tvOS และขั้นตอนบนรีโมต",
+      "tr": "SMB — Önbellekte olmayan iki parça çalın. Gecikme varsa süreyi ve boyutu bildirin. Ayarlar’da “Ana Sayfa İçeriği”nden “Tüm Şarkılar”ı açın. Karışık çalmayı ve şarkılar sayfasını deneyin, uygulamayı yeniden açın. Satır kalmalı. “Üst verileri bul”da “Düzenle”yi seçip bir adı değiştirin ve kaydedin. Arşivde yeni ad görünmeli. Tam ekran plakta kapak dönmeli. Modeli, tvOS sürümünü ve adımları bildirin.",
+      "uk": "SMB — Увімкніть дві пісні поза кешем. Укажіть розмір файлу й затримку, якщо є. Увімкніть «Усі пісні» в параметрах, у розділі «Вміст головної». Перевірте перемішування й сторінку пісень, потім знову відкрийте застосунок. Ряд має лишитися. У «Знайти метадані» виберіть «Редагувати», змініть назву й збережіть. Вона має з’явитися в медіатеці. На повноекранній платівці обкладинка має обертатися. Укажіть модель, версію tvOS і кроки.",
+      "zh-Hans": "SMB — 连续播放两首未缓存的歌曲，检查能否快速开播。如有延迟，请反馈文件大小和等待时间。 在设置的「首页内容」打开「全部歌曲」，试随机播放和进入歌曲页，重开应用后这一排应仍在。在「刮削数据」中选「编辑」改歌名并保存，曲库应显示新歌名。全屏播放黑胶时，封面应随唱片转动。如有异常，请反馈机型、tvOS 版本和遥控器操作顺序。",
+      "zh-Hant": "SMB — 連播兩首未快取的歌曲，應能快速開始播放。如有延遲，請回報檔案大小和等待時間。 在設定的「首頁內容」開啟「全部歌曲」，試用隨機播放並進入歌曲頁，重新開啟 App 後這一排應仍在。在「刮取資料」中選「編輯」，修改歌名並儲存，資料庫應顯示新歌名。全螢幕播放黑膠時，封面應隨唱片轉動。如有異常，請回報機型、tvOS 版本和遙控器操作順序。"
     }
   }
 }

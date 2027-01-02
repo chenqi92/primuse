@@ -18,6 +18,20 @@ struct LogRedactionPolicyTests {
         #expect(LogRedactionPolicy.redact("position t=3 duration s=60") == "position t=3 duration s=60")
     }
 
+    @Test("Where a kept original waits is for the listener, not for the log")
+    func hidesRecoveryLocations() {
+        let id = "0F8FAD5B-D9CB-469F-A165-70867728950E"
+        let message = "Writeback failed: NAS: look for this hidden file:\nMusic/Private folder/Été/.Song name.flac.primuse-backup-\(id)\nafter"
+        let redacted = LogRedactionPolicy.redact(message)
+        for value in ["Private", "Été", "Song name", id] { #expect(!redacted.contains(value)) }
+        #expect(redacted == "Writeback failed: NAS: look for this hidden file:\n<recovery location>\nafter")
+        for separator in ["\n", "\r", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            let multiple = "Write failed:\nMusic/Private\(separator)folder/.Song.flac.primuse-backup-\(id)\nafter"
+            #expect(LogRedactionPolicy.redact(multiple) == "Write failed:\n<recovery location>\nafter")
+        }
+        #expect(LogRedactionPolicy.redact("kept one primuse-backup") == "kept one primuse-backup")
+    }
+
     @Test("URL query credentials keep their key and lose the value")
     func redactsQueryParameters() {
         // 非凭证参数放在前面: 裸 key=value 规则(规则 5)的值字符类不排除 &,
@@ -90,6 +104,19 @@ struct LogRedactionPolicyTests {
         #expect(!redacted.contains("nas.example.com"))
         #expect(redacted.contains("https://<host:"))
         #expect(redacted.contains(":5001/webapi/auth.cgi"))
+    }
+
+    @Test("Login details are removed even before the host has been normalized")
+    func redactsLoginIndependentlyOfTheHost() {
+        for host in ["书房.invalid", "[2001:db8::7]", "media.invalid"] {
+            for secret in ["fixture-pass", String(repeating: "x", count: 170) + "fixture-pass"] {
+                let raw = "smb://fixture-reader%40test:\(secret)@\(host):445/library"
+                let clean = LogRedactionPolicy.redact(raw)
+                #expect(!clean.contains("fixture-"))
+                #expect(clean.hasSuffix(":445/library"))
+                #expect(LogRedactionPolicy.redact(clean) == clean)
+            }
+        }
     }
 
     @Test("URL user info is dropped entirely")

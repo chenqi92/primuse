@@ -683,7 +683,7 @@ extension ScanService {
         // 直接遍历起步索引，正常走查只为缺失行分配空间。重复的隐藏条目只计一次。
         func deletionDecision(
             walkedIDs: Set<String>?, snapshot: [Song], previousCounts: [String: Int], previousRevision: String?,
-            resumed: Bool = false
+            resumed: Bool = false, emptyListingFloor: Int = ServerCatalogDeletionConfirmationPolicy.emptyListingFloor
         ) async -> (plan: ServerCatalogDeletionConfirmationPolicy.Plan, kept: Set<String>?, reconciliation: SourceSyncReconciliation?) {
             let start = catalog?.start
             let hidden = hidden
@@ -708,7 +708,8 @@ extension ScanService {
                 }
                 let plan = ServerCatalogDeletionConfirmationPolicy.plan(
                     missing: missing, existingCount: count, listedNothing: observed.isEmpty, previousMissingCounts: previousCounts,
-                    previousEvidenceRevision: previousRevision, currentRevision: UUID().uuidString, authority: .authoritative
+                    previousEvidenceRevision: previousRevision, currentRevision: UUID().uuidString, authority: .authoritative,
+                    emptyListingFloor: emptyListingFloor
                 )
                 for image in (start?.partlyRemovedCueImages(removing: plan.confirmedDeletionSongIDs) ?? []).prefix(20) {
                     plog("⚠️ CUE image id=\(RemoteLocationFingerprint.key(image.path)) loses \(image.removed) track(s) and keeps \(image.kept) at the end of this scan (resumed=\(resumed))")

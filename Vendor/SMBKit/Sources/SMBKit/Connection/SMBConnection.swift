@@ -155,6 +155,7 @@ public actor SMBConnection {
     private func markDisconnected(error: Error) {
         isClosed = true
         isConnected = false
+        sessionInfo = nil
         let waiters = creditWaiters
         creditWaiters.removeAll()
         for w in waiters {

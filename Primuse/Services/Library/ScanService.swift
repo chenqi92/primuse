@@ -3900,7 +3900,7 @@ extension ScanService {
                 let decision = await known.deletionDecision(
                     walkedIDs: walkedSongIDs, snapshot: lastSongs,
                     previousCounts: workingState?.missingCatalogSongIDs ?? [:],
-                    previousRevision: workingState?.deletionEvidenceRevision, resumed: resumableDirectoryState != nil
+                    previousRevision: workingState?.deletionEvidenceRevision, resumed: resumableDirectoryState != nil, emptyListingFloor: ServerCatalogDeletionConfirmationPolicy.emptyListingFloor(forFolderWalkOf: source.type)
                 )
                 try checkScanCommitFence(
                     sourceID: source.id, generation: generation, expectedScopeFingerprint: scopeFingerprint,

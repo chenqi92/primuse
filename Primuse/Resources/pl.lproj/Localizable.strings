@@ -2488,6 +2488,7 @@
 "metadata_writeback_error_embedded_verification_format" = "Zaktualizowany plik audio nie przeszedł weryfikacji osadzonych metadanych (%@).";
 "metadata_writeback_error_invalid_state" = "Źródło muzyki nie zwróciło możliwego do sprawdzenia stanu pliku.";
 "metadata_writeback_error_missing_revision" = "Źródło muzyki nie dostarczyło wersji, która umożliwiałaby bezpieczną wymianę.";
+"metadata_writeback_error_original_kept_format" = "Źródło nie potwierdziło podmiany pliku. Oryginał nie został usunięty. Jeśli utworu brakuje lub się zmienił, poszukaj tego ukrytego pliku:\n%@";
 "metadata_writeback_error_readback_format" = "%@: plik pobrany po zapisie zwrotnym nie pasuje do zweryfikowanego przesłania. Nie udało się zweryfikować zdalnej zmiany.";
 "metadata_writeback_error_remote_verification" = "Plik pobrany po zapisie zwrotnym nie pasuje do zweryfikowanego przesłania.";
 "metadata_writeback_error_stage_format" = "%@: %@ nie powiodło się: %@";

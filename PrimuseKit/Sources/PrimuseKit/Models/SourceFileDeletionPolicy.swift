@@ -22,6 +22,19 @@ public enum SourceFileDeletionPolicy {
             sourceID = song.sourceID
             path = song.filePath
         }
+
+        /// 按字节比:组合和分解两种写法的同一个名字,在 NFS、SFTP、Linux 的 SMB 上可以是两个文件,而 `String` 的 `==` 当成
+        /// 一个。旁挂文件归谁用另有宽松的比法(`sidecarComparisonPath`),不从这里来。
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.sourceID == rhs.sourceID && lhs.path.utf8.elementsEqual(rhs.path.utf8)
+        }
+    }
+
+    /// 歌词、封面的路径拿来比「是不是同一份」时的写法:不计大小写(各种文字都算)和 Unicode 组合形式,因为不分大小写的卷上
+    /// 它们是同一个文件。只用来决定留不留旁挂文件,不当文件身份;分大小写的卷上会多留一份,不会多删。
+    public static func sidecarComparisonPath(_ path: String) -> String {
+        if path.utf8.allSatisfy({ $0 < 0x80 }) { return path.lowercased() }
+        return path.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
     }
 
     public enum WholeFileWarning: Equatable {
@@ -31,7 +44,7 @@ public enum SourceFileDeletionPolicy {
 
     public static func wholeFileWarning(for songs: [Song]) -> WholeFileWarning? {
         guard let segment = songs.first(where: isFileSegment) else { return nil }
-        if songs.allSatisfy({ $0.sourceID == segment.sourceID && $0.filePath == segment.filePath }) {
+        if songs.allSatisfy({ FileKey($0) == FileKey(segment) }) {
             return .file(named: (segment.filePath as NSString).lastPathComponent)
         }
         return .selectionIncludesSegments

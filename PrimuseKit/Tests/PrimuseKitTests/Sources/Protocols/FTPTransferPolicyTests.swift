@@ -27,6 +27,48 @@ private final class FTPCancellationRecorder: @unchecked Sendable {
 
 @Suite("FTP transfer safety")
 struct FTPTransferPolicyTests {
+    @Test("Closing a pending connection rejects stale success and permits a fresh check")
+    func reconnectAfterClosingPendingProbe() async throws {
+        let probe = SharedConnectionProbe()
+        let (events, started) = AsyncStream<Void>.makeStream()
+        let first = Task {
+            try await probe.run {
+                started.yield(())
+                try await Task.sleep(for: .seconds(20))
+            }
+        }
+        var iterator = events.makeAsyncIterator()
+        _ = await iterator.next()
+        await probe.cancelAll()
+        await #expect(throws: CancellationError.self) { try await first.value }
+        let calls = FTPCancellationRecorder()
+        try await probe.run { calls.record(1) }
+        #expect(calls.count == 1)
+    }
+
+    @Test("The last caller cancelling stops its login before a new login starts")
+    func cancelLastProbeWaiter() async throws {
+        let probe = SharedConnectionProbe()
+        let (events, started) = AsyncStream<Void>.makeStream()
+        let calls = FTPCancellationRecorder()
+        let task = Task {
+            try await probe.run {
+                defer { calls.record(1) }
+                started.yield(())
+                try await Task.sleep(for: .seconds(20))
+            }
+        }
+        var iterator = events.makeAsyncIterator()
+        _ = await iterator.next()
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        try await probe.run {
+            #expect(calls.ids == [1])
+            calls.record(2)
+        }
+        #expect(calls.count == 2)
+    }
+
     @Test("Root FTP sources keep source and provider paths identical")
     func rootPathPolicy() {
         for configuredBasePath in [nil, "", "/"] as [String?] {

@@ -38,6 +38,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     private let password: String
     private let encryption: FTPEncryption
     private let dataConnectionMode: FTPDataConnectionMode
+    private let connectionProbe = SharedConnectionProbe()
     private var pool: FTPSessionPool?
     /// 标签读取专用的小池: 补读几个读取位同时读, 不再占着播放用的那几条控制连接。
     /// 服务器限连开不出来时, 本次连接期间改回主池。
@@ -78,7 +79,12 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     }
 
     func connect() async throws {
+        try await connectionProbe.run { try await self.validatePool() }
+    }
+
+    private func validatePool() async throws {
         let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        try Task.checkCancellation()
         if pool != nil {
             guard SourceSessionRouteValidation.needsRevalidation(
                 verifiedGeneration: verifiedRouteGeneration,
@@ -94,6 +100,9 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
 
         do {
             _ = try await listFiles(at: "/")
+            let current = await SourceConnectionRuntime.shared.routeGeneration()
+            try Task.checkCancellation()
+            guard routeGeneration == current else { throw CancellationError() }
             try ensureConnected(generation)
             verifiedRouteGeneration = routeGeneration
         } catch {
@@ -110,6 +119,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     }
 
     func disconnect() async {
+        await connectionProbe.cancelAll()
         invalidateConnectionState()
     }
 

@@ -19,6 +19,9 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     private let alternateTLSValidationHostname: String?
     private let cacheDirectory: URL
     private var clockOffset: TimeInterval
+    private var connectionGeneration = UUID()
+    private var verifiedRoute: UInt64?
+    private let connectionProbe = SharedConnectionProbe()
 
     /// 长生命周期 session, fetchRange / localURL 复用 HTTP keep-alive。
     /// S3 协议天然支持 Range header (GetObject with Range), 不需要签名。
@@ -106,11 +109,30 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     }
 
     func connect() async throws {
-        // Test connection by listing root
-        _ = try await listFiles(at: "")
+        let generation = connectionGeneration
+        try await connectionProbe.run { try await self.checkBucket(generation) }
+        guard generation == connectionGeneration else { throw CancellationError() }
+    }
+
+    private func checkBucket(_ generation: UUID) async throws {
+        let route = await SourceConnectionRuntime.shared.routeGeneration()
+        try Task.checkCancellation()
+        guard generation == connectionGeneration else { throw CancellationError() }
+        if verifiedRoute == route { return }
+        guard let url = Self.listObjectsURL(
+            bucketURL: try bucketURL(), prefix: "", continuationToken: nil, maxKeys: 1
+        ) else { throw SourceError.connectionFailed("Invalid S3 URL") }
+        _ = try await loadListPage(url: url, prefix: "")
+        let current = await SourceConnectionRuntime.shared.routeGeneration()
+        try Task.checkCancellation()
+        guard generation == connectionGeneration, current == route else { throw CancellationError() }
+        verifiedRoute = route
     }
 
     func disconnect() async {
+        connectionGeneration = UUID()
+        verifiedRoute = nil
+        await connectionProbe.cancelAll()
         // 自建 session 必须显式 invalidate, 否则其内部工作队列/连接缓存
         // 在进程退出前不会释放 (connector 反复重建时累积线程/fd)。
         _directorySession?.finishTasksAndInvalidate()
@@ -159,7 +181,8 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     nonisolated static func listObjectsURL(
         bucketURL: URL,
         prefix: String,
-        continuationToken: String?
+        continuationToken: String?,
+        maxKeys: Int = 1000
     ) -> URL? {
         guard var components = URLComponents(url: bucketURL, resolvingAgainstBaseURL: false) else {
             return nil
@@ -168,7 +191,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
             URLQueryItem(name: "list-type", value: "2"),
             URLQueryItem(name: "prefix", value: prefix),
             URLQueryItem(name: "delimiter", value: "/"),
-            URLQueryItem(name: "max-keys", value: "1000"),
+            URLQueryItem(name: "max-keys", value: String(maxKeys)),
         ]
         if let continuationToken {
             queryItems.append(URLQueryItem(name: "continuation-token", value: continuationToken))
@@ -205,6 +228,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
                     )
                 }
             } catch {
+                if Task.isCancelled { throw CancellationError() }
                 if OperationCancellationPolicy.isCancellation(error) {
                     resetDirectorySession()
                     throw CancellationError()

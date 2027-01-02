@@ -506,6 +506,37 @@ actor SFTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFi
         }
     }
 
+    /// 服务器对「文件没了」和「上级文件夹没了」答的是同一个状态，接着看一眼上级文件夹和文件本身（见 `SongFileDeletingConnector`）。
+    /// 都用删文件的那个会话看；中途重新连过就不算。
+    func deleteSongFile(at path: String) async throws {
+        guard let sftp else { throw SourceError.connectionFailed("Not connected") }
+        let file = try resolvedRemotePath(for: path)
+        do { try await deleteFile(at: path) } catch SourceError.fileNotFound {
+            let problem = await Self.missingSongError(
+                path, folder: { try await sftp.stat((file as NSString).deletingLastPathComponent) },
+                file: { try await sftp.stat(file, followSymlinks: false) }
+            )
+            guard self.sftp === sftp else { throw SourceError.connectionFailed("Not connected") }
+            throw problem
+        }
+    }
+
+    /// 文件夹在，文件本身又恰好答「没有」，才算这首歌的文件没了。看文件时不跟着链接走：链接还在，删的就是它。
+    nonisolated static func missingSongError(_ path: String, folder: @Sendable () async throws -> SFTPFileAttributes,
+                                             file: @Sendable () async throws -> SFTPFileAttributes) async -> any Error {
+        do {
+            guard try await folder().isDirectory else { return SourceError.pathNotFound(path) }
+            do { _ = try await file() } catch let status as SFTPStatusError where status.code == .noSuchFile {
+                try Task.checkCancellation()
+                return SourceError.fileNotFound(path)
+            }
+            return SourceError.connectionFailed(String(localized: "source_unavailable"))
+        } catch {
+            let problem = listingError(error, path: path)
+            return problem is SFTPStatusError ? SourceError.connectionFailed(problem.localizedDescription) : problem
+        }
+    }
+
     func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
         guard length > 0 else { return Data() }
         guard let sftp else {

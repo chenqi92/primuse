@@ -1745,6 +1745,7 @@
 "album_pick_genre_hipHop" = "hip-hop";
 "album_pick_genre_easyListening" = "hafif müzik";
 "radio_buffering" = "TAMPONLAMA";
+"metadata_writeback_error_original_kept_format" = "Kaynak, dosyanın değiştirildiğini doğrulamadı. Orijinal dosya silinmedi. Şarkı yoksa veya değiştiyse şu gizli dosyayı arayın:\n%@";
 "metadata_writeback_error_readback_format" = "%@: geri yazma işleminden sonra indirilen dosya, doğrulanan yüklemeyle eşleşmedi. Uzaktan değişiklik doğrulanamadı.";
 "metadata_status_stalled" = "Bu Çalıştırmada İlerleme Yok";
 "backfill_remaining" = "%d incelemek için";

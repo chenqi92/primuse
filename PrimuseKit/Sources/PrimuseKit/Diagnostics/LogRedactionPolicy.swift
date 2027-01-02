@@ -72,7 +72,16 @@ public enum LogRedactionPolicy {
         "$1<app>"
     )
 
+    /// 8. 写标签没换成时原文件的备份位置。路径中也可能有换行，从说明之后一直遮到备份名结尾。
+    private static let recoveryLocationRule = makeRule(
+        #"(?s)\A([^/\r\n]*\n)?.*\.primuse-backup-[0-9A-Fa-f-]{36}"#,
+        "$1<recovery location>"
+    )
+
     private static let rules: [(regex: NSRegularExpression, template: String)] = [
+        // 用户名和密码不依赖主机格式；遇到未转码的域名也先去掉登录信息。
+        makeRule(#"://[^/?#\s"<>]*@"#, "://"),
+        recoveryLocationRule,
         queryParameterRule,
         headerRule,
         bearerRule,

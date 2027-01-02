@@ -144,6 +144,36 @@ final class WebDAVRouteRepairTests: XCTestCase {
         }
     }
 
+    /// 删顶层的歌答 404、看顶层文件夹答 405：别的请求这时会改用 /dav，但那是另一个位置，说明不了刚才删的地方还在。
+    /// 别的请求恰好在中间把地址改成了 /dav，也一样不算。
+    func testADeletedSongIsNotConfirmedThroughTheRepairedAddress() async throws {
+        for repairedMeanwhile in [false, true] {
+            let (store, source, _) = try savedSource()
+            let moved = MovedServer()
+            let fixture = DirectoryQuotaFixture { request in
+                if request.httpMethod == "DELETE" { return repairedMeanwhile ? nil : (404, [:], Data()) }
+                return moved.toDAV && request.url?.path == "/proxy" ? (405, [:], Data()) : DirectoryQuotaFixture.listing(request)
+            }
+            defer { fixture.close() }
+            let remote = try connector(source, .publicAddress, store, fixture)
+            try await remote.connect()
+            moved.toDAV = true
+            let song = Song(id: "top", title: "Top", fileFormat: .flac, filePath: "/01.flac", sourceID: source.id, fileSize: 4)
+            let deletion = Task { await SourceManager.performSourceFileDeletion(for: song, connector: remote, deleteSidecars: false, connectFirst: false) }
+            if repairedMeanwhile {
+                try await fixture.waitForRequests(2)
+                _ = try await remote.listFiles(at: "/")
+                fixture.releaseHeld(path: "/proxy/01.flac", status: 404)
+            }
+            let result = await deletion.value
+            XCTAssertEqual(result.audioStatus, .failed, "repaired meanwhile: \(repairedMeanwhile)")
+            XCTAssertEqual(fixture.requests.filter { $0.httpMethod == "DELETE" }.compactMap { $0.url?.path }, ["/proxy/01.flac"])
+            XCTAssertEqual(store.source(id: source.id)?.connectionConfiguration?.publicEndpoint?.pathPrefix,
+                           repairedMeanwhile ? "/proxy/dav" : "/proxy", "a deletion never rewrites the address")
+            await remote.disconnect()
+        }
+    }
+
     func testAnEditDuringTheProbeSupersedesTheRepair() async throws {
         let (store, source, _) = try savedSource()
         let fixture = DirectoryQuotaFixture { request in
@@ -163,5 +193,14 @@ final class WebDAVRouteRepairTests: XCTestCase {
         XCTAssertEqual(endpoint.host, "new.invalid")
         XCTAssertEqual(endpoint.pathPrefix, "/proxy")
         await remote.disconnect()
+    }
+}
+
+private final class MovedServer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var moved = false
+    var toDAV: Bool {
+        get { lock.withLock { moved } }
+        set { lock.withLock { moved = newValue } }
     }
 }

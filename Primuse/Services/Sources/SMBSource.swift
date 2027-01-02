@@ -77,7 +77,10 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
                     try await client.connectShare(normalizedShare)
                 }
             } else {
-                _ = try await self.rawListShares()
+                // A known path can be readable even when the server denies IPC$ share enumeration.
+                _ = try await Self.awaitRequest { _ in
+                    try await client.connect()
+                }
             }
         }
     }
@@ -468,12 +471,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
         let attrs = try await Self.awaitRequest { _ in
             try await client.attributesOfItem(share: normalizedShare, path: sourcePath)
         }
-        let current = EmbeddedMetadataRemoteFileState(
-            fileSize: attrs.size,
-            modifiedDate: attrs.modificationDate,
-            revision: Self.fileRevision(size: attrs.size, modifiedDate: attrs.modificationDate)
-        )
-        guard expected.matches(current) else {
+        guard expected.matches(Self.writebackState(attrs)) else {
             throw EmbeddedMetadataWritebackSourceError.conflict
         }
         try await Self.awaitRequest { _ in
@@ -580,35 +578,26 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
             let attrs = try await Self.awaitRequest { _ in
                 try await client.attributesOfItem(share: normalizedShare, path: relativePath)
             }
-            return EmbeddedMetadataRemoteFileState(
-                fileSize: attrs.size,
-                modifiedDate: attrs.modificationDate,
-                revision: Self.fileRevision(size: attrs.size, modifiedDate: attrs.modificationDate)
-            )
+            return Self.writebackState(attrs)
         }
     }
 
-    func replaceMetadataFile(
-        at path: String,
-        with localURL: URL,
-        expected: EmbeddedMetadataRemoteFileState
-    ) async throws {
+    /// 不回读就不删原文件：它留在备份名上。写标签走下面那个。
+    func replaceMetadataFile(at path: String, with localURL: URL, expected: EmbeddedMetadataRemoteFileState) async throws {
+        _ = try await replaceMetadataFilePendingReadback(at: path, with: localURL, expected: expected)
+    }
+
+    func replaceMetadataFilePendingReadback(
+        at path: String, with localURL: URL, expected: EmbeddedMetadataRemoteFileState
+    ) async throws -> EmbeddedMetadataReplacement {
         let normalizedPath = Self.normalizeRemotePath(path)
         guard case let .share(shareName, relativePath) = try resolve(path: normalizedPath) else {
             throw SourceError.connectionFailed("SMB share not selected")
         }
         let client = try ensureServerConnection()
         let normalizedShare = try Self.validatedShareName(shareName)
-        let directory = (relativePath as NSString).deletingLastPathComponent
-        let fileName = (relativePath as NSString).lastPathComponent
-        let nonce = UUID().uuidString
-        let stagingName = ".\(fileName).primuse-writeback-\(nonce)"
-        let backupName = ".\(fileName).primuse-backup-\(nonce)"
-        let baseDir = directory.isEmpty ? "/" : directory
-        let stagingPath = (baseDir as NSString).appendingPathComponent(stagingName)
-        let backupPath = (baseDir as NSString).appendingPathComponent(backupName)
+        let (stagingPath, backupPath) = EmbeddedMetadataBackupSwap.siblings(of: relativePath)
 
-        var originalMoved = false
         do {
             try await Self.awaitRequest { activity in
                 try await client.uploadFile(
@@ -623,52 +612,60 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
             let attrs = try await Self.awaitRequest { _ in
                 try await client.attributesOfItem(share: normalizedShare, path: relativePath)
             }
-            let current = EmbeddedMetadataRemoteFileState(
-                fileSize: attrs.size,
-                modifiedDate: attrs.modificationDate,
-                revision: Self.fileRevision(size: attrs.size, modifiedDate: attrs.modificationDate)
-            )
-            guard expected.matches(current) else {
+            guard expected.matches(Self.writebackState(attrs)) else {
                 throw EmbeddedMetadataWritebackSourceError.conflict
             }
 
-            try await Self.awaitRequest { _ in
-                try await client.moveItem(share: normalizedShare, from: relativePath, to: backupPath, overwrite: false)
-            }
-            originalMoved = true
-            do {
-                try await Self.awaitRequest { _ in
-                    try await client.moveItem(share: normalizedShare, from: stagingPath, to: relativePath, overwrite: false)
-                }
-                originalMoved = false
-            } catch {
-                do {
-                    try await Self.awaitRequest { _ in
-                        try await client.moveItem(share: normalizedShare, from: backupPath, to: relativePath, overwrite: false)
-                    }
-                    originalMoved = false
-                } catch let restoreError {
-                    throw SourceError.connectionFailed(
-                        "SMB publish failed and the original remains at \(backupPath): \(restoreError.localizedDescription)"
-                    )
-                }
-                throw error
-            }
-            do {
-                try await Self.awaitRequest { _ in
-                    try await client.removeItem(share: normalizedShare, path: backupPath, recursive: false)
-                }
-            } catch {
-                plog("⚠️ SMB metadata writeback left recovery backup at \(backupPath): \(error.localizedDescription)")
-            }
+            try await EmbeddedMetadataBackupSwap(
+                original: relativePath,
+                staged: stagingPath,
+                backup: backupPath,
+                location: normalizedShare + backupPath,
+                expected: expected,
+                move: { from, to in
+                    Self.writebackState(try await Self.awaitRequest { _ in
+                        try await client.moveIdentifiedItem(share: normalizedShare, from: from, to: to, overwrite: false)
+                    })
+                },
+                provesNotMoved: Self.provesNotMoved
+            ).run()
         } catch {
-            if !originalMoved {
-                try? await Self.awaitRequest { _ in
-                    try await client.removeItem(share: normalizedShare, path: stagingPath, recursive: false)
-                }
+            if error is EmbeddedMetadataRecoveryError {
+                plog("⚠️ SMB metadata writeback was not confirmed, the original was kept\(logLabel("replace", normalizedPath))")
+            }
+            try? await Self.awaitRequest { _ in
+                try await client.removeItem(share: normalizedShare, path: stagingPath, recursive: false)
             }
             throw error
         }
+        return EmbeddedMetadataReplacement(path: path, keptOriginal: normalizedShare + backupPath) {
+            await self.discardBackup(backupPath, share: normalizedShare, of: normalizedPath)
+        }
+    }
+
+    private func discardBackup(_ backupPath: String, share: String, of path: String) async {
+        do {
+            let client = try ensureServerConnection()
+            try await Self.awaitRequest { _ in
+                try await client.removeItem(share: share, path: backupPath, recursive: false)
+            }
+        } catch {
+            plog("⚠️ SMB metadata writeback left its backup behind code=\((error as NSError).code)\(logLabel("replace", path))")
+        }
+    }
+
+    private static func writebackState(_ attrs: SMBFileAttributes) -> EmbeddedMetadataRemoteFileState {
+        EmbeddedMetadataRemoteFileState(
+            fileSize: attrs.size,
+            modifiedDate: attrs.modificationDate,
+            revision: fileRevision(size: attrs.size, modifiedDate: attrs.modificationDate)
+        )
+    }
+
+    /// 服务器答了拒绝，或者改名还没发出去。`.fileClosed` 是改名发出去以后答复丢了；超时和取消不是 `SMBError`。
+    static func provesNotMoved(_ error: any Error) -> Bool {
+        guard let error = error as? SMBError else { return false }
+        return error != .serverStatus(.fileClosed, command: .setInfo)
     }
 
     func invalidateMetadataWritebackCache(for path: String) async {
@@ -879,8 +876,12 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
                     switch SMBLocationFailurePolicy.firstFailure(
                         errorDomain: ns.domain,
                         errorCode: ns.code,
+                        operation: operation,
                         coolingDown: keysByLocation && failureLedger.isCoolingDown(operation: operation, location: place)
                     ) {
+                    case .invalidateAndFail:
+                        await invalidate(lane)
+                        throw Self.mapSMBError(error)
                     case .reconnectAndRetry where mayReconnect(lane):
                         firstWasEmptyReply = SMBLocationFailurePolicy.isEmptyReply(
                             errorDomain: ns.domain,

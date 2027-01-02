@@ -483,6 +483,47 @@ final class FolderRescanMoveTests: XCTestCase {
         XCTAssertNil(env.service.scanStates[env.source.id]?.reconciliationMessage)
     }
 
+    /// 共享上的磁盘掉了,扫描目录还在、读出来是空的:只有一两首歌的源也先留着,接回来原样不动;
+    /// 连着两次都是空的才删。列不出来(出错)的那次不算。还列得到别的歌时,少掉的照旧一次就删。
+    func testATinyShareSurvivesOneEmptyScanAndIsClearedByTheSecond() async throws {
+        for (type, count) in [(MusicSourceType.smb, 1), (.nfs, 3), (.sftp, 4)] {
+            let env = try makeFixture(type: type)
+            let album = Dictionary(uniqueKeysWithValues: (0..<count).map { ("Track \($0).flac", Data(count: 2048 + $0)) })
+            func held() -> Bool { env.service.syncStates[env.source.id]?.reconciliation?.kind == .serverCatalogMassDisappearance }
+            await env.files.set(["Album": album])
+            await env.scan()
+            let first = Set(env.library.songs.map(\.id))
+            XCTAssertEqual(first.count, count, type.rawValue)
+
+            await env.files.set([:])
+            await env.files.setFailing(["/Music"])
+            await env.scan(expectsFailure: true)
+            XCTAssertEqual(Set(env.library.songs.map(\.id)), first, "\(type.rawValue): a failed scan removes nothing")
+            await env.files.setFailing([])
+            await env.scan()
+            XCTAssertEqual(Set(env.library.songs.map(\.id)), first, "\(type.rawValue): one empty scan is not proof")
+            XCTAssertTrue(held(), type.rawValue)
+
+            await env.files.set(["Album": album])
+            await env.scan()
+            XCTAssertEqual(Set(env.library.songs.map(\.id)), first, "\(type.rawValue): back again")
+            XCTAssertFalse(held(), type.rawValue)
+
+            await env.files.set([:])
+            await env.scan()
+            XCTAssertEqual(env.library.songs.count, count, "\(type.rawValue): the count starts over after a reconnect")
+            await env.scan()
+            XCTAssertTrue(env.library.songs.isEmpty, "\(type.rawValue): still empty the second time")
+            XCTAssertFalse(held(), type.rawValue)
+        }
+        let env = try makeFixture(type: .smb)
+        await env.files.set(["Gone": ["A.flac": Data(count: 2048)], "Kept": ["B.flac": Data(count: 2049)]])
+        await env.scan()
+        await env.files.set(["Kept": ["B.flac": Data(count: 2049)]])
+        await env.scan()
+        XCTAssertEqual(env.library.songs.map(\.filePath), ["/Music/Kept/B.flac"])
+    }
+
     private func tracks(_ env: Fixture) -> [Song] {
         env.library.songs.filter(\.isCueTrack).sorted { ($0.cueStartTime ?? 0) < ($1.cueStartTime ?? 0) }
     }

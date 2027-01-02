@@ -86,3 +86,61 @@ public final class ConnectionScopedOperationRegistry: @unchecked Sendable {
         return actions.count
     }
 }
+
+/// 同一连接器上只跑一次连通性检查。切歌可立即退出等待，最后一位等待者离开才取消网络操作。
+public actor SharedConnectionProbe {
+    private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private var worker: Task<Void, Never>?
+    private var retiring: Task<Void, Never>?
+
+    public init() {}
+
+    public func run(_ check: @escaping @Sendable () async throws -> Void) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation { continuation in
+                waiters[id] = continuation
+                guard worker == nil else { return }
+                let previous = retiring
+                retiring = nil
+                worker = Task {
+                    // 旧请求取消后的收尾可能会关闭会话，不能让它碰到下一次连接。
+                    await previous?.value
+                    guard !Task.isCancelled else { return }
+                    let result: Result<Void, Error>
+                    do {
+                        try await check()
+                        result = .success(())
+                    } catch {
+                        result = .failure(error)
+                    }
+                    if !Task.isCancelled { finish(result) }
+                }
+            }
+        } onCancel: {
+            Task { await self.cancel(id) }
+        }
+        try Task.checkCancellation()
+    }
+
+    public func cancelAll() {
+        if let worker {
+            worker.cancel()
+            retiring = worker
+        }
+        finish(.failure(CancellationError()))
+    }
+
+    private func cancel(_ id: UUID) {
+        guard let waiter = waiters.removeValue(forKey: id) else { return }
+        waiter.resume(throwing: CancellationError())
+        if waiters.isEmpty { cancelAll() }
+    }
+
+    private func finish(_ result: Result<Void, Error>) {
+        worker = nil
+        for waiter in waiters.values { waiter.resume(with: result) }
+        waiters.removeAll()
+    }
+}

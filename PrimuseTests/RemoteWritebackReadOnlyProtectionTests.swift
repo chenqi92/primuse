@@ -1,9 +1,93 @@
 import Foundation
 import PrimuseKit
+import SMBKit
 import XCTest
 @testable import Primuse
 
 final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
+    /// 两次改名都像是成了，还要等新文件整个读回来一字节不差才删原文件。大小和时间一样不算数。
+    func testTheOriginalIsOnlyDeletedOnceTheWholeNewFileWasReadBack() async throws {
+        let audio = Data("fLaC".utf8), newBytes = Data("fLaC-edited".utf8), theirs = Data("WAVE-theirs".utf8)
+        XCTAssertEqual(newBytes.count, theirs.count)
+        let edited = FileManager.default.temporaryDirectory.appendingPathComponent("primuse-readback-\(UUID().uuidString).flac")
+        try newBytes.write(to: edited)
+        defer { try? FileManager.default.removeItem(at: edited) }
+        let digest = try SHA256FileDigest.hexDigest(at: edited)
+
+        /// `published` 在第二次改名到服务器时动手；`reading` 是这以后打开原来的名字怎么答，`cancels`：那时取消。
+        func write(
+            cancels: Bool = false, cancelOnRead: Bool = false,
+            published: @escaping (PrimuseMockSMBFilesystem, _ staged: String) throws -> Void = { _, _ in },
+            reading: NTStatus? = nil
+        ) async throws -> (error: (any Error)?, files: [String: Data], changes: Int, reads: Int) {
+            let fs = PrimuseMockSMBFilesystem(files: ["a.flac": audio])
+            let source = SMBSource(sourceID: "primuse-smb-readback-\(UUID().uuidString)", host: "127.0.0.1", port: 14455, sharePath: "Music",
+                                   username: "guest", password: "", transportFactory: { fs.makeTransport() })
+            let state = try await source.metadataWritebackState(for: "/a.flac")
+            var reads = 0
+            let task = fs.lock.withLock {
+                let task = Task {
+                    _ = try await EmbeddedMetadataWritebackCoordinator.replaceAndVerify(
+                        adapter: source, path: "/a.flac", with: edited, expectedSHA256: digest, previousState: state,
+                        source: "SMB", sleep: { _ in }
+                    )
+                }
+                fs.onRead = {
+                    reads += 1
+                    if cancelOnRead { task.cancel() }
+                    return $0
+                }
+                fs.steps = []
+                var changes = 0
+                fs.answer = { command, name in
+                    if command == .setInfo {
+                        changes += 1
+                        if changes == 2 { try published(fs, name) }
+                    }
+                    guard changes >= 2, command == .create, name == "a.flac" else { return nil }
+                    if cancels { task.cancel() }
+                    return reading
+                }
+                return task
+            }
+            var failure: (any Error)?
+            do { try await task.value } catch { failure = error }
+            await source.disconnect()
+            return fs.lock.withLock { (failure, fs.files, fs.steps.filter { $0.command == .setInfo }.count, reads) }
+        }
+        let done = try await write()
+        XCTAssertNil(done.error)
+        XCTAssertEqual(done.files, ["a.flac": newBytes])
+        XCTAssertEqual(done.changes, 3, "two renames, then the backup")
+        XCTAssertEqual(done.reads, 1)
+
+        func check(_ result: (error: (any Error)?, files: [String: Data], changes: Int, reads: Int), under name: Data, _ what: String) {
+            let backups = result.files.filter { $0.key.contains(".primuse-backup-") }
+            XCTAssertEqual(Array(backups.values), [audio], what)
+            XCTAssertEqual(result.files["a.flac"], name, what)
+            XCTAssertEqual(result.changes, 2, "nothing was renamed again or deleted: \(what)")
+            XCTAssertLessThanOrEqual(result.reads, 1, what)
+            XCTAssertEqual((result.error as? EmbeddedMetadataRecoveryError)?.location, backups.keys.first.map { "Music/" + $0 }, what)
+        }
+        // 第二次改名的答复丢了，名字上是别人的文件，大小和时间都和新文件一样。
+        check(try await write(published: { fs, staged in
+            fs.files.removeValue(forKey: staged)
+            fs.files["a.flac"] = theirs
+            throw SMBError.transportClosed
+        }), under: theirs, "someone else's file")
+        // 改名成了，读回来的内容不对。
+        check(try await write(published: { fs, _ in
+            let onRead = fs.onRead
+            fs.onRead = { Data(onRead($0).reversed()) }
+        }), under: newBytes, "other bytes came back")
+        check(try await write(reading: .accessDenied), under: newBytes, "could not be read")
+        // 核对到一半取消了。
+        check(try await write(cancels: true), under: newBytes, "cancelled")
+        let late = try await write(cancelOnRead: true)
+        XCTAssertEqual(late.reads, 1)
+        check(late, under: newBytes, "cancelled while receiving verified bytes")
+    }
+
     // MARK: - Helpers
 
     private func makeIsolatedDirectory(_ prefix: String) throws -> URL {
@@ -360,25 +444,26 @@ final class RemoteWritebackReadOnlyProtectionTests: XCTestCase {
         let original = sampleSong(sourceID: "webdav")
         var edited = original
         edited.title = "Edited"
-        let connector = Wave4RecordingConnector(
-            sourceID: original.sourceID,
-            embeddedWriteError: EmbeddedMetadataCoordinatedWritebackError.remoteVerificationFailed(
-                source: "WebDAV", readbackRetried: true
+        // 第二种：SMB 换文件时结果说不清，原文件还在备份名上。过后自动再写可能写进别人的文件。
+        for error in [
+            EmbeddedMetadataCoordinatedWritebackError.remoteVerificationFailed(source: "WebDAV", readbackRetried: true),
+            EmbeddedMetadataRecoveryError(location: "Music/.song.flac.primuse-backup-1")
+        ] as [any Error] {
+            let connector = Wave4RecordingConnector(sourceID: original.sourceID, embeddedWriteError: error)
+            let report = await TagMetadataWritebackCoordinator.write(
+                mode: .embedded, connector: connector, original: original, updated: edited, coverData: nil
             )
-        )
-        let report = await TagMetadataWritebackCoordinator.write(
-            mode: .embedded, connector: connector, original: original, updated: edited, coverData: nil
-        )
-        let result = BatchTagEditService.written(from: report)
-        XCTAssertTrue(report.hasFailures)
-        XCTAssertFalse(report.remoteMutationOccurred)
-        XCTAssertNotNil(result.notice)
-        XCTAssertEqual(result.song.title, edited.title)
-        XCTAssertTrue(result.isLocalOnly)
-        XCTAssertFalse(result.missedWrite)
-        XCTAssertFalse(result.canRetry)
-        let attempts = await connector.embeddedWriteCount
-        XCTAssertEqual(attempts, 1)
+            let result = BatchTagEditService.written(from: report)
+            XCTAssertTrue(report.hasFailures)
+            XCTAssertFalse(report.remoteMutationOccurred)
+            XCTAssertNotNil(result.notice)
+            XCTAssertEqual(result.song.title, edited.title)
+            XCTAssertTrue(result.isLocalOnly)
+            XCTAssertFalse(result.missedWrite)
+            XCTAssertFalse(result.canRetry)
+            let attempts = await connector.embeddedWriteCount
+            XCTAssertEqual(attempts, 1)
+        }
     }
 
     @MainActor

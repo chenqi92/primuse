@@ -1613,6 +1613,7 @@
 "metadata_writeback_error_remote_verification" = "写入后重新下载的文件与已验证的上传内容不一致。";
 "metadata_writeback_error_embedded_verification_format" = "写入后的音频文件未通过内嵌标签校验（%@）。";
 "metadata_writeback_error_stage_format" = "%@：%@失败：%@";
+"metadata_writeback_error_original_kept_format" = "音乐源没有确认文件已经换好。原文件没有删除，如果这首歌不见了或者不对，请在音乐源上找这个隐藏文件：\n%@";
 "metadata_writeback_error_readback_format" = "%@：写入后重新下载的文件与已验证的上传内容不一致。源端修改未通过校验。";
 "metadata_writeback_stage_inspect" = "检查源文件版本";
 "metadata_writeback_stage_download" = "下载源文件";

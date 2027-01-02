@@ -372,6 +372,10 @@ struct SourceFileDetailSheet: View {
         )
         let currentSongs = songs.map { library.song(id: $0.id) ?? $0 }
         let path = displayedSong?.filePath ?? file.entry.path
+        guard currentSongs.allSatisfy({ $0.sourceID == source.id && $0.filePath.utf8.elementsEqual(path.utf8) }) else {
+            errorMessage = SourceFolderActionHoldError.libraryNotReady.localizedDescription
+            return
+        }
         isWorking = true
         Task { @MainActor in
             defer { isWorking = false }
@@ -395,6 +399,7 @@ struct SourceFileDetailSheet: View {
 
     private func deleteFile() {
         let name = displayedName
+        let selectedPath = displayedSong?.filePath ?? file.entry.path
         isWorking = true
         Task { @MainActor in
             defer { isWorking = false }
@@ -414,6 +419,10 @@ struct SourceFileDetailSheet: View {
             }
             if !known.isEmpty {
                 let current = known.map { library.song(id: $0.id) ?? $0 }
+                guard current.allSatisfy({ $0.sourceID == source.id && $0.filePath.utf8.elementsEqual(selectedPath.utf8) }) else {
+                    errorMessage = SourceFolderActionHoldError.libraryNotReady.localizedDescription
+                    return
+                }
                 if let playing = player.currentSong, current.contains(where: { $0.id == playing.id }) {
                     await player.next()
                 }

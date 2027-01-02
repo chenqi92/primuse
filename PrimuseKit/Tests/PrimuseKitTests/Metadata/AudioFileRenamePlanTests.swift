@@ -59,4 +59,86 @@ struct AudioFileRenamePlanTests {
         #expect(AudioFileRenamePlan.suggestedStem(title: "Track", artist: "", track: 2) == "02 - Track")
         #expect(AudioFileRenamePlan.suggestedStem(title: "A/B: C", artist: "") == "A B  C")
     }
+
+    // Swift `==` treats these two spellings as equal; a byte-preserving server keeps both as separate files.
+    private static let nfc = "caf\u{E9}", nfd = "cafe\u{301}"
+    private static let spellings = [[nfc, nfd], [nfd, nfc]]
+
+    private func bytes(_ text: String?) -> [UInt8] { Array((text ?? "").utf8) }
+
+    @Test(arguments: spellings) func renamesOnlyTheRequestedCanonicalTwin(_ names: [String]) throws {
+        for listed in [names, names.reversed()] {
+            let plan = try AudioFileRenamePlan(audioPath: "/Music/\(names[0]).flac", stem: "new",
+                entries: entries(listed.map { $0 + ".flac" } + ["cover.jpg", "other.lrc"]))
+            #expect(plan.moves.count == 1)
+            #expect(bytes(plan.audioMove?.from) == bytes("/Music/\(names[0]).flac"))
+            #expect(plan.audioMove?.to == "/Music/new.flac")
+        }
+    }
+
+    @Test(arguments: spellings) func refusesARequestedFileListedOnlyInTheOtherSpelling(_ names: [String]) {
+        for stem in ["new", names[0]] {
+            #expect(throws: AudioFileRenamePlan.Failure.missingFile) {
+                try AudioFileRenamePlan(audioPath: "/Music/\(names[0]).flac", stem: stem,
+                    entries: entries([names[1] + ".flac", names[0] + ".lrc"]))
+            }
+        }
+    }
+
+    @Test(arguments: [".lrc", ".TTML", ".jpg", "-cover.jpg", "-back.png", ".mp4"])
+    func refusesToTakeACompanionSharedWithACanonicalTwin(_ suffix: String) {
+        for names in Self.spellings {
+            for companions in [[names[0]], [names[1]], names] {
+                #expect(throws: AudioFileRenamePlan.Failure.sharedSidecars) {
+                    try AudioFileRenamePlan(audioPath: "/Music/\(names[0]).flac", stem: "new",
+                        entries: entries(names.map { $0 + ".flac" } + companions.map { $0 + suffix }))
+                }
+            }
+        }
+    }
+
+    @Test(arguments: spellings) func treatsACanonicalTwinAsAnOccupiedDestination(_ names: [String]) {
+        #expect(throws: AudioFileRenamePlan.Failure.collision) {
+            try AudioFileRenamePlan(audioPath: "/Music/\(names[0]).flac", stem: "CAF\u{C9}",
+                entries: entries(names.map { $0 + ".flac" }))
+        }
+    }
+
+    @Test(arguments: ["old.m4b", "OLD.tta", "old.strm"])
+    func refusesToTakeACompanionSharedWithAnyPlayableFormat(_ other: String) throws {
+        for companion in ["old.lrc", "old.jpg", "old-cover.jpg"] {
+            #expect(throws: AudioFileRenamePlan.Failure.sharedSidecars) {
+                try AudioFileRenamePlan(audioPath: "/Music/old.flac", stem: "new", entries: entries(["old.flac", other, companion]))
+            }
+        }
+        let alone = try AudioFileRenamePlan(audioPath: "/Music/old.flac", stem: "new", entries: entries(["old.flac", other, "cover.jpg"]))
+        #expect(alone.moves.map(\.from) == ["/Music/old.flac"])
+    }
+
+    @Test func refusesACoverThatIsAlsoTheSameNameCoverOfAnotherTrack() throws {
+        let names = ["old.flac", "old-cover.flac"]
+        for requested in names {
+            #expect(throws: AudioFileRenamePlan.Failure.sharedSidecars) {
+                try AudioFileRenamePlan(audioPath: "/Music/" + requested, stem: "new", entries: entries(names + ["old-cover.jpg"]))
+            }
+        }
+        let plan = try AudioFileRenamePlan(audioPath: "/Music/old-cover.flac", stem: "new", entries: entries(names + ["old-cover.lrc"]))
+        #expect(plan.moves.map(\.to) == ["/Music/new.lrc", "/Music/new.flac"])
+    }
+
+    @Test func keepsThePictureNamedAfterTheFolderForItsOtherTracks() throws {
+        func moved(in folder: String) throws -> [String] {
+            try AudioFileRenamePlan(audioPath: "\(folder)/Blue.flac", stem: "new",
+                entries: ["Blue.flac", "Blue.jpg", "Blue.lrc", "02.flac"].map { .init(name: $0, path: "\(folder)/\($0)") }).moves.map(\.from)
+        }
+        #expect(try moved(in: "/Music/Blue") == ["/Music/Blue/Blue.lrc", "/Music/Blue/Blue.flac"])
+        #expect(try moved(in: "/Music/Other") == ["/Music/Other/Blue.jpg", "/Music/Other/Blue.lrc", "/Music/Other/Blue.flac"])
+    }
+
+    @Test func movesACompanionSpelledDifferentlyWhenNoOtherTrackReadsIt() throws {
+        let plan = try AudioFileRenamePlan(audioPath: "/Music/\(Self.nfc).flac", stem: "new",
+            entries: entries([Self.nfc + ".flac", Self.nfd + ".lrc", "other.flac"]))
+        #expect(bytes(plan.moves.first?.from) == bytes("/Music/\(Self.nfd).lrc"))
+        #expect(plan.moves.map(\.to) == ["/Music/new.lrc", "/Music/new.flac"])
+    }
 }

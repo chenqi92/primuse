@@ -379,12 +379,39 @@ extension SMBClient {
     }
 
     public func moveItem(share: String, from sourcePath: String, to destinationPath: String, overwrite: Bool = true) async throws {
-        try await withUnicodePathFallback(path: sourcePath) { candidateSource in
-            try await self.moveExactItem(share: share, from: candidateSource, to: destinationPath, overwrite: overwrite)
-        }
+        _ = try await moveIdentifiedItem(share: share, from: sourcePath, to: destinationPath, overwrite: overwrite)
     }
 
-    private func moveExactItem(share: String, from sourcePath: String, to destinationPath: String, overwrite: Bool) async throws {
+    /// Moves only the item with exactly this name; the other spelling of "é" can be a different one (see `removeItem`).
+    /// Returns what the moved item looked like, read from the very handle that was renamed.
+    ///
+    /// The rename is sent once. When its answer is lost, both names are looked at, read-only: the old one gone and the same item
+    /// under the new one means that it was done. Anything else throws `.fileClosed`: not known, and a second rename could move
+    /// whatever has that name by then.
+    public func moveIdentifiedItem(
+        share: String, from sourcePath: String, to destinationPath: String, overwrite: Bool = true
+    ) async throws -> SMBFileAttributes {
+        let (item, status) = try await moveExactItem(share: share, from: sourcePath, to: destinationPath, overwrite: overwrite)
+        if status.isSuccess { return item }
+        if status == .fileClosed {
+            do {
+                _ = try await attributesOfExactPath(share: share, path: sourcePath, checkAAPL: false)
+            } catch where Self.isMissingName(error) {
+                if let found = try? await attributesOfExactPath(share: share, path: destinationPath, checkAAPL: false),
+                   Self.isSameItem(found, item) { return item }
+            } catch {}
+        }
+        throw SMBError.serverStatus(status, command: .setInfo)
+    }
+
+    /// Creation time is left out on purpose: Windows gives a file the creation time of the one that just had its name.
+    private nonisolated static func isSameItem(_ lhs: SMBFileAttributes, _ rhs: SMBFileAttributes) -> Bool {
+        lhs.isDirectory == rhs.isDirectory && lhs.size == rhs.size && lhs.modificationDate == rhs.modificationDate
+    }
+
+    private func moveExactItem(
+        share: String, from sourcePath: String, to destinationPath: String, overwrite: Bool
+    ) async throws -> (item: SMBFileAttributes, status: NTStatus) {
         try await withShareRetry(share: share) { conn, treeID, _ in
             let createBody = SMBTreeOperations.buildCreateBody(
                 path: sourcePath,
@@ -398,7 +425,8 @@ extension SMBClient {
             guard cResp.header.status.isSuccess else {
                 throw SMBError.serverStatus(cResp.header.status, command: .create)
             }
-            let fid = try SMBTreeOperations.parseCreateResponse(cResp.rawPDU).fileID
+            let opened = try SMBTreeOperations.parseCreateResponse(cResp.rawPDU)
+            let fid = opened.fileID
             defer {
                 let closeBody = SMBTreeOperations.buildCloseBody(fileID: fid)
                 Task {
@@ -414,41 +442,55 @@ extension SMBClient {
                 fileInfoClass: 0x0A, // FileRenameInformation
                 buffer: renameBuf
             )
-            let sResp = try await conn.sendSingle(
-                SMBPendingRequestSpec(command: .setInfo, treeID: treeID, body: setBody, expectedMaxResponsePayload: 128)
+            let renamed = try await self.finalStatus(
+                of: SMBPendingRequestSpec(command: .setInfo, treeID: treeID, body: setBody, expectedMaxResponsePayload: 128), on: conn
             )
-            if !sResp.header.status.isSuccess {
-                if overwrite && (sResp.header.status == .objectNameCollision || sResp.header.status == .accessDenied || sResp.header.status == .invalidParameter) {
-                    try? await self.deleteSingleItem(connection: conn, treeID: treeID, path: destinationPath)
-                    let retryBuf = SMBTreeOperations.buildRenameInfoBuffer(targetPath: destinationPath, replaceIfExists: false)
-                    let retryBody = SMBTreeOperations.buildSetInfoBody(fileID: fid, fileInfoClass: 0x0A, buffer: retryBuf)
-                    let retryResp = try await conn.sendSingle(
-                        SMBPendingRequestSpec(command: .setInfo, treeID: treeID, body: retryBody, expectedMaxResponsePayload: 128)
-                    )
-                    guard retryResp.header.status.isSuccess else {
-                        throw SMBError.serverStatus(retryResp.header.status, command: .setInfo)
-                    }
-                    return
-                }
-                throw SMBError.serverStatus(sResp.header.status, command: .setInfo)
+            guard overwrite, [.objectNameCollision, .accessDenied, .invalidParameter].contains(renamed) else {
+                return (opened.attributes, renamed)
             }
+            try? await self.deleteSingleItem(connection: conn, treeID: treeID, path: destinationPath)
+            let retryBuf = SMBTreeOperations.buildRenameInfoBuffer(targetPath: destinationPath, replaceIfExists: false)
+            let retryBody = SMBTreeOperations.buildSetInfoBody(fileID: fid, fileInfoClass: 0x0A, buffer: retryBuf)
+            let replaced = try await self.finalStatus(
+                of: SMBPendingRequestSpec(command: .setInfo, treeID: treeID, body: retryBody, expectedMaxResponsePayload: 128), on: conn
+            )
+            return (opened.attributes, replaced)
         }
     }
 
+    /// Deletes only the exact name. "é" as one character and as "e" plus an accent can name two different items, so the other
+    /// spelling is never opened for deletion, and a folder's contents are only taken from that very folder.
+    ///
+    /// When the name is missing but the other spelling is there (or cannot be ruled out), the error is not "name not found":
+    /// the item may well still exist, so nobody may take it for already deleted.
     public func removeItem(share: String, path: String, recursive: Bool = false) async throws {
-        if recursive {
-            let attrs = try await attributesOfItem(share: share, path: path)
-            if attrs.isDirectory {
-                let children = try await listDirectory(share: share, path: path)
-                for child in children {
-                    try await removeItem(share: share, path: child.path, recursive: child.isDirectory)
-                }
+        do {
+            try await removeExactItem(share: share, path: path, recursive: recursive)
+        } catch where Self.isMissingName(error) {
+            guard let other = Self.alternateFileName(in: path) else { throw error }
+            do {
+                _ = try await attributesOfExactPath(share: share, path: other, checkAAPL: false)
+            } catch let look where Self.isMissingName(look) {
+                throw error
+            }
+            throw SMBError.serverStatus(.objectPathNotFound, command: .create)
+        }
+    }
+
+    /// The open itself was told that this name is not in its folder. "Path not found" means the folder or share is not there.
+    private nonisolated static func isMissingName(_ error: any Error) -> Bool {
+        guard case SMBError.serverStatus(let status, command: .create) = error else { return false }
+        return status == .objectNameNotFound || status == .noSuchFile
+    }
+
+    private func removeExactItem(share: String, path: String, recursive: Bool) async throws {
+        if recursive, try await attributesOfExactPath(share: share, path: path, checkAAPL: false).isDirectory {
+            for child in try await listDirectoryExactPath(share: share, path: path, pattern: "*") {
+                try await removeExactItem(share: share, path: child.path, recursive: child.isDirectory)
             }
         }
-        try await withDeletePathFallback(path: path) { candidatePath in
-            try await self.withShareRetry(share: share) { conn, treeID, _ in
-                try await self.deleteSingleItem(connection: conn, treeID: treeID, path: candidatePath)
-            }
+        try await withShareRetry(share: share) { conn, treeID, _ in
+            try await self.deleteSingleItem(connection: conn, treeID: treeID, path: path)
         }
     }
 
@@ -484,8 +526,8 @@ extension SMBClient {
         guard closed.isSuccess else { throw SMBError.serverStatus(closed, command: .close) }
     }
 
-    /// The file is open by now. A lost answer does not say whether the delete took effect, so it must not look like a dropped
-    /// session, which would run the whole delete again: the same name may then be an empty mount, read as "already gone".
+    /// The file is open by now. A lost answer does not say whether the change took effect, so it must not look like a dropped
+    /// session, which would run the whole delete or move again: the same name may then be an empty mount, read as "already gone".
     private func finalStatus(of spec: SMBPendingRequestSpec, on connection: SMBConnection) async throws -> NTStatus {
         do {
             let status = try await connection.sendSingle(spec).header.status

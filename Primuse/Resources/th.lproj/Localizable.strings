@@ -2488,6 +2488,7 @@
 "metadata_writeback_error_embedded_verification_format" = "ไฟล์เสียงที่อัปเดตล้มเหลวในการตรวจสอบเมทาดาทาแบบฝัง (%@)";
 "metadata_writeback_error_invalid_state" = "แหล่งเพลงไม่ส่งคืนสถานะไฟล์ที่ตรวจสอบได้";
 "metadata_writeback_error_missing_revision" = "แหล่งที่มาของเพลงไม่ได้จัดให้มีการแก้ไขที่สามารถป้องกันการแทนที่ได้อย่างปลอดภัย";
+"metadata_writeback_error_original_kept_format" = "แหล่งเพลงไม่ได้ยืนยันว่าเปลี่ยนไฟล์แล้ว ไฟล์ต้นฉบับยังไม่ถูกลบ หากเพลงหายไปหรือเปลี่ยนไป ให้หาไฟล์ที่ซ่อนอยู่นี้:\n%@";
 "metadata_writeback_error_readback_format" = "%@: ไฟล์ที่ดาวน์โหลดหลังจากการเขียนกลับไม่ตรงกับการอัปโหลดที่ตรวจสอบแล้ว ไม่สามารถตรวจสอบการเปลี่ยนแปลงระยะไกลได้";
 "metadata_writeback_error_remote_verification" = "ไฟล์ที่ดาวน์โหลดหลังจากเขียนกลับไม่ตรงกับการอัปโหลดที่ตรวจสอบแล้ว";
 "metadata_writeback_error_stage_format" = "%@: %@ ล้มเหลว: %@";

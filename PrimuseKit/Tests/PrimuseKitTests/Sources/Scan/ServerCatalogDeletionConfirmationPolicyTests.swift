@@ -229,6 +229,31 @@ extension ServerCatalogDeletionConfirmationPolicyTests {
         #expect(partial.confirmedDeletionSongIDs == ["b", "c", "d"])
     }
 
+    /// 共享、NAS 的磁盘掉了,文件夹还在、读出来是空的:只有一首歌也等第二次走查。别的源、还列到了别的歌时照旧。
+    @Test func aSingleSongOnAShareAlsoWaitsForASecondEmptyWalk() {
+        func emptied(_ count: Int, on type: MusicSourceType, listedNothing: Bool = true, after previous: [String: Int] = [:])
+            -> ServerCatalogDeletionConfirmationPolicy.Plan {
+            ServerCatalogDeletionConfirmationPolicy.plan(
+                missing: Set((0..<count).map { "song-\($0)" }), existingCount: count, listedNothing: listedNothing,
+                previousMissingCounts: previous, previousEvidenceRevision: nil, currentRevision: nil, authority: .authoritative,
+                emptyListingFloor: ServerCatalogDeletionConfirmationPolicy.emptyListingFloor(forFolderWalkOf: type)
+            )
+        }
+        for type in [MusicSourceType.smb, .nfs, .sftp, .ftp, .webdav, .synology, .qnap] {
+            for count in 1...4 {
+                let first = emptied(count, on: type)
+                #expect(first.holdsMassDisappearance, "\(type.rawValue) \(count)")
+                #expect(first.pendingSongIDs.count == count)
+                #expect(emptied(count, on: type, after: first.missingCounts).confirmedDeletionSongIDs.count == count)
+            }
+            #expect(emptied(3, on: type, listedNothing: false).confirmedDeletionSongIDs.count == 3)
+        }
+        for type in [MusicSourceType.local, .googleDrive, .upnp, .s3, .fnMusic, .jellyfin] {
+            #expect(emptied(3, on: type).confirmedDeletionSongIDs.count == 3, "\(type.rawValue)")
+            #expect(emptied(4, on: type).holdsMassDisappearance, "\(type.rawValue)")
+        }
+    }
+
     /// 全部换了新 id 不是「一首都没有」;选了「立即移除」时一次就删;一次少了一大批仍然要三次。
     @Test func emptyListingRespectsNewRowsRemovalModeAndMassLoss() {
         func emptied(

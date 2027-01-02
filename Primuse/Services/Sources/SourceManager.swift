@@ -11521,7 +11521,7 @@ extension SourceManager {
                 continue
             }
 
-            let sidecarSongIDs = Self.guessesSidecarPaths(for: source) ? deleteSidecarsForSongIDs : []
+            let sidecarSongIDs = await Self.guessesSidecarPaths(for: source) ? Self.songIDsWithOwnSidecars(deleteSidecarsForSongIDs, in: sourceSongs) : []
             let batchSize = max(1, conn.preferredDeleteBatchSize)
             var refusals = SourceDeletionRefusals()
             if batchSize > 1 {
@@ -11613,7 +11613,7 @@ extension SourceManager {
 
         // Preserve caller order even though provider batching is grouped by
         // source. This keeps progress/result handling deterministic.
-        return songs.compactMap { outcomeBySongID[$0.id] }
+        return await finishingSharedSidecars(songs.compactMap { outcomeBySongID[$0.id] }, of: songs, allowed: deleteSidecarsForSongIDs)
     }
 
     nonisolated static func isMissingFileError(_ error: Error) -> Bool {
@@ -11623,7 +11623,7 @@ extension SourceManager {
         if case CloudDriveError.fileNotFound = error { return true }
 
         let ns = error as NSError
-        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(ENOENT) {
+        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(ENOENT), !(error is SFTPError) { // SFTP 连接断了也可能带这个码
             return true
         }
         if ns.domain == NSCocoaErrorDomain, ns.code == NSFileNoSuchFileError {
@@ -11671,39 +11671,6 @@ extension SourceManager {
         }
     }
 
-    /// Build all sidecar-sharing decisions in one O(librarySize) pass. The old
-    /// per-song `retainedSongs.contains` implementation was O(deleteCount ×
-    /// librarySize) and repeatedly allocated Sets on the main actor.
-    nonisolated static func sidecarDeletionSongIDs(
-        deleting songs: [Song],
-        retaining retainedSongs: [Song]
-    ) -> Set<String> {
-        var retainedSidecarPaths = Set<String>()
-        retainedSidecarPaths.reserveCapacity(retainedSongs.count * 2)
-        for retained in retainedSongs {
-            for path in sidecarPathsToDelete(for: retained) {
-                retainedSidecarPaths.insert(sidecarSharingKey(sourceID: retained.sourceID, path: path))
-            }
-        }
-
-        var result = Set<String>()
-        result.reserveCapacity(songs.count)
-        for song in songs {
-            let paths = sidecarPathsToDelete(for: song)
-            guard !paths.isEmpty,
-                  paths.allSatisfy({
-                      !retainedSidecarPaths.contains(sidecarSharingKey(sourceID: song.sourceID, path: $0))
-                  })
-            else { continue }
-            result.insert(song.id)
-        }
-        return result
-    }
-
-    private nonisolated static func sidecarSharingKey(sourceID: String, path: String) -> String {
-        "\(sourceID)\u{0}\(path)"
-    }
-
     nonisolated func shouldDeleteSidecars(for song: Song, retaining retainedSongs: [Song]) -> Bool {
         Self.sidecarDeletionSongIDs(deleting: [song], retaining: retainedSongs).contains(song.id)
     }
@@ -11731,7 +11698,7 @@ extension SourceManager {
                 try await connector.connect()
             }
             do {
-                try await connector.deleteFile(at: song.filePath)
+                try await deleteSongFile(at: song.filePath, on: connector)
                 result.deletedPaths.append(song.filePath)
                 result.audioStatus = .deleted
             } catch {
@@ -11746,7 +11713,7 @@ extension SourceManager {
                 }
             }
 
-            if deleteSidecars {
+            if deleteSidecars, result.audioStatus == .deleted { // 本来就没有的,音频可能还在,旁边的文件留着
                 for path in sidecarPathsToDelete(for: song) {
                     do {
                         try await connector.deleteFile(at: path)
@@ -17561,37 +17528,45 @@ extension SourceManager {
     }
 }
 
-private extension SourceManager {
+extension SourceManager {
     nonisolated static func sidecarPathsToDelete(for song: Song) -> [String] {
+        sidecarCandidates(for: song, comparing: false)
+    }
+
+    // 只比较本来就会尝试删除的路径。同一目录的 Track.flac 和 track.mp3 可能共用一份歌词。
+    nonisolated static func sidecarSharingKeys(for song: Song) -> [String] {
+        sidecarCandidates(for: song, comparing: true)
+    }
+
+    private nonisolated static func sidecarCandidates(for song: Song, comparing: Bool) -> [String] {
         let songDir = (song.filePath as NSString).deletingLastPathComponent
         let songFileName = (song.filePath as NSString).lastPathComponent
         let songBase = (songFileName as NSString).deletingPathExtension
-
-        var paths: [String] = []
-        // 这里是按名猜路径、不列目录, 所以带语言后缀的字幕(`<曲名>.en.vtt`)
-        // 无从枚举, 源里删歌时会被留下。留个孤儿文件, 好过把语言后缀一个个
-        // 猜着删、删错别人的文件。
-        for ext in PrimuseConstants.readableLyricsExtensions {
-            paths.append((songDir as NSString).appendingPathComponent("\(songBase).\(ext)"))
-        }
-        paths.append((songDir as NSString).appendingPathComponent("\(songBase)-cover.jpg"))
-
-        if let lyricsRef = song.lyricsFileName, isSafeLyricsSidecar(lyricsRef, for: song) {
-            paths.append(lyricsRef)
-        }
-        if let coverRef = song.coverArtFileName, isSafeCoverSidecar(coverRef, for: song) {
-            paths.append(coverRef)
+        func key(_ path: String) -> String {
+            let folded = SourceFileDeletionPolicy.sidecarComparisonPath(normalizedRemotePath(path))
+            return "\(song.sourceID)\u{0}\(folded)"
         }
 
+        // 共享判断只折叠一次目录和文件名，实际删除仍使用原路径。
+        let stem = comparing ? key((songDir as NSString).appendingPathComponent(songBase)) : ""
+        func candidate(_ suffix: String) -> String {
+            comparing ? stem + suffix : (songDir as NSString).appendingPathComponent(songBase + suffix)
+        }
+        // 不枚举带语言后缀的字幕，避免把同名的其他曲目资料一起删掉。
+        var paths = PrimuseConstants.readableLyricsExtensions.map { candidate("." + $0) }
+        paths.append(candidate("-cover.jpg"))
+        if let lyrics = song.lyricsFileName, isSafeLyricsSidecar(lyrics, for: song) {
+            paths.append(comparing ? key(lyrics) : lyrics)
+        }
+        if let cover = song.coverArtFileName, isSafeCoverSidecar(cover, for: song) {
+            paths.append(comparing ? key(cover) : cover)
+        }
+        if comparing { return paths }
         var seen: Set<String> = [song.filePath]
-        return paths.filter { path in
-            guard seen.contains(path) == false else { return false }
-            seen.insert(path)
-            return true
-        }
+        return paths.filter { seen.insert($0).inserted }
     }
 
-    nonisolated static func isSafeLyricsSidecar(_ path: String, for song: Song) -> Bool {
+    private nonisolated static func isSafeLyricsSidecar(_ path: String, for song: Song) -> Bool {
         isSafeSameDirectorySidecar(
             path,
             for: song,
@@ -17600,7 +17575,7 @@ private extension SourceManager {
         )
     }
 
-    nonisolated static func isSafeCoverSidecar(_ path: String, for song: Song) -> Bool {
+    private nonisolated static func isSafeCoverSidecar(_ path: String, for song: Song) -> Bool {
         isSafeSameDirectorySidecar(
             path,
             for: song,
@@ -17609,7 +17584,7 @@ private extension SourceManager {
         )
     }
 
-    nonisolated static func isSafeSameDirectorySidecar(
+    private nonisolated static func isSafeSameDirectorySidecar(
         _ path: String,
         for song: Song,
         allowedExtensions: Set<String>,
@@ -17634,7 +17609,7 @@ private extension SourceManager {
         }
     }
 
-    nonisolated static func normalizedRemotePath(_ path: String) -> String {
+    private nonisolated static func normalizedRemotePath(_ path: String) -> String {
         let components = path
             .split(separator: "/", omittingEmptySubsequences: true)
             .map(String.init)

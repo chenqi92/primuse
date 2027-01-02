@@ -68,7 +68,7 @@ enum SourceFolderScope: Equatable {
 struct SourceFileSelection: Identifiable {
     let file: SourceFileBrowserPolicy.AudioFile
     let folder: SourceFolderLocation
-    var id: String { file.entry.path }
+    var id: Data { file.entry.pathID }
 }
 
 // MARK: - 根页
@@ -365,7 +365,7 @@ struct SourceFolderPage: View {
             } else {
                 if !listing.folders.isEmpty {
                     Section {
-                        ForEach(listing.folders, id: \.path) { folder in
+                        ForEach(listing.folders, id: \.pathID) { folder in
                             if isEditingScope {
                                 scopeEditingFolderRow(folder)
                             } else {
@@ -376,7 +376,7 @@ struct SourceFolderPage: View {
                 }
                 if !listing.audioFiles.isEmpty {
                     Section {
-                        ForEach(listing.audioFiles, id: \.entry.path) { file in
+                        ForEach(listing.audioFiles, id: \.entry.pathID) { file in
                             fileRow(file, scope: scope)
                         }
                     } footer: {
