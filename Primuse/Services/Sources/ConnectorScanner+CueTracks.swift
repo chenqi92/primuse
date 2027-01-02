@@ -3,7 +3,7 @@ import PrimuseKit
 
 extension ConnectorScanner {
     struct CueListing {
-        var tracks: [String: [CueTrackDescriptor]] = [:]
+        var tracks: [Data: [CueTrackDescriptor]] = [:]
         var invalidDiscPaths: Set<String> = []
         /// 这一轮没读出来的 .cue，它们切的分轨沿用曲库里的。
         var sheets = UnreadCueSheets()
@@ -71,7 +71,7 @@ extension ConnectorScanner {
                 guard let match = cue.resolveAudioFileName(
                     for: cueFile, sheetFileName: cueItem.name, siblingFileNames: siblingNames
                 ), let audioItem = regularSiblings.first(where: {
-                    $0.name.caseInsensitiveCompare(match.fileName) == .orderedSame
+                    $0.name.utf8.elementsEqual(match.fileName.utf8)
                 }), var format = AudioFormat.from(
                     fileExtension: Self.lowercasedExtension(audioItem.name)
                 ) else {
@@ -86,7 +86,7 @@ extension ConnectorScanner {
                 }
                 for track in cueFile.tracks where track.type == "AUDIO" && track.startTime != nil {
                     let identity = CueTrackIdentity(sheet: cue, track: track)
-                    result.tracks[audioItem.path, default: []].append(CueTrackDescriptor(
+                    result.tracks[Data(audioItem.path.utf8), default: []].append(CueTrackDescriptor(
                         cuePath: cueItem.path, usedFallback: match.usedFallback, cueName: cueItem.name,
                         albumTitle: identity.albumTitle, albumPerformer: identity.albumArtist,
                         genre: identity.genre, year: identity.year,

@@ -86,6 +86,30 @@ final class FolderRescanMoveTests: XCTestCase {
         for row in moved { XCTAssertTrue(env.library.storedSong(id: row.id)?.filePath.hasPrefix("/Music/New/") == true) }
     }
 
+    func testRescanningMovedTwinsPreservesFavoritesAndPlaylistOrder() async throws {
+        for names in [["caf\u{E9}.flac", "cafe\u{301}.flac"], ["Song.flac", "song.flac"]] {
+            let env = try makeFixture()
+            await env.files.setTwins(names, in: "Old")
+            await env.scan()
+            let original = try names.map { name in
+                try XCTUnwrap(env.library.songs.first { $0.filePath.utf8.elementsEqual(("/Music/Old/" + name).utf8) })
+            }
+            XCTAssertNotEqual(original[0].id, original[1].id)
+            env.library.setLiked(songID: original[0].id, isLiked: true, propagatesServerMutation: false)
+            let playlist = env.library.createPlaylist(name: "Saved", songIDs: original.map(\.id))
+            await env.files.setTwins(Array(names.reversed()), in: "New")
+            await env.scan("New")
+            XCTAssertEqual(env.library.songs.count, 2)
+            XCTAssertEqual(env.library.rawSongIDs(forPlaylist: playlist.id), original.map(\.id))
+            for (offset, old) in original.enumerated() {
+                let moved = try XCTUnwrap(env.library.storedSong(id: old.id))
+                XCTAssertTrue(moved.filePath.utf8.elementsEqual(("/Music/New/" + names[offset]).utf8))
+                XCTAssertTrue(env.service.sourceFileName(for: moved)?.utf8.elementsEqual(names[offset].utf8) == true)
+                XCTAssertEqual(env.library.isLiked(songID: moved.id), offset == 0)
+            }
+        }
+    }
+
     func testRealCopiesAndInconclusiveListingsRemainSeparate() async throws {
         for condition in [Files.Condition.normal, .denied, .missingOnce, .noVersion, .differentVersion] {
             let env = try makeFixture()
@@ -307,7 +331,7 @@ final class FolderRescanMoveTests: XCTestCase {
         XCTAssertEqual(env.service.checkpoints[env.source.id]?.directoryState?.pendingDirectories, ["/Music/Stuck"])
 
         await env.files.setFailing([])
-        await env.scan(context: .foregroundResume)
+        try await env.resumeAfterServerFailure()
         XCTAssertNil(env.service.checkpoints[env.source.id])
         XCTAssertEqual(tracks(env).compactMap(\.trackNumber), Array(1...8), "the resumed scan must not undo the folder rescan")
         XCTAssertTrue(env.library.songs.contains { $0.filePath == "/Music/Stuck/Single.flac" })
@@ -335,7 +359,7 @@ final class FolderRescanMoveTests: XCTestCase {
         XCTAssertEqual(env.service.checkpoints[env.source.id]?.directoryState?.pendingDirectories, [])
         let listed = await env.files.listings
         XCTAssertEqual(Set(listed), ["/Music", "/Music/Disc", "/Music/Stuck"])
-        await env.scan(context: .foregroundResume)
+        try await env.resumeAfterServerFailure()
         XCTAssertNil(env.service.checkpoints[env.source.id])
         let requests = await env.files.listings
         XCTAssertEqual(requests, listed)
@@ -364,7 +388,7 @@ final class FolderRescanMoveTests: XCTestCase {
         await env.scan("Edited")
         XCTAssertEqual(env.service.checkpoints[env.source.id]?.songs.count, 0)
         await env.files.setFailing([])
-        await env.scan(context: .foregroundResume)
+        try await env.resumeAfterServerFailure()
         XCTAssertNil(env.service.checkpoints[env.source.id])
         let albums = Dictionary(grouping: env.library.songs.filter(\.isCueTrack)) { $0.albumTitle ?? "" }
         XCTAssertEqual(albums.mapValues(\.count), ["Sample Album": 8, "Renamed Album": 7])
@@ -579,6 +603,17 @@ final class FolderRescanMoveTests: XCTestCase {
             service.folderTagRereadHandler = { ids, _, _ in MetadataTagRereadProgress(total: ids.count) }
         }
 
+        func resumeAfterServerFailure() async throws {
+            let checkpoint = try XCTUnwrap(service.checkpoints[source.id])
+            XCTAssertTrue(checkpoint.requiresUserAction)
+            XCTAssertFalse(service.mayResumeUnattended(source.id, at: .distantFuture))
+            XCTAssertFalse(service.scanSource(
+                source, snapshotExecutionContext: .foregroundResume, sourceManager: manager,
+                library: library, sourceStore: store
+            ))
+            await scan(context: .userInitiatedForeground)
+        }
+
         func scan(
             _ folder: String? = nil, mode: SourceSyncMode = .automatic,
             context: BaiduSnapshotExecutionContext = .userInitiatedForeground, expectsFailure: Bool = false
@@ -612,6 +647,12 @@ final class FolderRescanMoveTests: XCTestCase {
         let sourceID: String
         /// 网盘按 ID 寻址:文件夹和文件的路径都只是一个 ID(这里用不带斜杠的名字代替)。
         let addressesByID: Bool
+        // String 字典会合并规范等价的文件名，目录响应单独保留枚举顺序和原始拼写。
+        private var twinListing: (folder: String, names: [String])?
+        func setTwins(_ names: [String], in folder: String) {
+            twinListing = (folder, names)
+            folders = [folder: [:]]
+        }
         private var folders: [String: [String: Data]] = [:]
         private var condition = Condition.normal
         private var failing: Set<String> = []
@@ -652,6 +693,12 @@ final class FolderRescanMoveTests: XCTestCase {
                                    modifiedDate: Date(timeIntervalSince1970: 1_700_000_000), providerID: name + "-" + $0, parentPath: path)
                 }
             }
+            if let twins = twinListing, path == "/Music/" + twins.folder {
+                return twins.names.map {
+                    RemoteFileItem(name: $0, path: path + "/" + $0, isDirectory: false, size: 1024,
+                                   modifiedDate: Date(timeIntervalSince1970: 1_700_000_000))
+                }
+            }
             if path == "/Music/Old" {
                 if condition == .denied { throw SourceError.authenticationFailed }
                 if condition == .missingOnce { condition = .normal; return [] }
@@ -674,5 +721,106 @@ final class FolderRescanMoveTests: XCTestCase {
         func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
         func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
         func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+    }
+}
+
+/// 同一个文件夹里只差大小写或 Unicode 写法的两个文件,重扫之后在扫描索引里各占一条;删掉一个,曲库里那首跟着没有。
+final class FolderRescanTwinIndexTests: XCTestCase {
+    private typealias File = (path: String, size: Int64)
+
+    private struct Folder: MusicSourceConnector {
+        let sourceID = "twins"
+        let supportsSidecarWriting = false
+        let files: [File]
+        func connect() async throws {}
+        func disconnect() async {}
+        func listFiles(at path: String) async throws -> [RemoteFileItem] {
+            files.map { .init(name: ($0.path as NSString).lastPathComponent, path: $0.path, isDirectory: false,
+                              size: $0.size, modifiedDate: nil, revision: "\($0.size)") }
+        }
+        func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+        func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+        func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+    }
+
+    /// 只重扫这个文件夹。每个文件恰好一首歌、一条索引,索引里是它自己的编号,没有多出来的。
+    private static func rescan(
+        _ files: [File], songs: [Song] = [], index: SourceSyncIndex = SourceSyncIndex()
+    ) async throws -> (songs: [Song], index: SourceSyncIndex) {
+        let scanner = ConnectorScanner(connector: Folder(files: files), sourceID: "twins")
+        let result = try await scanner.reconcileChangedDirectories(
+            ["/Music"], deletedStableKeys: [], existingSongs: songs, existingIndex: index, scanEpoch: 1
+        )
+        let entries = result.index.values.filter { !$0.isDirectory }
+        XCTAssertEqual(entries.count, files.count)
+        XCTAssertEqual(result.songs.count, files.count)
+        for file in files {
+            let song = result.songs.first { $0.filePath.utf8.elementsEqual(file.path.utf8) }
+            XCTAssertEqual(song?.fileSize, file.size)
+            XCTAssertEqual(entries.first { $0.path.utf8.elementsEqual(file.path.utf8) }?.songIDs, song.map { [$0.id] })
+        }
+        return (result.songs, result.index)
+    }
+
+    @MainActor
+    func testPlaylistAndLikesFollowTheOriginalAfterItsOldSpellingIsReused() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory, deferredMaintenanceAllowed: { false })
+        await library.whenReady()
+        let old = "/Music/caf\u{e9}.flac"
+        let renamed = "/Music/cafe\u{301}.flac"
+        let first = try await Self.rescan([(old, 1000)])
+        let originalID = try XCTUnwrap(first.songs.first?.id)
+        library.addSongs(first.songs)
+        await library.waitForPendingIndex()
+        library.setLiked(songID: originalID, isLiked: true, propagatesServerMutation: false)
+        let saved = library.createPlaylist(name: "Saved", songIDs: [originalID])
+        var state = first
+        let stages: [[File]] = [
+            [(renamed, 1000)], [(old, 2000), (renamed, 1000)],
+            [(renamed, 1000), (old, 2000)], [(renamed, 1000)]
+        ]
+        for files in stages {
+            state = try await Self.rescan(files, songs: state.songs, index: state.index)
+            library.addSongs(state.songs, affectedSourceIDs: ["twins"])
+            await library.waitForPendingIndex()
+            let savedSong = try XCTUnwrap(library.songs(forPlaylist: saved.id).first)
+            XCTAssertEqual(library.rawSongIDs(forPlaylist: saved.id), [originalID])
+            XCTAssertTrue(library.isLiked(songID: originalID))
+            XCTAssertEqual(Array(savedSong.filePath.utf8), Array(renamed.utf8))
+            XCTAssertEqual(savedSong.fileSize, 1000)
+            if let other = state.songs.first(where: { $0.fileSize == 2000 }) {
+                XCTAssertNotEqual(other.id, originalID)
+                XCTAssertFalse(library.isLiked(songID: other.id))
+            }
+        }
+    }
+
+    func testTwinsHaveTheirOwnEntriesAndADeletedOneLeavesNoRow() async throws {
+        for (one, other) in [("/Music/caf\u{E9}.flac", "/Music/cafe\u{301}.flac"), ("/Music/Song.flac", "/Music/song.flac")] {
+            let both: [File] = [(one, 1000), (other, 2000)]
+            for listed in [both, both.reversed()] {
+                let first = try await Self.rescan(listed)
+                let ids = Dictionary(uniqueKeysWithValues: first.songs.map { ($0.fileSize, $0.id) })
+                let again = try await Self.rescan(listed.reversed(), songs: first.songs, index: first.index)
+                XCTAssertEqual(Dictionary(uniqueKeysWithValues: again.songs.map { ($0.fileSize, $0.id) }), ids)
+                for (kept, gone) in [(both[0], both[1]), (both[1], both[0])] {
+                    let plainKey = "path:\(kept.path.lowercased())"
+                    var indexes = [again.index]
+                    // 以前的版本把两个文件记成一条:记下的可能是留着的那个,也可能是删掉的那个。
+                    for remembered in [kept, gone] {
+                        var merged = SourceSyncIndex()
+                        merged[plainKey] = first.index.values.first { $0.path.utf8.elementsEqual(remembered.path.utf8) }
+                        indexes.append(merged)
+                    }
+                    for index in indexes {
+                        let left = try await Self.rescan([kept], songs: again.songs, index: index)
+                        XCTAssertEqual(left.songs.map(\.id), [ids[kept.size]])
+                        XCTAssertNotNil(left.index[plainKey], "A file with no twin keeps its usual key")
+                    }
+                }
+            }
+        }
     }
 }

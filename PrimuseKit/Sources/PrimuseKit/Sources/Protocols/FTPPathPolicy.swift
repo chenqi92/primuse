@@ -13,6 +13,16 @@ public struct FTPPathPolicy: Equatable, Sendable {
         self.basePath = Self.normalizeAbsolutePath(basePath ?? "/")
     }
 
+    /// An FTP directory may contain both Unicode spellings of a name. Sharing
+    /// their size would make a range read stop at the shorter file's end.
+    public func fileSizeCacheKey(for sourcePath: String) -> Data {
+        Data(providerPath(forSourcePath: sourcePath).utf8)
+    }
+
+    public static func listedFile(named name: String, in entries: [FTPListEntry]) -> FTPListEntry? {
+        entries.first { !$0.isDirectory && $0.name.utf8.elementsEqual(name.utf8) }
+    }
+
     /// Converts a source-relative browser/song path to the absolute server path
     /// passed to every FTP command.
     public func providerPath(forSourcePath sourcePath: String) -> String {

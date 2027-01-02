@@ -156,7 +156,7 @@ public extension CueSheet {
     }
 
     /// 把 `filesForScanning(sheetFileName:)` 里的一条 `FILE` 指令对到同目录的音频文件名。
-    /// 优先按 `FILE` 精确匹配（不区分大小写）；外置 `.cue` 在改名或转码后 `FILE` 行常未同步更新，
+    /// 优先按文件名字节匹配，忽略大小写和 Unicode 写法后只接受唯一匹配；外置 `.cue` 在改名或转码后 `FILE` 行常未同步更新，
     /// 按从严到宽的无歧义规则回退：单 `FILE` 的 `<音频名>.cue`、唯一同主名、`FILE`/表同主名，
     /// 以及单 `.cue` + 单音频且扩展名兼容（只限多轨的整盘表）。`.iso` 或存在歧义时不猜。
     func resolveAudioFileName(
@@ -179,11 +179,21 @@ public extension CueSheet {
             return PrimuseConstants.supportedAudioExtensions.contains(ext) || ext == "dtswav"
         }
 
-        if let exact = siblingFileNames.first(where: {
-            isEligibleAudio($0) && $0.caseInsensitiveCompare(referencedName) == .orderedSame
-        }) {
-            return CueAudioFileMatch(fileName: exact, usedFallback: false)
+        func named(_ name: String, fallback: Bool) -> CueAudioFileMatch? {
+            var candidate: String?
+            var ambiguous = false
+            for file in siblingFileNames where file.caseInsensitiveCompare(name) == .orderedSame && isEligibleAudio(file) {
+                if file.utf8.elementsEqual(name.utf8) { return CueAudioFileMatch(fileName: file, usedFallback: fallback) }
+                if let first = candidate, !first.utf8.elementsEqual(file.utf8) {
+                    ambiguous = true
+                }
+                candidate = file
+            }
+            guard !ambiguous else { return nil }
+            return candidate.map { CueAudioFileMatch(fileName: $0, usedFallback: fallback) }
         }
+
+        if let exact = named(referencedName, fallback: false) { return exact }
         guard !isISO else { return nil }
 
         let audioSiblings = siblingFileNames.filter(isEligibleAudio)
@@ -192,12 +202,7 @@ public extension CueSheet {
         let isSingleFileSheet = filesForScanning(sheetFileName: sheetFileName).count == 1
         let sheetWithoutCue = (sheetFileName as NSString).deletingPathExtension
 
-        if isSingleFileSheet,
-           let direct = audioSiblings.first(where: {
-               $0.caseInsensitiveCompare(sheetWithoutCue) == .orderedSame
-           }) {
-            return CueAudioFileMatch(fileName: direct, usedFallback: true)
-        }
+        if isSingleFileSheet, let direct = named(sheetWithoutCue, fallback: true) { return direct }
 
         func uniqueAudio(matchingStem stem: String) -> String? {
             guard !stem.isEmpty else { return nil }

@@ -439,3 +439,71 @@ final class AudioStationSessionLifetimeTests: XCTestCase {
         deinit { released.finish() }
     }
 }
+
+/// 群晖同一个文件夹里只差 Unicode 写法的两个文件:重扫时、删掉其中一个之后,各认各的歌。
+final class SynologySpellingTwinRescanTests: XCTestCase {
+    func testTwinsKeepTheirSongsThroughRescansAndAfterOneIsDeleted() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SynologyTwinFolderProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let api = SynologyAPI(host: "synology-twins.invalid", port: 443, useSsl: true, session: session)
+        let login = await api.login(account: "qa", password: "fixture")
+        XCTAssertTrue(login.success)
+        let scanner = SynologyScanner(api: api, sourceID: "twins")
+        func scan(_ files: [(name: String, size: Int)], _ songs: [Song]) async throws -> [Song] {
+            SynologyTwinFolderProtocol.files = files
+            var last: SynologyScanner.ScanUpdate?
+            for try await update in await scanner.scan(directories: ["/Music"], existingSongs: songs) { last = update }
+            let update = try XCTUnwrap(last)
+            // 扫描索引里每个文件恰好一条,记的是它自己的歌。
+            let entries = try XCTUnwrap(update.resumeState).index.values.filter { !$0.isDirectory }
+            XCTAssertEqual(entries.count, files.count)
+            for file in files {
+                let path = Array(("/Music/" + file.name).utf8)
+                let song = update.songs.first { Array($0.filePath.utf8) == path }
+                XCTAssertEqual(entries.first { Array($0.path.utf8) == path }?.songIDs, song.map { [$0.id] })
+            }
+            return update.songs
+        }
+        let spellings = ["caf\u{E9}.flac", "cafe\u{301}.flac"]
+        for (old, new) in zip(spellings, spellings.reversed()) {
+            // 服务器先改变写法，再把第二首歌放到原路径。
+            let scanned = try await scan([(old, 1000)], [])
+            let renamed = try await scan([(new, 1000)], scanned)
+            let liked = try XCTUnwrap(renamed.first)
+            XCTAssertEqual(liked.id, scanned.first?.id)
+            XCTAssertTrue(liked.filePath.utf8.elementsEqual(("/Music/" + new).utf8))
+            for files in [[(new, 1000), (old, 2000)], [(old, 2000), (new, 1000)]] {
+                var songs = [liked]
+                for _ in 0..<2 {
+                    songs = try await scan(files, songs)
+                    XCTAssertEqual(songs.map(\.fileSize).sorted(), [1000, 2000])
+                    XCTAssertEqual(songs.first { $0.id == liked.id }?.fileSize, 1000)
+                }
+                songs = try await scan([(new, 1000)], songs)
+                XCTAssertEqual(songs.map(\.id), [liked.id])
+                XCTAssertEqual(songs.first?.fileSize, 1000)
+            }
+        }
+    }
+}
+
+private final class SynologyTwinFolderProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var files: [(name: String, size: Int)] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let files: [[String: Any]] = Self.files.map {
+            ["name": $0.name, "path": "/Music/" + $0.name, "isdir": false, "additional": ["size": $0.size]]
+        }
+        let payload: [String: Any] = url.path == "/webapi/auth.cgi" ? ["sid": "fixture"] : ["total": files.count, "files": files]
+        let body = try! JSONSerialization.data(withJSONObject: ["success": true, "data": payload])
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                            cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}

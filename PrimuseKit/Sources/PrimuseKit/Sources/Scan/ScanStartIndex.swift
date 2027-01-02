@@ -1,5 +1,23 @@
 import Foundation
 
+/// 按路径认文件的源,在扫描索引里给文件用的键。
+public enum SourceSyncPathKey {
+    public static func plain(_ path: String) -> String { "path:\(path.lowercased())" }
+
+    /// 同一个文件夹里有只差大小写或 Unicode 写法的文件时用:平常的键会把它们记成一条
+    /// (`String` 相等也不分 Unicode 写法),后面接上路径本来的字节,各占一条。
+    public static func distinct(_ path: String) -> String {
+        let digits = Array("0123456789abcdef".utf8)
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(path.utf8.count * 2)
+        for byte in path.utf8 {
+            bytes.append(digits[Int(byte >> 4)])
+            bytes.append(digits[Int(byte & 15)])
+        }
+        return plain(path) + "//" + String(decoding: bytes, as: UTF8.self)
+    }
+}
+
 /// 一轮文件走查开始时「这个源已有的歌」的紧凑索引(S7f):每首只留 id、路径与几样标记(CUE 分轨、光盘镜像分轨、
 /// 是不是曲库里的行),不留整首歌。歌曲模型不在内存里时由曲库目录的一个版本建(`forEachScanStartEntry`),代替模型在
 /// 内存里时交给走查的那份歌曲数组;顺序与那份数组相同:续扫带回来的行在前,接着是曲库里这个源的歌(库内顺序,同 id 的
@@ -15,6 +33,8 @@ public struct ScanStartIndex: Sendable {
     private var flags: [UInt8] = []
     private var positionByID: [String: Int32] = [:]
     private var positionByOriginalPath: [String: Int32] = [:]
+    /// 同一路径上不止一首时的各首。`String` 相等不分 Unicode 写法,两个只差写法的文件也落在这里,很少。
+    private var positionsBySharedPath: [String: [Int32]] = [:]
     public let sourceID: String
     public let matchesOriginalPaths: Bool
     /// 曲库里的行有几首(不含续扫带回来、曲库里没有的行与本机删掉的分段)。
@@ -58,9 +78,15 @@ public struct ScanStartIndex: Sendable {
         flags.append(flag)
         positionByID[id] = position
         if matchesOriginalPaths, ofThisSource, !isCueTrack {
-            // 同一路径上第二首起就谁都不认,第三首也一样。
-            positionByOriginalPath[filePath] = positionByOriginalPath[filePath] == nil ? position : -1
+            register(position, atOriginalPath: filePath)
         }
+    }
+
+    /// 同一路径上第二首起就谁都不认,第三首也一样。
+    private mutating func register(_ position: Int32, atOriginalPath path: String) {
+        guard let first = positionByOriginalPath.updateValue(position, forKey: path) else { return }
+        positionByOriginalPath[path] = -1
+        positionsBySharedPath[path, default: [first]].append(position)
     }
 
     public mutating func append(_ song: Song, isLibraryRow: Bool) {
@@ -81,6 +107,14 @@ public struct ScanStartIndex: Sendable {
     public func songID(forOriginalPath path: String) -> String? {
         guard let position = positionByOriginalPath[path], position >= 0 else { return nil }
         return ids[Int(position)]
+    }
+
+    /// 只认字节完全相同的路径。同一个目录里另有一个只差写法的文件时用(`songID(forOriginalPath:)` 分不开这两个)。
+    public func songID(forExactPath path: String) -> String? {
+        guard let position = positionByOriginalPath[path] else { return nil }
+        if position >= 0 { return paths[Int(position)].utf8.elementsEqual(path.utf8) ? ids[Int(position)] : nil }
+        let exact = (positionsBySharedPath[path] ?? []).filter { paths[Int($0)].utf8.elementsEqual(path.utf8) }
+        return exact.count == 1 ? ids[Int(exact[0])] : nil
     }
 
     /// 曲库里的行的 id,按位置先后。
@@ -109,14 +143,16 @@ public struct ScanStartIndex: Sendable {
     public mutating func overridePath(id: String, filePath: String) {
         guard let position = positionByID[id].map(Int.init) else { return }
         let previous = paths[position]
-        guard previous != filePath else { return }
+        // 只改了 Unicode 写法也算改:`!=` 看不出来,按字节认路径的会一直拿旧写法比。
+        guard !previous.utf8.elementsEqual(filePath.utf8) else { return }
         paths[position] = filePath
         guard matchesOriginalPaths, flags[position] & Self.cueTrack == 0 else { return }
         // 按原路径的那张表照修正过的路径重建这两处:旧路径上剩下的、新路径上已有的都要重新数。
         for path in [previous, filePath] {
             positionByOriginalPath[path] = nil
+            positionsBySharedPath[path] = nil
             for (other, otherPath) in paths.enumerated() where otherPath == path && flags[other] & Self.cueTrack == 0 {
-                positionByOriginalPath[path] = positionByOriginalPath[path] == nil ? Int32(other) : -1
+                register(Int32(other), atOriginalPath: path)
             }
         }
     }
@@ -214,11 +250,14 @@ public final class ScanExistingSongsFromCatalog: @unchecked Sendable {
         return song?.sourceID == sourceID ? song : nil
     }
 
+    /// 走查正在处理的那个目录里的歌(`prepareDirectory` 取来的)。
+    var preparedDirectorySongs: Dictionary<String, Song>.Values { directoryRows.values }
+
     /// 走查开始前改过的行(旧根目录修正):开始时的样子按改过的算。
     public func overrideStartState(_ song: Song) {
         overrides[song.id] = song
         // 开始时没有的歌不在位置表里，加多少首都不用重建。
-        if let known = start.originalFilePath(forID: song.id), known != song.filePath { cuePositionsByPath = nil }
+        if let known = start.originalFilePath(forID: song.id), !known.utf8.elementsEqual(song.filePath.utf8) { cuePositionsByPath = nil }
         start.overridePath(id: song.id, filePath: song.filePath)
         discPositionsByPath = nil
         discTracksByPath = [:]

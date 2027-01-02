@@ -508,12 +508,14 @@ struct SongWriteContext {
         grouping.work.rowsRead += 1
         let previous = try LibraryCatalogSongCodec.decode(existing)
         // 按编码后的列比:浮点数的原始位也算在内(NaN 不等于自己,`Song ==` 判不出没变)。
-        if !force, previous.sourceID == row.song.sourceID, LibraryCatalogSongCodec.encode(previous) == row.stored {
+        // 同一首歌在服务器上的路径可能只变了 Unicode 写法。Swift 字符串相等时，文件名的字节仍可能已经变了。
+        let samePath = previous.filePath.utf8.elementsEqual(row.song.filePath.utf8)
+        if !force, samePath, previous.sourceID == row.song.sourceID, LibraryCatalogSongCodec.encode(previous) == row.stored {
             return .unchanged
         }
         let rowid: Int64 = existing[LibraryCatalogSongCodec.Column.rowid]
         var derived = row.derived
-        if previous.sourceID == row.song.sourceID, previous.filePath == row.song.filePath,
+        if previous.sourceID == row.song.sourceID, samePath,
            let override: String = existing[Self.existingDerivedColumn + 1] {
             derived.fileNameOverride = override
             derived.fileNameKey = override
@@ -547,7 +549,8 @@ struct SongWriteContext {
         var updateGrouping = regroups || derived.kind != LibraryCatalogContentKind.music.rawValue
         var assignments: [String] = []
         var values: [CatalogValue] = []
-        for index in newValues.indices where newValues[index] != oldValues[index] {
+        for index in newValues.indices where newValues[index] != oldValues[index]
+            || (!samePath && Self.writeColumns[index] == "filePath") {
             if !Self.musicOnlyColumns.contains(Self.writeColumns[index]) { updateGrouping = true }
             assignments.append("\(Self.writeColumns[index]) = ?")
             values.append(newValues[index])

@@ -39,7 +39,7 @@ extension ConnectorScanner {
                 }
                 continue
             }
-            let key = item.providerID ?? "path:\(item.path.lowercased())"
+            let key = indexKey(for: item, siblings: sidecars)
             let expectedSidecarFingerprint = hasCueSheet
                 ? SidecarHintResolver.cueImageItem(item, index: sidecars).sidecarHints?.snapshotFingerprint
                 : item.sidecarHints?.snapshotFingerprint
@@ -49,7 +49,7 @@ extension ConnectorScanner {
                 fallback: item.sidecarHints?.snapshotFingerprint
             )
             guard let old = baseline[key], !old.isDirectory,
-                  old.path == item.path, old.displayName == item.name, old.parentPath == expectedParent,
+                  old.path.utf8.elementsEqual(item.path.utf8), old.displayName == item.name, old.parentPath == expectedParent,
                   old.size == item.size, old.revision == item.revision,
                   sidecarMatches,
                   !old.songIDs.isEmpty, old.songIDs.allSatisfy(exists), !claimed.contains(key),

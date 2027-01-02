@@ -45,6 +45,9 @@ public struct SidecarDirectoryIndex<Item: SidecarDirectoryItem>: Sendable {
     }
 
     private let firstItemByLowercasedName: [String: IndexedItem]
+    /// Lowercased names that stand for more than one file here: names that differ only by
+    /// case or Unicode spelling. Empty in almost every directory.
+    private let twinNames: Set<String>
     /// The directory's own name, read off the entries' paths, for a picture
     /// named after it (`FolderCoverNamePolicy`). Nil when the paths are opaque
     /// item IDs: every lookup of the same listing then agrees on the cover.
@@ -72,6 +75,7 @@ public struct SidecarDirectoryIndex<Item: SidecarDirectoryItem>: Sendable {
 
     public init(_ items: [Item], preferredLanguages: [String] = Locale.preferredLanguages) {
         var firstItemByLowercasedName: [String: IndexedItem] = [:]
+        var twinNames: Set<String> = []
         var imageNames: [String] = []
         var parentPaths: Set<String> = []
         var firstItemByPath: [String: Item] = [:]
@@ -95,7 +99,9 @@ public struct SidecarDirectoryIndex<Item: SidecarDirectoryItem>: Sendable {
             }
 
             let lowercasedName = item.sidecarName.lowercased()
-            if firstItemByLowercasedName[lowercasedName] == nil {
+            if let first = firstItemByLowercasedName[lowercasedName] {
+                if !first.item.sidecarName.utf8.elementsEqual(item.sidecarName.utf8) { twinNames.insert(lowercasedName) }
+            } else {
                 firstItemByLowercasedName[lowercasedName] = IndexedItem(
                     item: item,
                     offset: offset
@@ -132,6 +138,7 @@ public struct SidecarDirectoryIndex<Item: SidecarDirectoryItem>: Sendable {
         }
 
         self.firstItemByLowercasedName = firstItemByLowercasedName
+        self.twinNames = twinNames
         self.imageNames = imageNames
         var resolvedFolderName: String?
         if parentPaths.count == 1, let parent = parentPaths.first, !parent.isEmpty {
@@ -221,6 +228,11 @@ public struct SidecarDirectoryIndex<Item: SidecarDirectoryItem>: Sendable {
             preferredLanguages: preferredLanguages
         )
         return assignments.mapValues { cueTrackLyricsCandidates[$0] }
+    }
+
+    /// Another file here has the same name apart from case or Unicode spelling.
+    public func hasTwin(ofFileNamed name: String) -> Bool {
+        !twinNames.isEmpty && twinNames.contains(name.lowercased())
     }
 
     public func containsAudioOrStream(basename: String) -> Bool {

@@ -13,6 +13,7 @@ public struct NTLMAuthenticator: Sendable {
     private static let flagRequestTarget: UInt32  = 0x0000_0004
     private static let flagSign: UInt32           = 0x0000_0010
     private static let flagNTLM: UInt32           = 0x0000_0200
+    private static let flagAnonymous: UInt32      = 0x0000_0800
     private static let flagAlwaysSign: UInt32     = 0x0000_8000
     private static let flagExtendedSec: UInt32    = 0x0008_0000
     private static let flagTargetInfo: UInt32     = 0x0080_0000
@@ -83,10 +84,12 @@ public struct NTLMAuthenticator: Sendable {
         }
 
         let negotiatedFlags = defaultFlags & serverFlags
-        let effectiveUsername = (credential.isGuest && credential.username.isEmpty) ? "guest" : credential.username
+        if credential.isGuest && credential.username.isEmpty && credential.password.isEmpty {
+            return anonymousAuthenticate(flags: negotiatedFlags)
+        }
+        let effectiveUsername = credential.username
 
         // Compute NTLMv2 ResponseKeyNT = HMAC_MD5(MD4(UTF16LE(password)), UTF16LE(UPPER(user) + domain))
-        // Works seamlessly for both Windows Guest accounts (empty password MD4) and Samba `map to guest = Bad User`.
         let pwUTF16 = credential.password.data(using: .utf16LittleEndian) ?? Data()
         let ntHash = SMBCrypto.md4(pwUTF16)
         let identity = (effectiveUsername.uppercased() + credential.domain)
@@ -181,6 +184,25 @@ public struct NTLMAuthenticator: Sendable {
             spnegoToken: wrapSPNEGONegTokenResp(ntlmToken: type3),
             exportedSessionKey: exportedSessionKey
         )
+    }
+
+    /// [MS-NLMP] 3.3.2 distinguishes empty credentials from a user named "guest".
+    private static func anonymousAuthenticate(flags: UInt32) -> AuthenticateResult {
+        let anonymousFlags = (flags & ~(flagKeyExch | flagSign | flagAlwaysSign | flagTargetInfo)) | flagAnonymous
+        let hasVersion = anonymousFlags & flagVersion != 0
+        let length = hasVersion ? 72 : 64
+        var message = BinaryWriter(capacity: length + 1)
+        message.writeBytes(ntlmSignature)
+        message.writeUInt32LE(3)
+        message.writeUInt16LE(1)
+        message.writeUInt16LE(1)
+        message.writeUInt32LE(UInt32(length))
+        message.writeZeros(5 * 8) // No NT response, domain, account, workstation or session key.
+        message.writeUInt32LE(anonymousFlags)
+        if hasVersion { message.writeBytes(versionBytes) }
+        message.writeUInt8(0)
+        return AuthenticateResult(spnegoToken: wrapSPNEGONegTokenResp(ntlmToken: message.data),
+                                  exportedSessionKey: Data())
     }
 
     private static func patchTargetInfoForMICAndEPA(_ targetInfo: Data, serverHost: String) -> (Data, UInt64) {

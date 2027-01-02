@@ -580,9 +580,9 @@ private class SongCoreFields: Hashable, @unchecked Sendable {
     }
 
     static func == (lhs: SongCoreFields, rhs: SongCoreFields) -> Bool {
-        lhs.values == rhs.values && lhs.replayGain == rhs.replayGain && lhs.serverFilePath == rhs.serverFilePath
+        lhs.values == rhs.values && lhs.values.filePath.utf8.elementsEqual(rhs.values.filePath.utf8)
+            && lhs.replayGain == rhs.replayGain && lhs.serverFilePath == rhs.serverFilePath
     }
-
     final func hash(into hasher: inout Hasher) {
         hasher.combine(values)
         hasher.combine(replayGain)

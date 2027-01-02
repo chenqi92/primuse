@@ -1255,7 +1255,7 @@ extension ScanService {
         providerKeys: (old: String, new: String)?
     ) -> SourceSyncState? {
         var state = committed
-        let candidates = [providerKeys?.old, original.filePath, "path:\(original.filePath.lowercased())"].compactMap { $0 }
+        let candidates = [providerKeys?.old, original.filePath, SourceSyncPathKey.distinct(original.filePath), SourceSyncPathKey.plain(original.filePath)].compactMap { $0 }
         guard let oldKey = candidates.first(where: { state.index[$0]?.songIDs == [original.id] }),
               var entry = state.index[oldKey],
               !entry.isDirectory else { return nil }
@@ -1334,7 +1334,7 @@ extension ScanService {
         // providers use the scanner's normalized path key instead.
         let keys = FnMusicAPIProtocol.trackGUID(from: song.filePath) != nil
             ? ["hierarchy-song:\(song.id)"]
-            : [song.filePath, "path:\(song.filePath.lowercased())"]
+            : [song.filePath, SourceSyncPathKey.plain(song.filePath), SourceSyncPathKey.distinct(song.filePath)]
         for key in keys {
             guard let item = index[key],
                   !item.isDirectory, item.path == song.filePath,

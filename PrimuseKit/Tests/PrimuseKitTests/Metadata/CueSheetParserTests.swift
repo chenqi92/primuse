@@ -747,3 +747,17 @@ private func eightTrackSheet(lastIndex: String) -> String {
     #expect(warning.contains("audioTracks=8 withoutStart=8 bytes=900/900"))
     #expect(!warning.contains("Sample"))
 }
+
+@Test func cueImageMatchesTheDeclaredBytesBeforeFoldingCase() throws {
+    for (left, right) in [("caf\u{e9}.flac", "cafe\u{301}.flac"), ("Mix.flac", "mix.flac")] {
+        for files in [[left, right], [right, left]] {
+            let text = "FILE \"\(right)\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00"
+            let sheet = try #require(CueSheetParser.parse(text: text))
+            let file = try #require(sheet.files.first)
+            let matched = try #require(sheet.resolveAudioFileName(for: file, sheetFileName: "disc.cue", siblingFileNames: files))
+            #expect(matched.fileName.utf8.elementsEqual(right.utf8))
+            let only = try #require(sheet.resolveAudioFileName(for: file, sheetFileName: "disc.cue", siblingFileNames: [left]))
+            #expect(only.fileName.utf8.elementsEqual(left.utf8))
+        }
+    }
+}

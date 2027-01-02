@@ -1425,19 +1425,19 @@
         ],
         "de": [
           "Weniger Scans nach Fehlern",
-          "Scheitert ein automatischer Serverscan, wartet die App nach dem Öffnen eine Weile bis zum nächsten Versuch. Manuelle Scans bleiben möglich."
+          "Nach einem fehlgeschlagenen Autoscan wartet die App beim Start vor dem nächsten Versuch. Manuelle Scans bleiben möglich."
         ],
         "en": [
           "No repeated rescans after a failure",
-          "When an automatic server scan fails, reopening the app waits a while before retrying. Manual scans are unaffected."
+          "After a failed auto-scan, retries pause on launch. You can still scan manually."
         ],
         "es-MX": [
           "Menos escaneos tras un fallo",
-          "Si falla el escaneo automático de un servidor, la app reabierta espera antes de reintentar. Los escaneos manuales no cambian."
+          "Si falla el escaneo automático, al abrir la app se aplaza el reintento. El manual sigue disponible."
         ],
         "fr": [
           "Fin des analyses à répétition",
-          "Si l’analyse automatique d’un serveur échoue, l’app rouverte attend avant de réessayer. L’analyse manuelle ne change pas."
+          "Si le scan auto échoue, l’app attend au prochain démarrage. Le scan manuel reste possible."
         ],
         "hi": [
           "विफलता के बाद बार-बार स्कैन नहीं",
@@ -1453,15 +1453,15 @@
         ],
         "pl": [
           "Bez ciągłych skanów po błędzie",
-          "Gdy automatyczny skan serwera się nie uda, po ponownym otwarciu aplikacja odczeka przed kolejną próbą. Skany ręczne działają jak dotąd."
+          "Po błędzie automatycznego skanu aplikacja po otwarciu czeka z kolejną próbą. Nadal można skanować ręcznie."
         ],
         "pt-BR": [
           "Menos varreduras após falhas",
-          "Se a varredura automática de um servidor falhar, o app reaberto espera um pouco antes de tentar de novo. Varreduras manuais não mudam."
+          "Se a varredura automática falhar, a nova tentativa espera ao abrir o app. A manual segue disponível."
         ],
         "ru": [
           "Меньше сканирований после сбоя",
-          "Если автосканирование сервера не удалось, после открытия приложение подождёт перед новой попыткой. Ручное сканирование доступно."
+          "После сбоя автосканирования повторный запуск откладывает новую попытку. Можно сканировать вручную."
         ],
         "th": [
           "ไม่สแกนซ้ำ ๆ หลังล้มเหลว",
@@ -1473,7 +1473,7 @@
         ],
         "uk": [
           "Менше сканувань після збою",
-          "Якщо автосканування сервера не вдалося, після відкриття застосунок зачекає перед новою спробою. Ручне сканування доступне."
+          "Якщо автосканування не вдалося, програма після запуску зачекає перед повтором. Ручне сканування доступне."
         ],
         "zh-Hans": [
           "扫描失败后不再反复重扫",
@@ -1501,19 +1501,19 @@
         ],
         "de": [
           "Albumzuordnung beim Abgleich",
-          "Nach Scan oder Abgleich kommen Duette und Titel mit Gästen zu ihrem Album. Bereits erfasste Alben folgen bei der nächsten Änderung."
+          "Scan und Sync ordnen Duette und Gastauftritte ihrem Album zu. Vorhandene Alben folgen bei der nächsten Änderung."
         ],
         "en": [
           "Album grouping during sync",
-          "After a scan or sync, guest and duet tracks are regrouped with their album. Albums already added are corrected the next time they change."
+          "Scans and syncs group duets and guest tracks by album. Existing albums update on their next change."
         ],
         "es-MX": [
           "Álbumes mejor agrupados",
-          "Tras escanear o sincronizar, duetos y temas con invitados vuelven con su álbum. Los álbumes ya agregados se corrigen en su próximo cambio."
+          "Escanear o sincronizar reúne duetos e invitados con su álbum. Los álbumes existentes se corrigen al cambiar."
         ],
         "fr": [
           "Regroupement des albums",
-          "Après analyse ou synchronisation, duos et titres avec invités rejoignent leur album. Les albums existants sont corrigés à leur prochain changement."
+          "Scan et synchro regroupent duos et invités par album. Les albums existants suivent à la prochaine modification."
         ],
         "hi": [
           "सिंक पर एल्बम समूह में सुधार",
@@ -1529,15 +1529,15 @@
         ],
         "pl": [
           "Grupowanie albumów",
-          "Po skanie lub synchronizacji duety i utwory z gośćmi wracają do swojego albumu. Dodane już albumy zostaną poprawione przy następnej zmianie."
+          "Skan i synchronizacja łączą duety i gościnne występy z albumem. Zapisane albumy poprawią się po kolejnej zmianie."
         ],
         "pt-BR": [
           "Álbuns reagrupados",
-          "Após varrer ou sincronizar, duetos e faixas com convidados voltam ao seu álbum. Álbuns já adicionados são corrigidos na próxima mudança."
+          "A sincronização reúne duetos e participações no álbum certo. Álbuns já salvos são corrigidos na próxima alteração."
         ],
         "ru": [
           "Группировка альбомов",
-          "После сканирования или синхронизации дуэты и песни с гостями возвращаются к своему альбому. Ранее добавленные альбомы исправятся при следующем изменении."
+          "Сканирование и синхронизация возвращают дуэты и гостей в их альбом. Добавленные альбомы обновятся при следующей правке."
         ],
         "th": [
           "แก้การจัดกลุ่มอัลบั้มเมื่อซิงค์",
@@ -1549,7 +1549,7 @@
         ],
         "uk": [
           "Групування альбомів",
-          "Після сканування чи синхронізації дуети й пісні з гостями повертаються до свого альбому. Раніше додані альбоми виправляться за наступної зміни."
+          "Сканування та синхронізація повертають дуети й гостей до альбому. Додані альбоми оновляться за наступної зміни."
         ],
         "zh-Hans": [
           "同步时更正专辑归属",
@@ -1720,67 +1720,67 @@
       "text": {
         "ar": [
           "تشغيل أسرع عبر الشبكة",
-          "اتصالات متكررة أقل مع SMB وFTP وNFS وS3 وWebDAV. لم يعد S3 يقرأ المجلد الرئيسي بالكامل قبل التشغيل."
+          "اتصالات متكررة أقل مع SMB وFTP وNFS وS3 وWebDAV. لم يعد S3 يقرأ المجلد الرئيسي بالكامل قبل التشغيل. أُصلح دخول الضيف إلى SMB عند ترك اسم المستخدم وكلمة المرور فارغين."
         ],
         "de": [
           "Schnellerer Start",
-          "SMB, FTP, NFS und WebDAV verbinden sich seltener doppelt. S3 prüft nur einen Eintrag."
+          "SMB, FTP, NFS und WebDAV verbinden sich seltener doppelt. S3 prüft nur einen Eintrag. SMB-Gastzugang korrigiert."
         ],
         "en": [
           "Faster playback over the network",
-          "SMB, FTP, NFS and WebDAV avoid duplicate connections. S3 checks just one entry before playback."
+          "SMB, FTP, NFS and WebDAV avoid duplicate connections. S3 checks just one entry before playback. Fixed SMB guest access with blank credentials."
         ],
         "es-MX": [
           "Inicio más rápido",
-          "Menos reconexiones SMB, FTP, NFS y WebDAV. S3 consulta una sola entrada."
+          "Menos reconexiones SMB, FTP, NFS y WebDAV. S3 consulta una sola entrada. Se corrigió el acceso de invitado SMB."
         ],
         "fr": [
           "Lecture réseau plus rapide",
-          "Moins de connexions SMB, FTP, NFS et WebDAV. S3 ne vérifie qu’une entrée."
+          "Moins de connexions SMB, FTP, NFS et WebDAV. S3 ne vérifie qu’une entrée. Accès invité SMB corrigé."
         ],
         "hi": [
           "जल्दी प्लेबैक",
-          "SMB, FTP, NFS और WebDAV पर कम कनेक्शन। S3 सिर्फ़ एक एंट्री जाँचता है।"
+          "SMB, FTP, NFS और WebDAV पर कम कनेक्शन। S3 सिर्फ़ एक एंट्री जाँचता है। SMB पर गेस्ट लॉगिन ठीक किया गया।"
         ],
         "ja": [
           "ネットワーク再生の待ち時間を短縮",
-          "SMB、FTP、NFS、S3、WebDAV で重複する接続を減らしました。S3 では再生前にルートフォルダ全体を読み込む必要がなくなりました。"
+          "SMB、FTP、NFS、S3、WebDAV で重複する接続を減らしました。S3 では再生前にルートフォルダ全体を読み込む必要がなくなりました。ゲスト接続が許可された SMB 共有で、ユーザ名とパスワードを空欄にすると接続できない問題を修正しました。"
         ],
         "ko": [
           "더 빠른 네트워크 재생",
-          "SMB, FTP, NFS, S3, WebDAV에서 중복 연결을 줄였습니다. S3는 재생 전에 루트 폴더 전체를 읽지 않습니다."
+          "SMB, FTP, NFS, S3, WebDAV에서 중복 연결을 줄였습니다. S3는 재생 전에 루트 폴더 전체를 읽지 않습니다. 게스트 접속을 허용하는 SMB 공유에서 사용자 이름과 암호를 비워 둬도 연결되지 않던 문제를 수정했습니다."
         ],
         "pl": [
           "Szybszy start",
-          "Mniej połączeń SMB, FTP, NFS i WebDAV. S3 sprawdza tylko jeden wpis."
+          "Mniej połączeń SMB, FTP, NFS i WebDAV. S3 sprawdza tylko jeden wpis. Naprawiono dostęp gościa SMB."
         ],
         "pt-BR": [
           "Início mais rápido",
-          "Menos conexões SMB, FTP, NFS e WebDAV. O S3 consulta só uma entrada."
+          "Menos conexões SMB, FTP, NFS e WebDAV. O S3 consulta só uma entrada. Acesso SMB de convidado corrigido."
         ],
         "ru": [
           "Быстрый старт",
-          "Меньше подключений SMB, FTP, NFS и WebDAV. S3 проверяет одну запись."
+          "Меньше подключений SMB, FTP, NFS и WebDAV. S3 проверяет одну запись. Исправлен гостевой вход по SMB."
         ],
         "th": [
           "เริ่มเล่นเร็วขึ้น",
-          "ลดการเชื่อมต่อซ้ำบน SMB, FTP, NFS, S3 และ WebDAV โดย S3 ไม่ต้องอ่านโฟลเดอร์รากทั้งหมดก่อนเล่น"
+          "ลดการเชื่อมต่อซ้ำบน SMB, FTP, NFS, S3 และ WebDAV โดย S3 ไม่ต้องอ่านโฟลเดอร์รากทั้งหมดก่อนเล่น แก้ปัญหาเข้าถึง SMB แบบผู้เยี่ยมชมไม่ได้เมื่อเว้นชื่อผู้ใช้และรหัสผ่านว่างไว้"
         ],
         "tr": [
           "Daha hızlı başlangıç",
-          "SMB, FTP, NFS ve WebDAV bağlantıları azaldı. S3 tek bir kaydı denetler."
+          "SMB, FTP, NFS ve WebDAV bağlantıları azaldı. S3 tek bir kaydı denetler. SMB konuk girişi düzeltildi."
         ],
         "uk": [
           "Швидший старт",
-          "Менше підключень SMB, FTP, NFS і WebDAV. S3 перевіряє один запис."
+          "Менше підключень SMB, FTP, NFS і WebDAV. S3 перевіряє один запис. Виправлено гостьовий вхід SMB."
         ],
         "zh-Hans": [
           "远程歌曲更快开播",
-          "播放 SMB、FTP、NFS、S3 或 WebDAV 歌曲时减少重复连接。S3 曲库再大，开播前也不用逐页读取根目录。"
+          "播放 SMB、FTP、NFS、S3 或 WebDAV 歌曲时减少重复连接。S3 曲库再大，开播前也不用逐页读取根目录。修复了 SMB 共享允许访客访问时，留空用户名和密码仍无法连接的问题。"
         ],
         "zh-Hant": [
           "遠端歌曲更快開始播放",
-          "播放 SMB、FTP、NFS、S3 或 WebDAV 歌曲時減少重複連線。播放前無須逐頁讀取 S3 根目錄。"
+          "播放 SMB、FTP、NFS、S3 或 WebDAV 歌曲時減少重複連線。播放前無須逐頁讀取 S3 根目錄。修正 SMB 共享允許訪客存取時，留空使用者名稱和密碼仍無法連線的問題。"
         ]
       }
     },
@@ -1794,67 +1794,67 @@
       "text": {
         "ar": [
           "تشغيل أسرع عبر الشبكة",
-          "يبدأ التشغيل دون تكرار تسجيل الدخول إلى مجلد SMB نفسه."
+          "يبدأ التشغيل دون تكرار تسجيل الدخول إلى مجلد SMB نفسه. أُصلح دخول الضيف إلى SMB عند ترك اسم المستخدم وكلمة المرور فارغين."
         ],
         "de": [
           "Schnellerer Start",
-          "Beim Start entfällt das mehrfache Anmelden an derselben SMB-Freigabe."
+          "Beim Start entfällt das mehrfache Anmelden an derselben SMB-Freigabe. SMB-Gastzugang korrigiert."
         ],
         "en": [
           "Faster playback over the network",
-          "Starting a song on SMB avoids repeated sign-ins to the same share."
+          "Starting a song on SMB avoids repeated sign-ins to the same share. Fixed SMB guest access with blank credentials."
         ],
         "es-MX": [
           "Inicio más rápido",
-          "Se evitan inicios de sesión repetidos en el mismo recurso SMB al reproducir."
+          "Se evitan inicios de sesión repetidos en el mismo recurso SMB al reproducir. Se corrigió el acceso de invitado SMB."
         ],
         "fr": [
           "Lecture réseau plus rapide",
-          "La lecture ne répète plus la connexion au même partage SMB."
+          "La lecture ne répète plus la connexion au même partage SMB. Accès invité SMB corrigé."
         ],
         "hi": [
           "जल्दी प्लेबैक",
-          "गाना चलाते समय एक ही SMB शेयर में बार-बार लॉग इन नहीं करना पड़ता।"
+          "गाना चलाते समय एक ही SMB शेयर में बार-बार लॉग इन नहीं करना पड़ता। SMB पर गेस्ट लॉगिन ठीक किया गया।"
         ],
         "ja": [
           "ネットワーク再生の待ち時間を短縮",
-          "再生時に同じ SMB 共有へ繰り返しログインする処理を減らしました。"
+          "再生時に同じ SMB 共有へ繰り返しログインする処理を減らしました。ゲスト接続が許可された SMB 共有で、ユーザ名とパスワードを空欄にすると接続できない問題を修正しました。"
         ],
         "ko": [
           "더 빠른 네트워크 재생",
-          "음악을 재생할 때 같은 SMB 공유 폴더에 반복해서 로그인하지 않습니다."
+          "음악을 재생할 때 같은 SMB 공유 폴더에 반복해서 로그인하지 않습니다. 게스트 접속을 허용하는 SMB 공유에서 사용자 이름과 암호를 비워 둬도 연결되지 않던 문제를 수정했습니다."
         ],
         "pl": [
           "Szybszy start",
-          "Odtwarzanie nie wymaga wielokrotnego logowania do tego samego udziału SMB."
+          "Odtwarzanie nie wymaga wielokrotnego logowania do tego samego udziału SMB. Naprawiono dostęp gościa SMB."
         ],
         "pt-BR": [
           "Início mais rápido",
-          "A reprodução evita logins repetidos no mesmo compartilhamento SMB."
+          "A reprodução evita logins repetidos no mesmo compartilhamento SMB. Acesso SMB de convidado corrigido."
         ],
         "ru": [
           "Быстрый старт",
-          "При запуске песни не нужен повторный вход в один и тот же ресурс SMB."
+          "При запуске песни не нужен повторный вход в один и тот же ресурс SMB. Исправлен гостевой вход по SMB."
         ],
         "th": [
           "เริ่มเล่นเร็วขึ้น",
-          "ลดการเข้าสู่ระบบซ้ำในโฟลเดอร์แชร์ SMB เดิมเมื่อเริ่มเล่นเพลง"
+          "ลดการเข้าสู่ระบบซ้ำในโฟลเดอร์แชร์ SMB เดิมเมื่อเริ่มเล่นเพลง แก้ปัญหาเข้าถึง SMB แบบผู้เยี่ยมชมไม่ได้เมื่อเว้นชื่อผู้ใช้และรหัสผ่านว่างไว้"
         ],
         "tr": [
           "Daha hızlı başlangıç",
-          "Çalma başlarken aynı SMB paylaşımına tekrar tekrar giriş yapılmaz."
+          "Çalma başlarken aynı SMB paylaşımına tekrar tekrar giriş yapılmaz. SMB konuk girişi düzeltildi."
         ],
         "uk": [
           "Швидший старт",
-          "Під час запуску пісні не потрібно повторно входити в ту саму спільну папку SMB."
+          "Під час запуску пісні не потрібно повторно входити в ту саму спільну папку SMB. Виправлено гостьовий вхід SMB."
         ],
         "zh-Hans": [
           "远程歌曲更快开播",
-          "从 SMB 播放歌曲时减少重复登录共享目录的等待。"
+          "从 SMB 播放歌曲时减少重复登录共享目录的等待。修复了 SMB 共享允许访客访问时，留空用户名和密码仍无法连接的问题。"
         ],
         "zh-Hant": [
           "遠端歌曲更快開始播放",
-          "播放 SMB 歌曲時，減少重複登入共享資料夾的等待。"
+          "播放 SMB 歌曲時，減少重複登入共享資料夾的等待。修正 SMB 共享允許訪客存取時，留空使用者名稱和密碼仍無法連線的問題。"
         ]
       }
     },
@@ -1869,67 +1869,67 @@
       "text": {
         "zh-Hans": [
           "更稳妥地管理源文件",
-          "移动、删除或写回标签时，会区分看似相同但编码不同的文件名。改名时保护共用歌词和封面。删除未确认时保留曲库记录和离线副本。写回 SMB 标签后先核对新文件再清理备份。"
+          "重扫时区分大小写或编码不同的同名歌曲，避免收藏和歌单指向另一首歌。FTP 也会分别读取文件大小，避免提前结束播放。移动、删除、写回标签时核对原文件，改名时保护共用歌词和封面。删除未确认会保留曲库记录和离线副本，SMB 写回核对成功后才会清理备份。"
         ],
         "zh-Hant": [
           "更安全地管理來源檔案",
-          "移動、刪除或寫回標籤時，會區分外觀相同但編碼不同的檔名。重新命名時保護共用歌詞和封面。刪除未確認時保留音樂庫記錄和離線副本。寫回 SMB 標籤後先核對新檔案再清除備份。"
+          "重新掃描時區分大小寫或編碼不同的同名歌曲，避免喜好項目和播放列表指向另一首歌。FTP 也會分別讀取檔案大小，避免播放提早結束。移動、刪除、寫回標籤時核對原始檔案，重新命名時保護共用歌詞和封面。刪除未確認時保留音樂庫記錄和離線副本，SMB 寫回驗證成功後才清除備份。"
         ],
         "en": [
           "Safer file changes",
-          "Edits distinguish lookalike names and protect shared lyrics. Unconfirmed deletes keep offline copies. SMB checks tags before removing backups."
+          "Rescans, edits and FTP reads distinguish lookalike names. Shared lyrics are protected. Unconfirmed deletes keep local copies. SMB checks tags before removing backups."
         ],
         "de": [
           "Dateischutz",
-          "Ähnliche Namen und geteilte Liedtexte sind geschützt. Bei unklarer Löschung bleiben Eintrag und Offlinekopie. SMB prüft neue Tags vor dem Löschen der Sicherung."
+          "Scan und Bearbeitung unterscheiden ähnliche Namen. Gemeinsame Texte bleiben erhalten. Ohne Löschbestätigung bleibt die Kopie. SMB prüft Tags vor dem Löschen der Sicherung."
         ],
         "es-MX": [
           "Archivos protegidos",
-          "Se protegen nombres parecidos y letras compartidas. Sin confirmar el borrado se conserva la pista y su copia local. SMB verifica etiquetas antes de borrar el respaldo."
+          "Al escanear y editar se distinguen nombres similares y se protegen letras compartidas. Sin confirmar el borrado se guarda la copia. SMB comprueba las etiquetas antes de borrar el respaldo."
         ],
         "fr": [
           "Fichiers protégés",
-          "Noms proches et paroles partagées protégés. Suppression incertaine ? Titre et copie restent. SMB vérifie les tags avant d’effacer la sauvegarde."
+          "Noms proches distingués au scan et à l’édition, paroles partagées préservées. Sans suppression confirmée, la copie reste. SMB vérifie les tags avant d’effacer la sauvegarde."
         ],
         "pt-BR": [
           "Arquivos protegidos",
-          "Nomes parecidos e letras em comum ficam protegidos. Sem confirmar a exclusão, faixa e cópia ficam salvas. O SMB confere as tags antes de apagar o backup."
+          "A busca e a edição distinguem nomes parecidos e preservam letras em comum. Sem exclusão confirmada, a cópia fica. O SMB confere as tags antes de apagar o backup."
         ],
         "pl": [
           "Ochrona plików",
-          "Ochrona podobnych nazw i wspólnych tekstów. Bez potwierdzenia usunięcia wpis i kopia offline zostają. SMB sprawdza tagi przed skasowaniem kopii zapasowej."
+          "Skan i edycja rozróżniają podobne nazwy i chronią wspólne teksty. Bez potwierdzenia usunięcia kopia zostaje. SMB sprawdza tagi przed usunięciem kopii zapasowej."
         ],
         "ru": [
           "Защита файлов",
-          "Защита похожих имён и общих текстов. Без подтверждения удаления запись и офлайн-копия остаются. SMB проверяет теги до удаления резервной копии."
+          "Сканирование и правки различают похожие имена и сохраняют общие тексты. Без подтверждения удаления копия остаётся. SMB проверяет теги до удаления резервной копии."
         ],
         "uk": [
           "Захист файлів",
-          "Захист схожих назв і спільних текстів. Без підтвердження видалення запис і офлайн-копія лишаються. SMB перевіряє теги перед видаленням резервної копії."
+          "Сканування й редагування розрізняють схожі назви та зберігають спільні тексти. Без підтвердження видалення копія лишається. SMB перевіряє теги до видалення резервної копії."
         ],
         "tr": [
           "Dosya koruması",
-          "Benzer adlar ve ortak şarkı sözleri korunur. Silme onaylanmazsa kayıt ve çevrimdışı kopya kalır. SMB’de yedek silinmeden önce etiketler denetlenir."
+          "Tarama ve düzenleme benzer adları ayırt eder, ortak sözleri korur. Silme doğrulanmazsa kopya kalır. SMB yedeği silmeden önce etiketleri denetler."
         ],
         "hi": [
           "फ़ाइल की सुरक्षा",
-          "मिलते-जुलते नामों और साझा बोल की सुरक्षा। हटाने की पुष्टि न हो तो रिकॉर्ड और ऑफ़लाइन कॉपी रखे जाते हैं। SMB पर बैकअप हटाने से पहले नए टैग जाँचे जाते हैं।"
+          "स्कैन और बदलाव में मिलते-जुलते नाम अलग रखे जाते हैं और साझा बोल सुरक्षित रहते हैं। हटाने की पुष्टि न हो तो कॉपी रहती है। SMB पर बैकअप हटाने से पहले टैग जाँचे जाते हैं।"
         ],
         "ar": [
           "حماية الملفات",
-          "حماية الأسماء المتشابهة وملفات الكلمات المشتركة. عند تعذّر تأكيد الحذف يبقى السجل والنسخة المحلية. يجري التحقق من الوسوم على SMB قبل حذف النسخة الاحتياطية."
+          "يميّز الفحص والتعديل بين أسماء الملفات المتشابهة ويحافظان على ملفات الكلمات المشتركة. تبقى النسخة المحلية إذا لم يتأكد الحذف. يتحقق SMB من الوسوم قبل حذف النسخة الاحتياطية."
         ],
         "th": [
           "ป้องกันไฟล์",
-          "ป้องกันชื่อไฟล์ที่คล้ายกันและเนื้อเพลงที่ใช้ร่วมกัน หากยืนยันการลบไม่ได้ จะเก็บรายการและสำเนาออฟไลน์ไว้ สำหรับ SMB จะตรวจสอบแท็กใหม่ก่อนลบไฟล์สำรอง"
+          "แยกชื่อไฟล์ที่ดูคล้ายกันเมื่อสแกนซ้ำหรือแก้ไข และเก็บเนื้อเพลงที่ใช้ร่วมกันไว้ หากยืนยันการลบไม่ได้จะเก็บสำเนาออฟไลน์ไว้ สำหรับ SMB จะตรวจสอบแท็กก่อนลบไฟล์สำรอง"
         ],
         "ko": [
           "파일 보호",
-          "이동, 삭제 또는 태그 저장 시 모양이 같은 파일 이름을 구분하고 이름을 바꿀 때 공유 가사와 표지를 보호합니다. 삭제가 확인되지 않으면 보관함 항목과 오프라인 사본을 유지합니다. SMB에서는 태그를 확인한 뒤 백업을 삭제합니다."
+          "다시 스캔하거나 편집할 때 대소문자나 유니코드 인코딩이 다른 파일을 구분하고 공유 가사와 표지를 보호합니다. 삭제가 확인되지 않으면 보관함 항목과 오프라인 사본을 유지합니다. SMB에서는 태그를 확인한 뒤 백업을 삭제합니다."
         ],
         "ja": [
           "ファイルの保護",
-          "移動、削除、タグ保存時に見た目が同じファイル名を区別し、名前を変更するときは共有の歌詞や画像を保護します。削除を確認できない場合はライブラリの項目とオフラインコピーを残します。SMB ではタグを確認してからバックアップを削除します。"
+          "再スキャンや編集時に大文字・小文字や文字コードが異なるファイルを区別します。名前を変更しても共有の歌詞や画像は残ります。削除を確認できない場合はライブラリの項目とオフラインのコピーを残します。SMB ではタグを確認してからバックアップを削除します。"
         ]
       }
     }
@@ -1950,8 +1950,8 @@
       "th": "SMB / FTP / NFS / S3 / WebDAV — ลองเล่นสองเพลงที่ไม่ได้แคชไว้ หากช้า โปรดแจ้งขนาดไฟล์และเวลาที่รอ ลากเนื้อเพลง บรรทัดควรเลื่อนตามนิ้ว ลองวิทยุ Navidrome แบบใช้เซิร์ฟเวอร์เท่านั้น",
       "tr": "SMB / FTP / NFS / S3 / WebDAV — Önbellekte olmayan iki parça çalın. Gecikme varsa süre ve boyutu bildirin.",
       "uk": "SMB / FTP / NFS / S3 / WebDAV — Увімкніть дві пісні поза кешем. Повідомте про затримку й розмір файлу.",
-      "zh-Hans": "SMB / FTP / NFS / S3 / WebDAV — 连续播放两首未缓存的歌曲，检查能否快速开播。如有延迟，请反馈文件大小和等待时间。 给歌单设 1.25 倍速并从那里播放，再换到没设过的歌单，速度应恢复。拖动歌词，手指下的那句不应跳开。「歌曲电台来源」选「仅服务器」，从 Navidrome 的歌开始歌曲电台，推荐的歌应进入队列，包括未入库的。播放转码歌曲时接一通电话，看挂断后能否接着放。如有异常，请反馈机型、音乐源和步骤。",
-      "zh-Hant": "SMB / FTP / NFS / S3 / WebDAV — 連播兩首未快取的歌曲，應能快速開始播放。如有延遲，請回報檔案大小和等待時間。 為播放清單設定 1.25 倍速並從那裡播放，再換到沒設定過的清單，速度應恢復。拖曳歌詞，手指下的那句不應跳開。「歌曲電台來源」選「僅伺服器」，從 Navidrome 的歌曲開始歌曲電台，推薦歌曲應進入佇列，包括資料庫以外的。播放轉碼歌曲時接一通電話，看掛斷後能否接著播。如有異常，請回報機型、來源和步驟。"
+      "zh-Hans": "SMB / FTP / NFS / S3 / WebDAV — 连续播放两首未缓存的歌曲，检查能否快速开播。如有延迟，请反馈文件大小和等待时间。 给歌单设 1.25 倍速并从那里播放，再换到没设过的歌单，速度应恢复。拖动歌词，手指下的那句不应跳开。「歌曲电台来源」选「仅服务器」，从 Navidrome 的歌开始歌曲电台，推荐的歌应进入队列，包括未入库的。播放转码歌曲时接一通电话，看挂断后能否接着放。如有异常，请反馈机型、音乐源和步骤。 尝试用访客连接允许匿名访问的 SMB 共享，应能浏览和播放。重扫名称仅大小写或编码不同的两首歌，检查收藏和歌单是否仍对应原曲。",
+      "zh-Hant": "SMB / FTP / NFS / S3 / WebDAV — 連播兩首未快取的歌曲，應能快速開始播放。如有延遲，請回報檔案大小和等待時間。 為播放清單設定 1.25 倍速並從那裡播放，再換到沒設定過的清單，速度應恢復。拖曳歌詞，手指下的那句不應跳開。「歌曲電台來源」選「僅伺服器」，從 Navidrome 的歌曲開始歌曲電台，推薦歌曲應進入佇列，包括資料庫以外的。播放轉碼歌曲時接一通電話，看掛斷後能否接著播。如有異常，請回報機型、來源和步驟。 嘗試以訪客身分連接允許匿名存取的 SMB 共享，應可瀏覽並播放。重新掃描名稱僅大小寫或編碼不同的兩首歌曲，確認喜好項目和播放列表仍對應原曲。"
     },
     "MAC_OS": {
       "ar": "SMB / FTP / NFS / S3 / WebDAV — شغّل أغنيتين غير مخزنتين مؤقتًا. أبلغنا بحجم الملف ومدة أي تأخير. افتح خطوط الكلمات ومرّر، ويجب ألا يظهر طلب تنزيل. انقر شريط التقدم، ويجب أن ينتقل التشغيل إليه. فعّل «تحديث تلقائي» و«تنزيل الأغاني الجديدة تلقائيًا» وأضف أغنية على الخادم ثم حدّث. يجب أن تُنزّل. أعد فحص ألبوم فيه ضيوف وتحقق من تجميعه. عند أي خلل أبلغنا بإصدار macOS ونوع المصدر والخطوات.",
@@ -1968,8 +1968,8 @@
       "th": "SMB / FTP / NFS / S3 / WebDAV — ลองเล่นสองเพลงที่ไม่ได้แคชไว้ หากช้า โปรดแจ้งขนาดไฟล์และเวลาที่รอ เปิดแบบอักษรเนื้อเพลงแล้วเลื่อนดู ไม่ควรถามให้ดาวน์โหลด คลิกแถบความคืบหน้า ควรข้ามไปจุดนั้น เปิด “รีเฟรชอัตโนมัติ” และ “ดาวน์โหลดเพลงใหม่อัตโนมัติ” เพิ่มเพลงบนเซิร์ฟเวอร์แล้วรีเฟรช เพลงควรดาวน์โหลด สแกนอัลบั้มที่มีศิลปินรับเชิญใหม่และดูการจัดกลุ่ม หากผิดปกติ โปรดแจ้งเวอร์ชัน macOS ชนิดแหล่งเพลง และขั้นตอน",
       "tr": "SMB / FTP / NFS / S3 / WebDAV — Önbellekte olmayan iki parça çalın. Gecikme varsa süreyi ve boyutu bildirin. Söz yazı tiplerini açıp kaydırın, indirme sorusu çıkmamalı. İlerleme çubuğuna tıklayın, çalma oraya gitmeli. “Otomatik yenile” ve “Yeni parçaları otomatik indir”i açın, sunucuya şarkı ekleyip yenileyin. Şarkı inmeli. Konuk sanatçılı bir albümü yeniden tarayıp gruplamasına bakın. macOS sürümünü, kaynak türünü ve adımları bildirin.",
       "uk": "SMB / FTP / NFS / S3 / WebDAV — Увімкніть дві пісні поза кешем. Укажіть розмір файлу й затримку, якщо є. Відкрийте шрифти тексту й прокрутіть. Запитів на завантаження не має бути. Клацніть шкалу, відтворення має перейти туди. Увімкніть «Оновлювати автоматично» й «Автозавантаження нових пісень», додайте пісню на сервер і оновіть. Вона має завантажитися. Перескануйте альбом із гостями й перевірте групування. Укажіть версію macOS, тип джерела й кроки.",
-      "zh-Hans": "SMB / FTP / NFS / S3 / WebDAV — 连续播放两首未缓存的歌曲，检查能否快速开播。如有延迟，请反馈文件大小和等待时间。 打开歌词字体设置并滚动浏览，不应弹出下载提示。点按播放页进度条，应跳到该处。为音乐源开启「自动刷新」和「自动下载新歌」，在服务器加一首歌后刷新，它应自动下载。重新扫描有客串歌手的专辑，看歌曲是否归在一起。如有异常，请反馈 macOS 版本、音乐源类型和步骤。",
-      "zh-Hant": "SMB / FTP / NFS / S3 / WebDAV — 連播兩首未快取的歌曲，應能快速開始播放。如有延遲，請回報檔案大小和等待時間。 開啟歌詞字體設定並捲動瀏覽，不應跳出下載提示。點按播放頁進度列，應跳到該處。為來源開啟「自動重新整理」和「自動下載新歌」，在伺服器加一首歌後重新整理，它應自動下載。重新掃描有客串歌手的專輯，看歌曲是否歸在一起。如有異常，請回報 macOS 版本、來源類型和步驟。"
+      "zh-Hans": "SMB / FTP / NFS / S3 / WebDAV — 连续播放两首未缓存的歌曲，检查能否快速开播。如有延迟，请反馈文件大小和等待时间。 打开歌词字体设置并滚动浏览，不应弹出下载提示。点按播放页进度条，应跳到该处。为音乐源开启「自动刷新」和「自动下载新歌」，在服务器加一首歌后刷新，它应自动下载。重新扫描有客串歌手的专辑，看歌曲是否归在一起。如有异常，请反馈 macOS 版本、音乐源类型和步骤。 尝试用访客连接允许匿名访问的 SMB 共享，应能浏览和播放。重扫名称仅大小写或编码不同的两首歌，检查收藏和歌单是否仍对应原曲。",
+      "zh-Hant": "SMB / FTP / NFS / S3 / WebDAV — 連播兩首未快取的歌曲，應能快速開始播放。如有延遲，請回報檔案大小和等待時間。 開啟歌詞字體設定並捲動瀏覽，不應跳出下載提示。點按播放頁進度列，應跳到該處。為來源開啟「自動重新整理」和「自動下載新歌」，在伺服器加一首歌後重新整理，它應自動下載。重新掃描有客串歌手的專輯，看歌曲是否歸在一起。如有異常，請回報 macOS 版本、來源類型和步驟。 嘗試以訪客身分連接允許匿名存取的 SMB 共享，應可瀏覽並播放。重新掃描名稱僅大小寫或編碼不同的兩首歌曲，確認喜好項目和播放列表仍對應原曲。"
     },
     "TV_OS": {
       "ar": "SMB — شغّل أغنيتين غير مخزنتين مؤقتًا. أبلغنا بحجم الملف ومدة أي تأخير. فعّل «كل الأغاني» من «محتوى الرئيسية» في الإعدادات. جرّب التشغيل العشوائي وصفحة الأغاني ثم أعد فتح التطبيق. يجب أن يبقى الصف. في «جلب البيانات الوصفية» اختر «تحرير» وغيّر عنوانًا واحفظ. يجب أن يظهر في المكتبة. على أسطوانة ملء الشاشة يجب أن يدور الغلاف. عند أي خلل أبلغنا بالطراز وإصدار tvOS والخطوات.",
@@ -1986,8 +1986,8 @@
       "th": "SMB — ลองเล่นสองเพลงที่ไม่ได้แคชไว้ หากช้า โปรดแจ้งขนาดไฟล์และเวลาที่รอ เปิด “เพลงทั้งหมด” ที่ “เนื้อหาหน้าแรก” ในการตั้งค่า ลองสุ่มเล่นและเปิดหน้าเพลง แล้วเปิดแอปใหม่ แถวควรยังอยู่ ใน “ค้นหาเมทาดาทา” เลือก “แก้ไข” เปลี่ยนชื่อเพลงแล้วบันทึก คลังควรแสดงชื่อใหม่ บนแผ่นเสียงเต็มจอ ปกควรหมุน หากผิดปกติ โปรดแจ้งรุ่น เวอร์ชัน tvOS และขั้นตอนบนรีโมต",
       "tr": "SMB — Önbellekte olmayan iki parça çalın. Gecikme varsa süreyi ve boyutu bildirin. Ayarlar’da “Ana Sayfa İçeriği”nden “Tüm Şarkılar”ı açın. Karışık çalmayı ve şarkılar sayfasını deneyin, uygulamayı yeniden açın. Satır kalmalı. “Üst verileri bul”da “Düzenle”yi seçip bir adı değiştirin ve kaydedin. Arşivde yeni ad görünmeli. Tam ekran plakta kapak dönmeli. Modeli, tvOS sürümünü ve adımları bildirin.",
       "uk": "SMB — Увімкніть дві пісні поза кешем. Укажіть розмір файлу й затримку, якщо є. Увімкніть «Усі пісні» в параметрах, у розділі «Вміст головної». Перевірте перемішування й сторінку пісень, потім знову відкрийте застосунок. Ряд має лишитися. У «Знайти метадані» виберіть «Редагувати», змініть назву й збережіть. Вона має з’явитися в медіатеці. На повноекранній платівці обкладинка має обертатися. Укажіть модель, версію tvOS і кроки.",
-      "zh-Hans": "SMB — 连续播放两首未缓存的歌曲，检查能否快速开播。如有延迟，请反馈文件大小和等待时间。 在设置的「首页内容」打开「全部歌曲」，试随机播放和进入歌曲页，重开应用后这一排应仍在。在「刮削数据」中选「编辑」改歌名并保存，曲库应显示新歌名。全屏播放黑胶时，封面应随唱片转动。如有异常，请反馈机型、tvOS 版本和遥控器操作顺序。",
-      "zh-Hant": "SMB — 連播兩首未快取的歌曲，應能快速開始播放。如有延遲，請回報檔案大小和等待時間。 在設定的「首頁內容」開啟「全部歌曲」，試用隨機播放並進入歌曲頁，重新開啟 App 後這一排應仍在。在「刮取資料」中選「編輯」，修改歌名並儲存，資料庫應顯示新歌名。全螢幕播放黑膠時，封面應隨唱片轉動。如有異常，請回報機型、tvOS 版本和遙控器操作順序。"
+      "zh-Hans": "SMB — 连续播放两首未缓存的歌曲，检查能否快速开播。如有延迟，请反馈文件大小和等待时间。 在设置的「首页内容」打开「全部歌曲」，试随机播放和进入歌曲页，重开应用后这一排应仍在。在「刮削数据」中选「编辑」改歌名并保存，曲库应显示新歌名。全屏播放黑胶时，封面应随唱片转动。如有异常，请反馈机型、tvOS 版本和遥控器操作顺序。 尝试用访客连接允许匿名访问的 SMB 共享，应能浏览和播放。",
+      "zh-Hant": "SMB — 連播兩首未快取的歌曲，應能快速開始播放。如有延遲，請回報檔案大小和等待時間。 在設定的「首頁內容」開啟「全部歌曲」，試用隨機播放並進入歌曲頁，重新開啟 App 後這一排應仍在。在「刮取資料」中選「編輯」，修改歌名並儲存，資料庫應顯示新歌名。全螢幕播放黑膠時，封面應隨唱片轉動。如有異常，請回報機型、tvOS 版本和遙控器操作順序。 嘗試以訪客身分連接允許匿名存取的 SMB 共享，應可瀏覽並播放。"
     }
   }
 }

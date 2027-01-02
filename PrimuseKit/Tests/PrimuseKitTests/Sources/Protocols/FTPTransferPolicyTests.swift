@@ -105,6 +105,30 @@ struct FTPTransferPolicyTests {
         #expect(providerDirectories.compactMap(policy.sourcePath(forProviderPath:)) == selectedDirectories)
     }
 
+    @Test("A shorter FTP namesake cannot truncate a range, with cached sizes or a listing instead of SIZE")
+    func separateSizesForUnicodeSpellings() throws {
+        let policy = FTPPathPolicy(basePath: "/srv/music")
+        let names = ["caf\u{e9}.flac", "cafe\u{301}.flac"]
+        for (long, short) in zip(names, names.reversed()) {
+            let file = FTPListEntry(name: long, isDirectory: false, size: 32_000, modifiedDate: nil)
+            let other = FTPListEntry(name: short, isDirectory: false, size: 8_000, modifiedDate: nil)
+            let folder = FTPListEntry(name: long, isDirectory: true, size: -1, modifiedDate: nil)
+            var cache: [Data: Int64] = [:]
+            for entry in [file, other] {
+                cache[policy.fileSizeCacheKey(for: "/Albums/" + entry.name)] = entry.size
+            }
+            let cached = try #require(cache[policy.fileSizeCacheKey(for: "Albums/" + long)])
+            let listed = try #require(FTPPathPolicy.listedFile(named: long, in: [other, folder, file]))
+            #expect(FTPPathPolicy.listedFile(named: long, in: [other, folder]) == nil)
+            for size in [cached, listed.size] {
+                #expect(size == file.size)
+                #expect(FTPTransferPolicy.rangePlan(
+                    fileSize: size, requestedOffset: 12_000, requestedLength: 512
+                ).expectedLength == 512)
+            }
+        }
+    }
+
     @Test("FTP list metadata range and delete operations share one path namespace")
     func operationsUseConsistentProviderPaths() {
         let policy = FTPPathPolicy(basePath: "/srv/music")

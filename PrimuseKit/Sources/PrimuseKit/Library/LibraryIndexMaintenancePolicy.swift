@@ -371,6 +371,8 @@ public struct IndexedSongSnapshot: Sendable {
     private let songs: [Song]
     private let offsets: [String: Int]
     private let originalPathOffsets: [String: Int]
+    /// 同一路径上不止一首时的各首,见 `ScanStartIndex`。
+    private let sharedPathOffsets: [String: [Int]]
     // crash-pattern: allow library-array-property sparse per-walk changed-row overlay on IndexedSongSnapshot
     private var updates: [String: Song] = [:]
 
@@ -383,6 +385,7 @@ public struct IndexedSongSnapshot: Sendable {
         var offsets: [String: Int] = [:]
         offsets.reserveCapacity(sourceID == nil ? songs.count : min(songs.count, 4096))
         var pathOffsets: [String: Int] = [:]
+        var sharedOffsets: [String: [Int]] = [:]
         if pathSourceID != nil { pathOffsets.reserveCapacity(songs.count) }
         for (index, song) in songs.enumerated() {
             if (sourceID == nil || song.sourceID == sourceID) && offsets[song.id] == nil {
@@ -390,11 +393,15 @@ public struct IndexedSongSnapshot: Sendable {
             }
             if let pathSourceID, song.sourceID == pathSourceID, !song.isCueTrack {
                 // Ambiguous paths must stay ambiguous even after a third match.
-                pathOffsets[song.filePath] = pathOffsets[song.filePath] == nil ? index : -1
+                if let first = pathOffsets.updateValue(index, forKey: song.filePath) {
+                    pathOffsets[song.filePath] = -1
+                    sharedOffsets[song.filePath, default: [first]].append(index)
+                }
             }
         }
         self.offsets = offsets
         self.originalPathOffsets = pathOffsets
+        self.sharedPathOffsets = sharedOffsets
     }
 
     public subscript(_ id: String) -> Song? {
@@ -412,6 +419,14 @@ public struct IndexedSongSnapshot: Sendable {
     public func songID(forOriginalPath path: String) -> String? {
         guard let offset = originalPathOffsets[path], offset >= 0 else { return nil }
         return songs[offset].id
+    }
+
+    /// 只认字节完全相同的路径,见 `ScanStartIndex.songID(forExactPath:)`。
+    public func songID(forExactPath path: String) -> String? {
+        guard let offset = originalPathOffsets[path] else { return nil }
+        if offset >= 0 { return songs[offset].filePath.utf8.elementsEqual(path.utf8) ? songs[offset].id : nil }
+        let exact = (sharedPathOffsets[path] ?? []).filter { songs[$0].filePath.utf8.elementsEqual(path.utf8) }
+        return exact.count == 1 ? songs[exact[0]].id : nil
     }
 
     public var keys: Set<String> { Set(offsets.keys).union(updates.keys) }
@@ -493,6 +508,34 @@ public final class ScanExistingSongs: @unchecked Sendable {
         let id = snapshot.songID(forOriginalPath: path)
         shadow?.compareSongID(forOriginalPath: path, expected: id)
         return id
+    }
+
+    /// 只认字节完全相同的路径,见 `ScanStartIndex.songID(forExactPath:)`。
+    public func songID(forExactPath path: String) -> String? {
+        if let catalog { return catalog.start.songID(forExactPath: path) }
+        return snapshot.songID(forExactPath: path)
+    }
+
+    /// 走查正在处理的这个目录里,路径只差大小写或 Unicode 写法的几首(不含 CUE 与光盘分轨)。几乎总是空的。
+    public func twinSongs(in directory: String) -> [Song] {
+        func twins<Rows: Collection>(_ rows: Rows) -> [Song] where Rows.Element == Song {
+            var first: [String: String] = [:]
+            var shared = Set<String>()
+            for song in rows where !song.isCueTrack && !song.isDiscImageTrack {
+                let key = song.filePath.lowercased()
+                if let path = first[key] {
+                    if !path.utf8.elementsEqual(song.filePath.utf8) { shared.insert(key) }
+                } else {
+                    first[key] = song.filePath
+                }
+            }
+            guard !shared.isEmpty else { return [] }
+            return rows.filter { !$0.isCueTrack && !$0.isDiscImageTrack && shared.contains($0.filePath.lowercased()) }
+        }
+        if let catalog { return twins(catalog.preparedDirectorySongs) }
+        return twins(songs.lazy.filter { [sourceID] in
+            $0.sourceID == sourceID && ($0.filePath as NSString).deletingLastPathComponent.utf8.elementsEqual(directory.utf8)
+        })
     }
 
     /// 扫描开始时每一首的路径(按开始时的先后),不取整首歌。

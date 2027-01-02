@@ -182,6 +182,17 @@ extension ServerSimilarSongsConnector {
     }
 }
 
+extension SubsonicSource: ServerSimilarSongDetailsConnector {
+    /// 排除过服务器上某个曲库时只给 id:答复里看不出一首歌在哪个库,不能把排除掉的放进来。
+    func fetchSimilarSongs(for path: String, limit: Int) async throws -> [ServerSimilarSong] {
+        try await fetchSimilarChildren(for: path, limit: limit).map { child in
+            let title = (child.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let isSong = child.isVideo != true && child.isDir != true && !title.isEmpty
+            return ServerSimilarSong(id: child.id, song: isSong && excludedLibraryIDs.isEmpty ? buildSong(from: child) : nil)
+        }
+    }
+}
+
 // MARK: - 多地址的源
 
 /// 配了内外网几个地址的源经代理转发到当前线路。漏了这一项，它们的服务器推荐就一直是「没有」。

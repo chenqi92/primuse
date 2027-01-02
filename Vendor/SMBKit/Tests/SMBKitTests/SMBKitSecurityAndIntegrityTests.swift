@@ -6,6 +6,50 @@ import Testing
 @Suite("SMBKit Signing, Encryption & Short Read/Write Integrity")
 struct SMBKitSecurityAndIntegrityTests {
 
+    @Test("An anonymous session and the account named guest use distinct identities")
+    func anonymousSessionIdentity() throws {
+        var challenge = Data("NTLMSSP\0".utf8)
+        challenge.append(contentsOf: [2, 0, 0, 0])
+        challenge.append(Data(count: 8))
+        challenge.append(contentsOf: [1, 2, 8, 2])
+        challenge.append(Data(count: 32))
+        func message(_ credential: SMBCredential) throws -> [UInt8] {
+            let result = try NTLMAuthenticator.makeAuthenticateToken(
+                challengeSecurityBuffer: challenge,
+                type1Message: NTLMAuthenticator.makeNegotiateToken().ntlmType1,
+                credential: credential
+            )
+            let start = try #require(result.spnegoToken.range(of: Data("NTLMSSP\0".utf8)))
+            let bytes = Array(result.spnegoToken[start.lowerBound...])
+            try #require(bytes.count >= 65)
+            return bytes
+        }
+        let anonymous = try message(.guest)
+        #expect(anonymous[61] & 8 == 8)
+        #expect(Array(anonymous[12..<16]) == [1, 0, 1, 0])
+        #expect(anonymous.last == 0)
+        #expect(anonymous[20..<60].allSatisfy { $0 == 0 })
+        let named = try message(.init(username: "guest", password: ""))
+        #expect(named[61] & 8 == 0)
+        #expect(named[36] == 10)
+        #expect(named[20] != 0)
+    }
+
+    @Test("Explicit guest mode respects mandatory server signing and encryption")
+    func guestRespectsServerProtection() async throws {
+        let settings: [(UInt16, UInt16)] = [(3, 1), (1, 5)]
+        for (mode, flags) in settings {
+            let server = MockSMBWireServer(dialect: .v3_1_1, serverSecurityMode: mode,
+                                           negotiatedCipher: .aes128GCM, sessionFlags: flags)
+            let conn = SMBConnection(configuration: SMBClientConfiguration(host: "test.invalid", credential: .guest),
+                                     transport: server.makeTransport())
+            await #expect(throws: SMBError.self) {
+                _ = try await conn.connectAndAuthenticate()
+            }
+            await conn.close()
+        }
+    }
+
     // MARK: - PV-01: Signing & Encryption Enforcement
 
     @Test("Rejects unsigned response when signing is required (no SMB2_FLAGS_SIGNED strip bypass)")

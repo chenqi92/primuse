@@ -313,12 +313,11 @@ actor ConnectorScanner {
             try existing.prepareDirectory(directory)
             let sidecarIndex = await directoryIndex(siblings, of: directory, allowedParents: allowedArtworkParents)
             var rebuiltStableKeys: Set<String> = []
-            for (key, entry) in oldEntries {
-                guard index[key]?.parentPath == entry.parentPath, !retainedMissingKeys.contains(key) else { continue }
+            for (key, entry) in oldEntries where index[key]?.parentPath == entry.parentPath && !retainedMissingKeys.contains(key) {
                 index[key] = nil
                 removeSongs(entry)
             }
-
+            if retainedMissingKeys.isEmpty { removedIDs.formUnion(unlistedTwinSongIDs(in: directory, listed: siblings, existing: existing)) }
             let cueListing = try await loadCueTracks(from: siblings)
             let cueTracks = cueListing.tracks
             for directoryItem in siblings where directoryItem.isDirectory {
@@ -338,20 +337,20 @@ actor ConnectorScanner {
                 }
                 guard let item = Self.scannableItem(rawItem, index: sidecarIndex) else { continue }
                 try validateStableIdentity(for: item, observedPaths: &observedStablePaths)
-                let stableKey = item.providerID ?? "path:\(item.path.lowercased())"
+                let stableKey = indexKey(for: item, siblings: sidecarIndex)
                 rebuiltStableKeys.insert(stableKey)
-                let oldEntry = reconciliationBaseline[stableKey]
+                let oldEntry = reconciliationBaseline[storedIndexKey(for: item, siblings: sidecarIndex, in: reconciliationBaseline)]
                 let ext = Self.lowercasedExtension(item.name)
 
                 if cueListing.invalidDiscPaths.contains(item.path) {
-                    let tracks = retainedDiscTracks(item, priorEntry: oldEntry) { existing.discTracks(atPath: $0) }
+                    let tracks = retainedDiscTracks(item, priorEntry: oldEntry, siblings: sidecarIndex) { existing.discTracks(atPath: $0) }
                     for song in tracks { putSong(song) }
-                    recordSyncItem(item, songIDs: tracks.map(\.id), seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &index)
+                    recordSyncItem(item, songIDs: tracks.map(\.id), seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, siblings: sidecarIndex, in: &index)
                     continue
                 }
-                if ext == "iso", cueTracks[item.path]?.isEmpty != false { continue }
+                if ext == "iso", cueTracks[Data(item.path.utf8)]?.isEmpty != false { continue }
                 if PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext) {
-                    let preferredID = preferredSongID(for: item, entry: oldEntry, existing: existing)
+                    let preferredID = preferredSongID(for: item, entry: oldEntry, existing: existing, siblings: sidecarIndex)
                     let songID = preferredID ?? generatedSongID(for: item, existingPath: { existing.originalFilePath(forID: $0) })
                     if let oldEntry,
                        let old = preferredID.flatMap(baselineSong),
@@ -366,33 +365,34 @@ actor ConnectorScanner {
                         applySidecarHints(from: item, to: &refreshed)
                         refreshSuspiciousSourceTitle(in: &refreshed, from: item)
                         putSong(refreshed)
-                        recordSyncItem(item, songIDs: [old.id], seenEpoch: scanEpoch, in: &index)
+                        recordSyncItem(item, songIDs: [old.id], seenEpoch: scanEpoch, siblings: sidecarIndex, in: &index)
                         continue
                     }
                     if let song = await buildSTRMSong(from: item, songID: songID) {
                         var replacement = song
                         if let old = preferredID.flatMap(baselineSong) { replacement.dateAdded = old.dateAdded }
                         putSong(replacement)
-                        recordSyncItem(item, songIDs: [replacement.id], seenEpoch: scanEpoch, in: &index)
+                        recordSyncItem(item, songIDs: [replacement.id], seenEpoch: scanEpoch, siblings: sidecarIndex, in: &index)
                         changedCount += 1
                     } else if var oldEntry {
                         if downloadQuotaExhausted { oldEntry.sidecarFingerprint = Self.pendingQuotaCueFingerprint }
+                        oldEntry.stableKey = stableKey
                         index[stableKey] = oldEntry
                         for id in oldEntry.songIDs {
                             if let old = baselineSong(id) { putSong(old) }
                         }
                     } else if downloadQuotaExhausted {
-                        recordSyncItem(item, songIDs: [], seenEpoch: scanEpoch, pendingCueRead: true, in: &index)
+                        recordSyncItem(item, songIDs: [], seenEpoch: scanEpoch, pendingCueRead: true, siblings: sidecarIndex, in: &index)
                     }
                     continue
                 }
 
-                if let descriptors = cueTracks[item.path], !descriptors.isEmpty {
+                if !cueTracks.isEmpty, let descriptors = cueTracks[Data(item.path.utf8)], !descriptors.isEmpty {
                     let cueImage = SidecarHintResolver.cueImageItem(item, index: sidecarIndex)
                     var cueSongs = buildCueSongs(
                         from: cueImage, descriptors: descriptors, sidecarIndex: sidecarIndex, cueImageCount: cueTracks.count
                     )
-                    reuseCueSongIdentities(in: &cueSongs, entry: oldEntry, existing: existing, sheets: cueListing.sheets)
+                    reuseCueSongIdentities(in: &cueSongs, entry: oldEntry, existing: existing, sheets: cueListing.sheets, hasTwin: sidecarIndex.hasTwin(ofFileNamed: item.name))
                     for song in cueSongs {
                         if let old = baselineSong(song.id) {
                             putSong(carriedOverCueTrack(existing: old, rebuilt: song, cueImage: cueImage))
@@ -400,21 +400,21 @@ actor ConnectorScanner {
                             putSong(song)
                         }
                     }
-                    recordSyncItem(cueImage, songIDs: cueSongs.map(\.id), seenEpoch: scanEpoch, in: &index)
+                    recordSyncItem(cueImage, songIDs: cueSongs.map(\.id), seenEpoch: scanEpoch, siblings: sidecarIndex, in: &index)
                     changedCount += 1
                     continue
                 }
                 if !cueListing.sheets.isEmpty {
-                    let retained = retainedCueTracks(item, sheets: cueListing.sheets, priorEntry: oldEntry, existing: existing)
+                    let retained = retainedCueTracks(item, sheets: cueListing.sheets, priorEntry: oldEntry, existing: existing, hasTwin: sidecarIndex.hasTwin(ofFileNamed: item.name))
                     if !retained.isEmpty {
                         let cueImage = SidecarHintResolver.cueImageItem(item, index: sidecarIndex)
                         for song in retained { putSong(song) }
-                        recordSyncItem(cueImage, songIDs: retained.map(\.id), seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &index)
+                        recordSyncItem(cueImage, songIDs: retained.map(\.id), seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, siblings: sidecarIndex, in: &index)
                         continue
                     }
                 }
 
-                let preferredID = preferredSongID(for: item, entry: oldEntry, existing: existing)
+                let preferredID = preferredSongID(for: item, entry: oldEntry, existing: existing, siblings: sidecarIndex)
                 let songID = preferredID ?? generatedSongID(for: item, existingPath: { existing.originalFilePath(forID: $0) })
                 let incoming = buildBareSong(from: item, songID: songID)
                 if var old = preferredID.flatMap(baselineSong) {
@@ -441,7 +441,7 @@ actor ConnectorScanner {
                     putSong(adoptingPeerSeed(onto: incoming) ?? incoming)
                     changedCount += 1
                 }
-                recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &index)
+                recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, siblings: sidecarIndex, in: &index)
             }
 
             if requiresCompleteListings,
@@ -978,7 +978,7 @@ actor ConnectorScanner {
                                     guard let item = Self.scannableItem(rawItem, index: sidecarIndex) else { continue }
                                     if Self.lowercasedExtension(item.name) == "iso",
                                        !cueListing.invalidDiscPaths.contains(item.path),
-                                       cueTracksByAudioPath[item.path]?.isEmpty != false { continue }
+                                       cueTracksByAudioPath[Data(item.path.utf8)]?.isEmpty != false { continue }
                                     try Task.checkCancellation()
 
                                     if Date().timeIntervalSince(lastProgressYieldAt) >= Self.progressHeartbeatInterval {
@@ -995,7 +995,7 @@ actor ConnectorScanner {
                                         for: item,
                                         observedPaths: &observedStablePaths
                                     )
-                                    let stableKey = item.providerID ?? "path:\(item.path.lowercased())"
+                                    let stableKey = storedIndexKey(for: item, siblings: sidecarIndex, in: identityBaseline)
                                     let identityMatch = identityMatch(
                                         for: item,
                                         stableKey: stableKey,
@@ -1008,17 +1008,17 @@ actor ConnectorScanner {
                                         claimedIdentityKeys.insert(identityKey)
                                     }
                                     if cueListing.invalidDiscPaths.contains(item.path) {
-                                        let tracks = retainedDiscTracks(item, priorEntry: priorEntry) { existingByID.discTracks(atPath: $0) }
+                                        let tracks = retainedDiscTracks(item, priorEntry: priorEntry, siblings: sidecarIndex) { existingByID.discTracks(atPath: $0) }
                                         let ids = tracks.map(\.id)
                                         walk.insertSongIDs(ids)
-                                        recordSyncItem(item, songIDs: ids, seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &walk)
+                                        recordSyncItem(item, songIDs: ids, seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, siblings: sidecarIndex, in: &walk)
                                         for song in tracks where existingByID[song.id] != song {
                                             if let index = allSongs.index(ofID: song.id) { allSongs[index] = song }
                                             recordRow(song, for: song.id)
                                         }
                                         continue
                                     }
-                                    let preferredID = preferredSongID(for: item, entry: priorEntry, existing: existingByID)
+                                    let preferredID = preferredSongID(for: item, entry: priorEntry, existing: existingByID, siblings: sidecarIndex)
                                     let songID = preferredID ?? generatedSongID(
                                         for: item, existingPath: { existingByID.originalFilePath(forID: $0) }
                                     )
@@ -1034,7 +1034,7 @@ actor ConnectorScanner {
                                                wrapperSize: item.size,
                                                wrapperModifiedDate: item.modifiedDate
                                            ) {
-                                            recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, in: &walk)
+                                            recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, siblings: sidecarIndex, in: &walk)
                                             if let idx = allSongs.index(ofID: songID) {
                                                 var refreshed = existing
                                                 refreshed.filePath = item.path
@@ -1052,13 +1052,13 @@ actor ConnectorScanner {
                                             // encountered. A deep scan must never turn that
                                             // read failure into an inferred deletion.
                                             if existingByID[songID] != nil {
-                                                recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: downloadQuotaExhausted, in: &walk)
+                                                recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: downloadQuotaExhausted, siblings: sidecarIndex, in: &walk)
                                             } else if downloadQuotaExhausted {
-                                                recordSyncItem(item, songIDs: [], seenEpoch: scanEpoch, pendingCueRead: true, in: &walk)
+                                                recordSyncItem(item, songIDs: [], seenEpoch: scanEpoch, pendingCueRead: true, siblings: sidecarIndex, in: &walk)
                                             }
                                             continue
                                         }
-                                        recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, in: &walk)
+                                        recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, siblings: sidecarIndex, in: &walk)
                                         if let existing = existingByID[songID] {
                                             if songContentChanged(existing: existing, incoming: descriptorSong),
                                                let idx = allSongs.index(ofID: songID) {
@@ -1084,13 +1084,13 @@ actor ConnectorScanner {
                                         continue
                                     }
 
-                                    if let descriptors = cueTracksByAudioPath[item.path], !descriptors.isEmpty {
+                                    if !cueTracksByAudioPath.isEmpty, let descriptors = cueTracksByAudioPath[Data(item.path.utf8)], !descriptors.isEmpty {
                                         let cueImage = SidecarHintResolver.cueImageItem(item, index: sidecarIndex)
                                         var cueSongs = buildCueSongs(
                                             from: cueImage, descriptors: descriptors, sidecarIndex: sidecarIndex, cueImageCount: cueTracksByAudioPath.count
                                         )
-                                        reuseCueSongIdentities(in: &cueSongs, entry: priorEntry, existing: existingByID, sheets: cueListing.sheets)
-                                        recordSyncItem(cueImage, songIDs: cueSongs.map(\.id), seenEpoch: scanEpoch, in: &walk)
+                                        reuseCueSongIdentities(in: &cueSongs, entry: priorEntry, existing: existingByID, sheets: cueListing.sheets, hasTwin: sidecarIndex.hasTwin(ofFileNamed: item.name))
+                                        recordSyncItem(cueImage, songIDs: cueSongs.map(\.id), seenEpoch: scanEpoch, siblings: sidecarIndex, in: &walk)
                                         for cueSong in cueSongs {
                                             walk.insertSongID(cueSong.id)
                                             if let existing = existingByID[cueSong.id] {
@@ -1109,12 +1109,12 @@ actor ConnectorScanner {
                                         continue
                                     }
                                     if !cueListing.sheets.isEmpty {
-                                        let retained = retainedCueTracks(item, sheets: cueListing.sheets, priorEntry: priorEntry, existing: existingByID)
+                                        let retained = retainedCueTracks(item, sheets: cueListing.sheets, priorEntry: priorEntry, existing: existingByID, hasTwin: sidecarIndex.hasTwin(ofFileNamed: item.name))
                                         if !retained.isEmpty {
                                             let cueImage = SidecarHintResolver.cueImageItem(item, index: sidecarIndex)
                                             let ids = retained.map(\.id)
                                             walk.insertSongIDs(ids)
-                                            recordSyncItem(cueImage, songIDs: ids, seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &walk)
+                                            recordSyncItem(cueImage, songIDs: ids, seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, siblings: sidecarIndex, in: &walk)
                                             for song in retained where existingByID[song.id] != song {
                                                 if let idx = allSongs.index(ofID: song.id) { allSongs[idx] = song }
                                                 recordRow(song, for: song.id)
@@ -1124,7 +1124,7 @@ actor ConnectorScanner {
                                     }
 
                                     walk.insertSongID(songID)
-                                    recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &walk)
+                                    recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, siblings: sidecarIndex, in: &walk)
 
                                     if let existing = existingByID[songID] {
                                         // Same path can either be unchanged (skip) or a
@@ -2057,23 +2057,23 @@ actor ConnectorScanner {
     }
 
     private func recordSyncItem(
-        _ item: RemoteFileItem, songIDs: [String], seenEpoch: Int64 = 0, pendingCueRead: Bool = false, in index: inout SourceSyncIndex
-    ) {
-        let entry = syncIndexEntry(item, songIDs: songIDs, seenEpoch: seenEpoch, pendingCueRead: pendingCueRead)
+        _ item: RemoteFileItem, songIDs: [String], seenEpoch: Int64 = 0, pendingCueRead: Bool = false,
+        siblings: SidecarHintResolver.DirectoryIndex? = nil, in index: inout SourceSyncIndex) {
+        let entry = syncIndexEntry(item, songIDs: songIDs, seenEpoch: seenEpoch, pendingCueRead: pendingCueRead, siblings: siblings)
         index[entry.stableKey] = entry
     }
 
     private func recordSyncItem(
-        _ item: RemoteFileItem, songIDs: [String], seenEpoch: Int64 = 0, pendingCueRead: Bool = false, in walk: inout SourceScanWalkLog
-    ) {
-        let entry = syncIndexEntry(item, songIDs: songIDs, seenEpoch: seenEpoch, pendingCueRead: pendingCueRead)
+        _ item: RemoteFileItem, songIDs: [String], seenEpoch: Int64 = 0, pendingCueRead: Bool = false,
+        siblings: SidecarHintResolver.DirectoryIndex? = nil, in walk: inout SourceScanWalkLog) {
+        let entry = syncIndexEntry(item, songIDs: songIDs, seenEpoch: seenEpoch, pendingCueRead: pendingCueRead, siblings: siblings)
         walk.updateValue(entry, forKey: entry.stableKey)
     }
 
     private func syncIndexEntry(
-        _ item: RemoteFileItem, songIDs: [String], seenEpoch: Int64, pendingCueRead: Bool = false
+        _ item: RemoteFileItem, songIDs: [String], seenEpoch: Int64, pendingCueRead: Bool = false, siblings: SidecarHintResolver.DirectoryIndex?
     ) -> SourceSyncIndexedItem {
-        let stableKey = item.providerID ?? "path:\(item.path.lowercased())"
+        let stableKey = indexKey(for: item, siblings: siblings)
         let parent = item.parentPath ?? autoreleasepool { () -> String in
             let value = (item.path as NSString).deletingLastPathComponent
             return value.isEmpty || value == "." ? "/" : value

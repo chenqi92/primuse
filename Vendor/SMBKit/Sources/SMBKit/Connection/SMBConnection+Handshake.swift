@@ -471,10 +471,10 @@ extension SMBConnection {
         let serverRequiresEncryption = (sessionFlags & 0x0004) != 0
 
         if isGuest {
-            if configuration.requireEncryption {
+            if configuration.requireEncryption || serverRequiresEncryption {
                 throw SMBError.encryptionFailed("SMB encryption is required but session was established as guest/anonymous")
             }
-            if configuration.requireSigning || (!configuration.credential.isGuest && serverRequiresSigning) {
+            if configuration.requireSigning || serverRequiresSigning {
                 throw SMBError.protocolViolation("SMB signing is required but session was downgraded to guest/anonymous")
             }
         }

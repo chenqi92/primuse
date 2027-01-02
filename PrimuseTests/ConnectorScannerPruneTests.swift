@@ -500,6 +500,52 @@ final class ConnectorScannerPruneTests: XCTestCase {
         XCTAssertEqual(rescan.changes.map(\.id), [moved.id])
     }
 
+    func testServerRespellsAFileBeforeReusingItsOldName() async throws {
+        let a = "/caf\u{e9}.flac", b = "/cafe\u{301}.flac"
+        let tree = Tree(["/": [Self.file(a)]])
+        let source = "spelling-\(UUID().uuidString)"
+        let first = await scan(tree, sourceID: source)
+        let liked = try XCTUnwrap(first.songs.first?.id)
+        await tree.set("/", [Self.file(b)])
+        let moved = await scan(tree, sourceID: source, existing: first.songs, identityIndex: first.index)
+        XCTAssertEqual(moved.songs.map(\.id), [liked])
+        XCTAssertTrue(moved.changes.contains { $0.id == liked && $0.filePath.utf8.elementsEqual(b.utf8) })
+        await tree.set("/", [Self.file(a), Self.file(b)])
+        let both = await scan(tree, sourceID: source, existing: moved.songs, identityIndex: moved.index)
+        XCTAssertEqual(both.songs.count, 2)
+        XCTAssertTrue(both.songs.contains { $0.id == liked && $0.filePath.utf8.elementsEqual(b.utf8) })
+        XCTAssertTrue(both.songs.contains { $0.id != liked && $0.filePath.utf8.elementsEqual(a.utf8) })
+    }
+
+    func testCueImageAndPlainTwinKeepSeparateRowsOnRescan() async throws {
+        for (image, plain) in [("/caf\u{e9}.flac", "/cafe\u{301}.flac"), ("/Mix.flac", "/mix.flac")] {
+            let cue = Data("FILE \"\(image.dropFirst())\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00".utf8)
+            let files = [Self.file(plain), Self.file(image), Self.file("/disc.cue", size: Int64(cue.count))]
+            let tree = Tree(["/": files])
+            await tree.write("/disc.cue", cue)
+            let source = "cue-twins-\(UUID().uuidString)"
+            let first = await scan(tree, sourceID: source)
+            XCTAssertFalse(first.failed)
+            await tree.set("/", Array(files.reversed()))
+            let again = await scan(tree, sourceID: source, existing: first.songs, identityIndex: first.index)
+            XCTAssertFalse(again.failed)
+            for index in [first.index, again.index] {
+                for path in [image, plain] {
+                    let entry = try XCTUnwrap(index[SourceSyncPathKey.distinct(path)])
+                    XCTAssertTrue(entry.path.utf8.elementsEqual(path.utf8))
+                    XCTAssertEqual(entry.songIDs, first.songs.filter { $0.filePath.utf8.elementsEqual(path.utf8) }.map(\.id))
+                }
+            }
+            for rows in [first.songs, again.songs] {
+                XCTAssertEqual(rows.count, 2)
+                XCTAssertTrue(rows.contains { $0.isCueTrack && $0.filePath.utf8.elementsEqual(image.utf8) })
+                XCTAssertTrue(rows.contains { !$0.isCueTrack && $0.filePath.utf8.elementsEqual(plain.utf8) })
+            }
+            XCTAssertEqual(first.songs.first(where: \.isCueTrack)?.id, again.songs.first(where: \.isCueTrack)?.id)
+            XCTAssertEqual(first.songs.first { !$0.isCueTrack }?.id, again.songs.first { !$0.isCueTrack }?.id)
+        }
+    }
+
     /// CUE 分轨里有本机隐藏的(走查拿它们当已有的歌):镜像没变时一行都不交,镜像没了才都不再遇到。
     func testCueTracksIncludingHiddenOnesAreEncounteredWithoutChanges() async throws {
         let cue = Data("""
@@ -861,5 +907,91 @@ final class ConnectorScannerPruneTests: XCTestCase {
         XCTAssertFalse(quotaError.localizedDescription.contains("next month"))
         XCTAssertEqual(d2Tracks.map(\.title), ["North Ridge", "Silver Tide"])
         XCTAssertEqual(d3Tracks.map(\.title), ["Quiet Valley", "Lantern Step"])
+    }
+}
+
+/// 同一个目录里只差 Unicode 写法或大小写的两个文件,重扫时各认各的歌:喜欢、播放次数、歌单都按歌曲 ID 记,
+/// 认错一次就全归了另一个文件。
+final class SpellingTwinIdentityTests: XCTestCase {
+    private struct Folder: MusicSourceConnector {
+        let sourceID = "twins"
+        let supportsSidecarWriting = false
+        func connect() async throws {}
+        func disconnect() async {}
+        func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+        func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+        func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+        func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+    }
+
+    private static let twins = [("/Music/caf\u{E9}.flac", "/Music/cafe\u{301}.flac"), ("/Music/Song.flac", "/Music/song.flac")]
+        .flatMap { [[$0.0, $0.1], [$0.1, $0.0]] }
+
+    /// 列出 `files` 时各接上曲库里哪一首。`indexed` 是同步索引里那一条:两个文件共用一个键,只留得下一个。
+    private func songIDs(_ files: [String], rows: [(String, String)], indexed: (String, String)?) async -> [String?] {
+        let items = files.map {
+            RemoteFileItem(name: ($0 as NSString).lastPathComponent, path: $0, isDirectory: false, size: 8, modifiedDate: nil)
+        }
+        let existing = ScanExistingSongs(
+            rows.map { Song(id: $0.0, title: "Title", fileFormat: .flac, filePath: $0.1, sourceID: "twins") },
+            sourceID: "twins", matchesOriginalPaths: true
+        )
+        let entry = indexed.map {
+            SourceSyncIndexedItem(stableKey: "path:\($0.1.lowercased())", path: $0.1, parentPath: "/Music", isDirectory: false,
+                                  songIDs: [$0.0], size: 8, modifiedDate: nil, revision: nil)
+        }
+        let scanner = ConnectorScanner(connector: Folder(), sourceID: "twins")
+        let siblings = SidecarHintResolver.DirectoryIndex(items)
+        var ids: [String?] = []
+        for item in items {
+            ids.append(await scanner.preferredSongID(for: item, entry: entry, existing: existing, siblings: siblings))
+        }
+        return ids
+    }
+
+    func testANewTwinDoesNotTakeTheSongAlreadyThere() async {
+        for twin in Self.twins {
+            for indexed in [nil, ("liked", twin[0])] {
+                let ids = await songIDs(twin, rows: [("liked", twin[0])], indexed: indexed)
+                XCTAssertEqual(ids, ["liked", nil])
+            }
+        }
+    }
+
+    func testBothTwinsKeepTheirSongsWhicheverTheIndexRemembers() async {
+        for twin in Self.twins {
+            let rows = [("first", twin[0]), ("second", twin[1])]
+            for indexed in rows {
+                let ids = await songIDs(twin, rows: rows, indexed: indexed)
+                XCTAssertEqual(ids, ["first", "second"])
+            }
+        }
+    }
+
+    func testTheFileLeftBehindKeepsItsSongWhenTheIndexRemembersTheDeletedOne() async {
+        for twin in Self.twins {
+            let rows = [("kept", twin[0]), ("deleted", twin[1])]
+            let ids = await songIDs([twin[0]], rows: rows, indexed: rows[1])
+            XCTAssertEqual(ids, ["kept"])
+        }
+    }
+
+    func testAFileRespelledOnTheServerKeepsItsSong() async {
+        for twin in Self.twins {
+            let ids = await songIDs([twin[1]], rows: [("liked", twin[0])], indexed: ("liked", twin[0]))
+            XCTAssertEqual(ids, ["liked"])
+        }
+    }
+
+    func testAFileAtTheOldSpellingDoesNotTakeTheRenamedSongsID() {
+        for twin in Self.twins {
+            let id = { (path: String) in
+                PathSongIdentityPolicy.unoccupiedID(
+                    generatedID: "from-first", path: path, existingPathsByID: ["from-first": twin[1]], collisionID: { "other-\($0)" }
+                )
+            }
+            XCTAssertEqual(id(twin[0]), "other-1")
+            XCTAssertEqual(id(twin[1]), "from-first")
+        }
     }
 }

@@ -232,17 +232,17 @@ actor SynologyScanner {
         let items = try await api.listDirectory(path: path)
         try existing.prepareDirectory(path)
 
-        func physicalSongID(for path: String) -> String {
-            if let id = existing.songID(forOriginalPath: path) { return id }
-            return PathSongIdentityPolicy.unoccupiedID(
-                generatedID: generateID(sourceID: sourceID, path: path), path: path,
-                existingPath: { id in existing.originalFilePath(forID: id) },
-                collisionID: { self.generateID(sourceID: self.sourceID, path: "\(path):file-rename:\($0)") }
-            )
-        }
-
         // Build filename lookup tables for sidecar detection.
         let nameByLowercase = Dictionary(items.map { ($0.name.lowercased(), $0.name) }, uniquingKeysWith: { first, _ in first })
+        // 只差大小写或 Unicode 写法的文件名:这些文件只认字节完全相同的路径,理由见 `ConnectorScanner.preferredSongID`。
+        let twinNames = Set(items.map(\.name).filter { !nameByLowercase[$0.lowercased()]!.utf8.elementsEqual($0.utf8) }.map { $0.lowercased() })
+        func physicalSongID(for path: String) -> String {
+            let hasTwin = !twinNames.isEmpty && twinNames.contains((path as NSString).lastPathComponent.lowercased())
+            if let id = existing.songID(forExactPath: path) ?? (hasTwin ? nil : existing.songID(forOriginalPath: path)) { return id }
+            return PathSongIdentityPolicy.unoccupiedID(
+                generatedID: generateID(sourceID: sourceID, path: path), path: path, existingPath: { existing.originalFilePath(forID: $0) },
+                collisionID: { self.generateID(sourceID: self.sourceID, path: "\(path):file-rename:\($0)") })
+        }
         // 歌词还多一档 `<曲名>.<语言>.vtt` 的命名, 判定要连整个目录一起看。
         // 和上面的字典一样每个目录只建一次, 每首歌只查表。
         let languageTaggedLyrics = LanguageTaggedLyricsIndex(fileNames: items.filter { !$0.isDirectory }.map(\.name))
@@ -307,7 +307,7 @@ actor SynologyScanner {
                     guard !Self.hasSameNameAudio(baseName: baseName, nameByLowercase: nameByLowercase) else { continue }
                     let songID = physicalSongID(for: item.path)
                     encounteredSongIDs.insert(songID)
-                    recordSyncItem(item, parentPath: path, songIDs: [songID], in: &syncIndex)
+                    recordSyncItem(item, parentPath: path, songIDs: [songID], hasTwin: twinNames.contains(item.name.lowercased()), in: &syncIndex)
                     try scanStandaloneVideo(
                         item: item, ext: ext, songID: songID, nameByLowercase: nameByLowercase,
                         languageTaggedLyrics: languageTaggedLyrics, folderCoverPath: folderCoverPath,
@@ -321,16 +321,16 @@ actor SynologyScanner {
                 guard PrimuseConstants.supportedAudioExtensions.contains(ext) || isStem || isSTRM else { continue }
                 // .cue 这一轮没读出来：它切的分轨照旧留着，不当成没了，也不把整轨另算成一首。
                 let retained = cueListing.unreadSheets.isEmpty ? [] : existing.cueTracks(atPath: item.path, sourceID: sourceID)
-                    .filter { $0.cueSheetPath.map(cueListing.unreadSheets.contains) == true }
+                    .filter { (!twinNames.contains(item.name.lowercased()) || $0.filePath.utf8.elementsEqual(item.path.utf8)) && $0.cueSheetPath.map(cueListing.unreadSheets.contains) == true }
                 encounteredSongIDs.formUnion(retained.map(\.id))
-                if let descriptors = cueTracksByAudioPath[item.path], !descriptors.isEmpty {
+                if !cueTracksByAudioPath.isEmpty, let descriptors = cueTracksByAudioPath[Data(item.path.utf8)], !descriptors.isEmpty {
                     let cueSongs = await buildCueSongs(
                         from: item,
                         descriptors: descriptors,
                         lyricCandidates: cueTrackLyricCandidates,
                         cueImageCount: cueTracksByAudioPath.count
                     )
-                    recordSyncItem(item, parentPath: path, songIDs: (cueSongs + retained).map(\.id), in: &syncIndex)
+                    recordSyncItem(item, parentPath: path, songIDs: (cueSongs + retained).map(\.id), hasTwin: twinNames.contains(item.name.lowercased()), in: &syncIndex)
                     for var song in cueSongs {
                         pendingMetadataInspectedSongIDs.insert(song.id)
                         encounteredSongIDs.insert(song.id)
@@ -351,20 +351,20 @@ actor SynologyScanner {
                     continue
                 }
                 if !retained.isEmpty {
-                    recordSyncItem(item, parentPath: path, songIDs: retained.map(\.id), in: &syncIndex)
+                    recordSyncItem(item, parentPath: path, songIDs: retained.map(\.id), hasTwin: twinNames.contains(item.name.lowercased()), in: &syncIndex)
                     continue
                 }
                 if ext == "iso" {
                     if cueListing.invalidDiscPaths.contains(item.path) {
-                        let retained = existing.discTracks(atPath: item.path) ?? []
+                        let retained = (existing.discTracks(atPath: item.path) ?? []).filter { !twinNames.contains(item.name.lowercased()) || $0.filePath.utf8.elementsEqual(item.path.utf8) }
                         encounteredSongIDs.formUnion(retained.map(\.id))
-                        recordSyncItem(item, parentPath: path, songIDs: retained.map(\.id), in: &syncIndex)
+                        recordSyncItem(item, parentPath: path, songIDs: retained.map(\.id), hasTwin: twinNames.contains(item.name.lowercased()), in: &syncIndex)
                     }
                     continue
                 }
                 let songID = physicalSongID(for: item.path)
                 encounteredSongIDs.insert(songID)
-                recordSyncItem(item, parentPath: path, songIDs: [songID], in: &syncIndex)
+                recordSyncItem(item, parentPath: path, songIDs: [songID], hasTwin: twinNames.contains(item.name.lowercased()), in: &syncIndex)
 
                 // Detect sidecar files by name (no download needed)
                 let baseName = (item.name as NSString).deletingPathExtension
@@ -398,7 +398,7 @@ actor SynologyScanner {
                     in: parentDir, nameByLowercase: nameByLowercase
                 )
 
-                let priorForPath = existing.songID(forOriginalPath: item.path).flatMap { existing[$0] }
+                let priorForPath = existing[songID]
                 try existing.checkCatalogFailure()
                 if var old = priorForPath {
                     let sizeSame = old.fileSize == item.size
@@ -412,6 +412,7 @@ actor SynologyScanner {
                         ? STRMRevision.wrapperMatches(songRevision: old.revision, wrapperRevision: nil, wrapperSize: item.size, wrapperModifiedDate: item.modifiedTime)
                         : (sizeSame && mtimeSame)
                     if contentSame {
+                        old.filePath = item.path
                         if old.lastModified == nil, let remoteMtime = item.modifiedTime { old.lastModified = remoteMtime }
                         if !isSTRM, old.revision == nil {
                             old.revision = SynologyFileRevisionPolicy.revision(size: item.size, modifiedDate: item.modifiedTime)
@@ -521,12 +522,11 @@ actor SynologyScanner {
     }
 
     private func recordSyncItem(
-        _ item: SynologyAPI.FileItem,
-        parentPath: String,
-        songIDs: [String],
+        _ item: SynologyAPI.FileItem, parentPath: String,
+        songIDs: [String], hasTwin: Bool = false,
         in index: inout [String: SourceSyncIndexedItem]
     ) {
-        let stableKey = "path:\(item.path.lowercased())"
+        let stableKey = hasTwin ? SourceSyncPathKey.distinct(item.path) : SourceSyncPathKey.plain(item.path)
         index[stableKey] = SourceSyncIndexedItem(
             stableKey: stableKey,
             path: item.path,
@@ -555,7 +555,7 @@ actor SynologyScanner {
     }
 
     private struct CueListing {
-        var tracks: [String: [CueTrackDescriptor]] = [:]
+        var tracks: [Data: [CueTrackDescriptor]] = [:]
         var invalidDiscPaths: Set<String> = [], unreadSheets: Set<String> = []
     }
 
@@ -563,8 +563,7 @@ actor SynologyScanner {
         var result = CueListing()
         let regularItems = items.filter { !$0.isDirectory }
         let siblingNames = regularItems.map(\.name)
-        let filesByName = Dictionary(regularItems.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-
+        let filesByName = Dictionary(regularItems.map { (Data($0.name.utf8), $0) }, uniquingKeysWith: { first, _ in first })
         var externalSheets: [ISOAlbumMetadataPolicy.Sidecar] = []
         let ordered = regularItems.filter {
             PrimuseConstants.supportedVirtualTrackExtensions.contains(($0.name as NSString).pathExtension.lowercased())
@@ -606,7 +605,7 @@ actor SynologyScanner {
             for cueFile in cue.filesForScanning(sheetFileName: cueItem.name) {
                 guard let match = cue.resolveAudioFileName(
                     for: cueFile, sheetFileName: cueItem.name, siblingFileNames: siblingNames
-                ), let audioItem = filesByName[match.fileName.lowercased()] else {
+                ), let audioItem = filesByName[Data(match.fileName.utf8)] else {
                     plog("⚠️ Synology CUE: '\(cueItem.name)' references missing file '\(cueFile.name)'")
                     continue
                 }
@@ -623,7 +622,7 @@ actor SynologyScanner {
 
                 for track in cueFile.tracks where track.type == "AUDIO" && track.startTime != nil {
                     let identity = CueTrackIdentity(sheet: cue, track: track)
-                    result.tracks[audioItem.path, default: []].append(CueTrackDescriptor(
+                    result.tracks[Data(audioItem.path.utf8), default: []].append(CueTrackDescriptor(
                         cuePath: cueItem.path, cueName: cueItem.name,
                         albumTitle: identity.albumTitle, albumPerformer: identity.albumArtist,
                         genre: identity.genre, year: identity.year,
@@ -797,7 +796,7 @@ actor SynologyScanner {
             baseName: baseName, in: parentDir, nameByLowercase: nameByLowercase, languageTagged: languageTaggedLyrics
         )
 
-        let priorForPath = existing.songID(forOriginalPath: item.path).flatMap { existing[$0] }
+        let priorForPath = existing[songID]
         try existing.checkCatalogFailure()
         if var old = priorForPath {
             let sizeSame = old.fileSize == item.size
@@ -805,6 +804,7 @@ actor SynologyScanner {
                 ? abs(old.lastModified!.timeIntervalSince1970 - item.modifiedTime!.timeIntervalSince1970) < 1
                 : true
             if sizeSame && mtimeSame {
+                old.filePath = item.path
                 if old.lastModified == nil, let remoteMtime = item.modifiedTime { old.lastModified = remoteMtime }
                 if let coverRef, old.coverArtFileName != coverRef, !SourceImageCoverPrecedencePolicy.keepsEmbeddedCover(of: old, over: coverRef) { old.coverArtFileName = coverRef }
                 if let lyricsRef, old.lyricsFileName != lyricsRef { old.lyricsFileName = lyricsRef }

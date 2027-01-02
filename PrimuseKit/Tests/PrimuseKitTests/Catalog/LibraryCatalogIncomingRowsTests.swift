@@ -11,6 +11,28 @@ struct LibraryCatalogIncomingRowsTests {
         Song(id: id, title: title, duration: 100, fileFormat: .flac, filePath: "Music/\(id).flac", sourceID: source)
     }
 
+    @Test("A spelling-only path update survives reopening and adding the old name")
+    func renamedSongKeepsItsPathBytes() throws {
+        let temporary = try TemporaryCatalog()
+        let first = "/Music/caf\u{e9}.flac", second = "/Music/cafe\u{301}.flac"
+        var original = Self.song("liked")
+        original.filePath = first
+        try temporary.catalog.apply(upserts: [original])
+        var renamed = original
+        renamed.filePath = second
+        #expect(original != renamed)
+        try temporary.catalog.apply(upserts: [renamed])
+        var extra = Self.song("new")
+        extra.filePath = first
+        try temporary.catalog.apply(upserts: [extra])
+        let reopened = try LibraryCatalog(path: temporary.path)
+        let saved = try #require(try reopened.song(id: original.id))
+        let added = try #require(try reopened.song(id: extra.id))
+        #expect(saved.filePath.utf8.elementsEqual(second.utf8))
+        #expect(added.filePath.utf8.elementsEqual(first.utf8))
+        #expect(saved.dateAdded == original.dateAdded)
+    }
+
     @Test("A source's ids and the title candidates agree with the ordinary reads")
     func readsAgree() throws {
         let temporary = try TemporaryCatalog()

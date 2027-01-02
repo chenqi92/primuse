@@ -49,7 +49,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     private let activeRequests = ConnectionScopedOperationRegistry()
     private var connectionGeneration: ConnectionScopedOperationRegistry.Generation?
     private var verifiedRouteGeneration: UInt64?
-    private var fileSizeCache: [String: Int64] = [:]
+    private var fileSizeCache: [Data: Int64] = [:]
 
     init(
         sourceID: String,
@@ -159,7 +159,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
                 ) {
                 case .accept:
                     for item in items where !item.isDirectory && item.size >= 0 {
-                        fileSizeCache[fileSizeCacheKey(for: item.path)] = item.size
+                        fileSizeCache[pathPolicy.fileSizeCacheKey(for: item.path)] = item.size
                     }
                     return items
                 case .retryFreshConnection:
@@ -487,7 +487,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         } catch {
             throw Self.sourceError(for: error, path: path, isDirectory: false)
         }
-        fileSizeCache[fileSizeCacheKey(for: path)] = Int64(data.count)
+        fileSizeCache[pathPolicy.fileSizeCacheKey(for: path)] = Int64(data.count)
         await invalidateMetadataWritebackCache(for: path)
     }
 
@@ -527,7 +527,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
             throw Self.sourceError(for: error, path: path, isDirectory: false)
         }
 
-        fileSizeCache[fileSizeCacheKey(for: path)] = nil
+        fileSizeCache[pathPolicy.fileSizeCacheKey(for: path)] = nil
         await invalidateMetadataWritebackCache(for: path)
     }
 
@@ -535,7 +535,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         try? FileManager.default.removeItem(
             at: cacheDirectory.appendingPathComponent(Self.cacheFileName(for: path))
         )
-        fileSizeCache[fileSizeCacheKey(for: path)] = nil
+        fileSizeCache[pathPolicy.fileSizeCacheKey(for: path)] = nil
     }
 
     private func removeStagingFileIfPresent(
@@ -569,7 +569,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         } catch {
             throw Self.deletionError(for: error, path: path)
         }
-        fileSizeCache[fileSizeCacheKey(for: path)] = nil
+        fileSizeCache[pathPolicy.fileSizeCacheKey(for: path)] = nil
     }
 
     // MARK: - Sizes
@@ -581,7 +581,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         through dedicatedPool: FTPSessionPool? = nil
     ) async throws -> Int64 {
         try ensureConnected(generation)
-        let cacheKey = fileSizeCacheKey(for: path)
+        let cacheKey = pathPolicy.fileSizeCacheKey(for: path)
         if let cachedSize = fileSizeCache[cacheKey] {
             return cachedSize
         }
@@ -596,7 +596,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
                     return reported
                 }
                 let entries = try await session.list(providerDirectory.isEmpty ? "/" : providerDirectory)
-                guard let entry = entries.first(where: { !$0.isDirectory && $0.name == fileName }) else {
+                guard let entry = FTPPathPolicy.listedFile(named: fileName, in: entries) else {
                     throw SourceError.fileNotFound(path)
                 }
                 guard entry.size >= 0 else {
@@ -610,10 +610,6 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         try ensureConnected(generation)
         fileSizeCache[cacheKey] = size
         return size
-    }
-
-    private func fileSizeCacheKey(for sourcePath: String) -> String {
-        pathPolicy.providerPath(forSourcePath: sourcePath)
     }
 
     // MARK: - Connection scope

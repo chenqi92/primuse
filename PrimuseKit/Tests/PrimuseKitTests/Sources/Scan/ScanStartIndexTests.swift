@@ -247,4 +247,60 @@ struct ScanStartIndexTests {
         #expect(throws: (any Error).self) { try lookup.prepareDirectory("/Music") }
         #expect(throws: (any Error).self) { try lookup.compareTerminalDeletions(encountered: ["x"]) }
     }
+
+    /// 只差 Unicode 写法的两个文件在按路径认歌时是同一个路径,谁都不认;按字节认得出各自的那一首。
+    @Test("a byte-exact path lookup tells Unicode twins apart")
+    func exactPathTellsTwinsApart() {
+        let nfc = "/Music/caf\u{E9}.flac", nfd = "/Music/cafe\u{301}.flac"
+        let rows = [("moved", nfd), ("new", nfc), ("plain", "/Music/a.flac"), ("dup-1", "/Music/dup.flac"), ("dup-2", "/Music/dup.flac")].map {
+            Song(id: $0.0, title: $0.0, fileFormat: .flac, filePath: $0.1, sourceID: Self.source)
+        }
+        var index = ScanStartIndex(sourceID: Self.source, matchesOriginalPaths: true)
+        for song in rows { index.append(song, isLibraryRow: true) }
+        let array = ScanExistingSongs(rows, sourceID: Self.source, matchesOriginalPaths: true)
+        #expect(index.songID(forOriginalPath: nfc) == nil && array.songID(forOriginalPath: nfc) == nil)
+        for lookup in [{ index.songID(forExactPath: $0) }, { array.songID(forExactPath: $0) }] as [(String) -> String?] {
+            #expect(lookup(nfd) == "moved")
+            #expect(lookup(nfc) == "new")
+            #expect(lookup("/Music/a.flac") == "plain")
+            #expect(lookup("/Music/dup.flac") == nil)
+            #expect(lookup("/Music/none.flac") == nil)
+        }
+        // 其中一首改了路径:剩下的那一首按路径又认得出,按字节只认它自己的写法。
+        index.overridePath(id: "new", filePath: "/Music/elsewhere.flac")
+        #expect(index.songID(forOriginalPath: nfc) == "moved")
+        #expect(index.songID(forExactPath: nfc) == nil)
+        #expect(index.songID(forExactPath: nfd) == "moved")
+        #expect(index.songID(forExactPath: "/Music/elsewhere.flac") == "new")
+    }
+
+    /// 服务器换了写法,走查把这首的路径改成新的:`String` 看不出变化,也要记下来。
+    @Test("a spelling-only override replaces the stored path")
+    func spellingOnlyOverrideIsRecorded() {
+        let nfc = "/Music/caf\u{E9}.flac", nfd = "/Music/cafe\u{301}.flac"
+        var index = ScanStartIndex(sourceID: Self.source, matchesOriginalPaths: true)
+        index.append(Song(id: "one", title: "One", fileFormat: .flac, filePath: nfc, sourceID: Self.source), isLibraryRow: true)
+        index.overridePath(id: "one", filePath: nfd)
+        #expect(index.originalFilePath(forID: "one").map { Array($0.utf8) } == Array(nfd.utf8))
+        #expect(index.songID(forExactPath: nfd) == "one")
+        #expect(index.songID(forExactPath: nfc) == nil)
+        #expect(index.songID(forOriginalPath: nfc) == "one")
+    }
+
+    /// 只差大小写或 Unicode 写法的几个文件,平常的键是同一个;各自的键在索引里分得开。
+    @Test("twin files get keys that stay apart in the index")
+    func twinKeysStayApart() {
+        let paths = ["/Music/caf\u{E9}.flac", "/Music/cafe\u{301}.flac", "/Music/CAF\u{C9}.flac"]
+        #expect(Set(paths.map(SourceSyncPathKey.plain)) == ["path:/music/caf\u{E9}.flac"])
+        var index = SourceSyncIndex()
+        for (number, path) in paths.enumerated() {
+            let key = SourceSyncPathKey.distinct(path)
+            index[key] = SourceSyncIndexedItem(stableKey: key, path: path, parentPath: "/Music", isDirectory: false,
+                                               songIDs: ["song-\(number)"], size: 8, modifiedDate: nil, revision: nil)
+        }
+        #expect(index.count == paths.count)
+        for (number, path) in paths.enumerated() {
+            #expect(index[SourceSyncPathKey.distinct(path)]?.songIDs == ["song-\(number)"])
+        }
+    }
 }

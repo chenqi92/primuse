@@ -31,7 +31,8 @@ enum SongFileRenameError: LocalizedError {
 
 enum PathSongIdentityPolicy {
     /// A renamed track retains its ID. A new file placed at its old path
-    /// must not reuse that ID and merge into the renamed track.
+    /// must not reuse that ID and merge into the renamed track. IDs are hashed from the
+    /// path's bytes, so paths are compared the same way: `==` ignores the Unicode spelling.
     static func unoccupiedID(
         generatedID: String,
         path: String,
@@ -50,7 +51,7 @@ enum PathSongIdentityPolicy {
     ) -> String {
         var candidate = generatedID
         var ordinal = 0
-        while let occupiedPath = existingPath(candidate), occupiedPath != path {
+        while let occupiedPath = existingPath(candidate), !occupiedPath.utf8.elementsEqual(path.utf8) {
             ordinal += 1
             candidate = collisionID(ordinal)
         }

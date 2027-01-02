@@ -5109,7 +5109,7 @@ extension MusicLibrary {
         guard let existing else {
             return IncomingRowMerge(row: newSong, change: .appended, serverReplacedArtwork: serverReplacedArtwork)
         }
-        let movesFile = !newSong.filePath.isEmpty && newSong.filePath != existing.filePath
+        let movesFile = !newSong.filePath.isEmpty && !newSong.filePath.utf8.elementsEqual(existing.filePath.utf8)
         // Use the same replacement predicate as server-catalogue
         // merging. Format and CUE-boundary changes must invalidate
         // cached bytes and metadata just like size, mtime or revision

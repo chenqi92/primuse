@@ -12,8 +12,15 @@ extension ConnectorScanner {
     }
 
     func preferredSongID(
-        for item: RemoteFileItem, entry: SourceSyncIndexedItem?, existing: ScanExistingSongs
+        for item: RemoteFileItem, entry: SourceSyncIndexedItem?, existing: ScanExistingSongs,
+        siblings: SidecarHintResolver.DirectoryIndex
     ) -> String? {
+        // 旧索引可能合并过同名文件，甚至只记得已经删除的那首。优先按路径字节取回 ID，
+        // 列表里另有只差写法的文件时不借用对方的 ID。单个文件仍允许服务端改变写法。
+        if !(connector is any StableProviderSongIdentityConnector) {
+            if let id = existing.songID(forExactPath: item.path) { return id }
+            if siblings.hasTwin(ofFileNamed: item.name) { return nil }
+        }
         if let entry, entry.songIDs.count == 1, let id = entry.songIDs.first,
            canReuseIndexedID(id, for: entry, existing: existing), let song = existing[id], !song.isCueTrack {
             return id
@@ -21,19 +28,51 @@ extension ConnectorScanner {
         return existing.songID(forOriginalPath: item.path)
     }
 
+    /// 这个文件在扫描索引里的键:服务器给了编号就用编号;同目录里有只差写法的文件时各用各的。
+    func indexKey(for item: RemoteFileItem, siblings: SidecarHintResolver.DirectoryIndex? = nil) -> String {
+        item.providerID ?? (siblings?.hasTwin(ofFileNamed: item.name) == true
+            ? SourceSyncPathKey.distinct(item.path) : SourceSyncPathKey.plain(item.path))
+    }
+
+    /// 上一份索引里记着这个文件的键。老索引把只差写法的两个文件记在平常的键下,没有各自的就还认那一条。
+    func storedIndexKey(
+        for item: RemoteFileItem, siblings: SidecarHintResolver.DirectoryIndex, in index: some SourceSyncIndexReading
+    ) -> String {
+        let key = indexKey(for: item, siblings: siblings)
+        return item.providerID != nil || index.item(forKey: key) != nil ? key : SourceSyncPathKey.plain(item.path)
+    }
+
+    /// 曲库里只差写法的几首中,这次没列出来的。老索引只记了其中一个,照旧条目清理清不掉另一首。
+    /// 在认领列出来的文件之前算:服务器换了写法的那首随后会被认领回来。
+    func unlistedTwinSongIDs(
+        in directory: String, listed siblings: [RemoteFileItem], existing: ScanExistingSongs
+    ) -> [String] {
+        guard !(connector is any StableProviderSongIdentityConnector) else { return [] }
+        let twins = existing.twinSongs(in: directory)
+        guard !twins.isEmpty else { return [] }
+        let listed = Set(siblings.map { Array($0.path.utf8) })
+        return twins.filter { song in
+            !listed.contains(Array(song.filePath.utf8))
+                && existing[song.id]?.filePath.utf8.elementsEqual(song.filePath.utf8) == true
+        }.map(\.id)
+    }
+
     private struct FileMatch: Hashable {
         let name: String
+        let rawName: Data
         let size: Int64
         let modified: Int64?
         let revision: String?
 
         init?(_ item: SourceSyncIndexedItem) {
             guard !item.isDirectory, item.size > 0, !item.songIDs.isEmpty,
-                  item.path.hasPrefix("/"), item.stableKey == "path:\(item.path.lowercased())",
+                  item.path.hasPrefix("/"),
+                  item.stableKey == SourceSyncPathKey.plain(item.path) || item.stableKey == SourceSyncPathKey.distinct(item.path),
                   let version = CueSheetScanCache.FileVersion(
                     size: item.size, modifiedDate: item.modifiedDate, revision: item.revision
                   ) else { return nil }
             name = item.displayName ?? (item.path as NSString).lastPathComponent
+            rawName = Data(name.utf8)
             size = version.size
             modified = version.modifiedMilliseconds
             revision = version.revision
@@ -51,7 +90,8 @@ extension ConnectorScanner {
         var destinations: [FileMatch: SourceSyncIndexedItem] = [:]
         var ambiguous = Set<FileMatch>()
         for song in upserts.values where !existing.start.contains(song.id) {
-            guard let item = index["path:\(song.filePath.lowercased())"], item.seenEpoch == epoch,
+            guard let item = index[SourceSyncPathKey.distinct(song.filePath)] ?? index[SourceSyncPathKey.plain(song.filePath)],
+                  item.seenEpoch == epoch,
                   item.songIDs.first == song.id, let match = FileMatch(item),
                   item.songIDs.allSatisfy({ upserts[$0] != nil && !existing.start.contains($0) }) else { continue }
             if destinations.updateValue(item, forKey: match) != nil { ambiguous.insert(match) }
@@ -68,7 +108,7 @@ extension ConnectorScanner {
                   original.songIDs.count == target.songIDs.count, original.songIDs.count <= 256,
                   original.songIDs.allSatisfy({ id in
                       guard let pos = existing.start.position(of: id) else { return false }
-                      return existing.start.isLibraryRow(at: pos) && existing.start.paths[pos] == original.path
+                      return existing.start.isLibraryRow(at: pos) && existing.start.paths[pos].utf8.elementsEqual(original.path.utf8)
                           && !removedIDs.contains(id) && upserts[id] == nil
                   }) else { continue }
             byParent[parent, default: []].append(match)
@@ -84,9 +124,9 @@ extension ConnectorScanner {
                 guard let old = originals[match], absent.contains(old.path), var target = destinations[match] else { continue }
                 let previous = Dictionary(grouping: old.songIDs.compactMap(existing.startSong), by: \.cueStartTime)
                 let pairs = target.songIDs.compactMap { newID -> (String, Song)? in
-                    guard let incoming = upserts[newID], incoming.filePath == target.path,
+                    guard let incoming = upserts[newID], incoming.filePath.utf8.elementsEqual(target.path.utf8),
                           let matches = previous[incoming.cueStartTime], matches.count == 1,
-                          let stored = matches.first, stored.filePath == old.path,
+                          let stored = matches.first, stored.filePath.utf8.elementsEqual(old.path.utf8),
                           let moved = movedSong(stored, to: incoming, from: parent) else { return nil }
                     return (newID, moved)
                 }
@@ -111,7 +151,7 @@ extension ConnectorScanner {
     ) throws -> [FileMatch: SourceSyncIndexedItem] {
         let names = Set(targets.keys.map { $0.name[...] })
         let start = existing.start
-        var idsByPath: [String: [String]] = [:]
+        var idsByPath: [Data: [String]] = [:]
         var count = 0
         for i in start.paths.indices {
             if i.isMultiple(of: 1024) { try Task.checkCancellation() }
@@ -119,14 +159,16 @@ extension ConnectorScanner {
             guard let slash = path.lastIndex(of: "/"), names.contains(path[path.index(after: slash)...]) else { continue }
             count += 1
             if count > LibraryScale.maxMaterializedRows { return [:] }
-            idsByPath[path, default: []].append(start.ids[i])
+            idsByPath[Data(path.utf8), default: []].append(start.ids[i])
         }
         var originals: [FileMatch: SourceSyncIndexedItem] = [:]
-        for (path, ids) in idsByPath {
-            let key = "path:\(path.lowercased())"
+        for (bytes, ids) in idsByPath {
+            let path = String(decoding: bytes, as: UTF8.self)
+            let twinKey = SourceSyncPathKey.distinct(path)
+            let key = index.contains(key: twinKey) ? twinKey : SourceSyncPathKey.plain(path)
             let item: SourceSyncIndexedItem
             if let indexed = index[key] {
-                guard indexed.seenEpoch != epoch, indexed.path == path, Set(indexed.songIDs) == Set(ids) else { continue }
+                guard indexed.seenEpoch != epoch, indexed.path.utf8.elementsEqual(path.utf8), Set(indexed.songIDs) == Set(ids) else { continue }
                 item = indexed
             } else {
                 guard let id = ids.first, let row = existing.startSong(id) else { continue }
@@ -243,8 +285,12 @@ extension ConnectorScanner {
     }
 
     func retainedDiscTracks(
-        _ item: RemoteFileItem, priorEntry: SourceSyncIndexedItem?, tracksAtPath: (String) -> [Song]?
+        _ item: RemoteFileItem, priorEntry: SourceSyncIndexedItem?, siblings: SidecarHintResolver.DirectoryIndex,
+        tracksAtPath: (String) -> [Song]?
     ) -> [Song] {
+        if siblings.hasTwin(ofFileNamed: item.name), !(connector is any StableProviderSongIdentityConnector) {
+            return (tracksAtPath(item.path) ?? []).filter { $0.filePath.utf8.elementsEqual(item.path.utf8) }
+        }
         let oldPath = priorEntry?.path ?? item.path
         guard oldPath != item.path, let movedTracks = tracksAtPath(oldPath) else { return tracksAtPath(item.path) ?? [] }
         return movedTracks.map { track in
@@ -258,20 +304,22 @@ extension ConnectorScanner {
     /// 曲库里这张整轨镜像现有的分轨：扫描索引里记着的，不够 `expected` 条再加上路径对得上的。索引可能比曲库旧，
     /// 只看索引会漏掉后来才找到的那一轨；旧版本还会把同一条记两次，只算一条。
     private func storedCueTracks(
-        atPath path: String, entry: SourceSyncIndexedItem?, existing: ScanExistingSongs, expected: Int
+        atPath path: String, entry: SourceSyncIndexedItem?, existing: ScanExistingSongs, exact: Bool, expected: Int
     ) -> [Song] {
         var tracks: [Song] = []
         var known: Set<String> = []
         if let entry {
             for id in entry.songIDs where !known.contains(id) && canReuseIndexedID(id, for: entry, existing: existing) {
-                guard let song = existing[id], song.isCueTrack else { continue }
+                guard let song = existing[id], song.isCueTrack, !exact || song.filePath.utf8.elementsEqual(path.utf8) else { continue }
                 tracks.append(song)
                 known.insert(id)
             }
         }
         guard tracks.count < expected, existing.count > 0,
               !(connector is any StableProviderSongIdentityConnector) else { return tracks }
-        return tracks + existing.cueTracks(atPath: path, sourceID: sourceID).filter { !known.contains($0.id) }
+        return tracks + existing.cueTracks(atPath: path, sourceID: sourceID).filter {
+            !known.contains($0.id) && (!exact || $0.filePath.utf8.elementsEqual(path.utf8))
+        }
     }
 
     /// 没读出来的表切的一条分轨原样留着，只跟上整轨文件现在的路径、大小和版本。
@@ -289,9 +337,10 @@ extension ConnectorScanner {
 
     /// 读出来的 .cue 都没说到这张镜像：曲库里由没读出来的表切的分轨原样留着（见 `UnreadCueSheets.sheetToKeep`）。
     func retainedCueTracks(
-        _ item: RemoteFileItem, sheets: UnreadCueSheets, priorEntry: SourceSyncIndexedItem?, existing: ScanExistingSongs
+        _ item: RemoteFileItem, sheets: UnreadCueSheets, priorEntry: SourceSyncIndexedItem?, existing: ScanExistingSongs, hasTwin: Bool = false
     ) -> [Song] {
-        var tracks = storedCueTracks(atPath: item.path, entry: priorEntry, existing: existing, expected: .max)
+        var tracks = storedCueTracks(atPath: item.path, entry: priorEntry, existing: existing,
+                                    exact: hasTwin && !(connector is any StableProviderSongIdentityConnector), expected: .max)
         if tracks.isEmpty, connector is any StableProviderSongIdentityConnector {
             // 按条目 ID 认文件的源平时不按路径找分轨；扫描索引丢了的时候只剩这一个线索，不找整张就被当成没了。
             for path in Set([item.path, priorEntry?.path ?? item.path]).sorted() {
@@ -309,12 +358,13 @@ extension ConnectorScanner {
 
     /// 照 CUE 重建的分轨接上曲库里原来那一行的 ID（见 `CueTrackRescanPolicy.storedRows`），一个 ID 只给一轨。
     func reuseCueSongIdentities(
-        in incoming: inout [Song], entry: SourceSyncIndexedItem?, existing: ScanExistingSongs, sheets: UnreadCueSheets
+        in incoming: inout [Song], entry: SourceSyncIndexedItem?, existing: ScanExistingSongs, sheets: UnreadCueSheets, hasTwin: Bool = false
     ) {
         guard let image = incoming.first else { return }
         let path = image.filePath
         let storedTracks = storedCueTracks(
-            atPath: path, entry: entry, existing: existing, expected: sheets.isEmpty ? incoming.count : .max
+            atPath: path, entry: entry, existing: existing,
+            exact: hasTwin && !(connector is any StableProviderSongIdentityConnector), expected: sheets.isEmpty ? incoming.count : .max
         )
         let rows = CueTrackRescanPolicy.storedRows(for: incoming, among: storedTracks)
         CueTrackRescanPolicy.shareImageTags(in: &incoming, stored: rows)
