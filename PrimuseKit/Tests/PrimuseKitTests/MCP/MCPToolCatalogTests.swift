@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Testing
 @testable import PrimuseKit
@@ -5,18 +6,25 @@ import Testing
 @Suite("MCP Tool Catalog & Schema Invariants")
 struct MCPToolCatalogTests {
 
-    @Test("Permission tiers progressively unlock the 4 -> 6 -> 8 -> 9 tool surface")
+    @Test("Each permission unlocks only its own tools")
     func permissionTierFiltering() {
         let readOnly = MCPToolCatalog.tools(allowedTiers: [.read]).map(\.name)
-        #expect(readOnly == ["search", "fetch", "get_status", "get_history"])
+        #expect(readOnly == ["search", "fetch", "get_status"])
+
+        let withHistory = MCPToolCatalog.tools(allowedTiers: [.read, .history]).map(\.name)
+        #expect(withHistory == ["search", "fetch", "get_status", "get_history"])
+
+        // Lyrics and folders widen existing tools and add none.
+        #expect(MCPToolCatalog.tools(allowedTiers: [.read, .lyrics, .folders]).map(\.name) == readOnly)
 
         let withPlayback = MCPToolCatalog.tools(allowedTiers: [.read, .playback]).map(\.name)
-        #expect(withPlayback.count == 6)
+        #expect(withPlayback.count == 5)
+        #expect(!withPlayback.contains("get_history"))
         #expect(withPlayback.contains("manage_queue"))
         #expect(withPlayback.contains("control_playback"))
 
         let withCurate = MCPToolCatalog.tools(allowedTiers: [.read, .playback, .curate]).map(\.name)
-        #expect(withCurate.count == 8)
+        #expect(withCurate.count == 7)
         #expect(withCurate.contains("edit_playlist"))
         #expect(withCurate.contains("set_favorite"))
         #expect(!withCurate.contains("manage_app"))
@@ -94,14 +102,27 @@ struct MCPToolCatalogTests {
     func readWriteAnnotationSeparation() {
         for name in MCPToolCatalog.ToolName.allCases {
             let def = MCPToolCatalog.definition(for: name)
-            if name.requiredTier == .read {
+            if name.mutates {
+                #expect(def.annotations.readOnlyHint == false)
+            } else {
                 #expect(def.annotations.readOnlyHint == true)
                 #expect(def.annotations.destructiveHint == false)
                 #expect(def.annotations.openWorldHint == false)
-            } else {
-                #expect(def.annotations.readOnlyHint == false)
             }
         }
+    }
+
+    @Test("Tools that can discard something the user made are marked destructive")
+    func destructiveHints() {
+        let destructive = MCPToolCatalog.ToolName.allCases.filter {
+            MCPToolCatalog.definition(for: $0).annotations.destructiveHint == true
+        }
+        #expect(destructive == [.queue, .playlist, .favorite, .admin])
+        // These can reach the network: streams, DLNA devices and sources.
+        let openWorld = MCPToolCatalog.ToolName.allCases.filter {
+            MCPToolCatalog.definition(for: $0).annotations.openWorldHint == true
+        }
+        #expect(openWorld == [.queue, .playback, .admin])
     }
 
     @Test("Prompt templates render and reject missing required arguments")
@@ -132,7 +153,8 @@ struct MCPToolCatalogTests {
 
         let curl = config.curlTestCommand()
         #expect(curl.contains("http://127.0.0.1:19001/mcp"))
-        #expect(curl.contains("Authorization: Bearer tok_abc123"))
+        #expect(!curl.contains(config.authToken))
+        #expect(curl.contains("Authorization: Bearer"))
         #expect(curl.contains("MCP-Protocol-Version: \(MCPProtocolVersion.latest)"))
         #expect(curl.contains("\"method\":\"ping\""))
 
@@ -215,3 +237,4 @@ struct MCPToolCatalogTests {
         }
     }
 }
+#endif

@@ -1,6 +1,13 @@
+#if os(macOS)
 import Foundation
 
-/// Canonical registry of Primuse's consolidated 8+1 MCP tools, 6 resources, and 4 prompts.
+/// Canonical registry of Primuse's MCP tools. Resources and prompts are in
+/// `MCPToolCatalog+Resources.swift` and `MCPToolCatalog+Prompts.swift`.
+///
+/// Everything here is built for a set of permissions: an option the user has not allowed is left
+/// out of the schema and the description, so a client is never told about data it cannot have.
+/// Hiding an option is not what enforces it; `MCPServerEngine` checks every call.
+///
 /// Uses token-efficient standard MCP JSON Schema (only genuinely required fields in `required`,
 /// single concrete JSON types, `additionalProperties: false`, full 4-way MCP tool annotations,
 /// and `outputSchema` definitions that strictly match encoded `structuredContent` payloads).
@@ -18,8 +25,10 @@ public enum MCPToolCatalog {
 
         public var requiredTier: MCPPermissionTier {
             switch self {
-            case .search, .fetch, .status, .history:
+            case .search, .fetch, .status:
                 return .read
+            case .history:
+                return .history
             case .queue, .playback:
                 return .playback
             case .playlist, .favorite:
@@ -28,22 +37,31 @@ public enum MCPToolCatalog {
                 return .admin
             }
         }
+
+        /// Whether a call can change anything in Primuse.
+        public var mutates: Bool {
+            switch self {
+            case .search, .fetch, .status, .history: return false
+            case .queue, .playback, .playlist, .favorite, .admin: return true
+            }
+        }
     }
 
     public static func tools(allowedTiers: Set<MCPPermissionTier>) -> [MCPToolDefinition] {
         ToolName.allCases.compactMap { name in
             guard name.requiredTier == .read || allowedTiers.contains(name.requiredTier) else { return nil }
-            return definition(for: name)
+            return definition(for: name, access: MCPAccessScope(allowedTiers: allowedTiers))
         }
     }
 
-    public static func definition(for name: ToolName) -> MCPToolDefinition {
+    /// The definition of one tool. `access` defaults to everything, which is the full schema.
+    public static func definition(for name: ToolName, access: MCPAccessScope = .all) -> MCPToolDefinition {
         switch name {
-        case .search: return searchTool
-        case .fetch: return fetchTool
+        case .search: return searchTool(access)
+        case .fetch: return fetchTool(access)
         case .status: return statusTool
         case .history: return historyTool
-        case .queue: return queueTool
+        case .queue: return queueTool(access)
         case .playback: return playbackTool
         case .playlist: return playlistTool
         case .favorite: return favoriteTool
@@ -99,137 +117,172 @@ public enum MCPToolCatalog {
 
     // MARK: - Tool Definitions
 
-    private static let searchTool = MCPToolDefinition(
-        name: ToolName.search.rawValue,
-        title: "Search Primuse Library",
-        description: "Search and filter the aggregated Primuse library (songs, albums, artists, playlists, full-text/pinyin lyrics, audiobooks, podcasts, radio stations, and folders). Returns compact summaries with stable IDs and facet counts. Use fetch for full tracklists or lyrics of a specific item, and get_status for current playback.",
-        inputSchema: objectSchema(
-            properties: [
-                "kind": field(
-                    type: "string",
-                    description: "Entity type to search.",
-                    enumValues: ["song", "album", "artist", "playlist", "book", "podcast", "radio", "folder"]
-                ),
-                "query": field(
-                    type: "string",
-                    description: "Optional free-text search term. Omit when browsing purely by filters."
-                ),
-                "search_lyrics": field(
-                    type: "boolean",
-                    description: "When kind='song', also search full-text and pinyin lyrics index. Default false."
-                ),
-                "filters": objectSchema(
-                    properties: [
-                        "source_id": field(type: "string", description: "Restrict to one source ID from get_status(sections=['sources'])."),
-                        "genre": field(type: "string", description: "Genre filter (case-insensitive substring or exact genre)."),
-                        "artist": field(type: "string", description: "Artist name filter."),
-                        "format": field(type: "string", description: "Audio format such as FLAC, ALAC, DSD, WAV, MP3, AAC, OPUS."),
-                        "min_sample_rate_hz": field(type: "integer", description: "Minimum sample rate in Hz, e.g. 88200 for Hi-Res."),
-                        "downloaded_only": field(type: "boolean", description: "Only locally available or cached audio."),
-                        "liked_only": field(type: "boolean", description: "Only favorited items."),
-                        "unplayed_only": field(type: "boolean", description: "Only songs with zero recorded plays."),
-                        "parent_path": field(type: "string", description: "Directory path when browsing kind='folder'."),
-                    ],
-                    required: [],
-                    description: "Optional structured filters; include only active filter keys."
-                ),
-                "sort": field(
-                    type: "string",
-                    description: "Result sort order. Default 'relevance' with query, 'title' otherwise.",
-                    enumValues: ["relevance", "title", "date_added_desc", "year_desc", "duration_desc"]
-                ),
-                "response_format": field(
-                    type: "string",
-                    description: "Default 'concise' (~40 tokens/item). Pass 'detailed' only when full audio specs or source metadata are needed for every row.",
-                    enumValues: ["concise", "detailed"]
-                ),
-                "limit": field(
-                    type: "integer",
-                    description: "Page size (default 20, hard max 100)."
-                ),
-                "cursor": field(
-                    type: "string",
-                    description: "Opaque pagination cursor from next_cursor. Prefer tightening filters over paging many times."
-                ),
-            ],
-            required: ["kind"]
-        ),
-        outputSchema: objectSchema(
-            properties: [
-                "total_matched": ["type": "integer"],
-                "returned": ["type": "integer"],
-                "has_more": ["type": "boolean"],
-                "next_cursor": ["type": "string"],
-                "facet_summary": ["type": "object"],
-                "items": ["type": "array", "items": itemOutputSchema],
-            ],
-            required: ["total_matched", "returned", "has_more", "items"]
-        ),
-        annotations: MCPToolAnnotations(
-            title: "Search Primuse Library",
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: false
-        )
-    )
+    private static func entityKinds(_ access: MCPAccessScope) -> [String] {
+        MCPEntityKind.allCases.filter { $0 != .folder || access.folders }.map(\.rawValue)
+    }
 
-    private static let fetchTool = MCPToolDefinition(
-        name: ToolName.fetch.rawValue,
-        title: "Fetch Primuse Item Details",
-        description: "Fetch detailed metadata, tracklists, lyrics, playback stats, or similar items for a single entity by ID. Pass id='current' with kind='song' to inspect the currently playing item.",
-        inputSchema: objectSchema(
-            properties: [
-                "kind": field(
-                    type: "string",
-                    description: "Entity kind to inspect.",
-                    enumValues: ["song", "album", "artist", "playlist", "book", "podcast", "radio", "folder"]
-                ),
-                "id": field(
-                    type: "string",
-                    description: "Stable ID from search/get_status, or 'current' for the active track."
-                ),
-                "include": field(
-                    type: "array",
-                    description: "Optional extra sections to expand on demand: tracks, lyrics, stats, similar.",
-                    items: .object(["type": "string", "enum": ["tracks", "lyrics", "stats", "similar"]])
-                ),
-                "limit": field(
-                    type: "integer",
-                    description: "Max nested tracks/similar items to return (default 20, max 100)."
-                ),
-                "cursor": field(
-                    type: "string",
-                    description: "Opaque pagination cursor for nested track lists."
-                ),
-            ],
-            required: ["kind", "id"]
-        ),
-        outputSchema: objectSchema(
-            properties: [
-                "id": ["type": "string"],
-                "uri": ["type": "string"],
-                "kind": ["type": "string"],
-                "title": ["type": "string"],
-                "subtitle": ["type": "string"],
-                "metadata": ["type": "object"],
-                "lyrics": ["type": "string"],
-                "lyrics_truncated": ["type": "boolean"],
-                "tracks": ["type": "array", "items": itemOutputSchema],
-                "tracks_total": ["type": "integer"],
-                "tracks_next_cursor": ["type": "string"],
-                "similar": ["type": "array", "items": itemOutputSchema],
-            ],
-            required: ["id", "uri", "kind", "title", "metadata"]
-        ),
-        annotations: MCPToolAnnotations(
-            title: "Fetch Primuse Item Details",
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: false
+    private static func searchFilters(_ access: MCPAccessScope) -> MCPJSONValue {
+        var properties: [String: MCPJSONValue] = [
+            "source_id": field(type: "string", description: "Restrict to one source ID from get_status(sections=['sources'])."),
+            "genre": field(type: "string", description: "Genre filter (case-insensitive substring or exact genre)."),
+            "artist": field(type: "string", description: "Artist name filter."),
+            "format": field(type: "string", description: "Audio format such as FLAC, ALAC, DSD, WAV, MP3, AAC, OPUS."),
+            "min_sample_rate_hz": field(type: "integer", description: "Minimum sample rate in Hz, e.g. 88200 for Hi-Res."),
+            "downloaded_only": field(type: "boolean", description: "Only locally available or cached audio."),
+            "liked_only": field(type: "boolean", description: "Only favorited items."),
+        ]
+        if access.history {
+            properties["unplayed_only"] = field(type: "boolean", description: "Only songs with zero recorded plays.")
+        }
+        if access.folders {
+            properties["parent_path"] = field(type: "string", description: "Directory path when browsing kind='folder'.")
+        }
+        return objectSchema(
+            properties: properties,
+            required: [],
+            description: "Optional structured filters; include only active filter keys."
         )
-    )
+    }
+
+    private static func searchDescription(_ access: MCPAccessScope) -> String {
+        var covered = ["songs", "albums", "artists", "playlists"]
+        if access.lyrics { covered.append("full-text/pinyin lyrics") }
+        covered += ["audiobooks", "podcasts", "radio stations"]
+        if access.folders { covered.append("folders") }
+        let details = access.lyrics ? "full tracklists or lyrics" : "full tracklists"
+        return "Search and filter the aggregated Primuse library (\(covered.joined(separator: ", "))). "
+            + "Returns compact summaries with stable IDs and facet counts. Apple Music content and hidden playlists are never included. "
+            + "Use fetch for \(details) of a specific item, and get_status for current playback."
+    }
+
+    private static func searchTool(_ access: MCPAccessScope) -> MCPToolDefinition {
+        var properties: [String: MCPJSONValue] = [
+            "kind": field(type: "string", description: "Entity type to search.", enumValues: entityKinds(access)),
+            "query": field(
+                type: "string",
+                description: "Optional free-text search term. Omit when browsing purely by filters."
+            ),
+            "filters": searchFilters(access),
+            "sort": field(
+                type: "string",
+                description: "Result sort order. Default 'relevance' with query, 'title' otherwise.",
+                enumValues: ["relevance", "title", "date_added_desc", "year_desc", "duration_desc"]
+            ),
+            "response_format": field(
+                type: "string",
+                description: "Default 'concise' (~40 tokens/item). Pass 'detailed' only when full audio specs or source metadata are needed for every row.",
+                enumValues: ["concise", "detailed"]
+            ),
+            "limit": field(
+                type: "integer",
+                description: "Page size (default 20, hard max 100)."
+            ),
+            "cursor": field(
+                type: "string",
+                description: "Opaque pagination cursor from next_cursor. Prefer tightening filters over paging many times."
+            ),
+        ]
+        if access.lyrics {
+            properties["search_lyrics"] = field(
+                type: "boolean",
+                description: "When kind='song', also search full-text and pinyin lyrics index. Default false."
+            )
+        }
+        return MCPToolDefinition(
+            name: ToolName.search.rawValue,
+            title: "Search Primuse Library",
+            description: searchDescription(access),
+            inputSchema: objectSchema(properties: properties, required: ["kind"]),
+            outputSchema: objectSchema(
+                properties: [
+                    "total_matched": ["type": "integer"],
+                    "returned": ["type": "integer"],
+                    "has_more": ["type": "boolean"],
+                    "next_cursor": ["type": "string"],
+                    "facet_summary": ["type": "object"],
+                    "items": ["type": "array", "items": itemOutputSchema],
+                ],
+                required: ["total_matched", "returned", "has_more", "items"]
+            ),
+            annotations: MCPToolAnnotations(
+                title: "Search Primuse Library",
+                readOnlyHint: true,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false
+            )
+        )
+    }
+
+    private static func fetchIncludes(_ access: MCPAccessScope) -> [MCPFetchInclude] {
+        MCPFetchInclude.allCases.filter { include in
+            switch include {
+            case .lyrics: return access.lyrics
+            case .stats: return access.history
+            case .tracks, .similar: return true
+            }
+        }
+    }
+
+    private static func fetchTool(_ access: MCPAccessScope) -> MCPToolDefinition {
+        let includes = fetchIncludes(access).map(\.rawValue)
+        var details = ["detailed metadata", "tracklists"]
+        if access.lyrics { details.append("lyrics") }
+        if access.history { details.append("playback stats") }
+        details.append("similar items")
+        var outputs: [String: MCPJSONValue] = [
+            "id": ["type": "string"],
+            "uri": ["type": "string"],
+            "kind": ["type": "string"],
+            "title": ["type": "string"],
+            "subtitle": ["type": "string"],
+            "metadata": ["type": "object"],
+            "tracks": ["type": "array", "items": itemOutputSchema],
+            "tracks_total": ["type": "integer"],
+            "tracks_next_cursor": ["type": "string"],
+            "similar": ["type": "array", "items": itemOutputSchema],
+        ]
+        if access.lyrics {
+            outputs["lyrics"] = ["type": "string"]
+            outputs["lyrics_truncated"] = ["type": "boolean"]
+        }
+        return MCPToolDefinition(
+            name: ToolName.fetch.rawValue,
+            title: "Fetch Primuse Item Details",
+            description: "Fetch \(details.joined(separator: ", ")) for a single entity by ID. Pass id='current' with kind='song' to inspect the currently playing item.",
+            inputSchema: objectSchema(
+                properties: [
+                    "kind": field(type: "string", description: "Entity kind to inspect.", enumValues: entityKinds(access)),
+                    "id": field(
+                        type: "string",
+                        description: "Stable ID from search/get_status, or 'current' for the active track."
+                    ),
+                    "include": field(
+                        type: "array",
+                        description: "Optional extra sections to expand on demand: \(includes.joined(separator: ", ")).",
+                        items: .object(["type": "string", "enum": .array(includes.map { .string($0) })])
+                    ),
+                    "limit": field(
+                        type: "integer",
+                        description: "Max nested tracks/similar items to return (default 20, max 100)."
+                    ),
+                    "cursor": field(
+                        type: "string",
+                        description: "Opaque pagination cursor for nested track lists."
+                    ),
+                ],
+                required: ["kind", "id"]
+            ),
+            outputSchema: objectSchema(properties: outputs, required: ["id", "uri", "kind", "title", "metadata"]),
+            annotations: MCPToolAnnotations(
+                title: "Fetch Primuse Item Details",
+                readOnlyHint: true,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false
+            )
+        )
+    }
 
     private static let statusTool = MCPToolDefinition(
         name: ToolName.status.rawValue,
@@ -312,60 +365,65 @@ public enum MCPToolCatalog {
         )
     )
 
-    private static let queueTool = MCPToolDefinition(
-        name: ToolName.queue.rawValue,
-        title: "Play Media or Modify Queue",
-        description: "Start playback of specific songs, albums, artists, playlists, audiobooks, podcasts, radio stations, genres, song radio, or shuffled library, or modify the upcoming queue (play_next, append, remove, clear_upcoming). Never deletes media files. Use control_playback for transport controls like pause, seek, volume, or shuffle.",
-        inputSchema: objectSchema(
-            properties: [
-                "action": field(
-                    type: "string",
-                    description: "Queue mutation to perform.",
-                    enumValues: ["play_now", "play_next", "append", "remove", "clear_upcoming"]
-                ),
-                "target_type": field(
-                    type: "string",
-                    description: "Media target type for play_now/play_next/append/remove. Omit for clear_upcoming.",
-                    enumValues: ["song", "album", "artist", "playlist", "smart_playlist", "book", "podcast", "radio", "genre", "song_radio", "shuffle_library"]
-                ),
-                "ids": field(
-                    type: "array",
-                    description: "Stable IDs (or genre/artist name for genre/artist targets) obtained from search.",
-                    items: .object(["type": "string"])
-                ),
-                "shuffled": field(
-                    type: "boolean",
-                    description: "Whether to shuffle when starting play_now."
-                ),
-                "start_index": field(
-                    type: "integer",
-                    description: "Optional 0-based start track index inside the target queue."
-                ),
-                "output_udn": field(
-                    type: "string",
-                    description: "Optional DLNA renderer UDN from get_status(sections=['outputs']), or 'local' for this device."
-                ),
-            ],
-            required: ["action"]
-        ),
-        outputSchema: objectSchema(
-            properties: [
-                "action": ["type": "string"],
-                "affected_count": ["type": "integer"],
-                "summary": ["type": "string"],
-                "playback": ["type": "object"],
-                "warnings": ["type": "array", "items": ["type": "string"]],
-            ],
-            required: ["action", "affected_count", "summary", "playback", "warnings"]
-        ),
-        annotations: MCPToolAnnotations(
+    private static func queueTool(_ access: MCPAccessScope) -> MCPToolDefinition {
+        let targets = MCPQueueTargetType.allCases.filter { $0 != .songRadio || access.history }
+        return MCPToolDefinition(
+            name: ToolName.queue.rawValue,
             title: "Play Media or Modify Queue",
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: false
+            description: "Start playback of specific songs, albums, artists, playlists, audiobooks, podcasts, radio stations, genres, or shuffled library, or modify the upcoming queue (play_next, append, remove, clear_upcoming). Never deletes media files. Use control_playback for transport controls like pause, seek, volume, or shuffle.",
+            inputSchema: objectSchema(
+                properties: [
+                    "action": field(
+                        type: "string",
+                        description: "Queue mutation to perform.",
+                        enumValues: ["play_now", "play_next", "append", "remove", "clear_upcoming"]
+                    ),
+                    "target_type": field(
+                        type: "string",
+                        description: "Media target type for play_now/play_next/append/remove. Omit for clear_upcoming.",
+                        enumValues: targets.map(\.rawValue)
+                    ),
+                    "ids": field(
+                        type: "array",
+                        description: "Stable IDs (or genre/artist name for genre/artist targets) obtained from search.",
+                        items: .object(["type": "string"])
+                    ),
+                    "shuffled": field(
+                        type: "boolean",
+                        description: "Whether to shuffle when starting play_now."
+                    ),
+                    "start_index": field(
+                        type: "integer",
+                        description: "Optional 0-based start track index inside the target queue."
+                    ),
+                    "output_udn": field(
+                        type: "string",
+                        description: "Optional DLNA renderer UDN from get_status(sections=['outputs']), or 'local' for this device."
+                    ),
+                ],
+                required: ["action"]
+            ),
+            outputSchema: objectSchema(
+                properties: [
+                    "action": ["type": "string"],
+                    "affected_count": ["type": "integer"],
+                    "summary": ["type": "string"],
+                    "playback": ["type": "object"],
+                    "warnings": ["type": "array", "items": ["type": "string"]],
+                ],
+                required: ["action", "affected_count", "summary", "playback", "warnings"]
+            ),
+            annotations: MCPToolAnnotations(
+                title: "Play Media or Modify Queue",
+                readOnlyHint: false,
+                // play_now replaces the queue; remove and clear_upcoming drop entries.
+                destructiveHint: true,
+                idempotentHint: false,
+                // Plays network radio, podcasts and server streams, and can send audio to a DLNA device.
+                openWorldHint: true
+            )
         )
-    )
+    }
 
     private static let playbackTool = MCPToolDefinition(
         name: ToolName.playback.rawValue,
@@ -424,16 +482,18 @@ public enum MCPToolCatalog {
         annotations: MCPToolAnnotations(
             title: "Control Playback State",
             readOnlyHint: false,
+            // Transport and volume changes lose nothing the user made.
             destructiveHint: false,
             idempotentHint: false,
-            openWorldHint: false
+            // Can start a network stream or send audio to a DLNA device.
+            openWorldHint: true
         )
     )
 
     private static let playlistTool = MCPToolDefinition(
         name: ToolName.playlist.rawValue,
         title: "Create or Edit User Playlist",
-        description: "Create a local playlist or edit an editable user playlist (append, remove, reorder, pin, unpin, update_meta). Server-mirrored playlists are read-only and rejected cleanly. Never deletes audio files or entire playlists; removed items are returned in removed_song_ids for recovery.",
+        description: "Create a local playlist or edit an editable user playlist (append, remove, reorder, pin, unpin, update_meta). Server-mirrored playlists, playlists linked to a server, and built-in lists such as Liked Songs are read-only and rejected cleanly. Nothing is ever written to a server. Never deletes audio files or entire playlists; removed items are returned in removed_song_ids for recovery.",
         inputSchema: objectSchema(
             properties: [
                 "action": field(
@@ -476,7 +536,8 @@ public enum MCPToolCatalog {
         annotations: MCPToolAnnotations(
             title: "Create or Edit User Playlist",
             readOnlyHint: false,
-            destructiveHint: false,
+            // Removes songs, and overwrites order, name and description.
+            destructiveHint: true,
             idempotentHint: false,
             openWorldHint: false
         )
@@ -485,7 +546,7 @@ public enum MCPToolCatalog {
     private static let favoriteTool = MCPToolDefinition(
         name: ToolName.favorite.rawValue,
         title: "Set Favorite State",
-        description: "Idempotently set the liked/favorite state of a song, album, or artist. Pass target_type='song' and id='current' to like or unlike the currently playing track.",
+        description: "Idempotently set the liked/favorite state of a song, album, or artist. Pass target_type='song' and id='current' to like or unlike the currently playing track. Rejected when Primuse would pass the favorite on to a connected server.",
         inputSchema: objectSchema(
             properties: [
                 "target_type": field(
@@ -495,7 +556,7 @@ public enum MCPToolCatalog {
                 ),
                 "id": field(
                     type: "string",
-                    description: "Song ID (or 'current'), album ID, or artist ID/name."
+                    description: "Song ID (or 'current'), album ID, or artist ID or exact name."
                 ),
                 "liked": field(
                     type: "boolean",
@@ -516,7 +577,8 @@ public enum MCPToolCatalog {
         annotations: MCPToolAnnotations(
             title: "Set Favorite State",
             readOnlyHint: false,
-            destructiveHint: false,
+            // liked=false removes a favorite the user made.
+            destructiveHint: true,
             idempotentHint: true,
             openWorldHint: false
         )
@@ -535,7 +597,8 @@ public enum MCPToolCatalog {
                 ),
                 "setting_id": field(
                     type: "string",
-                    description: "Whitelisted setting ID from get_status(sections=['settings']) when action='set_setting'."
+                    description: "Writable setting ID for set_setting.",
+                    enumValues: MCPAdminRequest.writableSettingIDs.sorted()
                 ),
                 "bool_value": field(
                     type: "boolean",
@@ -559,185 +622,11 @@ public enum MCPToolCatalog {
         annotations: MCPToolAnnotations(
             title: "Manage Primuse Settings or Scan",
             readOnlyHint: false,
-            destructiveHint: false,
+            // Overwrites the user's setting.
+            destructiveHint: true,
             idempotentHint: true,
             openWorldHint: true
         )
     )
-
-    // MARK: - Resources
-
-    public static let resources: [MCPResourceDefinition] = [
-        MCPResourceDefinition(
-            uri: "primuse://playback/now-playing",
-            name: "now_playing",
-            title: "Now Playing",
-            description: "Current playback state, active track/episode/station, progress, modes, and output device."
-        ),
-        MCPResourceDefinition(
-            uri: "primuse://playback/queue",
-            name: "playback_queue",
-            title: "Playback Queue",
-            description: "Bounded snapshot of the current and upcoming playback queue."
-        ),
-        MCPResourceDefinition(
-            uri: "primuse://library/overview",
-            name: "library_overview",
-            title: "Library Overview",
-            description: "Catalog readiness and counts across music, spoken word, podcasts, albums, artists, playlists, and radio."
-        ),
-        MCPResourceDefinition(
-            uri: "primuse://sources",
-            name: "music_sources",
-            title: "Music Sources",
-            description: "Configured local, NAS, cloud, and media server sources with credentials redacted."
-        ),
-        MCPResourceDefinition(
-            uri: "primuse://playlists",
-            name: "playlists",
-            title: "Playlists",
-            description: "Summary list of local, smart, and mirrored playlists."
-        ),
-        MCPResourceDefinition(
-            uri: "primuse://listening/summary/recent",
-            name: "recent_listening_summary",
-            title: "Recent Listening Summary",
-            description: "Recent week listening totals and top tracks."
-        ),
-    ]
-
-    public static let resourceTemplates: [MCPResourceTemplate] = [
-        MCPResourceTemplate(
-            uriTemplate: "primuse://song/{id}",
-            name: "song_detail",
-            title: "Song Detail",
-            description: "Read metadata and playback statistics for a song ID or 'current'."
-        ),
-        MCPResourceTemplate(
-            uriTemplate: "primuse://album/{id}",
-            name: "album_detail",
-            title: "Album Detail",
-            description: "Read metadata for an album by stable album ID."
-        ),
-        MCPResourceTemplate(
-            uriTemplate: "primuse://artist/{id}",
-            name: "artist_detail",
-            title: "Artist Detail",
-            description: "Read metadata and counts for an artist by stable artist ID."
-        ),
-        MCPResourceTemplate(
-            uriTemplate: "primuse://playlist/{id}",
-            name: "playlist_detail",
-            title: "Playlist Detail",
-            description: "Read metadata for a local, smart, or server-mirrored playlist."
-        ),
-        MCPResourceTemplate(
-            uriTemplate: "primuse://book/{id}",
-            name: "book_detail",
-            title: "Audiobook Detail",
-            description: "Read metadata for a spoken-word audiobook."
-        ),
-        MCPResourceTemplate(
-            uriTemplate: "primuse://podcast/{id}",
-            name: "podcast_detail",
-            title: "Podcast Detail",
-            description: "Read metadata for a podcast show or episode."
-        ),
-        MCPResourceTemplate(
-            uriTemplate: "primuse://radio/{id}",
-            name: "radio_detail",
-            title: "Radio Station Detail",
-            description: "Read metadata for a configured radio station."
-        ),
-        MCPResourceTemplate(
-            uriTemplate: "primuse://folder/{id}",
-            name: "folder_detail",
-            title: "Folder Detail",
-            description: "Read tracks in a source folder using '<source_id>::<path>'."
-        ),
-    ]
-
-    // MARK: - Prompts
-
-    public static let prompts: [MCPPromptDefinition] = [
-        MCPPromptDefinition(
-            name: "curate_mood_playlist",
-            title: "Curate Mood Playlist",
-            description: "Build a cohesive playlist from the user's own Primuse library for a requested mood or scenario, proposing candidates before creating the playlist.",
-            arguments: [
-                MCPPromptArgument(name: "mood", description: "Target mood, activity, or theme (e.g. 'late-night acoustic focus').", required: true),
-                MCPPromptArgument(name: "track_count", description: "Approximate number of songs to select (default 20).", required: false),
-            ]
-        ),
-        MCPPromptDefinition(
-            name: "audiophile_audit",
-            title: "Audiophile Library Audit",
-            description: "Inspect the library read-only to highlight Hi-Res highlights, lossy albums, and unplayed tracks.",
-            arguments: [
-                MCPPromptArgument(name: "genre", description: "Optional genre to focus the audit on.", required: false),
-            ]
-        ),
-        MCPPromptDefinition(
-            name: "nightly_listening_brief",
-            title: "Now Playing Liner Notes",
-            description: "Explain the background, recording context, and lyrical themes of the currently playing song or album.",
-            arguments: []
-        ),
-        MCPPromptDefinition(
-            name: "listening_retrospective",
-            title: "Listening Retrospective",
-            description: "Summarize recent listening patterns and suggest neglected albums from the library that match the user's taste.",
-            arguments: [
-                MCPPromptArgument(name: "range", description: "Time window: today, week, month, or year (default 'month').", required: false),
-            ]
-        ),
-    ]
-
-    public static func renderPrompt(name: String, arguments: [String: String]) throws -> (description: String, messages: [MCPPromptMessage]) {
-        switch name {
-        case "curate_mood_playlist":
-            let mood = arguments["mood"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let mood, !mood.isEmpty else {
-                throw MCPToolError.invalidArgument("Missing required prompt argument 'mood'.")
-            }
-            let count = arguments["track_count"] ?? "20"
-            return (
-                "Curate a mood playlist from the Primuse library",
-                [MCPPromptMessage(text: """
-                    Curate a \(count)-track playlist from my Primuse library matching the mood/scenario: "\(mood)".
-                    1. Call get_history(view='top_artists', range='month') and search(kind='song', ...) with targeted filters and optional search_lyrics=true to gather candidates (including unplayed gems).
-                    2. Present the proposed track order with brief reasons first.
-                    3. Only call edit_playlist(action='create', ...) after I confirm, or if I already asked you to save it immediately.
-                    """)]
-            )
-        case "audiophile_audit":
-            let genreClause = arguments["genre"].flatMap { $0.isEmpty ? nil : " focusing on genre '\($0)'" } ?? ""
-            return (
-                "Read-only audiophile library audit",
-                [MCPPromptMessage(text: """
-                    Run a read-only audit of my Primuse library\(genreClause).
-                    Use get_status(sections=['library', 'sources']) and search(kind='song', ...) with format/sample-rate/unplayed filters to summarize Hi-Res coverage, lossy tracks worth upgrading, and unplayed albums. Do not make any mutations.
-                    """)]
-            )
-        case "nightly_listening_brief":
-            return (
-                "Background brief for the currently playing track",
-                [MCPPromptMessage(text: """
-                    Inspect what is currently playing in Primuse using get_status(sections=['playback']) and fetch(kind='song', id='current', include=['lyrics', 'stats', 'similar']).
-                    Give concise liner notes covering the track, album, artist context, audio format, and lyrical themes.
-                    """)]
-            )
-        case "listening_retrospective":
-            let range = arguments["range"] ?? "month"
-            return (
-                "Listening retrospective",
-                [MCPPromptMessage(text: """
-                    Review my Primuse listening habits for range='\(range)' using get_history (summary, top_artists, top_albums, top_songs).
-                    Summarize notable shifts and recommend 3-5 unplayed or neglected albums from my own library via search.
-                    """)]
-            )
-        default:
-            throw MCPToolError.notFound("Unknown prompt '\(name)'.")
-        }
-    }
 }
+#endif

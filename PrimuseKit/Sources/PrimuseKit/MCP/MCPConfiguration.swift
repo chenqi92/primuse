@@ -1,14 +1,69 @@
+#if os(macOS)
 import Foundation
 import Security
 
-/// Coarse permission tiers controlling which MCP tools are exposed and executable.
+/// Permissions controlling which MCP tools and data are exposed.
+///
+/// Every case except `read` is independent and off until the user turns it on: none of them
+/// implies another. `history`, `lyrics` and `folders` widen what the read tools may return;
+/// `playback`, `curate` and `admin` unlock tools that change something.
 public enum MCPPermissionTier: String, Codable, CaseIterable, Hashable, Sendable {
     case read
+    /// Listening history, play counts, last-played dates, resume positions, and anything derived from them.
+    case history
+    /// Lyric text, and searching inside lyrics.
+    case lyrics
+    /// Folder names and file paths, browsing by folder, and matching a search against a path.
+    case folders
     case playback
     case curate
     case admin
 
     public var isDefaultAllowed: Bool { self == .read }
+}
+
+/// The sensitive data one request may draw on, fixed when the request is accepted.
+///
+/// It travels with the request so the bridge never has to ask which permissions are on. The
+/// default grants nothing: a request built without it is treated as having no sensitive access.
+public struct MCPAccessScope: Codable, Equatable, Hashable, Sendable {
+    public var history: Bool
+    public var lyrics: Bool
+    public var folders: Bool
+
+    public static let none = MCPAccessScope()
+    public static let all = MCPAccessScope(history: true, lyrics: true, folders: true)
+
+    public init(history: Bool = false, lyrics: Bool = false, folders: Bool = false) {
+        self.history = history
+        self.lyrics = lyrics
+        self.folders = folders
+    }
+
+    public init(allowedTiers: Set<MCPPermissionTier>) {
+        self.init(
+            history: allowedTiers.contains(.history),
+            lyrics: allowedTiers.contains(.lyrics),
+            folders: allowedTiers.contains(.folders)
+        )
+    }
+
+    public var tiers: Set<MCPPermissionTier> {
+        var granted = Set<MCPPermissionTier>()
+        if history { granted.insert(.history) }
+        if lyrics { granted.insert(.lyrics) }
+        if folders { granted.insert(.folders) }
+        return granted
+    }
+
+    /// Throws when `required` needs a sensitive permission this request was not given.
+    public func authorize(_ required: Set<MCPPermissionTier>, subject: String) throws {
+        let granted = tiers
+        for tier in [MCPPermissionTier.history, .lyrics, .folders]
+        where required.contains(tier) && !granted.contains(tier) {
+            throw MCPToolError.permissionDenied(subject: subject, tier: tier)
+        }
+    }
 }
 
 /// Configuration for the local Streamable HTTP MCP server.
@@ -43,6 +98,15 @@ public struct MCPServerConfiguration: Codable, Equatable, Sendable {
 
     public func allows(_ tier: MCPPermissionTier) -> Bool {
         tier == .read || allowedTiers.contains(tier)
+    }
+
+    public var accessScope: MCPAccessScope { MCPAccessScope(allowedTiers: allowedTiers) }
+
+    /// Whether replacing this configuration with `next` takes something away from connected clients.
+    public func isNarrowed(by next: MCPServerConfiguration) -> Bool {
+        (isEnabled && !next.isEnabled)
+            || authToken != next.authToken
+            || !allowedTiers.isSubset(of: next.allowedTiers)
     }
 
     public static func sanitizedPort(_ raw: Int) -> UInt16 {
@@ -90,17 +154,17 @@ public struct MCPServerConfiguration: Codable, Equatable, Sendable {
         return text
     }
 
-    /// Ready-to-run `curl` command verifying connectivity, auth, and protocol handshake.
+    /// Prompt in the terminal so the copied command and shell history contain no credential.
     public func curlTestCommand(actualPort: UInt16? = nil) -> String {
         let url = endpointURL(actualPort: actualPort)
-        let escapedToken = authToken.replacingOccurrences(of: "'", with: "'\\''")
         return """
-        curl -sS -X POST '\(url)' \\
-          -H 'Authorization: Bearer \(escapedToken)' \\
-          -H 'Content-Type: application/json' \\
-          -H 'Accept: application/json, text/event-stream' \\
-          -H 'MCP-Protocol-Version: \(MCPProtocolVersion.latest)' \\
-          -d '{"jsonrpc":"2.0","id":1,"method":"ping"}'
+        (printf 'Primuse MCP token: ' >&2 && IFS= read -rs token && printf '\\n' >&2 && \\
+          printf 'Authorization: Bearer %s\\n' "$token" | \\
+          curl -q -sS --noproxy '*' -X POST '\(url)' -H @- \\
+            -H 'Content-Type: application/json' \\
+            -H 'Accept: application/json, text/event-stream' \\
+            -H 'MCP-Protocol-Version: \(MCPProtocolVersion.latest)' \\
+            -d '{"jsonrpc":"2.0","id":1,"method":"ping"}')
         """
     }
 }
@@ -113,6 +177,8 @@ public enum MCPToolErrorCode: String, Codable, Hashable, Sendable {
     case invalidArgument = "INVALID_ARGUMENT"
     case permissionDenied = "PERMISSION_DENIED"
     case readOnlyMirrorPlaylist = "READ_ONLY_MIRROR_PLAYLIST"
+    case serverWriteBlocked = "SERVER_WRITE_BLOCKED"
+    case contentNotShared = "CONTENT_NOT_SHARED"
     case passthroughUnsupported = "PASSTHROUGH_UNSUPPORTED"
     case outputUnavailable = "OUTPUT_UNAVAILABLE"
     case sourceUnavailable = "SOURCE_UNAVAILABLE"
@@ -139,10 +205,51 @@ public struct MCPToolError: Error, Equatable, Sendable {
     }
 
     public static func permissionDenied(tool: String, tier: MCPPermissionTier) -> MCPToolError {
+        permissionDenied(subject: "Tool '\(tool)'", tier: tier)
+    }
+
+    public static func permissionDenied(subject: String, tier: MCPPermissionTier) -> MCPToolError {
         MCPToolError(
             code: .permissionDenied,
-            message: "Tool '\(tool)' requires the '\(tier.rawValue)' permission tier, which is currently disabled.",
+            message: "\(subject) requires the '\(tier.rawValue)' permission, which is currently turned off.",
             hint: "Ask the user to enable the '\(tier.rawValue)' permission in Primuse Settings > MCP."
+        )
+    }
+
+    /// The user turned something off while the request was running, so its result is withheld.
+    public static func permissionsChanged(mayHaveApplied: Bool) -> MCPToolError {
+        MCPToolError(
+            code: .permissionDenied,
+            message: mayHaveApplied
+                ? "Permissions changed while this request was running. The change may already have been applied, but its result is withheld."
+                : "Permissions changed while this request was running, so its result is withheld.",
+            hint: "List the available tools again before retrying."
+        )
+    }
+
+    public static func serverDisabled() -> MCPToolError {
+        MCPToolError(
+            code: .unavailable,
+            message: "The Primuse MCP server is turned off.",
+            hint: "Ask the user to turn it on in Primuse Settings > MCP."
+        )
+    }
+
+    /// An edit that Primuse would pass on to a connected server or write next to files on one.
+    public static func serverWriteBlocked(_ message: String) -> MCPToolError {
+        MCPToolError(
+            code: .serverWriteBlocked,
+            message: message,
+            hint: "MCP only changes data kept in Primuse. Ask the user to make this change in the app."
+        )
+    }
+
+    /// Something is loaded in the player that Primuse does not share with MCP clients.
+    public static func contentNotShared(_ message: String) -> MCPToolError {
+        MCPToolError(
+            code: .contentNotShared,
+            message: message,
+            hint: "Pausing and stopping still work. Start something else with manage_queue(action='play_now'), or ask the user to continue in the app."
         )
     }
 
@@ -208,7 +315,7 @@ public enum MCPCursorCodec {
         }
         guard let data = Data(base64Encoded: base64),
               let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              payload.o >= 0 else {
+              payload.o >= 0, payload.o <= Int(Int32.max) else {
             throw MCPToolError.invalidArgument(
                 "Invalid pagination cursor.",
                 hint: "Omit cursor to start from the first page or reuse the exact next_cursor from the previous response."
@@ -217,3 +324,4 @@ public enum MCPCursorCodec {
         return payload.o
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// Supported Model Context Protocol revisions, ordered newest first.
@@ -387,7 +388,6 @@ public struct MCPInvocationRecord: Codable, Equatable, Identifiable, Sendable {
     public let durationMilliseconds: Int
     public let succeeded: Bool
     public let errorCode: String?
-    public let summary: String?
 
     public init(
         id: UUID = UUID(),
@@ -395,8 +395,7 @@ public struct MCPInvocationRecord: Codable, Equatable, Identifiable, Sendable {
         toolName: String,
         durationMilliseconds: Int,
         succeeded: Bool,
-        errorCode: String? = nil,
-        summary: String? = nil
+        errorCode: String? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -404,7 +403,6 @@ public struct MCPInvocationRecord: Codable, Equatable, Identifiable, Sendable {
         self.durationMilliseconds = durationMilliseconds
         self.succeeded = succeeded
         self.errorCode = errorCode
-        self.summary = summary
     }
 }
 
@@ -443,3 +441,4 @@ public struct MCPPromptMessage: Codable, Equatable, Sendable {
         self.content = .text(text)
     }
 }
+#endif

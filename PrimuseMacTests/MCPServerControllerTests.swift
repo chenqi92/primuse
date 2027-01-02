@@ -35,63 +35,185 @@ final class MCPServerControllerTests: XCTestCase {
         }
     }
 
-    func testDefaultsPersistencePermissionTiersAndTokenRotation() {
-        let suiteName = "MCPServerControllerTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
-            XCTFail("Could not create isolated UserDefaults suite")
-            return
-        }
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+    func testConsentStaysLocalAndLegacyPreferencesDoNotGrantAccess() throws {
+        let suite = "MCPServerControllerTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "primuse.mcp.server.enabled")
+        defaults.set(["read", "admin", "history"], forKey: MCPServerController.tiersDefaultsKey)
+        let controller = MCPServerController(
+            defaults: defaults,
+            tokenReader: { XCTFail("No keychain lookup before consent"); return nil },
+            tokenWriter: { _ in XCTFail("No keychain write before consent"); return false }
+        )
+        controller.attach(bridge: StubBridge())
+        controller.setTier(.admin, enabled: true)
+        controller.rotateToken()
+        XCTAssertFalse(controller.isEnabled)
+        XCTAssertEqual(controller.serverState, .stopped)
+        XCTAssertEqual(controller.allowedTiers, [.read])
+        XCTAssertTrue(controller.clientConfigJSON.isEmpty)
+        XCTAssertTrue(controller.curlTestCommand.isEmpty)
+        controller.setPort(80)
+        XCTAssertEqual(controller.port, MCPServerConfiguration.minConfigurablePort)
+        controller.setPort(99_999)
+        XCTAssertEqual(controller.port, UInt16.max)
+    }
 
+    func testKeychainFailuresKeepServerOffAcrossRestart() throws {
+        let suite = "MCPServerControllerTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = MCPServerController(defaults: defaults, tokenReader: { nil }, tokenWriter: { _ in false })
+        controller.attach(bridge: StubBridge())
+        controller.enableWithConsent()
+        XCTAssertFalse(controller.isEnabled)
+        XCTAssertTrue(controller.authToken.isEmpty)
+        guard case .failed = controller.serverState else { return XCTFail("Expected storage error") }
+
+        defaults.set(true, forKey: MCPServerController.consentKey)
+        defaults.set(["history"], forKey: MCPServerController.tiersDefaultsKey)
+        let missing = MCPServerController(defaults: defaults, tokenReader: { nil }, tokenWriter: { _ in false })
+        XCTAssertFalse(missing.isEnabled)
+        XCTAssertEqual(missing.allowedTiers, [.read])
+        XCTAssertFalse(defaults.bool(forKey: MCPServerController.consentKey))
+
+        defaults.set(true, forKey: MCPServerController.consentKey)
+        let previous = MCPServerController(defaults: defaults, tokenReader: { "prior" }, tokenWriter: { _ in false })
+        previous.rotateToken()
+        XCTAssertFalse(previous.isEnabled)
+        XCTAssertTrue(previous.authToken.isEmpty)
+        XCTAssertFalse(defaults.bool(forKey: MCPServerController.consentKey))
+    }
+
+    func testConsentRevocationAndRotationOverLoopback() async throws {
+        let suite = "MCPServerControllerTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         var storedToken: String?
         let controller = MCPServerController(
             defaults: defaults,
             tokenReader: { storedToken },
-            tokenWriter: { storedToken = $0 }
+            tokenWriter: { storedToken = $0; return true }
         )
+        controller.attach(bridge: StubBridge())
+        controller.setPort(try freeLoopbackPort())
+        let url = try XCTUnwrap(URL(string: controller.endpointURL))
+        let client = URLSession(configuration: .ephemeral)
+        defer {
+            controller.disable()
+            client.invalidateAndCancel()
+        }
+        func waitForListener() async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while controller.serverState != .running(port: controller.port) {
+                if ContinuousClock.now >= deadline { throw URLError(.timedOut) }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        func post(_ method: String, token: String, sessionID: String? = nil, endpoint: URL? = nil) async throws -> (HTTPURLResponse, Data) {
+            var request = URLRequest(url: endpoint ?? url, timeoutInterval: 2)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": method])
+            let (data, response) = try await client.data(for: request)
+            return (try XCTUnwrap(response as? HTTPURLResponse), data)
+        }
 
-        XCTAssertFalse(controller.isEnabled)
-        XCTAssertEqual(controller.port, MCPServerConfiguration.defaultPort)
+        controller.enableWithConsent()
+        try await waitForListener()
+        let firstToken = try XCTUnwrap(storedToken)
+        XCTAssertFalse(firstToken.isEmpty)
         XCTAssertEqual(controller.allowedTiers, [.read])
-        XCTAssertEqual(controller.activeToolCount, 4)
-        XCTAssertNotNil(storedToken)
-        XCTAssertEqual(controller.authToken, storedToken)
+        XCTAssertEqual(controller.activeToolCount, 3)
+        XCTAssertTrue(controller.clientConfigJSON.contains("Bearer \(firstToken)"))
+        let initial = try await post("tools/list", token: firstToken)
+        XCTAssertEqual(initial.0.statusCode, 200)
+        XCTAssertFalse(String(decoding: initial.1, as: UTF8.self).contains("\"get_history\""))
 
-        // Read tier cannot be disabled; playback/curate/admin toggle cleanly.
-        controller.setTier(.read, enabled: false)
-        XCTAssertTrue(controller.isTierEnabled(.read))
-        controller.setTier(.playback, enabled: true)
-        XCTAssertEqual(controller.activeToolCount, 6)
-        controller.setTier(.curate, enabled: true)
-        XCTAssertEqual(controller.activeToolCount, 8)
-        controller.setTier(.admin, enabled: true)
-        XCTAssertEqual(controller.activeToolCount, 9)
+        controller.setTier(.history, enabled: true)
+        try await waitForListener()
+        let expanded = try await post("tools/list", token: firstToken)
+        XCTAssertTrue(String(decoding: expanded.1, as: UTF8.self).contains("\"get_history\""))
+        let restored = MCPServerController(defaults: defaults, tokenReader: { storedToken }, tokenWriter: { _ in false })
+        XCTAssertTrue(restored.isEnabled)
+        XCTAssertEqual(restored.port, controller.port)
+        XCTAssertEqual(restored.allowedTiers, [.read, .history])
+        XCTAssertEqual(restored.authToken, firstToken)
 
-        // Port clamps into valid unprivileged TCP range.
-        controller.setPort(80)
-        XCTAssertEqual(controller.port, MCPServerConfiguration.minConfigurablePort)
-        controller.setPort(19200)
-        XCTAssertEqual(controller.port, 19200)
-
-        let previousToken = controller.authToken
+        controller.setTier(.history, enabled: false)
+        controller.setTier(.history, enabled: true)
+        controller.setTier(.history, enabled: false)
+        try await waitForListener()
+        let reduced = try await post("tools/list", token: firstToken)
+        XCTAssertFalse(String(decoding: reduced.1, as: UTF8.self).contains("\"get_history\""))
+        let opened = try await post("initialize", token: firstToken)
+        let session = try XCTUnwrap(opened.0.value(forHTTPHeaderField: "Mcp-Session-Id"))
         controller.rotateToken()
-        XCTAssertNotEqual(controller.authToken, previousToken)
-        XCTAssertEqual(storedToken, controller.authToken)
-        XCTAssertEqual(controller.activeSessionCount, 0)
-        XCTAssertTrue(controller.clientConfigJSON.contains("http://127.0.0.1:19200/mcp"))
-        XCTAssertTrue(controller.clientConfigJSON.contains("Bearer \(controller.authToken)"))
-        XCTAssertTrue(controller.curlTestCommand.contains("http://127.0.0.1:19200/mcp"))
-        XCTAssertTrue(controller.curlTestCommand.contains("Bearer \(controller.authToken)"))
+        try await waitForListener()
+        let fresh = try XCTUnwrap(storedToken)
+        XCTAssertNotEqual(firstToken, fresh)
+        let stale = try await post("ping", token: firstToken)
+        XCTAssertEqual(stale.0.statusCode, 401)
+        let expired = try await post("ping", token: fresh, sessionID: session)
+        XCTAssertEqual(expired.0.statusCode, 404)
+        let accepted = try await post("ping", token: fresh)
+        XCTAssertEqual(accepted.0.statusCode, 200)
+        controller.setTier(.admin, enabled: true)
+        controller.disable()
+        XCTAssertFalse(defaults.bool(forKey: MCPServerController.consentKey))
+        XCTAssertTrue(controller.recentInvocations.isEmpty)
+        XCTAssertTrue(controller.clientConfigJSON.isEmpty)
+        XCTAssertEqual(controller.allowedTiers, [.read])
+        try await Task.sleep(for: .milliseconds(100))
+        do {
+            _ = try await post("ping", token: fresh)
+            XCTFail("The listener remained active after revocation")
+        } catch let error as URLError {
+            XCTAssertTrue([.cannotConnectToHost, .networkConnectionLost].contains(error.code))
+        }
+        controller.enableWithConsent()
+        try await waitForListener()
+        let revoked = try await post("ping", token: fresh)
+        XCTAssertEqual(revoked.0.statusCode, 401)
+        XCTAssertEqual(controller.allowedTiers, [.read])
 
-        // Re-instantiating loads persisted port, tiers, and token.
-        let reloaded = MCPServerController(
-            defaults: defaults,
-            tokenReader: { storedToken },
-            tokenWriter: { storedToken = $0 }
-        )
-        XCTAssertEqual(reloaded.port, 19200)
-        XCTAssertEqual(reloaded.allowedTiers, Set(MCPPermissionTier.allCases))
-        XCTAssertEqual(reloaded.authToken, controller.authToken)
+        // Changing the listening port must retire the old endpoint even after several
+        // access changes that reused the original socket.
+        controller.setPort(try freeLoopbackPort())
+        try await waitForListener()
+        let moved = try XCTUnwrap(URL(string: controller.endpointURL))
+        XCTAssertNotEqual(moved, url)
+        let relocated = try await post("ping", token: controller.authToken, endpoint: moved)
+        XCTAssertEqual(relocated.0.statusCode, 200)
+        do {
+            _ = try await post("ping", token: controller.authToken)
+            XCTFail("Old port was still accepting clients")
+        } catch let error as URLError {
+            XCTAssertTrue([.cannotConnectToHost, .networkConnectionLost].contains(error.code))
+        }
+    }
+
+    private func freeLoopbackPort() throws -> Int {
+        let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard socket >= 0 else { throw URLError(.cannotConnectToHost) }
+        defer { Darwin.close(socket) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        try withUnsafeMutablePointer(to: &address) { pointer in
+            try pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                guard Darwin.bind(socket, $0, length) == 0, getsockname(socket, $0, &length) == 0 else {
+                    throw URLError(.cannotConnectToHost)
+                }
+            }
+        }
+        return Int(UInt16(bigEndian: address.sin_port))
     }
 
     func testSettingsCatalogRegistersMacOnlyMCPPage() {

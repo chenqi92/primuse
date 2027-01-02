@@ -1,3 +1,4 @@
+#if os(macOS)
 import CryptoKit
 import Foundation
 import Network
@@ -122,12 +123,12 @@ public enum MCPHTTPRequestParser {
 
     private static func decodeChunkedBody(_ data: Data) throws -> (body: Data, consumed: Int)? {
         let crlf = Data([0x0D, 0x0A])
+        guard data.count <= maxBodyBytes * 2 else { throw ParseError.bodyTooLarge }
         var cursor = data.startIndex
         var output = Data()
 
         while true {
             guard let lineRange = data.range(of: crlf, in: cursor..<data.endIndex) else {
-                if data.count > maxBodyBytes * 2 { throw ParseError.bodyTooLarge }
                 return nil
             }
             let sizeLineData = data[cursor..<lineRange.lowerBound]
@@ -153,7 +154,7 @@ public enum MCPHTTPRequestParser {
                 }
                 return nil
             }
-            guard output.count + chunkSize <= maxBodyBytes else { throw ParseError.bodyTooLarge }
+            guard chunkSize <= maxBodyBytes - output.count else { throw ParseError.bodyTooLarge }
             let chunkEnd = data.index(cursor, offsetBy: chunkSize, limitedBy: data.endIndex)
             guard let chunkEnd else { return nil }
             let trailingCRLFEnd = data.index(chunkEnd, offsetBy: 2, limitedBy: data.endIndex)
@@ -252,6 +253,7 @@ public final class MCPLocalHTTPServer: @unchecked Sendable {
     private var requestedPort: UInt16
     private var boundPort: UInt16 = 0
     private var isWantingRun = false
+    private var isChangingAccess = false
 
     private final class ActiveClient {
         let id = UUID()
@@ -289,23 +291,32 @@ public final class MCPLocalHTTPServer: @unchecked Sendable {
     public func start(port: UInt16? = nil, authToken: String? = nil) {
         queue.async { [self] in
             if let authToken { authorizer.updateToken(authToken) }
+            isChangingAccess = false
             if let port, port != requestedPort {
                 requestedPort = port
-                if listener != nil {
-                    stopListenerOnly()
-                }
+                retryWorkItem?.cancel()
+                retryWorkItem = nil
+                restartMachine.stop()
+                stopListenerOnly()
             }
             isWantingRun = true
-            guard listener == nil else { return }
+            if listener != nil {
+                if boundPort != 0 { publishState(.running(port: boundPort)) }
+                return
+            }
             if case .startListener(let generation) = restartMachine.start() {
                 startListenerOnQueue(generation: generation)
             }
         }
     }
 
-    public func updateAuthToken(_ token: String) {
+    /// Keep the exclusive loopback bind while revoking all connections. Rebinding the
+    /// same port immediately can race the kernel closing the previous connections.
+    public func pauseForAccessChange() {
         queue.async { [self] in
-            authorizer.updateToken(token)
+            isChangingAccess = true
+            publishState(.starting)
+            for id in Array(activeConnections.keys) { finishClient(id) }
         }
     }
 
@@ -364,7 +375,7 @@ public final class MCPLocalHTTPServer: @unchecked Sendable {
             boundPort = port
             _ = restartMachine.listenerReady(generation: generation)
             startIPv6CompanionListener(port: port)
-            publishState(.running(port: port))
+            if !isChangingAccess { publishState(.running(port: port)) }
         case .failed(let error):
             if Self.isAddressInUse(error) {
                 failImmediately(message: "Port \(requestedPort) is already in use.")
@@ -489,7 +500,7 @@ public final class MCPLocalHTTPServer: @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
-        guard activeConnections.count < Self.maxConnections else {
+        guard isWantingRun, !isChangingAccess, activeConnections.count < Self.maxConnections else {
             connection.cancel()
             return
         }
@@ -817,3 +828,4 @@ public final class MCPLocalHTTPServer: @unchecked Sendable {
         }
     }
 }
+#endif

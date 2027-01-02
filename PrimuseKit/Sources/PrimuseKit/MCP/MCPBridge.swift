@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 // MARK: - Search & Fetch DTOs
@@ -81,6 +82,7 @@ public struct MCPSearchRequest: Codable, Equatable, Sendable {
     public var responseFormat: MCPResponseFormat
     public var limit: Int
     public var offset: Int
+    public var access: MCPAccessScope
 
     public init(
         kind: MCPEntityKind,
@@ -90,7 +92,8 @@ public struct MCPSearchRequest: Codable, Equatable, Sendable {
         sort: MCPSearchSort? = nil,
         responseFormat: MCPResponseFormat = .concise,
         limit: Int = MCPBounds.defaultPageLimit,
-        offset: Int = 0
+        offset: Int = 0,
+        access: MCPAccessScope = .none
     ) {
         self.kind = kind
         self.query = query
@@ -100,6 +103,15 @@ public struct MCPSearchRequest: Codable, Equatable, Sendable {
         self.responseFormat = responseFormat
         self.limit = MCPBounds.clampedLimit(limit)
         self.offset = max(0, offset)
+        self.access = access
+    }
+
+    /// Throws, naming the option, when this search asks for something `access` does not cover.
+    public func authorizeOptions() throws {
+        if searchLyrics { try access.authorize([.lyrics], subject: "search_lyrics=true") }
+        if filters?.unplayedOnly == true { try access.authorize([.history], subject: "filters.unplayed_only") }
+        if kind == .folder { try access.authorize([.folders], subject: "kind='folder'") }
+        if filters?.parentPath != nil { try access.authorize([.folders], subject: "filters.parent_path") }
     }
 }
 
@@ -192,7 +204,7 @@ public struct MCPSearchResponse: Codable, Equatable, Sendable {
         self.totalMatched = totalMatched
         self.returned = items.count
         let nextOffset = offset + items.count
-        self.hasMore = nextOffset < totalMatched
+        self.hasMore = !items.isEmpty && nextOffset < totalMatched
         self.nextCursor = self.hasMore ? MCPCursorCodec.encode(offset: nextOffset) : nil
         self.facetSummary = facetSummary
         self.items = items
@@ -214,19 +226,29 @@ public struct MCPFetchRequest: Codable, Equatable, Sendable {
     public var include: Set<MCPFetchInclude>
     public var limit: Int
     public var offset: Int
+    public var access: MCPAccessScope
 
     public init(
         kind: MCPEntityKind,
         id: String,
         include: Set<MCPFetchInclude> = [],
         limit: Int = MCPBounds.defaultPageLimit,
-        offset: Int = 0
+        offset: Int = 0,
+        access: MCPAccessScope = .none
     ) {
         self.kind = kind
         self.id = id
         self.include = include
         self.limit = MCPBounds.clampedLimit(limit)
         self.offset = max(0, offset)
+        self.access = access
+    }
+
+    /// Throws, naming the option, when this fetch asks for something `access` does not cover.
+    public func authorizeOptions() throws {
+        if include.contains(.lyrics) { try access.authorize([.lyrics], subject: "include=['lyrics']") }
+        if include.contains(.stats) { try access.authorize([.history], subject: "include=['stats']") }
+        if kind == .folder { try access.authorize([.folders], subject: "kind='folder'") }
     }
 }
 
@@ -307,6 +329,8 @@ public struct MCPPlaybackStateSnapshot: Codable, Equatable, Sendable {
     public var activeOutputName: String
     public var activeOutputUDN: String?
     public var sleepTimerRemainingSeconds: Int?
+    /// Set when something is loaded that MCP does not describe; `currentItem` is nil then.
+    public var contentNotice: String?
 
     enum CodingKeys: String, CodingKey {
         case isPlaying = "is_playing"
@@ -323,6 +347,7 @@ public struct MCPPlaybackStateSnapshot: Codable, Equatable, Sendable {
         case activeOutputName = "active_output_name"
         case activeOutputUDN = "active_output_udn"
         case sleepTimerRemainingSeconds = "sleep_timer_remaining_seconds"
+        case contentNotice = "content_notice"
     }
 
     public init(
@@ -339,7 +364,8 @@ public struct MCPPlaybackStateSnapshot: Codable, Equatable, Sendable {
         outputMode: String = "effects",
         activeOutputName: String = "Local",
         activeOutputUDN: String? = nil,
-        sleepTimerRemainingSeconds: Int? = nil
+        sleepTimerRemainingSeconds: Int? = nil,
+        contentNotice: String? = nil
     ) {
         self.isPlaying = isPlaying
         self.isLoading = isLoading
@@ -355,6 +381,7 @@ public struct MCPPlaybackStateSnapshot: Codable, Equatable, Sendable {
         self.activeOutputName = activeOutputName
         self.activeOutputUDN = activeOutputUDN
         self.sleepTimerRemainingSeconds = sleepTimerRemainingSeconds
+        self.contentNotice = contentNotice
     }
 }
 
@@ -416,7 +443,8 @@ public struct MCPLibraryOverview: Codable, Equatable, Sendable {
     public var ambient: Int
     public var albums: Int
     public var artists: Int
-    public var genres: Int
+    /// Nil when the count would include content MCP does not share.
+    public var genres: Int?
     public var playlists: Int
     public var radioStations: Int
 
@@ -437,7 +465,7 @@ public struct MCPLibraryOverview: Codable, Equatable, Sendable {
         ambient: Int = 0,
         albums: Int = 0,
         artists: Int = 0,
-        genres: Int = 0,
+        genres: Int? = nil,
         playlists: Int = 0,
         radioStations: Int = 0
     ) {
@@ -657,6 +685,7 @@ public struct MCPQueueRequest: Codable, Equatable, Sendable {
     public var shuffled: Bool?
     public var startIndex: Int?
     public var outputUDN: String?
+    public var access: MCPAccessScope
 
     public init(
         action: MCPQueueAction,
@@ -664,7 +693,8 @@ public struct MCPQueueRequest: Codable, Equatable, Sendable {
         ids: [String] = [],
         shuffled: Bool? = nil,
         startIndex: Int? = nil,
-        outputUDN: String? = nil
+        outputUDN: String? = nil,
+        access: MCPAccessScope = .none
     ) {
         self.action = action
         self.targetType = targetType
@@ -672,6 +702,7 @@ public struct MCPQueueRequest: Codable, Equatable, Sendable {
         self.shuffled = shuffled
         self.startIndex = startIndex
         self.outputUDN = outputUDN
+        self.access = access
     }
 }
 
@@ -872,6 +903,14 @@ public enum MCPAdminAction: String, Codable, CaseIterable, Hashable, Sendable {
 }
 
 public struct MCPAdminRequest: Codable, Equatable, Sendable {
+    // Keep this list independent of settings available to Siri and other in-app actions.
+    public static let writableSettingIDs: Set<String> = [
+        "playback.gapless", "playback.crossfade", "playback.previousRestarts", "playback.queueKeepsOrder",
+        "playback.keepAlbums", "playback.skipLeadingSilence", "playback.skipTrailingSilence", "playback.replayGain",
+        "lyrics.tapToSeek", "lyrics.blurInactive", "lyrics.interludeDots", "appearance.volumeBar",
+        "appearance.playerAlbumInSubtitle", "library.showRowNumbers",
+    ]
+
     public var action: MCPAdminAction
     public var settingID: String?
     public var boolValue: Bool?
@@ -916,3 +955,4 @@ public protocol MCPBridge: Sendable {
     func setFavorite(_ request: MCPFavoriteRequest) async throws -> MCPFavoriteResponse
     func performAdmin(_ request: MCPAdminRequest) async throws -> MCPAdminResponse
 }
+#endif

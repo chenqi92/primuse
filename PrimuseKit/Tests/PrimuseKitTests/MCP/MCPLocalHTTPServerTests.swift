@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Network
 import Testing
@@ -77,6 +78,11 @@ struct MCPLocalHTTPServerTests {
         // Incomplete chunked body returns .incomplete instead of throwing.
         let partial = chunkedWire.prefix(chunkedWire.count - 5)
         #expect(try MCPHTTPRequestParser.parse(Data(partial)) == .incomplete)
+        let tooLarge = Data("POST /mcp HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n".utf8)
+            + Data(String(MCPHTTPRequestParser.maxBodyBytes + 1, radix: 16).utf8) + Data("\r\n".utf8)
+        #expect(throws: MCPHTTPRequestParser.ParseError.bodyTooLarge) {
+            try MCPHTTPRequestParser.parse(tooLarge)
+        }
     }
 
     @Test("Bearer authorizer enforces constant-time match and brute-force lockout")
@@ -376,3 +382,4 @@ struct MCPLocalHTTPServerTests {
         }
     }
 }
+#endif

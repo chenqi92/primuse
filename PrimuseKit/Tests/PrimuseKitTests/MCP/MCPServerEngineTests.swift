@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Testing
 @testable import PrimuseKit
@@ -129,6 +130,34 @@ private actor MockMCPBridge: MCPBridge {
 
 @Suite("MCP Server Engine")
 struct MCPServerEngineTests {
+
+    @Test("Paging cannot reuse an empty page or overflow the next offset")
+    func paginationBoundaries() throws {
+        let page = MCPSearchResponse(totalMatched: 70_000, items: [], offset: 5_000)
+        #expect(!page.hasMore)
+        #expect(page.nextCursor == nil)
+        #expect(throws: MCPToolError.self) {
+            try MCPCursorCodec.decode(MCPCursorCodec.encode(offset: .max))
+        }
+    }
+
+    @Test("The activity list contains no request text or library data")
+    func privateCallHistory() async throws {
+        let engine = MCPServerEngine(bridge: MockMCPBridge(), configuration: MCPServerConfiguration(isEnabled: true))
+        let response = try #require(await engine.handle(MCPJSONRPCRequest(
+            id: .int(55), method: "tools/call",
+            params: ["name": "search", "arguments": ["kind": "song", "query": "private request"]]
+        )))
+        let result = try #require(try response.result?.decode(MCPCallToolResult.self))
+        #expect(!result.isError)
+        let records = await engine.recentInvocations()
+        #expect(records.count == 1)
+        let log = String(decoding: try JSONEncoder().encode(records), as: UTF8.self)
+        #expect(log.contains("search"))
+        #expect(!log.contains("private request"))
+        #expect(!log.contains("Kind of Blue"))
+        #expect(!log.contains("song-1"))
+    }
 
     @Test("Initialize negotiates version, creates session, and tracks lifecycle")
     func sessionLifecycle() async throws {
@@ -284,11 +313,11 @@ struct MCPServerEngineTests {
         )
 
         let listResp = try #require(await engine.handle(MCPJSONRPCRequest(id: .int(30), method: "resources/list")))
-        #expect(listResp.result?["resources"]?.arrayValue?.count == 6)
+        #expect(listResp.result?["resources"]?.arrayValue?.count == MCPToolCatalog.resources.count - 1)
 
         let templatesResp = try #require(await engine.handle(MCPJSONRPCRequest(id: .int(33), method: "resources/templates/list")))
         let templates = try #require(templatesResp.result?["resourceTemplates"]?.arrayValue)
-        #expect(templates.count == MCPEntityKind.allCases.count)
+        #expect(templates.count == MCPEntityKind.allCases.count - 1)
         #expect(templates.contains(where: { $0["uriTemplate"] == .string("primuse://song/{id}") }))
 
         let readNamed = try #require(await engine.handle(MCPJSONRPCRequest(
@@ -313,7 +342,7 @@ struct MCPServerEngineTests {
         let bridge = MockMCPBridge()
         let engine = MCPServerEngine(
             bridge: bridge,
-            configuration: MCPServerConfiguration(isEnabled: true, allowedTiers: [.read])
+            configuration: MCPServerConfiguration(isEnabled: true, allowedTiers: [.read, .lyrics])
         )
 
         let initPayload = Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#.utf8)
@@ -359,3 +388,4 @@ struct MCPServerEngineTests {
         #expect(pingAfterClear.statusCode == 404)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// Outcome of routing an HTTP MCP payload through `MCPServerEngine`.
@@ -35,6 +36,10 @@ public actor MCPServerEngine {
     private let bridge: any MCPBridge
     private let onActivity: (@Sendable (MCPInvocationRecord?, Int) -> Void)?
     private var configuration: MCPServerConfiguration
+    /// Goes up whenever an update takes a permission away, turns the server off or replaces the token.
+    private var revocationCount = 0
+    // A revoke followed by a re-grant must still invalidate the original request.
+    private var lastRevoked: [MCPPermissionTier: Int] = [:]
     private var sessions: [String: SessionState] = [:]
     private var invocations: [MCPInvocationRecord] = []
 
@@ -49,6 +54,14 @@ public actor MCPServerEngine {
     }
 
     public func updateConfiguration(_ configuration: MCPServerConfiguration) {
+        if self.configuration.isNarrowed(by: configuration) {
+            revocationCount += 1
+            let invalidateAll = !configuration.isEnabled || self.configuration.authToken != configuration.authToken
+            for tier in MCPPermissionTier.allCases where invalidateAll || !configuration.allows(tier) {
+                lastRevoked[tier] = revocationCount
+            }
+            clearAllSessions()
+        }
         self.configuration = configuration
     }
 
@@ -139,14 +152,22 @@ public actor MCPServerEngine {
                 )
                 return MCPHTTPDispatchResult(statusCode: 400, body: encodeJSON(err))
             }
+            let revocationsAtStart = revocationCount
             var responses: [MCPJSONRPCResponse] = []
             var createdSessionID: String?
             var negotiatedVersion: String?
             for req in batch {
+                guard !Task.isCancelled, revocationCount == revocationsAtStart else { break }
                 let outcome = await dispatchRequest(req, now: now)
                 if let newSession = outcome.createdSessionID { createdSessionID = newSession }
                 if let version = outcome.negotiatedVersion { negotiatedVersion = version }
                 if let response = outcome.response { responses.append(response) }
+            }
+            // An early answer may hold data the user stopped sharing while a later request ran.
+            if revocationCount != revocationsAtStart {
+                responses = responses.map { response in
+                    MCPJSONRPCResponse(id: response.id, error: Self.rpcError(.permissionsChanged(mayHaveApplied: true)))
+                }
             }
             if responses.isEmpty {
                 return MCPHTTPDispatchResult(
@@ -235,7 +256,7 @@ public actor MCPServerEngine {
                     "version": .string(configuration.serverVersion),
                 ],
                 "instructions": .string(
-                    "Primuse local music library and player MCP server. Start with search to find stable IDs, fetch for details/lyrics, and get_status for current playback."
+                    "Primuse local music library and player MCP server. Start with search to find stable IDs, fetch for \(configuration.allows(.lyrics) ? "details/lyrics" : "details"), and get_status for current playback. Apple Music content and hidden playlists are never shared."
                 ),
             ]
             return DispatchOutcome(
@@ -272,7 +293,7 @@ public actor MCPServerEngine {
             )
 
         case "resources/list":
-            let encoded = (try? MCPJSONValue.fromEncodable(MCPToolCatalog.resources)) ?? .array([])
+            let encoded = (try? MCPJSONValue.fromEncodable(MCPToolCatalog.resources(allowedTiers: configuration.allowedTiers))) ?? .array([])
             return DispatchOutcome(
                 response: request.isNotification ? nil : MCPJSONRPCResponse(id: request.id, result: ["resources": encoded]),
                 createdSessionID: nil,
@@ -280,7 +301,7 @@ public actor MCPServerEngine {
             )
 
         case "resources/templates/list":
-            let encoded = (try? MCPJSONValue.fromEncodable(MCPToolCatalog.resourceTemplates)) ?? .array([])
+            let encoded = (try? MCPJSONValue.fromEncodable(MCPToolCatalog.resourceTemplates(allowedTiers: configuration.allowedTiers))) ?? .array([])
             return DispatchOutcome(
                 response: request.isNotification ? nil : MCPJSONRPCResponse(id: request.id, result: ["resourceTemplates": encoded]),
                 createdSessionID: nil,
@@ -296,7 +317,7 @@ public actor MCPServerEngine {
             )
 
         case "prompts/list":
-            let encoded = (try? MCPJSONValue.fromEncodable(MCPToolCatalog.prompts)) ?? .array([])
+            let encoded = (try? MCPJSONValue.fromEncodable(MCPToolCatalog.prompts(allowedTiers: configuration.allowedTiers))) ?? .array([])
             return DispatchOutcome(
                 response: request.isNotification ? nil : MCPJSONRPCResponse(id: request.id, result: ["prompts": encoded]),
                 createdSessionID: nil,
@@ -345,12 +366,6 @@ public actor MCPServerEngine {
         let arguments = params["arguments"]?.objectValue ?? [:]
         let startInstant = ContinuousClock.now
 
-        guard configuration.allows(toolName.requiredTier) else {
-            let error = MCPToolError.permissionDenied(tool: rawName, tier: toolName.requiredTier)
-            recordInvocation(toolName: rawName, start: startInstant, result: errorResult(error))
-            return wrapToolResult(request.id, errorResult(error))
-        }
-
         do {
             let result = try await executeTool(toolName, arguments: arguments)
             recordInvocation(toolName: rawName, start: startInstant, result: result)
@@ -367,7 +382,7 @@ public actor MCPServerEngine {
         } catch {
             let wrappedError = MCPToolError(
                 code: .unavailable,
-                message: error.localizedDescription,
+                message: "Primuse could not process this request.",
                 hint: "Check get_status(sections=['library', 'playback']) and retry."
             )
             let wrapped = errorResult(wrappedError)
@@ -376,14 +391,70 @@ public actor MCPServerEngine {
         }
     }
 
+    /// What a request was allowed when it was accepted.
+    private struct Grant {
+        let tiers: Set<MCPPermissionTier>
+        let generation: Int
+    }
+
+    private func authorize(_ tiers: Set<MCPPermissionTier>, subject: String) throws {
+        guard configuration.isEnabled else { throw MCPToolError.serverDisabled() }
+        for tier in MCPPermissionTier.allCases where tiers.contains(tier) && !configuration.allows(tier) {
+            throw MCPToolError.permissionDenied(subject: subject, tier: tier)
+        }
+    }
+
+    private func stillHolds(_ grant: Grant) -> Bool {
+        configuration.isEnabled
+            && grant.tiers.allSatisfy { tier in
+                configuration.allows(tier) && lastRevoked[tier, default: 0] <= grant.generation
+            }
+    }
+
+    /// Runs one bridge call under the permissions it needs, and withholds the answer when the user
+    /// took any of them away while it was running. The actor is free to take a new configuration
+    /// during the call, so checking only beforehand would let a revoked client keep its last answer.
+    ///
+    /// - Parameter drawsOn: Every sensitive permission the call may use, needed or not. A search
+    ///   matches file paths when folders are allowed, so its answer depends on that permission even
+    ///   though the request never asked for it.
+    private func guarded<Response: Sendable>(
+        _ tiers: Set<MCPPermissionTier>,
+        subject: String,
+        drawsOn: MCPAccessScope = .none,
+        mutates: Bool = false,
+        _ call: () async throws -> Response
+    ) async throws -> Response {
+        try Task.checkCancellation()
+        try authorize(tiers, subject: subject)
+        let grant = Grant(tiers: tiers.union(drawsOn.tiers), generation: revocationCount)
+        let outcome: Result<Response, any Error>
+        do {
+            outcome = .success(try await call())
+        } catch {
+            outcome = .failure(error)
+        }
+        guard stillHolds(grant) else {
+            throw MCPToolError.permissionsChanged(mayHaveApplied: mutates)
+        }
+        return try outcome.get()
+    }
+
     private func executeTool(
         _ tool: MCPToolCatalog.ToolName,
         arguments: [String: MCPJSONValue]
     ) async throws -> MCPCallToolResult {
+        let subject = "Tool '\(tool.rawValue)'"
+        let access = configuration.accessScope
+        let tier = tool.requiredTier
+        // Before parsing, so a client without the permission learns nothing from argument errors.
+        try authorize([tier], subject: subject)
         switch tool {
         case .search:
-            let request = try parseSearchRequest(arguments)
-            let response = try await bridge.search(request)
+            let request = try MCPArgumentParser.searchRequest(arguments, access: access)
+            let response = try await guarded([tier], subject: subject, drawsOn: access) {
+                try await bridge.search(request)
+            }
             let structured = try MCPJSONValue.fromEncodable(response)
             var note = "Matched \(response.totalMatched) \(request.kind.rawValue)(s), returned \(response.returned)."
             if response.hasMore {
@@ -396,8 +467,10 @@ public actor MCPServerEngine {
             return MCPCallToolResult(content: content, structuredContent: structured, isError: false)
 
         case .fetch:
-            let request = try parseFetchRequest(arguments)
-            let response = try await bridge.fetch(request)
+            let request = try MCPArgumentParser.fetchRequest(arguments, access: access)
+            let response = try await guarded([tier], subject: subject, drawsOn: access) {
+                try await bridge.fetch(request)
+            }
             let structured = try MCPJSONValue.fromEncodable(response)
             return MCPCallToolResult(
                 content: [
@@ -409,8 +482,10 @@ public actor MCPServerEngine {
             )
 
         case .status:
-            let sections = try parseStatusSections(arguments)
-            let response = try await bridge.status(sections: sections)
+            let sections = try MCPArgumentParser.statusSections(arguments)
+            let response = try await guarded([tier], subject: subject) {
+                try await bridge.status(sections: sections)
+            }
             let structured = try MCPJSONValue.fromEncodable(response)
             return MCPCallToolResult(
                 content: [.text(formatCompactJSON(structured))],
@@ -419,8 +494,10 @@ public actor MCPServerEngine {
             )
 
         case .history:
-            let request = try parseHistoryRequest(arguments)
-            let response = try await bridge.history(request)
+            let request = try MCPArgumentParser.historyRequest(arguments)
+            let response = try await guarded([tier], subject: subject) {
+                try await bridge.history(request)
+            }
             let structured = try MCPJSONValue.fromEncodable(response)
             return MCPCallToolResult(
                 content: [.text(formatCompactJSON(structured))],
@@ -429,8 +506,10 @@ public actor MCPServerEngine {
             )
 
         case .queue:
-            let request = try parseQueueRequest(arguments)
-            let response = try await bridge.modifyQueue(request)
+            let request = try MCPArgumentParser.queueRequest(arguments, access: access)
+            let response = try await guarded([tier], subject: subject, drawsOn: access, mutates: true) {
+                try await bridge.modifyQueue(request)
+            }
             let structured = try MCPJSONValue.fromEncodable(response)
             return MCPCallToolResult(
                 content: [.text(formatCompactJSON(structured, prefix: response.summary))],
@@ -439,8 +518,10 @@ public actor MCPServerEngine {
             )
 
         case .playback:
-            let request = try parsePlaybackRequest(arguments)
-            let response = try await bridge.controlPlayback(request)
+            let request = try MCPArgumentParser.playbackRequest(arguments)
+            let response = try await guarded([tier], subject: subject, mutates: true) {
+                try await bridge.controlPlayback(request)
+            }
             let structured = try MCPJSONValue.fromEncodable(response)
             return MCPCallToolResult(
                 content: [.text(formatCompactJSON(structured))],
@@ -449,8 +530,10 @@ public actor MCPServerEngine {
             )
 
         case .playlist:
-            let request = try parsePlaylistRequest(arguments)
-            let response = try await bridge.editPlaylist(request)
+            let request = try MCPArgumentParser.playlistRequest(arguments)
+            let response = try await guarded([tier], subject: subject, mutates: true) {
+                try await bridge.editPlaylist(request)
+            }
             let structured = try MCPJSONValue.fromEncodable(response)
             return MCPCallToolResult(
                 content: [.text(formatCompactJSON(structured))],
@@ -459,8 +542,10 @@ public actor MCPServerEngine {
             )
 
         case .favorite:
-            let request = try parseFavoriteRequest(arguments)
-            let response = try await bridge.setFavorite(request)
+            let request = try MCPArgumentParser.favoriteRequest(arguments)
+            let response = try await guarded([tier], subject: subject, mutates: true) {
+                try await bridge.setFavorite(request)
+            }
             let structured = try MCPJSONValue.fromEncodable(response)
             return MCPCallToolResult(
                 content: [.text(formatCompactJSON(structured))],
@@ -469,8 +554,10 @@ public actor MCPServerEngine {
             )
 
         case .admin:
-            let request = try parseAdminRequest(arguments)
-            let response = try await bridge.performAdmin(request)
+            let request = try MCPArgumentParser.adminRequest(arguments)
+            let response = try await guarded([tier], subject: subject, mutates: true) {
+                try await bridge.performAdmin(request)
+            }
             let structured = try MCPJSONValue.fromEncodable(response)
             return MCPCallToolResult(
                 content: [.text(formatCompactJSON(structured))],
@@ -490,50 +577,67 @@ public actor MCPServerEngine {
             )
         }
         do {
-            let payload: MCPJSONValue
-            switch uri {
-            case "primuse://playback/now-playing":
-                let status = try await bridge.status(sections: [.playback])
-                payload = try MCPJSONValue.fromEncodable(status.playback ?? MCPPlaybackStateSnapshot())
-            case "primuse://playback/queue":
-                let status = try await bridge.status(sections: [.queue])
-                payload = try MCPJSONValue.fromEncodable(status.queue ?? MCPQueueSnapshot())
-            case "primuse://library/overview":
-                let status = try await bridge.status(sections: [.library])
-                payload = try MCPJSONValue.fromEncodable(status.library ?? MCPLibraryOverview())
-            case "primuse://sources":
-                let status = try await bridge.status(sections: [.sources])
-                payload = try MCPJSONValue.fromEncodable(status.sources ?? [])
-            case "primuse://playlists":
-                let list = try await bridge.search(MCPSearchRequest(kind: .playlist, limit: MCPBounds.maxPageLimit))
-                payload = try MCPJSONValue.fromEncodable(list)
-            case "primuse://listening/summary/recent":
-                let history = try await bridge.history(MCPHistoryRequest(view: .summary, range: .week, space: .all, limit: 10))
-                payload = try MCPJSONValue.fromEncodable(history)
-            default:
-                if let parsed = parseEntityURI(uri) {
-                    let fetched = try await bridge.fetch(MCPFetchRequest(kind: parsed.kind, id: parsed.id, include: [.stats]))
-                    payload = try MCPJSONValue.fromEncodable(fetched)
-                } else {
-                    return MCPJSONRPCResponse(
-                        id: request.id,
-                        error: MCPJSONRPCError(code: MCPJSONRPCError.invalidParams, message: "Unknown resource URI '\(uri)'.")
-                    )
-                }
+            guard let payload = try await readResource(uri) else {
+                return MCPJSONRPCResponse(
+                    id: request.id,
+                    error: MCPJSONRPCError(code: MCPJSONRPCError.invalidParams, message: "Unknown resource URI '\(uri)'.")
+                )
             }
             let content = MCPResourceContent(uri: uri, text: formatCompactJSON(payload))
             let encoded = try MCPJSONValue.fromEncodable([content])
             return MCPJSONRPCResponse(id: request.id, result: ["contents": encoded])
         } catch let error as MCPToolError {
-            return MCPJSONRPCResponse(
-                id: request.id,
-                error: MCPJSONRPCError(code: MCPJSONRPCError.internalError, message: error.message)
-            )
+            return MCPJSONRPCResponse(id: request.id, error: Self.rpcError(error))
         } catch {
             return MCPJSONRPCResponse(
                 id: request.id,
-                error: MCPJSONRPCError(code: MCPJSONRPCError.internalError, message: error.localizedDescription)
+                error: MCPJSONRPCError(code: MCPJSONRPCError.internalError, message: "Primuse could not process this request.")
             )
+        }
+    }
+
+    /// Reads a fixed resource or one entity, or nil for a URI that is neither. The same permission
+    /// checks as the tools apply: a resource is another way to ask for the same data.
+    private func readResource(_ uri: String) async throws -> MCPJSONValue? {
+        let subject = "Resource '\(uri)'"
+        let access = configuration.accessScope
+
+        func status(_ section: MCPStatusSection) async throws -> MCPStatusResponse {
+            try await guarded([.read], subject: subject) { try await bridge.status(sections: [section]) }
+        }
+
+        switch uri {
+        case "primuse://playback/now-playing":
+            return try MCPJSONValue.fromEncodable(try await status(.playback).playback ?? MCPPlaybackStateSnapshot())
+        case "primuse://playback/queue":
+            return try MCPJSONValue.fromEncodable(try await status(.queue).queue ?? MCPQueueSnapshot())
+        case "primuse://library/overview":
+            return try MCPJSONValue.fromEncodable(try await status(.library).library ?? MCPLibraryOverview())
+        case "primuse://sources":
+            return try MCPJSONValue.fromEncodable(try await status(.sources).sources ?? [])
+        case "primuse://playlists":
+            let request = MCPSearchRequest(kind: .playlist, limit: MCPBounds.maxPageLimit, access: access)
+            return try MCPJSONValue.fromEncodable(try await guarded([.read], subject: subject, drawsOn: access) {
+                try await bridge.search(request)
+            })
+        case MCPToolCatalog.listeningSummaryURI:
+            let tiers = MCPToolCatalog.requiredTiers(forResource: uri)
+            return try MCPJSONValue.fromEncodable(try await guarded(tiers, subject: subject) {
+                try await bridge.history(MCPHistoryRequest(view: .summary, range: .week, space: .all, limit: 10))
+            })
+        default:
+            guard let entity = parseEntityURI(uri) else { return nil }
+            let request = MCPFetchRequest(
+                kind: entity.kind,
+                id: entity.id,
+                include: access.history ? [.stats] : [],
+                access: access
+            )
+            try authorize([.read], subject: subject)
+            try request.authorizeOptions()
+            return try MCPJSONValue.fromEncodable(try await guarded([.read], subject: subject, drawsOn: access) {
+                try await bridge.fetch(request)
+            })
         }
     }
 
@@ -551,7 +655,11 @@ public actor MCPServerEngine {
             }
         }
         do {
-            let rendered = try MCPToolCatalog.renderPrompt(name: name, arguments: args)
+            let rendered = try MCPToolCatalog.renderPrompt(
+                name: name,
+                arguments: args,
+                allowedTiers: configuration.allowedTiers
+            )
             let messagesValue = try MCPJSONValue.fromEncodable(rendered.messages)
             return MCPJSONRPCResponse(
                 id: request.id,
@@ -563,229 +671,28 @@ public actor MCPServerEngine {
         } catch let error as MCPToolError {
             return MCPJSONRPCResponse(
                 id: request.id,
-                error: MCPJSONRPCError(code: MCPJSONRPCError.invalidParams, message: error.message)
+                error: Self.rpcError(error, code: MCPJSONRPCError.invalidParams)
             )
         } catch {
             return MCPJSONRPCResponse(
                 id: request.id,
-                error: MCPJSONRPCError(code: MCPJSONRPCError.internalError, message: error.localizedDescription)
+                error: MCPJSONRPCError(code: MCPJSONRPCError.internalError, message: "Primuse could not process this request.")
             )
         }
-    }
-
-    // MARK: - Argument Parsers
-
-    private func parseSearchRequest(_ args: [String: MCPJSONValue]) throws -> MCPSearchRequest {
-        guard let rawKind = args["kind"]?.stringValue, let kind = MCPEntityKind(rawValue: rawKind) else {
-            throw MCPToolError.invalidArgument(
-                "Invalid or missing 'kind'.",
-                hint: "Use one of: \(MCPEntityKind.allCases.map(\.rawValue).joined(separator: ", "))."
-            )
-        }
-        let filters: MCPSearchFilters?
-        if let rawFilters = args["filters"], !rawFilters.isNull {
-            filters = try rawFilters.decode(MCPSearchFilters.self)
-        } else {
-            filters = nil
-        }
-        let sort: MCPSearchSort?
-        if let rawSort = args["sort"]?.stringValue {
-            guard let parsed = MCPSearchSort(rawValue: rawSort) else {
-                throw MCPToolError.invalidArgument("Unsupported sort '\(rawSort)'.")
-            }
-            sort = parsed
-        } else {
-            sort = nil
-        }
-        let format: MCPResponseFormat
-        if let rawFormat = args["response_format"]?.stringValue {
-            guard let parsed = MCPResponseFormat(rawValue: rawFormat) else {
-                throw MCPToolError.invalidArgument("Unsupported response_format '\(rawFormat)'. Use 'concise' or 'detailed'.")
-            }
-            format = parsed
-        } else {
-            format = .concise
-        }
-        let offset = try MCPCursorCodec.decode(args["cursor"]?.stringValue)
-        let query = args["query"]?.stringValue
-        let searchLyrics = args["search_lyrics"]?.boolValue ?? false
-        if searchLyrics, (query?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
-            throw MCPToolError.invalidArgument(
-                "search_lyrics=true requires a non-empty 'query'.",
-                hint: "Provide a lyric phrase in 'query', or omit search_lyrics to browse by filters."
-            )
-        }
-        return MCPSearchRequest(
-            kind: kind,
-            query: query,
-            searchLyrics: searchLyrics,
-            filters: filters,
-            sort: sort,
-            responseFormat: format,
-            limit: MCPBounds.clampedLimit(args["limit"]?.intValue),
-            offset: offset
-        )
-    }
-
-    private func parseFetchRequest(_ args: [String: MCPJSONValue]) throws -> MCPFetchRequest {
-        guard let rawKind = args["kind"]?.stringValue, let kind = MCPEntityKind(rawValue: rawKind) else {
-            throw MCPToolError.invalidArgument("Invalid or missing 'kind'.")
-        }
-        guard let id = args["id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
-            throw MCPToolError.invalidArgument("Missing 'id'. Pass a stable ID or 'current'.")
-        }
-        var includes = Set<MCPFetchInclude>()
-        if let rawArray = args["include"]?.arrayValue {
-            for entry in rawArray {
-                guard let raw = entry.stringValue, let parsed = MCPFetchInclude(rawValue: raw) else {
-                    throw MCPToolError.invalidArgument("Unsupported include value. Use: tracks, lyrics, stats, similar.")
-                }
-                includes.insert(parsed)
-            }
-        }
-        let offset = try MCPCursorCodec.decode(args["cursor"]?.stringValue)
-        return MCPFetchRequest(
-            kind: kind,
-            id: id,
-            include: includes,
-            limit: MCPBounds.clampedLimit(args["limit"]?.intValue),
-            offset: offset
-        )
-    }
-
-    private func parseStatusSections(_ args: [String: MCPJSONValue]) throws -> Set<MCPStatusSection> {
-        guard let rawArray = args["sections"]?.arrayValue, !rawArray.isEmpty else {
-            return [.playback]
-        }
-        var sections = Set<MCPStatusSection>()
-        for entry in rawArray {
-            guard let raw = entry.stringValue, let parsed = MCPStatusSection(rawValue: raw) else {
-                throw MCPToolError.invalidArgument("Unsupported status section. Use: playback, queue, outputs, library, sources, settings.")
-            }
-            sections.insert(parsed)
-        }
-        return sections
-    }
-
-    private func parseHistoryRequest(_ args: [String: MCPJSONValue]) throws -> MCPHistoryRequest {
-        guard let rawView = args["view"]?.stringValue, let view = MCPHistoryView(rawValue: rawView) else {
-            throw MCPToolError.invalidArgument("Missing or invalid 'view'. Use: recent, summary, top_songs, top_artists, top_albums.")
-        }
-        let range = args["range"]?.stringValue.flatMap(MCPHistoryRange.init(rawValue:)) ?? .week
-        let space = args["space"]?.stringValue.flatMap(MCPHistorySpace.init(rawValue:)) ?? .all
-        return MCPHistoryRequest(
-            view: view,
-            range: range,
-            space: space,
-            limit: MCPBounds.clampedLimit(args["limit"]?.intValue)
-        )
-    }
-
-    private func parseQueueRequest(_ args: [String: MCPJSONValue]) throws -> MCPQueueRequest {
-        guard let rawAction = args["action"]?.stringValue, let action = MCPQueueAction(rawValue: rawAction) else {
-            throw MCPToolError.invalidArgument("Missing or invalid 'action'. Use: play_now, play_next, append, remove, clear_upcoming.")
-        }
-        let targetType: MCPQueueTargetType?
-        if let rawTarget = args["target_type"]?.stringValue {
-            guard let parsed = MCPQueueTargetType(rawValue: rawTarget) else {
-                throw MCPToolError.invalidArgument("Unsupported target_type '\(rawTarget)'.")
-            }
-            targetType = parsed
-        } else {
-            targetType = nil
-        }
-        let ids = args["ids"]?.arrayValue?.compactMap(\.stringValue) ?? []
-        if action != .clearUpcoming, targetType == nil {
-            throw MCPToolError.invalidArgument("Action '\(action.rawValue)' requires 'target_type'.")
-        }
-        return MCPQueueRequest(
-            action: action,
-            targetType: targetType,
-            ids: ids,
-            shuffled: args["shuffled"]?.boolValue,
-            startIndex: args["start_index"]?.intValue,
-            outputUDN: args["output_udn"]?.stringValue
-        )
-    }
-
-    private func parsePlaybackRequest(_ args: [String: MCPJSONValue]) throws -> MCPPlaybackRequest {
-        let action: MCPPlaybackAction?
-        if let rawAction = args["action"]?.stringValue {
-            guard let parsed = MCPPlaybackAction(rawValue: rawAction) else {
-                throw MCPToolError.invalidArgument("Unsupported playback action '\(rawAction)'.")
-            }
-            action = parsed
-        } else {
-            action = nil
-        }
-        if let repeatMode = args["repeat_mode"]?.stringValue, !["off", "all", "one"].contains(repeatMode) {
-            throw MCPToolError.invalidArgument("Invalid repeat_mode '\(repeatMode)'. Use: off, all, one.")
-        }
-        let volume = args["volume_percent"]?.intValue
-        if let volume, !(0...100).contains(volume) {
-            throw MCPToolError.invalidArgument("volume_percent must be between 0 and 100.")
-        }
-        return MCPPlaybackRequest(
-            action: action,
-            seekSeconds: args["seek_seconds"]?.doubleValue,
-            seekDeltaSeconds: args["seek_delta_seconds"]?.doubleValue,
-            shuffle: args["shuffle"]?.boolValue,
-            repeatMode: args["repeat_mode"]?.stringValue,
-            speed: args["speed"]?.doubleValue,
-            volumePercent: volume,
-            sleepTimerMinutes: args["sleep_timer_minutes"]?.intValue,
-            outputUDN: args["output_udn"]?.stringValue
-        )
-    }
-
-    private func parsePlaylistRequest(_ args: [String: MCPJSONValue]) throws -> MCPPlaylistEditRequest {
-        guard let rawAction = args["action"]?.stringValue, let action = MCPPlaylistAction(rawValue: rawAction) else {
-            throw MCPToolError.invalidArgument("Missing or invalid playlist 'action'.")
-        }
-        let playlistID = args["playlist_id"]?.stringValue
-        if action != .create, (playlistID?.isEmpty ?? true) {
-            throw MCPToolError.invalidArgument("Action '\(action.rawValue)' requires 'playlist_id'.")
-        }
-        let name = args["name"]?.stringValue
-        if action == .create, (name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
-            throw MCPToolError.invalidArgument("Creating a playlist requires a non-empty 'name'.")
-        }
-        let songIDs = args["song_ids"]?.arrayValue?.compactMap(\.stringValue) ?? []
-        return MCPPlaylistEditRequest(
-            action: action,
-            playlistID: playlistID,
-            name: name,
-            description: args["description"]?.stringValue,
-            songIDs: songIDs
-        )
-    }
-
-    private func parseFavoriteRequest(_ args: [String: MCPJSONValue]) throws -> MCPFavoriteRequest {
-        guard let rawType = args["target_type"]?.stringValue, let targetType = MCPFavoriteTargetType(rawValue: rawType) else {
-            throw MCPToolError.invalidArgument("Missing or invalid 'target_type'. Use: song, album, artist.")
-        }
-        guard let id = args["id"]?.stringValue, !id.isEmpty else {
-            throw MCPToolError.invalidArgument("Missing 'id'. Pass a stable ID or 'current'.")
-        }
-        guard let liked = args["liked"]?.boolValue else {
-            throw MCPToolError.invalidArgument("Missing boolean 'liked'.")
-        }
-        return MCPFavoriteRequest(targetType: targetType, id: id, liked: liked)
-    }
-
-    private func parseAdminRequest(_ args: [String: MCPJSONValue]) throws -> MCPAdminRequest {
-        guard let rawAction = args["action"]?.stringValue, let action = MCPAdminAction(rawValue: rawAction) else {
-            throw MCPToolError.invalidArgument("Missing or invalid 'action'. Use: set_setting, trigger_scan.")
-        }
-        return MCPAdminRequest(
-            action: action,
-            settingID: args["setting_id"]?.stringValue,
-            boolValue: args["bool_value"]?.boolValue,
-            sourceID: args["source_id"]?.stringValue
-        )
     }
 
     // MARK: - Helpers
+
+    private static func rpcError(
+        _ error: MCPToolError,
+        code: Int = MCPJSONRPCError.internalError
+    ) -> MCPJSONRPCError {
+        MCPJSONRPCError(
+            code: code,
+            message: error.message,
+            data: ["error_code": .string(error.code.rawValue)]
+        )
+    }
 
     private func parseEntityURI(_ uri: String) -> (kind: MCPEntityKind, id: String)? {
         guard uri.hasPrefix("primuse://") else { return nil }
@@ -822,14 +729,11 @@ public actor MCPServerEngine {
         let elapsed = start.duration(to: .now)
         let ms = max(0, Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
         let errorCode = result.isError ? result.structuredContent?["error_code"]?.stringValue : nil
-        let firstLine = result.content.first?.text?.split(separator: "\n", maxSplits: 1).first.map(String.init)
-        let summary = firstLine.map { MCPBounds.truncateText($0, maxCharacters: 120).text }
         let record = MCPInvocationRecord(
             toolName: toolName,
             durationMilliseconds: ms,
             succeeded: !result.isError,
-            errorCode: errorCode,
-            summary: summary
+            errorCode: errorCode
         )
         invocations.insert(record, at: 0)
         if invocations.count > Self.maxInvocations {
@@ -878,3 +782,4 @@ public actor MCPServerEngine {
         (try? JSONEncoder.mcpEncoder.encode(value)) ?? Data("{}".utf8)
     }
 }
+#endif
