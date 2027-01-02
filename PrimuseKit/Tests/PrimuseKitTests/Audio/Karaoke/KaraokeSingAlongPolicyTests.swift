@@ -95,6 +95,24 @@ struct KaraokeSingAlongPolicyTests {
         #expect(!Policy.wantsStem(isEnabled: true, isKaraokeActive: false, availability: .available, model: .downloading(1)))
     }
 
+    /// 冷启动只是恢复了停着的歌:不下载、不分离,也不一直写着「正在准备」。
+    @Test("A restored song that has not been played is left alone until playback starts")
+    func restoredSongWaitsForPlayback() {
+        for status in [KaraokeSingAlongSongStatus.idle, .failed] {
+            #expect(Policy.separationRequest(for: status, alreadyRetried: false, waitsForPlayback: true) == .skip)
+        }
+        func phase(_ song: KaraokeSingAlongSongStatus?, loaded: Bool = false, waits: Bool) -> KaraokeSingAlongPhase {
+            Policy.phase(isEnabled: true, isKaraokeActive: false, availability: .available, model: .ready, song: song, hold: nil,
+                         isStemLoaded: loaded, isStemLocked: loaded, waitsForPlayback: waits)
+        }
+        #expect(phase(.idle, waits: true) == .idle)
+        #expect(phase(.idle, waits: false) == .preparing(progress: nil, hold: nil))
+        // 以前分好的照旧装上;别处已经在分的照实写进度。
+        #expect(phase(.ready, waits: true) == .preparing(progress: 1, hold: nil))
+        #expect(phase(nil, loaded: true, waits: true) == .active)
+        #expect(phase(.separating(0.4), waits: true) == .preparing(progress: 0.4, hold: nil))
+    }
+
     @Test("A failed song is retried once by itself")
     func separationRequests() {
         #expect(Policy.separationRequest(for: .idle, alreadyRetried: false) == .start)

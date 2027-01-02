@@ -660,11 +660,15 @@ public enum KaraokeSingAlongPolicy {
     }
 
     /// 这首要不要开始分离。失败的歌每首只自动重试一次,之后靠菜单里的「重试」。
+    /// `waitsForPlayback`:启动时只是恢复了上次停着的歌,还没放过。这时不分离:要下载整首、写上百 MB,
+    /// 用户可能根本不听。开始播放,或者用户自己打开伴唱、点重试以后才分。
     public static func separationRequest(
         for song: KaraokeSingAlongSongStatus,
-        alreadyRetried: Bool
+        alreadyRetried: Bool,
+        waitsForPlayback: Bool = false
     ) -> SeparationRequest {
-        switch song {
+        guard !waitsForPlayback else { return .skip }
+        return switch song {
         case .idle: .start
         case .failed: alreadyRetried ? .skip : .retry
         case .preparing, .separating, .ready, .unsupported: .skip
@@ -679,7 +683,8 @@ public enum KaraokeSingAlongPolicy {
         song: KaraokeSingAlongSongStatus?,
         hold: KaraokeSingAlongHold?,
         isStemLoaded: Bool,
-        isStemLocked: Bool
+        isStemLocked: Bool,
+        waitsForPlayback: Bool = false
     ) -> KaraokeSingAlongPhase {
         guard isEnabled else { return .off }
         if isKaraokeActive { return .yieldingToKaraoke }
@@ -697,6 +702,8 @@ public enum KaraokeSingAlongPolicy {
         default: return .unavailable(availability)
         }
         if isStemLoaded { return isStemLocked ? .active : .aligning }
+        // 还没开始放就不分离,也就没有在准备的东西可说。
+        if waitsForPlayback, song == nil || song == .idle { return .idle }
         switch song {
         case nil, .idle?, .preparing?: return .preparing(progress: nil, hold: hold)
         case .separating(let fraction)?: return .preparing(progress: fraction, hold: hold)

@@ -57,6 +57,8 @@ final class KaraokeSingAlong {
     /// 人声轨文件读不出来的次数:第一次删掉重分,第二次就当这首分离失败。
     @ObservationIgnored private var loadFailures: [String: Int] = [:]
     @ObservationIgnored private var currentSongID: String?
+    /// 这次启动以来放过歌,或者用户自己打开过伴唱、点过重试。在那之前不为恢复出来、停着的歌下载和分离。
+    @ObservationIgnored private var hasReasonToSeparate = false
     @ObservationIgnored private var lastPrefetchCheck: ContinuousClock.Instant?
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
     @ObservationIgnored private var activityID: UUID?
@@ -132,6 +134,7 @@ extension KaraokeSingAlong {
             let model = modelStatus
             guard KaraokeSingAlongPolicy.canEnable(model: model) else { return }
             store(enabled: true)
+            hasReasonToSeparate = true
             if KaraokeSingAlongPolicy.downloadsModelOnEnable(model) {
                 separation.downloadModel()
             }
@@ -173,6 +176,7 @@ extension KaraokeSingAlong {
     /// 菜单里的「重试」:模型没下下来就重下,这首没分离成就重分。
     func retry() {
         guard isEnabled, let player else { return }
+        hasReasonToSeparate = true
         if separation.modelState == .failed {
             separation.downloadModel()
         } else if let song = player.currentSong {
@@ -335,6 +339,7 @@ extension KaraokeSingAlong {
             setEnabled(false)
             return .seconds(1)
         }
+        if player.isPlaying { hasReasonToSeparate = true }
         let song = player.currentSong
         if song?.id != currentSongID {
             currentSongID = song?.id
@@ -385,7 +390,8 @@ extension KaraokeSingAlong {
             song: isStemLoaded ? nil : song.map(songStatus(of:)),
             hold: song.flatMap(hold(of:)),
             isStemLoaded: isStemLoaded,
-            isStemLocked: isStemLoaded && control.isStemLocked
+            isStemLocked: isStemLoaded && control.isStemLocked,
+            waitsForPlayback: !hasReasonToSeparate
         ))
         updateActivity(songID: song?.id)
         if player.isPlaying {
@@ -526,7 +532,8 @@ extension KaraokeSingAlong {
         if stemTrack != nil { removeStem() }
         switch KaraokeSingAlongPolicy.separationRequest(
             for: status,
-            alreadyRetried: retriedSongIDs.contains(song.id)
+            alreadyRetried: retriedSongIDs.contains(song.id),
+            waitsForPlayback: !hasReasonToSeparate
         ) {
         case .start:
             requestSeparation(of: song)
