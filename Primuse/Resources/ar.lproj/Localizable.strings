@@ -4216,6 +4216,7 @@
 "tab_songs" = "الأغاني";
 "tag_editor_album" = "الألبوم";
 "tag_editor_artist" = "الفنان";
+"tag_editor_album_artist_hint" = "يحدد الفنان الذي يظهر الألبوم ضمنه. لتغيير ألبوم كامل، استخدم «تعديل الوسوم» في صفحة الألبوم.";
 "tag_editor_basic_section" = "الأساسية";
 "tag_editor_cover_cache_failed" = "لا يمكن حفظ ذاكرة التخزين المؤقت للغلاف المحلي الجديد. أعد فحص مصدر الموسيقى، ثم حاول مرة أخرى.";
 "tag_editor_cover_revert" = "الاحتفاظ بالغلاف الأصلي";

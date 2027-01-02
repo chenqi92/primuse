@@ -86,13 +86,17 @@ enum TagMetadataWritebackField: String, CaseIterable, Sendable, Hashable {
         }
     }
 
-    /// 文件里这一项的值,按资料库会显示的样子:文件没有标题时资料库用文件名代替,比较和
-    /// 「用文件里的值」都按这个算,不会把「文件里是空的」当成别处改过,也不会选了空值却留下用户的值。
+    /// 文件里这一项的值,按资料库会显示的样子:文件没有标题时资料库用文件名代替,没有专辑艺术家时用
+    /// 歌曲艺术家顶上。比较和「用文件里的值」都按这个算,不会把「文件里是空的」当成别处改过,也不会
+    /// 选了空值却留下用户的值。
     func fileValue(in tags: EmbeddedMetadataVerification, for song: Song) -> String? {
         if self == .title, TagWriteConflictPolicy.normalized(tags.title) == nil {
             // 两行的文件路径一样,得到的名字也一样;不能退回到行里的标题,那可能就是用户改的值。
             return MediaMetadataTextRepair.fileNameTitle(from: song.filePath)
                 ?? ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
+        }
+        if self == .albumArtist {
+            return AlbumGroupingPolicy.resolvedAlbumArtistName(albumArtistName: tags.albumArtist, trackArtistName: tags.artist)
         }
         return value(in: tags)
     }
@@ -130,8 +134,9 @@ enum TagMetadataWritebackField: String, CaseIterable, Sendable, Hashable {
             if song.artistName != tags.artist { song.sourceArtistNames = nil }
             song.artistName = tags.artist
         case .albumArtist:
-            if song.albumArtistName != tags.albumArtist { song.sourceAlbumArtistNames = nil }
-            song.albumArtistName = tags.albumArtist
+            let name = fileValue(in: tags, for: song)
+            if song.albumArtistName != name { song.sourceAlbumArtistNames = nil }
+            song.albumArtistName = name
         case .album: song.albumTitle = tags.albumTitle
         case .genre: song.genre = tags.genre
         case .year:

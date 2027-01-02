@@ -3820,6 +3820,7 @@
 "source_diag_directory_empty_suggestion" = "Bu boş bir klasör, filtrelenmiş bir görünüm veya izinlerle sınırlı bir hesap olabilir.";
 "playlist_import_kind_id" = "Kimlik eşleşmesi";
 "tag_editor_artist" = "Sanatçı";
+"tag_editor_album_artist_hint" = "Albümün hangi sanatçının altında görüneceğini belirler. Tüm albümü değiştirmek için albüm sayfasındaki “Etiketleri düzenle” seçeneğini kullanın.";
 "source_connection_local_address" = "LAN Adresi";
 "library_folder_apple_music_not_in_playlist" = "Çalma listesinde Değil";
 "Error Message" = "Hata Mesajı";

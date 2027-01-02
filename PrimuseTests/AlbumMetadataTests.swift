@@ -844,6 +844,72 @@ final class AlbumMetadataTests: XCTestCase {
         return URLSession(configuration: config)
     }
 
+    // MARK: - 专辑艺术家单独改 (#734)
+
+    /// 标签编辑里两项各写各的：只改专辑艺术家不动歌曲艺术家，改了艺术家也不会背着用户改专辑艺术家。
+    @MainActor
+    func testAlbumArtistIsEditedApartFromTheSongArtist() {
+        var original = song("a", title: "Tide")
+        original.artistName = "Mira Stone"; original.albumArtistName = "Mira Stone"
+        func saved(artist: String, albumArtist: String) -> Song {
+            let edits = TagEditorView.metadataEdits(for: original, fileName: "a.flac", fields: [(.artist, artist), (.albumArtist, albumArtist)])
+            return BatchTagEditService.song(original, applying: edits, albumArtistFollowsArtist: false)
+        }
+        func changed(_ song: Song) -> Set<TagMetadataWritebackField> {
+            TagMetadataWritebackField.changedFields(from: original, to: song, includesCover: false)
+        }
+        let moved = saved(artist: "Mira Stone", albumArtist: " The Quiet Pier ")
+        XCTAssertEqual(moved.artistName, "Mira Stone")
+        XCTAssertEqual(moved.albumArtistName, "The Quiet Pier")
+        XCTAssertEqual(changed(moved), [.albumArtist])
+        let guest = saved(artist: "Mira Stone feat. Ada Reed", albumArtist: "Mira Stone")
+        XCTAssertEqual(guest.albumArtistName, "Mira Stone", "The field on screen said so")
+        XCTAssertEqual(changed(guest), [.artist])
+        XCTAssertNil(saved(artist: "Mira Stone", albumArtist: "").albumArtistName)
+
+        // 输入艺术家时，原来和它一样的专辑艺术家跟着变；已经另填过的、空着的不动。
+        func following(_ albumArtist: String, from old: String, to new: String) -> String {
+            TagEditorView.albumArtist(following: albumArtist, artistChangedFrom: old, to: new)
+        }
+        XCTAssertEqual(following("Mira", from: "Mira", to: "Mira S"), "Mira S")
+        XCTAssertEqual(following("The Quiet Pier", from: "Mira", to: "Mira S"), "The Quiet Pier")
+        XCTAssertEqual(following("", from: "", to: "M"), "")
+    }
+
+    /// 批量编辑里打开了专辑艺术家那一项，就按填的来；没打开时照旧跟着艺术家走。
+    func testBatchArtistEditLeavesAnAlbumArtistTheUserSetAlone() {
+        var original = song("a", title: "Tide")
+        original.artistName = "Mira Stone"; original.albumArtistName = "Mira Stone"
+        let artist = TagCleanupProposal(songID: "a", field: .artist, oldValue: "Mira Stone", newValue: "Ada Reed", reason: .assistant)
+        XCTAssertEqual(BatchTagEditService.song(original, applying: [artist]).albumArtistName, "Ada Reed")
+        XCTAssertEqual(BatchTagEditService.song(original, applying: [artist], albumArtistFollowsArtist: false).albumArtistName, "Mira Stone")
+    }
+
+    /// 改完整张专辑的专辑艺术家，专辑归到新的名下，还是一张。
+    @MainActor
+    func testChangingTheAlbumArtistMovesTheWholeAlbum() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory))
+        let songs = ["Mira Stone", "Ada Reed", "Noor Field"].enumerated().map { index, artist in
+            Song(id: "s\(index)", title: "Track \(index)", albumTitle: "Low Water", artistName: artist, albumArtistName: "Old Pier",
+                 trackNumber: index + 1, duration: 180, fileFormat: .flac, filePath: "/Low Water/\(index).flac", sourceID: "smb")
+        }
+        library.addSongs(songs)
+        await library.waitForPendingIndex()
+        XCTAssertEqual(library.albums.map(\.artistName), ["Old Pier"])
+        library.replaceSongs(songs.map { song in
+            var updated = BatchTagEditService.song(song, applying: [
+                TagCleanupProposal(songID: song.id, field: .albumArtist, oldValue: "Old Pier", newValue: "The Quiet Pier", reason: .assistant)
+            ], albumArtistFollowsArtist: false)
+            updated.userMetadataEditedAt = Date()
+            return updated
+        })
+        await library.waitForPendingIndex()
+        XCTAssertEqual(library.albums.map(\.artistName), ["The Quiet Pier"])
+        XCTAssertEqual(songs.map { library.storedSong(id: $0.id)?.artistName }, songs.map(\.artistName))
+    }
+
     private func song(_ id: String, title: String, track: Int? = nil) -> Song {
         Song(id: id, title: title, trackNumber: track, duration: 180, fileFormat: .flac,
              filePath: "/Artist/Album/\(id).flac", sourceID: "source")

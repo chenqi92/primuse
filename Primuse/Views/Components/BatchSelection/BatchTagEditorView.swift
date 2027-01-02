@@ -50,28 +50,18 @@ struct BatchTagEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
     private enum EditableField: String, CaseIterable, Identifiable {
-        case title, artist, album, genre, year, disc
+        case title, artist, albumArtist, album, genre, year, disc
         var id: String { rawValue }
 
         var cleanupField: TagCleanupField {
             switch self {
             case .title: .title
             case .artist: .artist
+            case .albumArtist: .albumArtist
             case .album: .album
             case .genre: .genre
             case .year: .year
             case .disc: .discNumber
-            }
-        }
-
-        var titleKey: LocalizedStringKey {
-            switch self {
-            case .title: "tag_editor_title"
-            case .artist: "tag_editor_artist"
-            case .album: "tag_editor_album"
-            case .genre: "tag_editor_genre"
-            case .year: "tag_editor_year"
-            case .disc: "tag_editor_disc"
             }
         }
 
@@ -205,7 +195,7 @@ struct BatchTagEditorView: View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: isOn) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(field.titleKey)
+                    Text(field.cleanupField.titleKey)
                     if !enabled.contains(field) {
                         Text(currentSummary(field))
                             .font(.caption)
@@ -305,7 +295,8 @@ struct BatchTagEditorView: View {
             songs: songs,
             proposals: proposals,
             coverData: coverData,
-            showsReasons: false
+            showsReasons: false,
+            editsAlbumArtist: enabled.contains(.albumArtist)
         )
     }
 }
@@ -605,6 +596,8 @@ struct TagChangeReviewInput: Identifiable, Hashable {
     /// Tidy-up shows why each change is suggested; a plain batch edit does
     /// not need to explain the listener's own input back to them.
     let showsReasons: Bool
+    /// 批量编辑里打开了「专辑艺术家」:它就按填的来,不再跟着艺术家变。
+    var editsAlbumArtist = false
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -981,7 +974,9 @@ struct TagChangeReviewView: View {
         let chosen = selectedProposals
         let changes = input.songs.compactMap { song -> (original: Song, updated: Song)? in
             let current = library.song(id: song.id) ?? song
-            let updated = BatchTagEditService.song(current, applying: chosen)
+            let updated = BatchTagEditService.song(
+                current, applying: chosen, albumArtistFollowsArtist: !input.editsAlbumArtist
+            )
             let coverApplies = input.coverData != nil && appliesCover
             guard coverApplies || SongUserMetadataPolicy.editableFieldsChanged(from: current, to: updated) else {
                 return nil

@@ -8,7 +8,7 @@ import UIKit
 import AppKit
 #endif
 
-/// 用户手动编辑歌曲元数据 ── 标题 / 艺术家 / 专辑 / 年份 / 流派 / 曲号 / 碟号
+/// 用户手动编辑歌曲元数据 ── 标题 / 艺术家 / 专辑艺术家 / 专辑 / 年份 / 流派 / 曲号 / 碟号
 /// 以及封面。支持安全媒体替换的来源会把修改写入文件内嵌标签；仅支持
 /// sidecar 或只读的来源会在界面中明确提示，仍可只保存到 Primuse。写入被拒或
 /// 没写成时修改同样保存在 Primuse，说明原因，音乐源能连上时自动再写。
@@ -33,7 +33,8 @@ struct TagEditorView: View {
     @State private var title: String
     @State private var fileNameStem: String
     @State private var canRenameFile = false
-    @State private var artist: String
+    @State var artist: String
+    @State var albumArtist: String
     @State private var album: String
     @State private var genre: String
     @State private var yearText: String
@@ -127,6 +128,7 @@ struct TagEditorView: View {
         _title = State(initialValue: song.title)
         _fileNameStem = State(initialValue: ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension)
         _artist = State(initialValue: song.artistName ?? "")
+        _albumArtist = State(initialValue: song.albumArtistName ?? "")
         _album = State(initialValue: song.albumTitle ?? "")
         _genre = State(initialValue: song.genre ?? "")
         _yearText = State(initialValue: song.releaseDateText ?? "")
@@ -349,6 +351,7 @@ struct TagEditorView: View {
                         suggestionCard
                         titleField
                         artistField
+                        albumArtistField
                         albumAndYearFields
                         genreField
                         moreFieldsSection
@@ -560,7 +563,7 @@ struct TagEditorView: View {
         guard let parsed = splitPreview else { return }
         title = parsed.title
         if let parsedArtist = parsed.artist, !parsedArtist.isEmpty {
-            artist = parsedArtist
+            setArtist(parsedArtist)
         }
         if let track = parsed.trackNumber, trackText.isEmpty {
             trackText = String(track)
@@ -587,7 +590,7 @@ struct TagEditorView: View {
         switch field {
         case .title: title
         case .artist: artist
-        case .albumArtist: song.albumArtistName ?? ""
+        case .albumArtist: albumArtist
         case .album: album
         case .genre: genre
         case .year: yearText
@@ -601,8 +604,9 @@ struct TagEditorView: View {
         let value = proposal.newValue ?? ""
         switch proposal.field {
         case .title: title = value
-        case .artist: artist = value
-        case .albumArtist, .mood: break
+        case .artist: setArtist(value)
+        case .albumArtist: albumArtist = value
+        case .mood: break
         case .album: album = value
         case .genre: genre = value
         case .year: yearText = value
@@ -699,30 +703,6 @@ struct TagEditorView: View {
         return FilenameTagParser.candidates(for: fileNameDisplay)
             .map(\.tags.title)
             .filter { $0 != title && !$0.isEmpty && seen.insert($0).inserted }
-    }
-
-    private var artistField: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                fieldLabel("tag_editor_artist")
-                Spacer()
-                if !artistCandidates.isEmpty {
-                    Text("tag_editor_tap_candidate_hint")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            editableField(text: $artist, placeholder: "tag_editor_artist")
-
-            chipRow(artistCandidates) { candidate in
-                artist = candidate
-            }
-        }
-    }
-
-    /// 艺术家候选。已经填成候选值的那一项就不再重复列出来。
-    private var artistCandidates: [String] {
-        cachedArtistChips.filter { $0.lowercased() != artist.lowercased() }
     }
 
     private var albumAndYearFields: some View {
@@ -928,13 +908,13 @@ struct TagEditorView: View {
         .padding(.top, 4)
     }
 
-    private func fieldLabel(_ key: String.LocalizationValue) -> some View {
+    func fieldLabel(_ key: String.LocalizationValue) -> some View {
         Text(String(localized: key))
             .font(.caption)
             .foregroundStyle(.secondary)
     }
 
-    private func editableField(
+    func editableField(
         text: Binding<String>,
         placeholder: String.LocalizationValue,
         keyboard: UIKeyboardType = .default
@@ -974,7 +954,7 @@ struct TagEditorView: View {
     }
 
     @ViewBuilder
-    private func chipRow(_ candidates: [String], onPick: @escaping (String) -> Void) -> some View {
+    func chipRow(_ candidates: [String], onPick: @escaping (String) -> Void) -> some View {
         if !candidates.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
@@ -1135,7 +1115,9 @@ struct TagEditorView: View {
                     suggestionCard
                         .padding(.bottom, tagSuggestions.isEmpty ? 0 : 6)
                     macField(String(localized: "tag_editor_title"), text: $title, original: initialSong.title)
-                    macField(String(localized: "tag_editor_artist"), text: $artist, original: initialSong.artistName ?? "")
+                    macField(String(localized: "tag_editor_artist"), text: artistText, original: initialSong.artistName ?? "")
+                    macField(String(localized: "album_metadata_album_artist"), text: $albumArtist, original: initialSong.albumArtistName ?? "")
+                        .help(Text("tag_editor_album_artist_hint"))
                     macField(String(localized: "tag_editor_album"), text: $album, original: initialSong.albumTitle ?? "")
                     macField(String(localized: "tag_editor_composer"), text: $composer, original: initialSong.composer ?? "")
                     macEncodingFixRow
@@ -1734,7 +1716,7 @@ struct TagEditorView: View {
 
     private var metadataEdits: [TagCleanupProposal] {
         Self.metadataEdits(for: initialSong, fileName: fileNameDisplay, fields: [
-            (.title, title), (.artist, artist), (.album, album), (.genre, genre),
+            (.title, title), (.artist, artist), (.albumArtist, albumArtist), (.album, album), (.genre, genre),
             (.year, yearText), (.trackNumber, trackText), (.discNumber, discText)
         ])
     }
@@ -1906,7 +1888,8 @@ struct TagEditorView: View {
         var original = resolvedConflict?.original ?? library.storedSong(id: song.id) ?? song
         let renameStem = requestedRenameStem
         let lyricsChanged = hasDefaultLyricsChanges
-        var updated = resolvedConflict?.updated ?? BatchTagEditService.song(original, applying: metadataEdits)
+        var updated = resolvedConflict?.updated
+            ?? BatchTagEditService.song(original, applying: metadataEdits, albumArtistFollowsArtist: false)
         if let renameStem {
             do {
                 try await sourceManager.validateSongFileRename(original, stem: renameStem)
@@ -2378,7 +2361,7 @@ struct TagEditorView: View {
 
     private func resetFromOriginal() {
         initialSong = song; title = song.title; fileNameStem = (fileNameDisplay as NSString).deletingPathExtension
-        artist = song.artistName ?? ""; album = song.albumTitle ?? ""; genre = song.genre ?? ""
+        artist = song.artistName ?? ""; albumArtist = song.albumArtistName ?? ""; album = song.albumTitle ?? ""; genre = song.genre ?? ""
         yearText = song.releaseDateText ?? ""; trackText = song.trackNumber.map(String.init) ?? ""
         discText = song.discNumber.map(String.init) ?? ""; composer = song.composer ?? ""
         bpmText = song.bpm.map(String.init) ?? ""; mood = song.mood ?? ""
@@ -2394,6 +2377,7 @@ struct TagEditorView: View {
         initialSong = song; coverSlots = []; visibleCoverIndex = 0; coverImportID = UUID(); isLoadingCover = false
         title = song.title; fileNameStem = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
         canRenameFile = false; artist = song.artistName ?? ""; album = song.albumTitle ?? ""; genre = song.genre ?? ""
+        albumArtist = song.albumArtistName ?? ""
         yearText = song.releaseDateText ?? ""; trackText = song.trackNumber.map(String.init) ?? ""
         discText = song.discNumber.map(String.init) ?? ""; composer = song.composer ?? ""
         bpmText = song.bpm.map(String.init) ?? ""; mood = song.mood ?? ""
@@ -2421,7 +2405,7 @@ struct TagEditorView: View {
     /// 表单里受编码影响的文本字段, 顺序与 `applyEncodingFix` 一一对应。
     /// 曲号/碟号/年份是数字, 不会有乱码问题。
     private var encodingFixableFields: [String] {
-        [title, artist, album, genre, composer, mood, language, comment]
+        [title, artist, album, genre, composer, mood, language, comment, albumArtist]
     }
 
     /// 整批重解的候选方案。自动修复必须保守, 猜错会把好数据改坏; 这里让用户
@@ -2438,9 +2422,10 @@ struct TagEditorView: View {
     }
 
     private func applyEncodingFix(_ fix: TextEncodingRepair.EncodingFix) {
-        guard fix.fields.count == 8 else { return }
+        guard fix.fields.count == encodingFixableFields.count else { return }
         title = fix.fields[0]; artist = fix.fields[1]; album = fix.fields[2]; genre = fix.fields[3]
         composer = fix.fields[4]; mood = fix.fields[5]; language = fix.fields[6]; comment = fix.fields[7]
+        albumArtist = fix.fields[8]
     }
 
     private func presentCoverPicker() {

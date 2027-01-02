@@ -421,12 +421,12 @@ extension TagCleanupField {
         switch self {
         case .title: 0
         case .artist: 1
-        case .albumArtist: 7
-        case .album: 2
-        case .genre: 3
-        case .year: 4
-        case .trackNumber: 5
-        case .discNumber: 6
+        case .albumArtist: 2
+        case .album: 3
+        case .genre: 4
+        case .year: 5
+        case .trackNumber: 6
+        case .discNumber: 7
         case .mood: 8
         }
     }

@@ -1572,6 +1572,7 @@
 "tag_editor_extra_section" = "Details";
 "tag_editor_title" = "Title";
 "tag_editor_artist" = "Artist";
+"tag_editor_album_artist_hint" = "Decides which artist the album is listed under. To change a whole album, use Edit Tags on the album page.";
 "tag_editor_album" = "Album";
 "tag_editor_genre" = "Genre";
 "tag_editor_year" = "Year";

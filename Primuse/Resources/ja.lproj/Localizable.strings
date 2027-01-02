@@ -108,6 +108,7 @@
 "tag_editor_extra_section" = "詳細";
 "tag_editor_title" = "タイトル";
 "tag_editor_artist" = "アーティスト";
+"tag_editor_album_artist_hint" = "アルバムがどのアーティストの下に表示されるかを決めます。アルバム全体を変更するには、アルバムページの「タグを一括編集」を使ってください。";
 "tag_editor_album" = "アルバム";
 "tag_editor_genre" = "ジャンル";
 "tag_editor_year" = "年";

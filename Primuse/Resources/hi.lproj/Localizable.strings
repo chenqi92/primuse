@@ -4216,6 +4216,7 @@
 "tab_songs" = "गाने";
 "tag_editor_album" = "एल्बम";
 "tag_editor_artist" = "कलाकार";
+"tag_editor_album_artist_hint" = "तय करता है कि एल्बम किस कलाकार के अंतर्गत दिखेगा। पूरा एल्बम बदलने के लिए एल्बम पेज पर “टैग संपादित करें” का उपयोग करें।";
 "tag_editor_basic_section" = "बेसिक";
 "tag_editor_cover_cache_failed" = "नया स्थानीय कवर कैश सहेजा नहीं जा सका। संगीत स्रोत को पुनः स्कैन करें, फिर पुनः प्रयास करें।";
 "tag_editor_cover_revert" = "मूल कवर रखें";

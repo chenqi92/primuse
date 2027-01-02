@@ -107,6 +107,7 @@
 "tag_editor_extra_section" = "세부 정보";
 "tag_editor_title" = "제목";
 "tag_editor_artist" = "아티스트";
+"tag_editor_album_artist_hint" = "앨범이 어느 아티스트 아래에 표시될지 정합니다. 앨범 전체를 바꾸려면 앨범 페이지의 ‘태그 일괄 편집’을 사용하세요.";
 "tag_editor_album" = "앨범";
 "tag_editor_genre" = "장르";
 "tag_editor_year" = "연도";

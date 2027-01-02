@@ -149,6 +149,41 @@ final class M4ATagWritebackTests: XCTestCase {
         XCTAssertEqual(read.albumArtist, "中文A")
     }
 
+    /// 只改专辑艺术家：写进文件、再清掉，别的标签都不动 (#734)。
+    func testAlbumArtistAloneIsWrittenAndCleared() async throws {
+        let url = try makeFixture()
+        _ = try await EmbeddedMetadataWriter.writeAndVerify(
+            .init(tags: tags(title: "Song", album: "Album"), coverData: nil, lyrics: .keep), to: url)
+        for name in ["The Quiet Pier", "群星", nil] as [String?] {
+            var edited = tags(title: "Ignored", album: "Ignored")
+            edited.albumArtist = name
+            _ = try await EmbeddedMetadataWriter.writeAndVerify(
+                .init(tags: edited, coverData: nil, lyrics: .keep, changedFields: [.albumArtist]), to: url)
+            let written = try EmbeddedMetadataWriter.currentTags(at: url)
+            XCTAssertEqual(written.albumArtist, name)
+            XCTAssertEqual([written.title, written.artist, written.albumTitle], ["Song", "Artist", "Album"])
+            let read = await FileMetadataReader.read(from: url)
+            XCTAssertEqual(read.artist, "Artist")
+        }
+    }
+
+    /// 文件里没写专辑艺术家时，资料库用歌曲艺术家顶上：别处改过文件，也不该当成两边都改了专辑艺术家。
+    func testAFileWithoutAnAlbumArtistIsNotAConflict() async throws {
+        let url = try makeFixture()
+        _ = try await EmbeddedMetadataWriter.writeAndVerify(
+            .init(tags: tags(title: "Song", album: "Album"), coverData: nil, lyrics: .keep), to: url)
+        let fileTags = try EmbeddedMetadataWriter.currentTags(at: url)
+        XCTAssertNil(fileTags.albumArtist)
+        var original = Song(id: "s", title: "Song", albumTitle: "Album", artistName: "Artist", albumArtistName: "Artist",
+                            trackNumber: 1, fileFormat: .m4a, filePath: url.path, sourceID: "smb")
+        XCTAssertEqual(TagMetadataWritebackField.albumArtist.fileValue(in: fileTags, for: original), "Artist")
+        var updated = original
+        updated.title = "New"
+        XCTAssertEqual(TagMetadataWritebackField.adoptChangesElsewhere(
+            from: fileTags, original: &original, updated: &updated, userChanged: [.title]), [])
+        XCTAssertEqual(updated.albumArtistName, "Artist")
+    }
+
     func testAllTagsSurviveAndStayReadableByAVFoundation() async throws {
         let url = try makeFixture()
         _ = try await EmbeddedMetadataWriter.writeAndVerify(

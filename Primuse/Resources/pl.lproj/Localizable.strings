@@ -4216,6 +4216,7 @@
 "tab_songs" = "Utwory";
 "tag_editor_album" = "Album";
 "tag_editor_artist" = "Wykonawca";
+"tag_editor_album_artist_hint" = "Określa, pod którym wykonawcą widnieje album. Aby zmienić cały album, użyj „Edytuj tagi” na stronie albumu.";
 "tag_editor_basic_section" = "Podstawowy";
 "tag_editor_cover_cache_failed" = "Nie można zapisać nowej lokalnej pamięci podręcznej. Przeskanuj ponownie źródło muzyki i spróbuj ponownie.";
 "tag_editor_cover_revert" = "Zachowaj oryginalną okładkę";

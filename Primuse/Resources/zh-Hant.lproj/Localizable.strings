@@ -1507,6 +1507,7 @@
 "tag_editor_extra_section" = "細節";
 "tag_editor_title" = "歌曲名稱";
 "tag_editor_artist" = "演出者";
+"tag_editor_album_artist_hint" = "決定專輯歸在誰名下。要改整張專輯，請在專輯頁使用「批次編輯標籤」。";
 "tag_editor_album" = "專輯";
 "tag_editor_genre" = "曲風";
 "tag_editor_year" = "年份";

@@ -4216,6 +4216,7 @@
 "tab_songs" = "Músicas";
 "tag_editor_album" = "Álbum";
 "tag_editor_artist" = "Artista";
+"tag_editor_album_artist_hint" = "Define em qual artista o álbum aparece. Para mudar um álbum inteiro, use “Editar tags” na página do álbum.";
 "tag_editor_basic_section" = "Básico";
 "tag_editor_cover_cache_failed" = "Não foi possível salvar o novo cache de cobertura local. Verifique novamente a fonte de música e tente novamente.";
 "tag_editor_cover_revert" = "Manter a capa original";

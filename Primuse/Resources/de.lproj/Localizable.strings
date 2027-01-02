@@ -107,6 +107,7 @@
 "tag_editor_extra_section" = "Details";
 "tag_editor_title" = "Titel";
 "tag_editor_artist" = "Künstler";
+"tag_editor_album_artist_hint" = "Bestimmt, unter welchem Künstler das Album erscheint. Ein ganzes Album änderst du auf der Albumseite mit „Tags bearbeiten“.";
 "tag_editor_album" = "Album";
 "tag_editor_genre" = "Genre";
 "tag_editor_year" = "Jahr";

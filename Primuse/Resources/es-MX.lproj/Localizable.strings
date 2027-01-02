@@ -4216,6 +4216,7 @@
 "tab_songs" = "Canciones";
 "tag_editor_album" = "Álbum";
 "tag_editor_artist" = "Artista";
+"tag_editor_album_artist_hint" = "Define bajo qué artista aparece el álbum. Para cambiar un álbum completo, usa “Editar etiquetas” en la página del álbum.";
 "tag_editor_basic_section" = "Básico";
 "tag_editor_cover_cache_failed" = "No se pudo guardar la nueva caché de portada local. Vuelva a escanear la fuente de música y vuelva a intentarlo.";
 "tag_editor_cover_revert" = "Conservar la portada original";

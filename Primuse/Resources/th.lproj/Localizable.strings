@@ -4216,6 +4216,7 @@
 "tab_songs" = "เพลง";
 "tag_editor_album" = "อัลบั้ม";
 "tag_editor_artist" = "ศิลปิน";
+"tag_editor_album_artist_hint" = "กำหนดว่าอัลบั้มจะแสดงอยู่ใต้ศิลปินคนใด หากต้องการเปลี่ยนทั้งอัลบั้ม ให้ใช้ “แก้ไขแท็ก” ในหน้าอัลบั้ม";
 "tag_editor_basic_section" = "พื้นฐาน";
 "tag_editor_cover_cache_failed" = "ไม่สามารถบันทึกแคชปกในเครื่องใหม่ได้ สแกนแหล่งเพลงอีกครั้ง จากนั้นลองอีกครั้ง";
 "tag_editor_cover_revert" = "ใช้ปกเดิม";

@@ -1588,6 +1588,7 @@
 "tag_editor_extra_section" = "细节";
 "tag_editor_title" = "歌曲名称";
 "tag_editor_artist" = "艺术家";
+"tag_editor_album_artist_hint" = "决定专辑归在谁名下。要改整张专辑，请在专辑页用「批量编辑标签」。";
 "tag_editor_album" = "专辑";
 "tag_editor_genre" = "流派";
 "tag_editor_year" = "年份";

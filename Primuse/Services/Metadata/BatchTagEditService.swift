@@ -538,7 +538,11 @@ enum BatchTagEditService {
     }
 
     /// Builds the updated row for one song from the switched-on proposals.
-    static func song(_ song: Song, applying proposals: [TagCleanupProposal]) -> Song {
+    /// - Parameter albumArtistFollowsArtist: 改了艺术家、没提专辑艺术家时，顶替用的专辑艺术家要不要跟着变。
+    ///   用户能看见、能改专辑艺术家的地方传 false，只按填的来。
+    static func song(
+        _ song: Song, applying proposals: [TagCleanupProposal], albumArtistFollowsArtist: Bool = true
+    ) -> Song {
         var updated = song
         for proposal in proposals where proposal.songID == song.id {
             let value = proposal.newValue
@@ -567,7 +571,7 @@ enum BatchTagEditService {
                 updated.mood = value
             }
         }
-        if updated.artistName != song.artistName,
+        if albumArtistFollowsArtist, updated.artistName != song.artistName,
            !proposals.contains(where: { $0.songID == song.id && $0.field == .albumArtist }) {
             updated.albumArtistName = AlbumGroupingPolicy.updatedAlbumArtistName(
                 existingAlbumArtistName: song.albumArtistName,

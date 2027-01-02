@@ -3820,6 +3820,7 @@
 "source_diag_directory_empty_suggestion" = "Це може бути порожня папка, відфільтрований перегляд або обліковий запис з обмеженим доступом.";
 "playlist_import_kind_id" = "ID збіг";
 "tag_editor_artist" = "Виконавець";
+"tag_editor_album_artist_hint" = "Визначає, під яким виконавцем показано альбом. Щоб змінити весь альбом, виберіть «Змінити теги» на сторінці альбому.";
 "source_connection_local_address" = "Адреса LAN";
 "library_folder_apple_music_not_in_playlist" = "Немає в списку відтворення";
 "Error Message" = "Повідомлення про помилку";
