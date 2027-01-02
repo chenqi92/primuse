@@ -436,6 +436,7 @@ extension AppServices {
             library.setLiked(songID: songID, isLiked: desired, propagatesServerMutation: true)
             player.republishNowPlayingSurfaces()
         }
+        startMCPServerIfEnabled()
     }
 
     @discardableResult
